@@ -53,7 +53,9 @@ See also `~/.agents/RUST_TOOLING.md` for the cargo home.
 * **Only a copy that would actually win is a twin.** An identical copy elsewhere on PATH justifies archiving a `~/bin` exe only
   when it is the first runnable candidate left, and never when it lives under the profile's `AppData` (WinGet Links,
   WindowsApps): the Codex sandbox users cannot read it, so the `~/bin` copy is the one they can run.
-* **Per-host overrides** live in `hostOverrides` in the policy. dtm-work uses `keepOrder` and a machine-PATH addition because
+* **Per-host overrides** live in `hostOverrides` in the policy. The audit, repair and
+  [environment sync](../Tools/SystemScripts/Machine/Sync-MachineEnvironment.ps1) use the Windows machine name for
+  policy selection, build limits and report labels. dtm-work uses `keepOrder` and a machine-PATH addition because
   its services and sshd sessions never see the user PATH (it keeps `~/bin` and `~/.local/bin` in the machine PATH on purpose) and
   its `python.cmd` and `npm.cmd` wrappers are deliberate. A directory present in both scopes is informational, not a defect.
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH

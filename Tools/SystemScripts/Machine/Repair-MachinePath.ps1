@@ -69,10 +69,10 @@ if ($ApplyArchive) {
 Import-Module (Join-Path $PSScriptRoot 'MachinePath.psm1') -Force
 
 $ctx = Get-MachinePathContext -UserHome $UserHome
-$computerName = if ([string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) { [Environment]::MachineName } else { $env:COMPUTERNAME }
-$policy = Read-MachinePathPolicy -Path $PolicyPath -Context $ctx -HostName $computerName
+$hostName = [Environment]::MachineName
+$policy = Read-MachinePathPolicy -Path $PolicyPath -Context $ctx -HostName $hostName
 if (-not $BackupDir) { $BackupDir = Join-Path $ctx.UserHome '.machine\backups\path' }
-$hostName = $computerName.ToLowerInvariant()
+$hostName = $hostName.ToLowerInvariant()
 $actions = [System.Collections.Generic.List[object]]::new()
 $sha12 = { param($p) ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash).Substring(0, 12).ToLowerInvariant() }
 

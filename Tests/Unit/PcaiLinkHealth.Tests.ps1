@@ -510,6 +510,33 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         $status.state | Should -Be 'Drift'
         Test-Path -LiteralPath (Join-Path $root 'status.json') | Should -BeTrue
     }
+    # Protects: scheduled watcher status publication after an unusable debounce timestamp.
+    # Detects: terminating on a torn write or sleeping beyond the event window after a clock step.
+    # Needs: an isolated status root and mocked watcher providers.
+    # Breadcrumb: Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1::Invoke-PcaiLinkHealth.
+    It 'replaces an unusable debounce timestamp and publishes status for <Case>' -ForEach @(
+        @{ Case = 'a zero-filled file'; Future = $false }
+        @{ Case = 'a future timestamp'; Future = $true }
+    ) {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $root
+        $path = Join-Path $root 'last-run.txt'
+        if ($Future) {
+            [IO.File]::WriteAllText($path, [DateTime]::UtcNow.AddMinutes(5).ToString('o'))
+        } else {
+            [IO.File]::WriteAllBytes($path, [byte[]]::new(28))
+        }
+        Mock Start-Sleep { }
+
+        $status = Invoke-PcaiLinkHealth -RunTrigger Event -Root $root -Plan $planFile -SkipBus |
+            Where-Object { $_ -isnot [string] }
+
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+        $status.state | Should -Be 'Drift'
+        $status.guidance | Should -Contain 'Ignored an invalid or future watcher timestamp in last-run.txt.'
+        Test-Path -LiteralPath (Join-Path $root 'status.json') | Should -BeTrue
+        [DateTimeOffset]::Parse([IO.File]::ReadAllText($path)) | Should -BeLessOrEqual ([DateTimeOffset]::UtcNow)
+    }
     # Protects: an elevated run never writes into a status root another account can change.
     # Detects: run.lock, last-run.txt, status.json and the review script written through links a
     # user planted in an untrusted root (gemini review of #344 at 45700340 and 2b45b3db). Needs:

@@ -792,24 +792,31 @@ function Invoke-PcaiLinkHealth {
     if ($Plan) { $cfg.planPath = $Plan }
     $hostName = Get-PcaiHostName
     $lock = $null
-    if (-not $IsDryRun) {
-        $null = New-Item -ItemType Directory -Force -Path $Root
-        $lock = Enter-PcaiRunLock -Root $Root
-        if (-not $lock) { Write-Output "LINK-HEALTH $hostName skipped: another run holds $Root/run.lock"; return $null }
-        $lastRunPath = Join-Path $Root 'last-run.txt'
-        if ($RunTrigger -ne 'Manual' -and $MinInterval -gt 0 -and (Test-Path -LiteralPath $lastRunPath)) {
-            $last = [DateTime]::Parse((Get-Content -LiteralPath $lastRunPath -Raw).Trim(), [Globalization.CultureInfo]::InvariantCulture, 'RoundtripKind')
-            $wait = $MinInterval - ([DateTime]::UtcNow - $last).TotalSeconds
-            if ($wait -gt 0) {
-                # Trailing-edge debounce: a reconnect seconds after a disconnect must still be
-                # checked, so wait out the interval (holding the lock; the task's IgnoreNew drops
-                # the duplicates meanwhile) and then observe the settled state, instead of exiting.
-                Start-Sleep -Milliseconds ([int][math]::Ceiling($wait * 1000))
-            }
-        }
-        Set-Content -LiteralPath $lastRunPath -Value ([DateTime]::UtcNow.ToString('o')) -NoNewline
-    }
+    $debounceGuidance = $null
     try {
+        if (-not $IsDryRun) {
+            $null = New-Item -ItemType Directory -Force -Path $Root
+            $lock = Enter-PcaiRunLock -Root $Root
+            if (-not $lock) { Write-Output "LINK-HEALTH $hostName skipped: another run holds $Root/run.lock"; return $null }
+            $lastRunPath = Join-Path $Root 'last-run.txt'
+            if ($RunTrigger -ne 'Manual' -and $MinInterval -gt 0 -and (Test-Path -LiteralPath $lastRunPath)) {
+                $last = [DateTimeOffset]::MinValue
+                $now = [DateTimeOffset]::UtcNow
+                $value = [IO.File]::ReadAllText($lastRunPath)
+                $valid = [DateTimeOffset]::TryParse($value, [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$last)
+                if (-not $valid -or $last -gt $now) {
+                    $debounceGuidance = 'Ignored an invalid or future watcher timestamp in last-run.txt.'
+                } else {
+                    $wait = $MinInterval - ($now - $last).TotalSeconds
+                    if ($wait -gt 0) {
+                        # Hold the lock during trailing-edge debounce so a quick reconnect is still checked.
+                        Start-Sleep -Milliseconds ([int][math]::Ceiling($wait * 1000))
+                    }
+                }
+            }
+            Write-PcaiAtomicFile -Path $lastRunPath -Content ([DateTime]::UtcNow.ToString('o'))
+        }
         $policy = Get-PcaiAutoApplyPolicy
         # Apply mode only ever executes the plan the admin-owned policy names. A -PlanPath or
         # config override is ignored here, so an elevated run cannot be pointed at a user file.
@@ -826,6 +833,7 @@ function Invoke-PcaiLinkHealth {
         $recovery = if ($IsDryRun) { @() } else { Invoke-PcaiServiceRecovery -Decision $decisions }
         $planId = if ($planObj) { Get-PcaiRoutePlanId -Plan $planObj } else { $null }
         $guidance = [Collections.Generic.List[string]]::new()
+        if ($debounceGuidance) { $guidance.Add($debounceGuidance) }
         if ($planError) { $guidance.Add("Plan unreadable: $planError") }
         $planWindow = Get-PcaiRoutePlanWindow -Plan $planObj
         if ($planWindow.State -notin @('Fresh', 'Missing')) {

@@ -1281,6 +1281,66 @@ Describe "Get-NetworkDiscoverySnapshot" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
 # ─── Find-ThunderboltPeer ────────────────────────────────────────────────────
 
 Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable' {
+    # Protects: default name discovery stays on the current fleet.
+    # Detects: a retired or unverified host returning to automatic DNS and TCP probes.
+    # Needs: the imported Drivers module. Reads the parameter default without probing the network.
+    # Breadcrumb: Modules/PC-AI.Drivers/Public/Find-ThunderboltPeer.ps1.
+    It 'defaults to current fleet names and the verified Super NUC alias' {
+        $parameter = (Get-Command Find-ThunderboltPeer).ScriptBlock.Ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.ParameterAst] -and
+                $node.Name.VariablePath.UserPath -eq 'ComputerNameCandidates'
+        }, $true)
+        $names = @($parameter.DefaultValue.FindAll({
+            param($node)
+            $node -is [Management.Automation.Language.StringConstantExpressionAst]
+        }, $true) | ForEach-Object Value)
+        $expected = @('dtm-p1gen9', 'dtm-p1gen7', 'dtm-carbon-two', 'dtm-super-nuc',
+            'dtm-supernuc', 'dtm-work', 'dtm-work-mobo', 'minisforum')
+        ($names | Sort-Object) -join ',' | Should -Be (($expected | Sort-Object) -join ',')
+    }
+
+    Context 'Standalone discovery tool' {
+        BeforeAll {
+            function Invoke-FixtureDiscoveryTool {
+                param([hashtable]$Parameters = @{})
+
+                # The script imports the module before calling discovery. Override those two
+                # commands in this scope so the real wrapper runs without opening sockets.
+                function Import-Module { param([string]$Name, [switch]$Force) }
+                function Find-ThunderboltPeer {
+                    param(
+                        [string[]]$ComputerNameCandidates = @('module-default.invalid'),
+                        [int]$WinRmPort,
+                        [int]$TcpTimeoutMs,
+                        [switch]$IncludeRaw
+                    )
+                    [pscustomobject]@{ Candidates = @($ComputerNameCandidates) }
+                }
+                & (Join-Path $PSScriptRoot '../../Tools/Find-ThunderboltPeer.ps1') @Parameters
+            }
+        }
+
+        # Protects: the standalone tool uses the same candidate policy as the module.
+        # Detects: a stale wrapper default overriding the module when the caller omits candidates.
+        # Needs: the standalone script and a local fake discovery command.
+        # Breadcrumb: Tools/Find-ThunderboltPeer.ps1.
+        It 'uses the module default when the caller omits candidates' {
+            $result = Invoke-FixtureDiscoveryTool
+            $result.Candidates | Should -Be 'module-default.invalid'
+        }
+
+        # Protects: explicit discovery targets, including neighbour-only discovery with an empty list.
+        # Detects: the wrapper dropping or replacing a caller-supplied candidate list.
+        # Needs: the standalone script and a local fake discovery command.
+        # Breadcrumb: Tools/Find-ThunderboltPeer.ps1.
+        It 'forwards explicit candidate lists including the empty list' {
+            (Invoke-FixtureDiscoveryTool @{ ComputerNameCandidates = @('custom-peer.invalid') }).Candidates |
+                Should -Be 'custom-peer.invalid'
+            (Invoke-FixtureDiscoveryTool @{ ComputerNameCandidates = @() }).Candidates | Should -HaveCount 0
+        }
+    }
+
     Context "Function exists and has expected parameters" {
         It "Should be exported from the module" {
             Get-Command Find-ThunderboltPeer -Module PC-AI.Drivers | Should -Not -BeNullOrEmpty
@@ -1486,6 +1546,25 @@ Describe "Get-ThunderboltPeerIdentity" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'F
 # ─── Register-ThunderboltPeer ────────────────────────────────────────────────
 
 Describe "Register-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Fast', 'Portable' {
+    # Protects: default deterministic link-local discovery stays on current fleet peers.
+    # Detects: automatic registration probing a departed peer even after removal from the registry.
+    # Needs: the imported Drivers module. Reads the fallback loop without applying changes or opening sockets.
+    # Breadcrumb: Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1.
+    It 'uses current names as fallback peers when building link-local probes' {
+        $fallback = (Get-Command Register-ThunderboltPeer).ScriptBlock.Ast.Find({
+            param($node)
+            $node -is [Management.Automation.Language.ForEachStatementAst] -and
+                $node.Variable.VariablePath.UserPath -eq 'defaultPeer'
+        }, $true)
+        $names = @($fallback.Condition.FindAll({
+            param($node)
+            $node -is [Management.Automation.Language.StringConstantExpressionAst]
+        }, $true) | ForEach-Object Value)
+        $expected = @('dtm-p1gen7', 'dtm-p1gen9', 'dtm-carbon-two', 'dtm-super-nuc',
+            'dtm-work', 'dtm-work-mobo', 'minisforum')
+        ($names | Sort-Object) -join ',' | Should -Be (($expected | Sort-Object) -join ',')
+    }
+
     # Protects: separation of legacy discovery from authenticated inbound policy.
     # Detects: direct automatic firewall provisioning and the retired broad rule even when moved to a helper.
     # Needs: PowerShell and the imported Drivers module. No live network provider.

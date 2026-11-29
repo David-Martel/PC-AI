@@ -128,9 +128,15 @@ not open all ports or an entire link-local subnet. Rule publication does not
 prove that SSH authentication or payload transfer works. Peer identity remains
 `DeclaredByCaller`.
 
-The broad link-local allow in the older
+Use the scoped access helper above to manage the inbound rule. The
 [registration helper](../../Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1)
-is not this operation. Do not invoke that registration path as an SSH repair.
+configures adapters and probes registered peers, current fleet defaults, and
+additional `-PeerComputerName` hints.
+
+The [standalone discovery tool](../../Tools/Find-ThunderboltPeer.ps1) uses the
+[Drivers module](../../Modules/PC-AI.Drivers/Public/Find-ThunderboltPeer.ps1)
+candidate list by default. Pass `-ComputerNameCandidates` with explicit names
+for a different set or with `@()` to probe only observed IPv4 neighbours.
 
 Keep the original declarations and receipt for cleanup:
 

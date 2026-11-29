@@ -12,10 +12,7 @@ function Find-ThunderboltPeer {
             'dtm-supernuc',
             'dtm-work',
             'dtm-work-mobo',
-            'minisforum',
-            'asuspro13',
-            'millylaptop1',
-            'DESKTOP-86FC90B'
+            'minisforum'
         ),
 
         [Parameter()]

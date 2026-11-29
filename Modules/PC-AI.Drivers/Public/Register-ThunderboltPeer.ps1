@@ -215,7 +215,7 @@ function Register-ThunderboltPeer {
             }
         } catch { }
     }
-    foreach ($defaultPeer in @('dtm-p1gen7', 'dtm-p1gen9', 'dtm-carbon-two', 'dtm-super-nuc', 'dtm-work', 'dtm-work-mobo', 'minisforum', 'asuspro13', 'millylaptop1')) {
+    foreach ($defaultPeer in @('dtm-p1gen7', 'dtm-p1gen9', 'dtm-carbon-two', 'dtm-super-nuc', 'dtm-work', 'dtm-work-mobo', 'minisforum')) {
         if ($defaultPeer -ne $localIdentity.ComputerName) {
             [void]$fleetPeerNames.Add($defaultPeer)
         }

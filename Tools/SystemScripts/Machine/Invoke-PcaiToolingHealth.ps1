@@ -61,6 +61,41 @@ function Get-PcaiToolingHostName {
     return ($name -split '\.')[0].ToLowerInvariant()
 }
 
+function Receive-PcaiToolingProcess {
+    <# Applies one deadline to both exit and pipe EOF. A descendant can retain a pipe after exit. #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][Diagnostics.Process]$Process,
+        [Parameter(Mandatory)][System.Threading.Tasks.Task[string]]$Output,
+        [Parameter(Mandatory)][System.Threading.Tasks.Task[string]]$ErrorOutput,
+        [Parameter(Mandatory)][int]$Milliseconds
+    )
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $exited = $Process.WaitForExit($Milliseconds)
+        if (-not $exited) {
+            try { $Process.Kill($true) } catch { Write-Verbose "kill failed: $_" }
+            $null = $Process.WaitForExit(1000)
+        } else {
+            $remaining = [int][math]::Max(0, $Milliseconds - $clock.ElapsedMilliseconds)
+            try {
+                $captured = [System.Threading.Tasks.Task]::WaitAll(
+                    [System.Threading.Tasks.Task[]]@($Output, $ErrorOutput), $remaining)
+            } catch {
+                return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = 'Native command output could not be read.'; TimedOut = $false }
+            }
+            if ($captured) {
+                return [pscustomobject]@{ ExitCode = $Process.ExitCode; Stdout = $Output.Result; Stderr = $ErrorOutput.Result; TimedOut = $false }
+            }
+        }
+        return [pscustomobject]@{ ExitCode = -2; Stdout = ''; Stderr = 'Native command exceeded its deadline.'; TimedOut = $true }
+    } finally {
+        $Process.StandardOutput.Dispose()
+        $Process.StandardError.Dispose()
+        $Process.Dispose()
+    }
+}
+
 function Invoke-PcaiToolingCommand {
     <# Runs a native command with a deadline; never throws for a non-zero exit. #>
     [CmdletBinding()]
@@ -87,13 +122,9 @@ function Invoke-PcaiToolingCommand {
     $p.StandardInput.Close()
     $out = $p.StandardOutput.ReadToEndAsync()
     $err = $p.StandardError.ReadToEndAsync()
-    $timedOut = -not $p.WaitForExit($TimeoutSeconds * 1000)
-    if ($timedOut) { try { $p.Kill($true) } catch { Write-Verbose "kill failed: $_" }; $null = $p.WaitForExit(5000) }
-    return [pscustomobject]@{
-        ExitCode = if ($timedOut) { -2 } else { $p.ExitCode }
-        Stdout   = $out.GetAwaiter().GetResult(); Stderr = $err.GetAwaiter().GetResult()
-        TimedOut = $timedOut; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
-    }
+    $remaining = [int][math]::Max(0, $TimeoutSeconds * 1000 - $sw.ElapsedMilliseconds)
+    $result = Receive-PcaiToolingProcess -Process $p -Output $out -ErrorOutput $err -Milliseconds $remaining
+    $result | Add-Member -NotePropertyName Seconds -NotePropertyValue ([math]::Round($sw.Elapsed.TotalSeconds, 2)) -PassThru
 }
 
 function Read-PcaiToolingConfig {
@@ -236,20 +267,21 @@ function Test-PcaiToolShim {    <#
         }
         [pscustomobject]@{ Name = $n; All = $all; Proc = $proc; Out = $out; Err = $err }
     }
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $hashOf = { param($p) (Get-FileHash -LiteralPath $p).Hash.Substring(0, 12).ToLowerInvariant() }
     return , @(foreach ($e in $entries) {
             if (-not $e.All) { [pscustomobject]@{ Name = $e.Name; Path = $null; Hash = $null; Ok = $false; Help = 'not found on PATH'; Shadowed = @() }; continue }
             $line = $null; $exitCode = $null; $sample = $null
             if ($e.Proc) {
-                $left = [math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-                if ($e.Proc.WaitForExit([int]$left)) {
+                $left = [int][math]::Max(0, $TimeoutSeconds * 1000 - $clock.ElapsedMilliseconds)
+                $capture = Receive-PcaiToolingProcess -Process $e.Proc -Output $e.Out -ErrorOutput $e.Err -Milliseconds $left
+                if (-not $capture.TimedOut) {
                     # Classify on the first few lines: ssh prints an option complaint before its usage line.
-                    $lines = @(($e.Out.GetAwaiter().GetResult() + "`n" + $e.Err.GetAwaiter().GetResult()) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 6)
+                    $lines = @(($capture.Stdout + "`n" + $capture.Stderr) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 6)
                     $line = $lines | Select-Object -First 1
                     $sample = $lines -join "`n"
-                    $exitCode = $e.Proc.ExitCode
-                } else { try { $e.Proc.Kill($true) } catch { Write-Verbose "kill: $_" } }
+                    $exitCode = $capture.ExitCode
+                }
             }
             $first = $e.All[0]
             $firstItem = Get-Item -LiteralPath $first
@@ -298,7 +330,7 @@ function Invoke-PcaiParallel {
     <# Runs a script block per item in parallel runspaces with this file's functions loaded. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][object[]]$Item, [Parameter(Mandatory)][scriptblock]$Body, [int]$Throttle = 8, [hashtable]$Argument = @{})
-    $functions = @('Invoke-PcaiToolingCommand', 'Get-PcaiRepoState') | ForEach-Object { "function $_ {`n$((Get-Item "function:$_").Definition)`n}" }
+    $functions = @('Receive-PcaiToolingProcess', 'Invoke-PcaiToolingCommand', 'Get-PcaiRepoState') | ForEach-Object { "function $_ {`n$((Get-Item "function:$_").Definition)`n}" }
     $prelude = ($functions -join "`n")
     $bodyText = $Body.ToString()
     return , @($Item | ForEach-Object -ThrottleLimit $Throttle -Parallel {

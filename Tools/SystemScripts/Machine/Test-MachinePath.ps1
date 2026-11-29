@@ -83,7 +83,7 @@ $dirStats = foreach ($d in @($userDirs + $machineDirs)) {
 }
 
 $result = [ordered]@{
-    Host       = $env:COMPUTERNAME
+    Host       = [Environment]::MachineName
     UserHome   = $ctx.UserHome
     CargoHome  = $ctx.CargoHome
     Process    = [ordered]@{ UserProfile = $env:USERPROFILE; AgentHomeRedirected = ($env:USERPROFILE -ne $ctx.UserHome) }

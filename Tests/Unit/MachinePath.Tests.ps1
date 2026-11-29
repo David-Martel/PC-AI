@@ -208,6 +208,41 @@ Describe 'Get-MachineBuildJobCap' {
         Get-MachineBuildJobCap -HostName 'capped-host' -ProfileDirectories @($script:Prof) -Default 1 | Should -Be 1
         Get-MachineBuildJobCap -HostName 'x' -ProfileDirectories @((Join-Path $TestDrive 'missing')) | Should -Be 8
     }
+
+    # Protects: host-specific build caps in service and agent processes.
+    # Detects: a missing process variable silently applying the default job count.
+    # Needs: a temporary machine profile and a Windows PowerShell 7 process.
+    # Breadcrumb: Tools/SystemScripts/Machine/MachinePath.psm1
+    It 'defaults to the actual host when COMPUTERNAME is absent' {
+        $hostProfile = @{ hostName = [Environment]::MachineName; buildPolicy = @{ maxNativeBuildJobs = 2 } }
+        $hostProfile | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:Prof 'current-host.json')
+        $previous = $env:COMPUTERNAME
+        try {
+            $env:COMPUTERNAME = $null
+            Get-MachineBuildJobCap -ProfileDirectories @($script:Prof) | Should -Be 2
+        } finally { $env:COMPUTERNAME = $previous }
+    }
+}
+
+Describe 'Machine PATH entry points use the local host identity' {
+    # Protects: fleet audit attribution and the sync plan in restricted process environments.
+    # Detects: an empty or incorrect host in the JSON audit or dry-run output.
+    # Needs: PowerShell 7 on Windows and read access to PATH registry values.
+    # Breadcrumb: Tools/SystemScripts/Machine/Test-MachinePath.ps1 and Sync-MachineEnvironment.ps1
+    It 'reports the actual machine when COMPUTERNAME has been overridden' {
+        $machineDir = Resolve-Path (Join-Path $PSScriptRoot '../../Tools/SystemScripts/Machine')
+        $PSNativeCommandUseErrorActionPreference = $false
+        $previous = $env:COMPUTERNAME
+        try {
+            $env:COMPUTERNAME = 'example.invalid'
+            $audit = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File (Join-Path $machineDir 'Test-MachinePath.ps1') -Format Json -NoHash | ConvertFrom-Json
+            $LASTEXITCODE | Should -BeIn @(0, 1, 2)
+            $audit.Host | Should -Be ([Environment]::MachineName)
+            $plan = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File (Join-Path $machineDir 'Sync-MachineEnvironment.ps1') -DryRun
+            $LASTEXITCODE | Should -Be 0
+            $plan | Should -Contain "Dry run for $([Environment]::MachineName): nothing is written."
+        } finally { $env:COMPUTERNAME = $previous }
+    }
 }
 
 Describe 'Get-MachineReferenceCorpus' {

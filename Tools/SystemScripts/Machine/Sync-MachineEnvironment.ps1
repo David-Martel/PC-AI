@@ -92,14 +92,15 @@ function Get-SyncMachinePathPlan {
 # Build concurrency honours the host's machine profile (Config/machine-profiles/<host>.json buildPolicy.maxNativeBuildJobs);
 # the NUC and dtm-work cap native builds at two jobs, and a fleet-wide constant would override that.
 $profileDirs = @((Join-Path $machinePathDir '..\..\..\Config\machine-profiles'), 'C:\codedev\PC-AI\Config\machine-profiles') | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
-$buildJobs = Get-MachineBuildJobCap -HostName $env:COMPUTERNAME -ProfileDirectories $profileDirs -Default 8
+$computerName = [Environment]::MachineName
+$buildJobs = Get-MachineBuildJobCap -HostName $computerName -ProfileDirectories $profileDirs -Default 8
 
 if ($DryRun) {
     $plannedCargoHome = if (Test-Path -LiteralPath 'T:\RustCache') { 'T:\RustCache\cargo-home' } else { Join-Path $UserHomeReal '.cargo' }
     $dryContext = Get-MachinePathContext -CargoHome $plannedCargoHome
     $dryPolicy = Read-MachinePathPolicy -Path (Join-Path $machinePathDir 'machine-path.policy.json') -Context $dryContext
     $dryPlan = Get-SyncMachinePathPlan -UserEntries (Get-MachinePathRegistry -Scope User).Entries -MachineEntries (Get-MachinePathRegistry -Scope Machine).Entries -Policy $dryPolicy -Context $dryContext
-    "Dry run for $($env:COMPUTERNAME): nothing is written."
+    "Dry run for ${computerName}: nothing is written."
     "  CARGO_HOME would be $plannedCargoHome; build jobs would be $buildJobs"
     "  user PATH: $((Get-MachinePathRegistry -Scope User).Entries.Count) -> $($dryPlan.UserEntries.Count) entries"
     if ($dryPlan.StagedPopplerBin) { "  add staged Poppler: $($dryPlan.StagedPopplerBin)" }
@@ -116,7 +117,7 @@ New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
 # ---------------------------------------------------------------------------
 $regKey = Get-Item -LiteralPath 'HKCU:\Environment'
 $backupData = [ordered]@{
-    ComputerName = $env:COMPUTERNAME
+    ComputerName = $computerName
     UserName     = $env:USERNAME
     CapturedAt   = (Get-Date).ToString('o')
     Values       = [ordered]@{}
@@ -444,7 +445,7 @@ try {
 } catch { Write-Warning "PATH audit failed: $($_.Exception.Message)" }
 
 $summary = [pscustomobject]@{
-    ComputerName          = $env:COMPUTERNAME
+    ComputerName          = $computerName
     BackupFile            = $backupFile
     PowerToysDisabled     = $ptDisabledCount
     PurgedPowerToysKeys   = $purgedPtKeys.Count

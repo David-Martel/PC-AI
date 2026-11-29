@@ -70,9 +70,9 @@ function Expand-MachinePathToken {
 
 function Read-MachinePathPolicy {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Context, [string]$HostName = $env:COMPUTERNAME)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Context, [string]$HostName = [Environment]::MachineName)
     $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-    # hostOverrides.<COMPUTERNAME>: keepOrder drops the head block (the host's own order is deliberate) and machineAdditions lists
+    # hostOverrides.<hostName>: keepOrder drops the head block (the host's own order is deliberate) and machineAdditions lists
     # directories that must also be on the MACHINE PATH, for hosts whose services and sshd sessions never see the user PATH.
     $override = $null
     if ($raw.PSObject.Properties['hostOverrides'] -and $HostName -and $raw.hostOverrides.PSObject.Properties[$HostName.ToUpperInvariant()]) {
@@ -510,7 +510,7 @@ function Backup-MachinePath {
         Writes <Host>.<scope>.path.bak-<hash> (raw value, kind on the first line) and returns the file paths.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Directory, [string]$HostName = $env:COMPUTERNAME.ToLowerInvariant())
+    param([Parameter(Mandatory)][string]$Directory, [string]$HostName = [Environment]::MachineName.ToLowerInvariant())
     New-Item -ItemType Directory -Force -Path $Directory | Out-Null
     foreach ($scope in 'User', 'Machine') {
         $reg = Get-MachinePathRegistry -Scope $scope
@@ -652,7 +652,7 @@ function Get-MachineBuildJobCap {
         Build-job count for a host: the default, lowered to buildPolicy.maxNativeBuildJobs of that host's machine profile.
     #>
     [CmdletBinding()]
-    param([string]$HostName = $env:COMPUTERNAME, [string[]]$ProfileDirectories = @(), [int]$Default = 8)
+    param([string]$HostName = [Environment]::MachineName, [string[]]$ProfileDirectories = @(), [int]$Default = 8)
     foreach ($d in $ProfileDirectories) {
         if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
         foreach ($f in (Get-ChildItem -LiteralPath $d -Filter '*.json' -File -ErrorAction SilentlyContinue)) {

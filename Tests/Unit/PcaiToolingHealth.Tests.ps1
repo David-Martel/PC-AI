@@ -32,6 +32,55 @@ Describe 'Get-PcaiRepoAction fast-forwards only clean default-branch checkouts t
     }
 }
 
+Describe 'Native tooling probe deadline' -Tag 'Unit', 'Portable' {
+    # Protects: scheduled tooling-health runs with shims that launch another process.
+    # Detects: an exited launcher leaving its captured streams open in a descendant.
+    # Needs: the current PowerShell binary and isolated files for the two-process fixture.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingCommand.
+    It 'times out when an exited launcher leaves a descendant holding the output stream' {
+        $launcher = Join-Path $TestDrive 'launcher.ps1'
+        $child = Join-Path $TestDrive 'child.ps1'
+        $marker = Join-Path $TestDrive 'launched'
+        $release = Join-Path $TestDrive 'release'
+        $pwsh = (Get-Process -Id $PID).Path
+        @'
+$psi = [Diagnostics.ProcessStartInfo]::new($env:PCAI_TEST_PWSH)
+foreach ($argument in '-NoLogo','-NoProfile','-NonInteractive','-File',$env:PCAI_TEST_CHILD) {
+    $psi.ArgumentList.Add($argument)
+}
+$psi.UseShellExecute = $false
+$psi.CreateNoWindow = $true
+$psi.RedirectStandardInput = $true
+$process = [Diagnostics.Process]::Start($psi)
+$process.StandardInput.Close()
+[IO.File]::WriteAllText($env:PCAI_TEST_MARKER, 'launched')
+exit 0
+'@ | Set-Content -LiteralPath $launcher
+        @'
+$limit = [Diagnostics.Stopwatch]::StartNew()
+while (-not [IO.File]::Exists($env:PCAI_TEST_RELEASE) -and $limit.Elapsed.TotalSeconds -lt 18) {
+    Start-Sleep -Milliseconds 100
+}
+'@ | Set-Content -LiteralPath $child
+        try {
+            $result = Invoke-PcaiToolingCommand -FilePath $pwsh -TimeoutSeconds 8 -ArgumentList @(
+                '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $launcher
+            ) -Environment @{
+                PCAI_TEST_PWSH = $pwsh
+                PCAI_TEST_CHILD = $child
+                PCAI_TEST_MARKER = $marker
+                PCAI_TEST_RELEASE = $release
+            }
+            Test-Path -LiteralPath $marker | Should -BeTrue
+            $result.TimedOut | Should -BeTrue
+            $result.ExitCode | Should -Be -2
+            $result.Seconds | Should -BeLessThan 14
+        } finally {
+            [IO.File]::WriteAllText($release, '')
+        }
+    }
+}
+
 Describe 'Repository discovery helpers' -Tag 'Unit', 'Portable' {
     It 'reads the origin url from git config text without running git' {
         $text = "[core]`n`tbare = false`n[remote `"upstream`"]`n`turl = https://example.com/a.git`n[remote `"origin`"]`n`turl = https://github.com/David-Martel/PC-AI.git`n`tfetch = +refs/heads/*:refs/remotes/origin/*`n"

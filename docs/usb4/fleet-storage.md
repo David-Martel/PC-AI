@@ -183,6 +183,14 @@ the next candidates for the QNAP archive, not for `N:`.
     now have nine fast runners besides the slow QNAP runner.
   - Revert with `gh api -X DELETE repos/David-Martel/stm32n6570/actions/runners/<id>/labels/stm32n6570-light`;
     the runner ids are 21, 28 and 29.
+  - **Root-owned uv cache entries break runners.** The first light job on
+    `dtm-super-nuc-pool-stm32n6570-1` failed with "Failed to initialize cache
+    at /home/runner/.cache/uv ... Permission denied". `sdists-v10` had been
+    owned by root since 2026-11-29.
+    `C:\fleet-bulk\tools\fix-uv-cache-owner.sh`, run as
+    `wsl -d ci-linux -- bash /mnt/c/fleet-bulk/tools/fix-uv-cache-owner.sh`,
+    chowns any such entries back to `runner`. 7 entries were fixed. Rerunning
+    the job passed, on another runner.
 - **`just test-remote` cannot target it as-is.** `ci-linux` has no sshd and none
   of uv, pwsh, cargo, cppcheck, gcc or make, which `tools/ci/remote_test.py`
   needs. Adding them would duplicate the runner image; push to a branch and let
@@ -227,6 +235,7 @@ dtm-super-nuc.
 | Labels | `self-hosted, Windows, X64, stm32n6570-windows` | |
 | Repository variable | `STM32N6_WINDOWS_RUNNER_LABELS` = `["self-hosted","Windows","X64","stm32n6570-windows"]` | `gh variable delete STM32N6_WINDOWS_RUNNER_LABELS --repo David-Martel/stm32n6570` (the job falls back to `windows-2025`) |
 | NUC setting | `LongPathsEnabled=1` (the job checks out vendor trees with long paths) | set it back to 0 if needed |
+| Defender | Exclusions for `C:\actions-runner\dtm-super-nuc-stm32n6570-win-{1,2}\_work`. The first run's test step took 483 s, against 270-340 s on hosted `windows-2025`, inside the job's 10-minute limit | `Remove-MpPreference -ExclusionPath <path>` |
 | Installer | `C:\fleet-bulk\tools\register-stm32-win-runners.ps1`; it reads a one-time registration token from a file that it deletes | |
 
 The workflow reads the variable once stm32n6570's `ci.yml` change is merged.

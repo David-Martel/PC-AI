@@ -40,11 +40,14 @@ come from the server's cache.
 | dtm-p1gen9 to dtm-p1gen7, USB4 through dtm-super-nuc | 19.9 / 19.1 Gbit/s | not measured (no share) |
 | dtm-p1gen9 to dtm-super-nuc, tailnet (the default route) | not measured | 0.41 / 0.31 Gbit/s |
 
-**SMB uses about an eighth of the USB4 link.** Both ends report the USB4 adapter
-as not RSS-capable, so SMB multichannel opens a single connection, and both
-servers require SMB signing. Even so, SMB over USB4 is about 6x the tailnet
-route. Disabling the signing requirement would likely raise it, but it is a
-security trade-off left for the owner to decide.
+**SMB uses about an eighth of the USB4 link.** Both ends report the USB4
+adapter as not RSS-capable, and both servers require SMB signing.
+- After the route to dtm-p1gen7 was added, SMB multichannel opened a second
+  channel to the NUC's other USB4 address over the same link and source address.
+- A re-run then gave 2.06 / 2.48 Gbit/s, so the second channel adds nothing.
+- SMB over USB4 is still about 6x the tailnet route.
+- Disabling the signing requirement would likely raise it further, but that is
+  a security trade-off for the owner to decide.
 
 **The NIC speed Windows reports decides the SMB route.** The tailnet adapter
 reports 100 Gbit/s, so without a constraint SMB multichannel picks the tailnet
@@ -61,25 +64,44 @@ over USB4. Check the path in use with
 | Route pinning on dtm-p1gen9 | `New-SmbMultichannelConstraint -ServerName dtm-super-nuc -InterfaceAlias <USB4 adapter>` | `Remove-SmbMultichannelConstraint -ServerName dtm-super-nuc` |
 | Address on dtm-p1gen9 | dtm-p1gen9's half of the /30, on the USB4 adapter | `Get-NetIPAddress -InterfaceAlias <USB4 adapter> -PrefixOrigin Manual -PrefixLength 30 \| Remove-NetIPAddress` |
 | Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `~/.machine/Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |
-| Hosts entry on dtm-p1gen9 | `dtm-super-nuc-tb` mapped to the NUC end of the /30; backup at `hosts.bak-before-fleet-bulk` | delete the line |
+| Hosts entry on dtm-p1gen9 | `dtm-super-nuc-tb` mapped to the NUC end of the /30, for ping, iperf3 and diagnostics. SMB under this name does not authenticate; use `\\dtm-super-nuc`. Backup at `hosts.bak-before-fleet-bulk` | delete the line |
 
 **Why the share is mapped under the bare name.** The mapping uses
 `dtm-super-nuc` with a multichannel constraint instead of `\\dtm-super-nuc-tb`.
 The shared Microsoft-account credential is stored for the bare name, and a
-credential saved for the `-tb` alias was refused. The constraint moves the data
-path onto USB4 while authentication keeps the existing credential.
+credential saved for the `-tb` alias was refused; that credential was deleted
+again. The constraint moves the data path onto USB4 while authentication keeps
+the existing credential.
 
-**Without the constraint, `N:` falls back to the tailnet.** The repair task
-handles re-enumeration. On each run it:
+**`N:` was mapped from an elevated session.** A non-elevated process may not
+see the drive letter, so use the UNC path `\\dtm-super-nuc\fleet-bulk` in tools
+and scripts.
+
+**The repair task keeps the USB4 path after re-enumeration.** Each run:
 
 - finds the Up USB4 adapter that has the NUC's USB4 MAC in its neighbor cache,
   or the only Up USB4 adapter;
-- re-adds the address on that adapter and re-points the constraint at it;
-- when no USB4 adapter qualifies, removes the constraint, because a constraint
-  naming a missing interface would block SMB to dtm-super-nuc entirely.
+- re-adds the address on it and checks for a TCP connection to the NUC's SMB
+  port from that address;
+- if that check fails, removes any address it added and the constraint, so a
+  USB4 cable to another peer never takes the NUC address;
+- otherwise re-points the constraint at that adapter;
+- when no adapter qualifies, removes the constraint, and `N:` keeps working
+  over the tailnet.
 
-It logs to `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`. It has been
-exercised only on the present adapter; a real re-plug has not been tested.
+It logs to `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
+
+**What was tested and what was not.**
+- One test pointed the constraint at an APIPA-only adapter (`Ethernet 20`) and
+  dropped the session. The share stayed reachable, still over USB4. A
+  constraint naming an unusable interface therefore did not block SMB in that
+  test, although an existing session may have survived the drop.
+- The repair run then moved the constraint back to the USB4 adapter.
+- A real re-plug has not been tested.
+
+**The task runs a user-writable script as SYSTEM.** The script lives in
+`~/.machine`, which the user account can edit. Moving it under an admin-only
+path is a convenience trade-off for the owner to decide.
 
 ### What goes on `N:`
 
@@ -124,8 +146,12 @@ These stay on C: because builds or tools read them, or because they are live:
 under `%LOCALAPPDATA%\Temp`.
 
 The bench clones' `build/` trees are about 1-1.4 GB each and all in use.
-`logs/worktree-archive` holds unique WIP bundles that
-`docs/OPEN_FINDINGS.md` cites by path.
+`logs/worktree-archive` (3.1 GB) holds unique WIP bundles that
+`docs/OPEN_FINDINGS.md` cites by path. Neither it nor `logs/tooling` (3.4 GB)
+is archived anywhere yet: both had files newer than the QNAP copy. They are
+the next candidates for the QNAP archive, not for `N:`.
+
+**C: is still about 94% full.** stm32n6570 data is not what fills it.
 
 ### Directing new large artifacts to `N:`
 
@@ -161,6 +187,52 @@ The bench clones' `build/` trees are about 1-1.4 GB each and all in use.
   of uv, pwsh, cargo, cppcheck, gcc or make, which `tools/ci/remote_test.py`
   needs. Adding them would duplicate the runner image; push to a branch and let
   the pool run CI instead.
+- **Light-runner comparison.** These are successful `changes` and
+  `lint-and-static-checks` jobs from the last 40 CI runs on 2026-11-30, as
+  medians:
+
+  | Host | `changes` | `lint-and-static-checks` |
+  | --- | --- | --- |
+  | dtm-work | 7 s | 85 s |
+  | ms01 | 8 s | 54 s |
+  | NUC | 9 s | 93 s |
+  | qnap | 15 s | 97 s |
+
+  - The qnap is slower but within about 2x. The queue came from it being the
+    only light runner, not from its speed.
+  - Recommendation: keep it as one of ten light runners. It takes no build
+    jobs, so it costs nothing, and `ci.yml` needs no change.
+- **sccache: one shared cache already exists.** This host's user environment
+  sets the stm32n6570 shared cache:
+  - `STM32N6_SCCACHE_REDIS`, served by ms01;
+  - `STM32N6_SCCACHE_S3`, the QNAP S3 store;
+  - `STM32N6_SCCACHE_SHARED_DIR`, a LAN directory under `T:\RustCache`.
+
+  The local `SCCACHE_DIR` (`T:\RustCache\sccache`, capped at 30 GB) is the
+  per-host tier. Moving it onto SMB would add latency to every compile, and the
+  NUC's runner containers do not set those variables. So no cache was moved to
+  `N:`; T: has only about 32 GB free, and that is the next thing to watch.
+
+### Windows CI runners
+
+On 2026-11-30, GitHub refused to start hosted `windows-2025` jobs because of
+account billing. That blocked the required check `verify-windows-flash-workflow`
+on every stm32n6570 PR. Two native Windows runners now run that job on
+dtm-super-nuc.
+
+| Item | Setting | Revert |
+| --- | --- | --- |
+| Runners | `dtm-super-nuc-stm32n6570-win-1` and `-2` (GitHub ids 34 and 35), actions/runner 2.338.2 (zip SHA-256 checked against the release notes), in `C:\actions-runner\<name>` next to the existing rme and dtm-codex runners | in each runner directory: `.\config.cmd remove --token (gh api -X POST repos/David-Martel/stm32n6570/actions/runners/remove-token --jq .token)` |
+| Services | `actions.runner.David-Martel-stm32n6570.dtm-super-nuc-stm32n6570-win-1` and `-2`, delayed auto start, running as NETWORK SERVICE | removed by `config.cmd remove` |
+| Labels | `self-hosted, Windows, X64, stm32n6570-windows` | |
+| Repository variable | `STM32N6_WINDOWS_RUNNER_LABELS` = `["self-hosted","Windows","X64","stm32n6570-windows"]` | `gh variable delete STM32N6_WINDOWS_RUNNER_LABELS --repo David-Martel/stm32n6570` (the job falls back to `windows-2025`) |
+| NUC setting | `LongPathsEnabled=1` (the job checks out vendor trees with long paths) | set it back to 0 if needed |
+| Installer | `C:\fleet-bulk\tools\register-stm32-win-runners.ps1`; it reads a one-time registration token from a file that it deletes | |
+
+The workflow reads the variable once stm32n6570's `ci.yml` change is merged.
+The job installs uv and Python 3.12 into the runner tool cache, so nothing
+else is installed system-wide.
+
 - **dtm-p1gen7 (Core Ultra 7 155H, 16 cores / 22 threads, 64 GB; C: 1.7 TB, T:
   2.9 TB free).** It is reachable at 19-20 Gbit/s through the NUC. It is a
   roaming laptop with an interactive console session and one GitHub runner
@@ -177,9 +249,10 @@ The bench clones' `build/` trees are about 1-1.4 GB each and all in use.
 
 - dtm-p1gen9 carries SMB multichannel constraints for `dtm-work.radius...` and
   for the QNAP's LAN address. They name interfaces (`Ethernet 6`, `Ethernet 2`,
-  `Wi-Fi`) that do not exist, or are down, on this host. A constraint that
-  names only missing interfaces blocks SMB to that server; review them with
-  `Get-SmbMultichannelConstraint`.
+  `Wi-Fi`) that do not exist, or are down, on this host.
+  - The test above suggests they do not block SMB.
+  - They also do nothing until the dock's adapters return, so review them with
+    `Get-SmbMultichannelConstraint`.
 - `\PC-AI\Usb4PeerNetwork` and `\PC-AI\Configure-ThunderboltSwitchRoutes` are
   disabled on dtm-p1gen9, so nothing re-creates the [peer network](peer-networking.md)
   state after a re-plug. The repair task above covers only the NUC storage path.

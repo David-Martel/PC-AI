@@ -235,10 +235,35 @@ dtm-super-nuc.
 | Labels | `self-hosted, Windows, X64, stm32n6570-windows` | |
 | Repository variable | `STM32N6_WINDOWS_RUNNER_LABELS` = `["self-hosted","Windows","X64","stm32n6570-windows"]` | `gh variable delete STM32N6_WINDOWS_RUNNER_LABELS --repo David-Martel/stm32n6570` (the job falls back to `windows-2025`) |
 | NUC setting | `LongPathsEnabled=1` (the job checks out vendor trees with long paths) | set it back to 0 if needed |
-| Defender | Exclusions for `C:\actions-runner\dtm-super-nuc-stm32n6570-win-{1,2}\_work`. The first run's test step took 483 s, against 270-340 s on hosted `windows-2025`, inside the job's 10-minute limit | `Remove-MpPreference -ExclusionPath <path>` |
+| Defender | Exclusions for `C:\actions-runner\dtm-super-nuc-stm32n6570-win-{1,2}\_work` and the NETWORK SERVICE temp directory (`C:\fleet-bulk\tools\win-runner-defender.ps1`). They did not change the test step: 483 s and 508 s before, 497 s after; hosted `windows-2025` took 270-340 s. The cost was CPU, so stm32n6570 #265 parallelizes the step instead | `Remove-MpPreference -ExclusionPath <path>` |
 | Installer | `C:\fleet-bulk\tools\register-stm32-win-runners.ps1`; it reads a one-time registration token from a file that it deletes | |
 
-The workflow reads the variable once stm32n6570's `ci.yml` change is merged.
+The workflow reads the variable once stm32n6570's `ci.yml` change (#261) is
+merged.
+
+**Follow-up, stm32n6570 #265 (stacked on #261), 2026-11-30.**
+- Every job in `ci.yml`, `release.yml` and `inventory-refresh.yml` now reads
+  a routing variable that defaults to a self-hosted pool:
+  `STM32N6_RUNNER_LABELS`, `STM32N6_LIGHT_RUNNER_LABELS`,
+  `STM32N6_WINDOWS_RUNNER_LABELS`, and for forks and Dependabot
+  `STM32N6_UNTRUSTED_RUNNER_LABELS` and
+  `STM32N6_UNTRUSTED_WINDOWS_RUNNER_LABELS`.
+- A test fails if any job names a GitHub-hosted image.
+- The Windows job runs the flash tests with `-n 4` through the pre-push
+  scheduler, which took the step from 497 s to 147 s on the NUC. Its limit is
+  now 20 minutes.
+- `just ci-status` prints the runner pools, waiting jobs, each PR's autopilot
+  route and the routing variables.
+- Revert: revert #265, or set a variable to a hosted image once hosted
+  runners start again.
+
+The rest of the CI resilience work is recorded where its code lives:
+- the CI failover monitor (sentinel-utils #1679, deployed on dtm-work as
+  `merge-autopilot-ci-failover.timer`);
+- the dtm-work and dtm-p1gen7 Windows runners, the dtm-work light listeners,
+  and the runner self-repair (sentinel-utils #1680);
+- the autopilot's handling of an expired claude reviewer login (sentinel-utils
+  #1678).
 The job installs uv and Python 3.12 into the runner tool cache, so nothing
 else is installed system-wide.
 

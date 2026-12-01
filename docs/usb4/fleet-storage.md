@@ -238,6 +238,10 @@ dtm-super-nuc.
 | Defender | Exclusions for `C:\actions-runner\dtm-super-nuc-stm32n6570-win-{1,2}\_work`. The first run's test step took 483 s, against 270-340 s on hosted `windows-2025`, inside the job's 10-minute limit | `Remove-MpPreference -ExclusionPath <path>` |
 | Installer | `C:\fleet-bulk\tools\register-stm32-win-runners.ps1`; it reads a one-time registration token from a file that it deletes | |
 
+Three more Windows runners (two on dtm-work, one gated on dtm-p1gen7), two
+light-only Linux listeners on dtm-work and the runner self-healing are recorded
+in [fleet CI runners](fleet-ci-runners.md).
+
 The workflow reads the variable once stm32n6570's `ci.yml` change is merged.
 The job installs uv and Python 3.12 into the runner tool cache, so nothing
 else is installed system-wide.

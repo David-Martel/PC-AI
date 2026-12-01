@@ -271,6 +271,103 @@ The rest of the CI resilience work is recorded where its code lives:
 The job installs uv and Python 3.12 into the runner tool cache, so nothing
 else is installed system-wide.
 
+### Claude reviewer login on dtm-work
+
+**State, 2026-11-30.** The merge autopilot on dtm-work (WSL Ubuntu-22.04,
+`merge-autopilot.service`) runs its claude reviewer through
+`/home/david/.local/bin/claude` (2.1.311). That reviewer used an interactive
+login, which ended when its refresh token expired at 2026-11-30 16:03Z.
+`claude auth status` now reports `loggedIn: false`, every claude review fails,
+and each HIGH-risk PR waits on route `review-failed`. Examples are
+stm32n6570 #261 and sentinel-utils #1678.
+
+**Why the login must live in a file.** The reviewer cannot read a token from
+an environment variable or a setting:
+- `reviewer_env()` in sentinel-utils `tools/merge-autopilot/autopilot.py`
+  drops every variable that matches `SECRET_ENV` (TOKEN, AUTH, ...), so a
+  `CLAUDE_CODE_OAUTH_TOKEN` in the unit never reaches it.
+- `claude_command()` passes `--setting-sources ""`, so an `apiKeyHelper`
+  setting is ignored.
+
+`claude` does read a `claude setup-token` token stored as
+`claudeAiOauth.accessToken` in `<config dir>/.credentials.json`. This was
+checked on 2026-11-30 with claude 2.1.311 on Linux and Windows: `auth status`
+reports `loggedIn: true`, and the API receives the token.
+
+**Vault state.** Item `console.anthropic.com`
+(`b3c14e21-c104-4c25-82c8-b2f50053dc48`) has a `CLAUDE_CODE_OAUTH_TOKEN`
+field, but the API rejects that token: `401 OAuth access token has expired`.
+The vault holds no other OAuth token; the Secrets Manager holds only an API
+key, which the reviewer cannot use.
+
+**Owner steps (one time a year).**
+1. On any machine with a browser, signed in to the Max account that the
+   reviewer uses, run `claude setup-token` and copy the token it prints.
+2. Put the token in the `CLAUDE_CODE_OAUTH_TOKEN` field of item `b3c14e21...`.
+   Add a text field `CLAUDE_CODE_OAUTH_TOKEN_ISSUED` set to today's date
+   (`YYYY-MM-DD`), so the next expiry can be predicted.
+3. On dtm-p1gen9, run
+   `pwsh -NoProfile -File Tools\Set-ClaudeReviewerToken.ps1 -Service`.
+
+[Set-ClaudeReviewerToken.ps1](../../Tools/Set-ClaudeReviewerToken.ps1) reads the
+field from Bitwarden and pipes it on stdin to
+[install-claude-reviewer-token.sh](../../Tools/SystemScripts/install-claude-reviewer-token.sh)
+in the WSL distro. That script does the following, in order:
+- stages the candidate merged `.credentials.json` in a temporary 700 directory
+  and runs `claude auth status` and a reviewer-shaped prompt under `env -i`
+  against that staging directory, stopping without modifying the live file if
+  the answer is not `OK`;
+- promotes the verified file atomically to
+  `~/.config/merge-autopilot/claude-reviewer/.credentials.json` with mode 600,
+  keeping other keys and a single `.bak`;
+- installs the drop-in
+  `~/.config/systemd/user/merge-autopilot.service.d/claude-reviewer.conf`, which
+  sets `CLAUDE_CONFIG_DIR`. That variable passes `SECRET_ENV`. Using a separate
+  directory means a later interactive `claude auth login` in that WSL user
+  cannot replace the reviewer's login;
+- touches `DRAIN`, so the autopilot finishes its running reviews and then
+  restarts with exit 75.
+
+The drop-in sets `CLAUDE_CONFIG_DIR` on `merge-autopilot.service` itself, so
+the scheduler process sees the same directory as the reviewer it starts.
+sentinel-utils #1678 (commit b4cc9c5c) makes the autopilot watch that directory
+for credential changes.
+
+**Expiry.** A setup-token lasts a year, and nothing refreshes it. The
+`CLAUDE_CODE_OAUTH_TOKEN_ISSUED` field and `expiresAt` in the credentials file
+are the only record of when it runs out. To see how much time is left, run this
+in the WSL distro:
+`~/.local/share/claude-reviewer-token/install-claude-reviewer-token.sh --check`.
+It exits 6 when fewer than 30 days remain.
+
+`-Service` also installs the user timer `claude-reviewer-token-check.timer`,
+which runs `--check-notify` once a day. When the check fails, it posts a
+high-priority status message to agent-bus thread `machine-hygiene`. The
+message carries the day count, not the token. As a backup, set a calendar
+reminder about 11 months after the ISSUED date. To revert the timer, run
+`systemctl --user disable --now claude-reviewer-token-check.timer` and remove
+its two unit files.
+
+[ClaudeReviewerToken.Tests.ps1](../../Tests/Unit/ClaudeReviewerToken.Tests.ps1)
+covers the refusal of non-token input, the merge and dry-run behaviour, and
+that the token is never printed. The token is never written to argv, a log or
+the console.
+
+**A new token does not unblock heads that already failed.** A PR head marked
+`reviewed: error` uses up its retries and is not reviewed again on its own.
+Such a head needs one of three things:
+- sentinel-utils #1678 deployed, which refunds those retries;
+- a new head pushed to the PR;
+- an owner review.
+
+**Revert.** Run these in the WSL distro:
+1. Remove the drop-in:
+   `rm ~/.config/systemd/user/merge-autopilot.service.d/claude-reviewer.conf`.
+2. Reload and request a restart:
+   `systemctl --user daemon-reload && touch ~/.local/state/merge-autopilot/DRAIN`.
+3. Delete `~/.config/merge-autopilot/claude-reviewer`.
+The reviewer then goes back to `~/.claude`.
+
 - **dtm-p1gen7 (Core Ultra 7 155H, 16 cores / 22 threads, 64 GB; C: 1.7 TB, T:
   2.9 TB free).** It is reachable at 19-20 Gbit/s through the NUC. It is a
   roaming laptop with an interactive console session and one GitHub runner

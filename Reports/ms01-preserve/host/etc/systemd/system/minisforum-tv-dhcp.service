@@ -1,0 +1,29 @@
+[Unit]
+Description=Static-only Samsung TV DHCP and DNS on downstream Ethernet
+Requires=minisforum-tv-nat.service
+After=systemd-networkd.service minisforum-tv-nat.service
+Wants=sys-subsystem-net-devices-enp87s0.device
+After=sys-subsystem-net-devices-enp87s0.device
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=dnsmasq
+Group=nogroup
+StateDirectory=minisforum-tv-share
+StateDirectoryMode=0700
+ExecStartPre=/usr/bin/timeout 25 /bin/sh -c 'until /usr/sbin/ip -o -4 address show dev enp87s0 | /usr/bin/grep -q "inet 10[.]254[.]252[.]1/24"; do /usr/bin/sleep 1; done'
+ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/dnsmasq-minisforum-tv.conf
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/dnsmasq-minisforum-tv.conf --pid-file=
+Restart=on-failure
+RestartSec=5s
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+
+[Install]
+WantedBy=multi-user.target

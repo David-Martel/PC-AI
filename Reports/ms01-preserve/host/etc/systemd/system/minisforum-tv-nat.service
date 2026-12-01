@@ -1,0 +1,21 @@
+[Unit]
+Description=Dedicated Samsung TV IPv4 masquerade through campus Wi-Fi
+After=systemd-networkd.service ufw.service
+Before=minisforum-tv-dhcp.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/sbin/nft --check --file /etc/minisforum-tv.nft
+ExecStart=/usr/sbin/nft --file /etc/minisforum-tv.nft
+ExecReload=/usr/sbin/nft --file /etc/minisforum-tv.nft
+ExecStop=/usr/sbin/nft delete table ip minisforum_tv
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

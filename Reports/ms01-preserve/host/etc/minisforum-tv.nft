@@ -1,0 +1,8 @@
+# Atomic replacement of this dedicated table only; preserve every other table.
+destroy table ip minisforum_tv
+table ip minisforum_tv {
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        ip saddr 10.254.252.2/32 oifname "wlp91s0" counter masquerade comment "Samsung TV only through campus Wi-Fi"
+    }
+}

@@ -103,10 +103,13 @@ Decisions go to `_diag\site-gate.log` in the runner folder. Checked on
 - a foreign gateway MAC logged `off-site` and stopped the runner;
 - the next real check started it again.
 
-GitHub removes a self-hosted runner that has not connected for 14 days. After
-a longer trip, register the runner again with `Register-Stm32WindowsRunner.ps1
--HostPrefix dtm-p1gen7 -Labels stm32n6570-windows,dtm-p1gen7 -StartType
-Manual`.
+The gate cannot protect a job from sleep: closing the lid mid-job still fails
+that job.
+
+GitHub [removes a self-hosted runner](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/remove-runners)
+that has not connected for more than 14 days. After a longer trip, register
+the runner again with `Register-Stm32WindowsRunner.ps1 -HostPrefix dtm-p1gen7
+-Labels stm32n6570-windows,dtm-p1gen7 -StartType Manual`.
 
 ### Canary jobs
 
@@ -119,6 +122,12 @@ returned to rotation afterwards.
 | 142280420756 | dtm-work-stm32n6570-win-1 | failure: `actions/checkout` hit `EBUSY` removing a `_work\_temp` folder. dtm-work's system gitconfig sets `core.useBuiltinFSMonitor=true`. |
 | 142283029566 | dtm-work-stm32n6570-win-1 | success in 2 min 23 s, after the FSMonitor lines were added to `.env` |
 | 142284713757 | dtm-p1gen7-stm32n6570-win-1 | success in 4 min 21 s, at BelowNormal priority with the console user active |
+| 142299338918 | dtm-work-stm32n6570-win-2 | success in 2 min 54 s |
+
+The failing job's log carries 11 `core.useBuiltinFSMonitor=true is deprecated`
+hints. The passing job on the same runner carries none, so the `.env` override
+was in effect when the job passed. The routing PR's run 46526639115 ended in
+success.
 
 Before registration, a one-shot NETWORK SERVICE task on both hosts found
 `git` 2.56.0 and `pwsh` 7.6.10 on the machine PATH, and HTTPS to
@@ -135,8 +144,18 @@ Before registration, a one-shot NETWORK SERVICE task on both hosts found
   returns cache and `_work` entries that root owns to `runner`.
   - The first dry run found 3 such entries in `dtm-super-nuc-temp-vutool-1`,
     and the first real run fixed them.
-  - The entrypoint fix in the same PR repairs those entries at container start,
-    but the NUC image picks it up only at its next rebuild and acceptance.
+  - The entrypoint fix in the same PR repairs those entries at container start.
+    The NUC builds its image from `/root/build-ctx` in `ci-linux`, whose
+    entrypoint (sha256 `f222e179...`) already differs from main's
+    (`a55936ca...`). The fix reaches the NUC only after that context is
+    refreshed from the repository and the image is rebuilt and accepted.
+  - The process that writes root-owned entries is still unidentified. A
+    `docker exec` without `-u runner` that ran uv is the likely one. The
+    timer's journal (`journalctl -u runner-owner-repair`) shows which container
+    they come back in.
+- **dtm-work task-run Windows runners.** The stm32-usb-audio and uutils
+  runners run as logon scheduled tasks, not services. Nothing restarts them on
+  failure.
 - **dtm-work Linux listeners.** They run with `--restart unless-stopped` in
   `Ubuntu-22.04`. The task `WSL-Ubuntu2204-Keepalive-DependabotRunner` starts
   that distro at boot without a logon (S4U, 999 retries), and Docker is
@@ -177,15 +196,22 @@ Before registration, a one-shot NETWORK SERVICE task on both hosts found
 
 ## Findings for the owner
 
-- **Choose a sharing model.** Without one, each repository needs its own
-  listeners. There are two supported options:
-  - Move the CI-heavy repositories into an organisation and use org-level
-    runner groups. DTMVentures already holds headscale-ops. This needs no new
-    code, but repository URLs, secrets and variables move with the repositories.
-  - Run a dispatcher that registers an ephemeral just-in-time runner for each
-    queued job (`generate-jitconfig`) from one shared pool.
-
-  Neither was started here.
+- **Sharing model: recommend org-level runner groups.** Without a sharing
+  model, each repository needs its own listeners.
+  - **Recommended:** move the CI-heavy repositories into an organisation
+    (DTMVentures already holds headscale-ops) and give them org-level runner
+    groups.
+    - It is GitHub's supported way to share one listener across repositories,
+      and it needs no new code.
+    - The cost is the move itself. Repository URLs (GitHub redirects the old
+      ones), secrets, variables and the merge-autopilot `repos.json` entries
+      move with the repositories.
+  - **Alternative:** a dispatcher that registers an ephemeral just-in-time
+    runner for each queued job (`generate-jitconfig`) from one pool. It keeps
+    the repositories where they are, but it is new code to build and run.
+  - Transferring repositories is the owner's decision, so it was not started.
+- **Backlog has cleared.** david-t-martel and sentinel-reed-sensors had no
+  queued runs at 00:20Z on 2026-12-01.
 - **dtm-work FSMonitor daemons.** About 190 `git fsmonitor--daemon` processes
   were running on dtm-work, a consequence of its system-wide
   `core.useBuiltinFSMonitor=true`.

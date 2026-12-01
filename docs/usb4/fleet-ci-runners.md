@@ -135,9 +135,10 @@ Before registration, a one-shot NETWORK SERVICE task on both hosts found
 
 ### Self-healing
 
-- **Windows services.** All 12 runner services restart after 60 s, up to three
-  times a day, and `failureflag 1` also counts a non-zero service exit as a
-  failure.
+- **Windows services.** All 12 runner services use `config.cmd`'s repeating
+  service-recovery restart policy (Windows repeats the final restart action
+  rather than capping retries per day), and `failureflag 1` also counts a
+  non-zero service exit as a failure.
 - **dtm-super-nuc containers.** All 36 use `restart: unless-stopped`. Docker
   restarts on exit, never on health, so `runner-owner-repair` restarts a
   container that stays `unhealthy` while no job runs in it. The same pass

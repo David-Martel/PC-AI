@@ -1,14 +1,14 @@
 {
   "SchemaVersion": 1,
-  "SourceBaseline": "6ef5145e4ab8b950a4862ef17517ae4f5d9b05bd",
-  "ReviewedAtUtc": "2026-12-01T17:48:41.144188+00:00",
+  "SourceBaseline": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+  "ReviewedAtUtc": "2026-12-01T19:16:24.481981+00:00",
   "HashConvention": "UTF-8 LF sources; complete Python test method lines with their rationale comments; PowerShell rationale through closing brace and LF",
   "SourceBindings": {
     "Tests/Portable/Test-Usb4TcpEndpoint.ps1": "daf23503dc88cbd168e10ce80b1cfb4d206258c9d6f79e7526a112a2e564102d",
-    "Tests/Portable/test_usb4_tcp_hil.py": "2b1c9d8c754aec39dbd09184267a6257302797ee19d23f8c47388f83838a2c76",
+    "Tests/Portable/test_usb4_tcp_hil.py": "086dc2b42c9465cc60c70dfa3cdff3cdd9920a76aa9afd56f4599d578f4b0e31",
     "Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1": "0601ed03065369618276409c952f01a7dcc008bfcea71fc6d0a75badb7f64688",
-    "Tests/Hardware/usb4_tcp_hil.py": "b7720955f76d2bf73311369a93efc205834731df67e405e17f0f278ed35153d1",
-    "docs/usb4/hardware-testing.md": "9164cb9f7b75ea5d6e6afbcefbf021d17b70768eb5f1c9b6f26863f452c0fd3a"
+    "Tests/Hardware/usb4_tcp_hil.py": "fb6fd9c8e4cfb9156061b833cb0396efe7df249e6894e7c3a6ac052458a1a72c",
+    "docs/usb4/hardware-testing.md": "cf7651318cc6ae2b150963587f58f96daabafc13451c051ac8f91749b633dc82"
   },
   "Selectors": [
     {
@@ -27,9 +27,9 @@
     {
       "Selector": "test_listener_outlives_a_cold_ready_check_and_client",
       "Source": "Tests/Portable/test_usb4_tcp_hil.py",
-      "Sha256": "0a6eb7fd62114cc9d59b98aabd5f2b8fc39b078023bae6c65d4df4de5b4af7b1",
+      "Sha256": "b1983f64cd9526a16def67e960d725bd3749f3fddb9c0705ec16843f5fbd48ef",
       "Protects": "A cold listener and client still meet within their budgets",
-      "Detects": "A ready window shorter than listener start-up, or a listener that expires before a client launched after readiness",
+      "Detects": "A ready window shorter than listener start-up, or a listener that stops iperf3 before a client launched after readiness, including its serial SSH session start, can finish its trial",
       "Needs": "Python only",
       "Breadcrumb": "Tests/Hardware/usb4_tcp_hil.py::role_budget",
       "Reviewer": "claude/carbon-two-usb4-perf",

@@ -183,7 +183,8 @@ class Usb4HilControls(unittest.TestCase):
             return int(values[0])
 
         self.assertEqual(literal('clientGraceSeconds'), hil.CLIENT_GRACE_SECONDS)
-        self.assertLess(literal('cleanupReserveSeconds'), hil.CLEANUP_SECONDS)
+        self.assertEqual(literal('cleanupReserveSeconds'), hil.LISTENER_CLEANUP_RESERVE_SECONDS)
+        self.assertLess(hil.LISTENER_CLEANUP_RESERVE_SECONDS, hil.CLEANUP_SECONDS)
         artifacts = {hil.ENDPOINT: b'fixture endpoint source', hil.PROCESS_RUNNER: b'fixture runner source'}
         data = sample_profile()
         data['edges'][0]['server']['management'] = 'test@management-b'
@@ -214,8 +215,10 @@ class Usb4HilControls(unittest.TestCase):
     # Gen9: first CIM adapter and firewall queries took 10-18 s each and a Gen9 SSH session took 13-21 s,
     # so a listener bound about 50 s after launch while the old ready window was a flat 20 s and the old
     # listener waited a flat seconds+45 s for a client that had its own cold start ahead of it.
-    # Detects: a ready window shorter than a listener's start-up allowance, or a listener that can expire
-    # before a client launched after readiness has used its full budget.
+    # Detects: a ready window shorter than a listener's start-up allowance, or a listener that stops
+    # iperf3 before a client launched after readiness can start and finish its trial. The client's SSH
+    # connection and session start run serially after readiness and outside its own clock (review of
+    # PC-AI#465 at 127775e: a 2 s trial killed the listener at t=282 s while the client began at t=300 s).
     # Needs: Python only. Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::role_budget.
     def test_listener_outlives_a_cold_ready_check_and_client(self):
         for duration in (2, 15):
@@ -225,8 +228,20 @@ class Usb4HilControls(unittest.TestCase):
                 self.assertGreaterEqual(hil.STARTUP_SECONDS, 60, 'Cold start-up was measured at about 50 s.')
                 self.assertGreater(ready, hil.STARTUP_SECONDS)
                 self.assertGreaterEqual(client, hil.STARTUP_SECONDS + duration + hil.CLIENT_GRACE_SECONDS)
-                # The client starts only after the listener is bound, which takes at most STARTUP_SECONDS.
-                self.assertGreaterEqual(listen, hil.STARTUP_SECONDS + client)
+                # Worst-case timeline on the listener's clock, every allowance fully used:
+                bound = hil.STARTUP_SECONDS                                   # listener binds; ready returns
+                client_clock = bound + hil.SSH_CONNECT_TIMEOUT + hil.SESSION_SECONDS  # client script starts
+                client_iperf_start = client_clock + hil.STARTUP_SECONDS      # client launches iperf3
+                client_iperf_done = client_iperf_start + duration + hil.CLIENT_GRACE_SECONDS
+                listener_iperf_end = listen - hil.LISTENER_CLEANUP_RESERVE_SECONDS  # listener stops iperf3
+                self.assertGreaterEqual(listener_iperf_end, client_iperf_done)
+                # The listener's budget also covers the client's whole lifetime and its own cleanup reserve.
+                self.assertGreaterEqual(listen - hil.LISTENER_CLEANUP_RESERVE_SECONDS, client_clock + client)
+                if duration == 2:
+                    # The reviewed regression: the client begins iperf3 at t=306 s here (t=300 s in the review,
+                    # which left out the connect timeout); the listener used to stop iperf3 at t=282 s.
+                    self.assertEqual(client_iperf_start, 306)
+                    self.assertGreater(listener_iperf_end, client_iperf_start + duration + hil.CLEANUP_SECONDS)
 
     # Protects: diagnosable failures. Detects: a readiness or client failure that hides why the
     # listener stopped, as in the 2026-12-01 runs that reported only an outer deadline or a client timeout.

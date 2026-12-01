@@ -50,6 +50,8 @@ The receiver login needs read access to Windows Firewall's `PersistentStore`. If
 
 - **Ready check.** It polls for its whole budget, which is longer than the listener's allowed start-up.
 - **Listener.** It waits for a client for whatever remains of its budget after its own start-up, less a 15 s cleanup reserve.
+  - The client starts only once the listener has bound.
+  - The listener's budget covers, in order: its own start-up allowance, the client's SSH connection and session start, the client's whole budget, and the cleanup reserve.
 - **Client.** It runs iperf3 for the test plus 25 s.
 - **Coordinator.** Its outer SSH deadline is the endpoint budget, plus the connect timeout, plus `SESSION_SECONDS` (60 s), plus 30 s for cleanup.
   - The endpoint's clock starts inside its script, so session set-up, the remote default shell and the inner `pwsh` start all fall outside the budget.

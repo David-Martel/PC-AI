@@ -47,6 +47,9 @@ SSH_CONNECT_TIMEOUT = 6
 # outer deadline allows for them; otherwise it can kill a listener before its
 # firewall cleanup runs.
 SESSION_SECONDS = 60
+# The listener stops iperf3 this long before its budget ends, to remove its
+# firewall rule; equals $cleanupReserveSeconds in the endpoint (checked by tests).
+LISTENER_CLEANUP_RESERVE_SECONDS = 15
 MANAGEMENT = re.compile(r'(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,126}\Z')
 HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]{0,62}\Z')
 
@@ -138,9 +141,13 @@ def role_budget(edge, role):
     if role == 'ready':
         # Poll for at least as long as a cold listener may take to bind.
         return STARTUP_SECONDS + CLEANUP_SECONDS
-    # The client starts only after the listener binds, so the listener must
-    # outlive its own cold start followed by the client's whole budget.
-    return STARTUP_SECONDS + client
+    # Timeline on the listener's clock: it binds within STARTUP_SECONDS; only then
+    # does the coordinator start the client, whose SSH connection and session
+    # start (outside the client's own clock) precede the client's whole budget.
+    # The listener stops iperf3 LISTENER_CLEANUP_RESERVE_SECONDS before its budget
+    # ends, so add that reserve on top.
+    return (STARTUP_SECONDS + SSH_CONNECT_TIMEOUT + SESSION_SECONDS + client
+            + LISTENER_CLEANUP_RESERVE_SECONDS)
 
 
 def run_endpoint(artifacts, edge, role, allow_firewall):

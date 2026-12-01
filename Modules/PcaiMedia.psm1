@@ -171,6 +171,15 @@ function Import-PcaiMediaManagedBridge {
     return [Reflection.Assembly]::LoadFrom($Path).Location
 }
 
+function Resolve-PcaiMediaBridgeFilePath {
+    param([Parameter(Mandatory)][string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($item.PSProvider.Name -ne 'FileSystem' -or $item.PSIsContainer) {
+        throw 'Managed bridge path must select an existing filesystem file.'
+    }
+    return $item.FullName
+}
+
 function Initialize-PcaiMediaFFI {
     <#
     .SYNOPSIS
@@ -191,13 +200,13 @@ function Initialize-PcaiMediaFFI {
             $nativeDll = Join-Path (Join-Path (Get-PcaiProjectRoot) 'bin') 'PcaiNative.dll'
         }
         if (-not (Test-Path -LiteralPath $nativeDll -PathType Leaf)) { return $false }
-        $nativeDll = (Resolve-Path -LiteralPath $nativeDll -ErrorAction Stop).ProviderPath
+        $nativeDll = Resolve-PcaiMediaBridgeFilePath -Path $nativeDll
         $loadedPath = Get-PcaiMediaLoadedBridgePath
-        if ($loadedPath -and -not $loadedPath.Equals($nativeDll, [StringComparison]::OrdinalIgnoreCase)) {
+        if ($loadedPath -and -not (Resolve-PcaiMediaBridgeFilePath -Path $loadedPath).Equals($nativeDll, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'A different PcaiNative bridge is already loaded. Select the bundle in a fresh process.'
         }
         $actualPath = Import-PcaiMediaManagedBridge -Path $nativeDll
-        if (-not $actualPath.Equals($nativeDll, [StringComparison]::OrdinalIgnoreCase)) {
+        if (-not (Resolve-PcaiMediaBridgeFilePath -Path $actualPath).Equals($nativeDll, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Managed loading reused another PcaiNative bridge. Use a fresh process.'
         }
         return $true

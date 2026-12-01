@@ -134,8 +134,9 @@ USB4 link-local and ULA addresses, and it adds `DualStack` members to the report
 
 ## Known limits
 
-* `ssh` does not race. `Resolve-PcaiPeerEndpoint` tells you the winning address; you pass it to `ssh`. A native
-  ProxyCommand relay that races inside the SSH connection is a later change (PR-C).
+* `Resolve-PcaiPeerEndpoint` tells you the winning address; it does not carry an ssh session. The native ProxyCommand
+  relay planned here as PR-C is `pcai-tb connect`, which races paths, checks the pinned host key and relays ssh's stdio:
+  see [fleet SSH resolution](ssh-resolution.md).
 * The Eui64 provider only matches Windows peers whose IPv6 interface identifiers are not randomized. Windows defaults to
   `RandomizeIdentifiers = Enabled`, and `Register-ThunderboltPeer` sets it to `Disabled`
   ([source](../../Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1)). On a peer that still randomizes, the

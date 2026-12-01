@@ -1,0 +1,198 @@
+# Controls for re-applying this host's USB4 registration after an adapter instance change
+# (docs/networking/ssh-resolution.md, Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1) and for
+# the Register-ThunderboltPeer hotplug trigger. In-memory adapters, mocked providers and temporary
+# directories only: no address, route or task on the host changes.
+# Review register: Tests/Unit/ssh-resolver-review.json.
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot '..\Helpers\Import-PcaiTestModule.ps1')
+    Remove-PcaiTestModule
+    $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+    . (Join-Path $repoRoot 'Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1')
+    . (Join-Path $repoRoot 'Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1')
+
+    $script:OldGuid = '11111111-0000-0000-0000-000000000001'
+    $script:NewGuid = '22222222-0000-0000-0000-000000000002'
+    $script:Identity = [pscustomobject]@{ ComputerName = 'dtm-carbon-two'; LinkLocal = @('fe80::d700:c2', 'fe80::d700:41ed:328b:b511'); Ula = @('fd00:7462:7032::c2') }
+    $script:UlaToPeer = @{ 'fd00:7462:7032::9/128' = 'dtm-p1gen9'; 'fd00:7462:7032::7/128' = 'dtm-p1gen7' }
+    function New-Adapter {
+        param([string]$Guid, [int]$Index, [string]$Status = 'Up', [string]$Mac = '02-00-00-00-00-09')
+        [pscustomobject]@{ Guid = $Guid; Mac = $Mac; InterfaceIndex = $Index; Status = $Status; Name = "Ethernet $Index"; Description = 'USB4(TM) P2P Network Adapter'; Ipv4 = @(); Forwarding = 'Disabled'; LinkSpeed = '20 Gbps' }
+    }
+    function New-V6 {
+        param([string[]]$Addresses = @(), [string[]]$HostRoutes = @())
+        [pscustomobject]@{ Addresses = $Addresses; HostRoutes = $HostRoutes }
+    }
+    $script:Ledger = @([pscustomobject]@{ guid = $script:OldGuid; mac = '02-00-00-00-00-01'; ifIndex = 6; routes = @('fd00:7462:7032::9/128') })
+}
+
+AfterAll { Remove-PcaiTestModule }
+
+Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
+    # Protects: a replug (old GUID gone, new GUID at a new ifIndex, no local addresses) is
+    # classified as a new, unregistered instance with the replaced instance kept for carry-forward.
+    # Detects: the #459 failure going unnoticed because no route plan exists on the host.
+    # Needs: nothing (in-memory). Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance.
+    It 'classifies a replugged adapter as a new unregistered instance and lists the replaced one' {
+        $c = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses @('fe80::f21c:71ff:fe93:eb7b')) } -LocalIdentity $script:Identity
+        $c.Adapters[0].Instance | Should -Be 'New'
+        $c.Adapters[0].Registered | Should -BeFalse
+        $c.Adapters[0].Missing | Should -Be @('fe80::d700:c2', 'fe80::d700:41ed:328b:b511')
+        $c.Replaced.guid | Should -Be $script:OldGuid
+    }
+
+    # Protects: an unchanged, registered adapter is Same/Registered and a first run is Unknown.
+    # Detects: re-registering on every run, or acting before any baseline exists. Needs: nothing.
+    # Breadcrumb: Compare-PcaiUsb4Instance.
+    It 'reports Same for a registered adapter and Unknown without a ledger' {
+        $v6 = @{ 6 = (New-V6 -Addresses $script:Identity.LinkLocal) }
+        $same = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:OldGuid 6) -Ipv6State $v6 -LocalIdentity $script:Identity
+        $same.Adapters[0].Instance | Should -Be 'Same'
+        $same.Adapters[0].Registered | Should -BeTrue
+        (Compare-PcaiUsb4Instance -Ledger @() -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{} -LocalIdentity $script:Identity).Adapters[0].Instance | Should -Be 'Unknown'
+    }
+}
+
+Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
+    # Protects: the replaced instance's single peer is carried to the new instance as
+    # `register --apply --adapter <new GUID> --peer <name>`, and a still-present, down old adapter
+    # loses only its route to that peer. Detects: peer routes left on a dead instance, routes
+    # never re-added on the new one, or addresses removed from an old adapter. Needs: nothing.
+    # Breadcrumb: Get-PcaiReregisterPlan.
+    It 'carries the one peer forward and withdraws its route from a down old adapter' {
+        $adapters = @((New-Adapter $script:NewGuid 23), (New-Adapter $script:OldGuid 6 -Status 'Disconnected'))
+        $v6 = @{ 23 = (New-V6); 6 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128', 'fd00:7462:7032::99/128')) }
+        $ledger = @($script:Ledger[0], [pscustomobject]@{ guid = 'gone'; mac = 'x'; ifIndex = 9; routes = @() })
+        $c = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity
+        $steps = Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $script:UlaToPeer
+        $register = @($steps | Where-Object Kind -eq 'Register')
+        $register.Count | Should -Be 1
+        $register[0].Arguments | Should -Be @('register', '--apply', '--adapter', $script:NewGuid, '--peer', 'dtm-p1gen9', '--compact')
+        $withdraw = @($steps | Where-Object Kind -eq 'Withdraw')
+        $withdraw.Count | Should -Be 1
+        $withdraw[0].Prefix | Should -Be 'fd00:7462:7032::9/128'
+        $withdraw[0].InterfaceIndex | Should -Be 6
+    }
+
+    # Protects: an ambiguous carry (two peers) never guesses: discovery binds peers instead.
+    # Detects: a /128 route for one peer installed on the link to another. Needs: nothing.
+    # Breadcrumb: Get-PcaiReregisterPlan.
+    It 'falls back to discovery when the replaced instances carried more than one peer' {
+        $ledger = @([pscustomobject]@{ guid = $script:OldGuid; mac = 'x'; ifIndex = 6; routes = @('fd00:7462:7032::9/128', 'fd00:7462:7032::7/128') })
+        $c = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        $steps = Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $script:UlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].CarriedPeers | Should -Be @('dtm-p1gen7', 'dtm-p1gen9')
+    }
+
+    # Protects: no step for a registered adapter, a down adapter, or a first observation.
+    # Detects: churn on healthy links and acting without a baseline. Needs: nothing.
+    # Breadcrumb: Get-PcaiReregisterPlan.
+    It 'plans nothing for registered, down or first-seen adapters' {
+        $registered = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal) } -LocalIdentity $script:Identity
+        (Get-PcaiReregisterPlan -Comparison $registered -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $down = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23 -Status 'Disconnected') -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        (Get-PcaiReregisterPlan -Comparison $down -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $first = Compare-PcaiUsb4Instance -Ledger @() -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        (Get-PcaiReregisterPlan -Comparison $first -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+    }
+}
+
+Describe 'Get-PcaiReregisterDecision' -Tag 'Unit', 'Portable' {
+    # Protects: re-registration applies only under every Apply gate the route-plan apply uses,
+    # plus an admin-owned pcai-tb. Detects: a user-writable binary or root reaching a SYSTEM
+    # apply, or Observe mode changing addresses. Needs: nothing. Breadcrumb: Get-PcaiReregisterDecision.
+    It 'refuses unless every gate passes' -TestCases @(
+        @{ Case = 'observe'; Mode = 'Observe'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Expect = $false }
+        @{ Case = 'policy off'; Mode = 'Apply'; Elevated = $true; Enabled = $false; Root = $true; Binary = $true; Win = $true; Expect = $false }
+        @{ Case = 'not elevated'; Mode = 'Apply'; Elevated = $false; Enabled = $true; Root = $true; Binary = $true; Win = $true; Expect = $false }
+        @{ Case = 'untrusted root'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $false; Binary = $true; Win = $true; Expect = $false }
+        @{ Case = 'user binary'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $false; Win = $true; Expect = $false }
+        @{ Case = 'linux'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $false; Expect = $false }
+        @{ Case = 'all gates'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Expect = $true }
+    ) {
+        $policy = [pscustomobject]@{ Enabled = $Enabled; Reason = 'policy fixture' }
+        $step = [pscustomobject]@{ Kind = 'Register' }
+        (Get-PcaiReregisterDecision -RunMode $Mode -Elevated $Elevated -Policy $policy -RootTrusted $Root -BinaryTrusted $Binary -Steps @($step) -IsWindowsHost $Win).Apply | Should -Be $Expect
+    }
+}
+
+Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
+    # Protects: a new instance with no routes yet inherits the replaced instance's routes, so a
+    # run that cannot apply (Observe, gates closed) does not lose the peer for the next run.
+    # Detects: the carry-forward evaporating after one observation. Needs: nothing.
+    # Breadcrumb: Update-PcaiInstanceLedger.
+    It 'keeps the replaced routes on the unregistered new instance' {
+        $c = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        $ledger = Update-PcaiInstanceLedger -Comparison $c
+        $ledger.Count | Should -Be 1
+        $ledger[0].guid | Should -Be $script:NewGuid
+        $ledger[0].routes | Should -Be @('fd00:7462:7032::9/128')
+    }
+
+    # Protects: each executed step is journaled under a hash-named file with what register
+    # reported applied. Detects: an unrecorded change that an operator cannot undo, or a
+    # date-named file. Needs: a temp directory; Invoke-PcaiBoundedCommand mocked.
+    # Breadcrumb: Invoke-PcaiReregisterStep, Write-PcaiReregisterJournal.
+    It 'journals register output and failures by instance hash' {
+        $root = Join-Path $TestDrive 'root'
+        $null = New-Item -ItemType Directory -Path $root
+        Mock Invoke-PcaiBoundedCommand {
+            [pscustomobject]@{ ExitCode = 0; Stderr = ''; TimedOut = $false; Stdout = (@{ Actions = @(@{ Category = 'LocalIPv6LinkLocal'; Target = 'fe80::d700:c2/64'; InterfaceIndex = 23; Applied = $true }, @{ Category = 'InterfaceMtu'; Target = 'MTU=62000'; InterfaceIndex = 23; Applied = $false }) } | ConvertTo-Json -Depth 4) }
+        }
+        $step = [pscustomobject]@{ Kind = 'Register'; Guid = $script:NewGuid; InterfaceIndex = 23; Peer = 'dtm-p1gen9'; Arguments = @('register', '--apply', '--adapter', $script:NewGuid, '--peer', 'dtm-p1gen9', '--compact') }
+        $out = Invoke-PcaiReregisterStep -Root $root -PcaiTb 'pcai-tb' -Steps @($step)
+        $out[0].ok | Should -BeTrue
+        $journal = @(Get-ChildItem -LiteralPath (Join-Path $root 'reregister'))
+        $journal.Count | Should -Be 1
+        $journal[0].Name | Should -Match '^[0-9a-f]{16}\.journal$'
+        $line = Get-Content -LiteralPath $journal[0].FullName | ConvertFrom-Json
+        $line.applied | Should -Be @('LocalIPv6LinkLocal fe80::d700:c2/64 if23')
+        $line.peer | Should -Be 'dtm-p1gen9'
+    }
+
+    # Protects: Observe mode reports the reviewed command and writes the ledger without changing
+    # anything. Detects: an Observe run executing pcai-tb register --apply. Needs: Windows
+    # (the check is Windows-only); every provider mocked. Breadcrumb: Invoke-PcaiReregisterCheck.
+    It 'reports the elevated command in Observe mode and applies nothing' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'observe'
+        $null = New-Item -ItemType Directory -Path $root
+        $ledgerJson = @{ schema = 'pcai.usb4-instance-ledger/v1'; instances = $script:Ledger } | ConvertTo-Json -Depth 4
+        Set-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Value $ledgerJson
+        Mock Resolve-PcaiTbPath { 'C:\fixture\pcai-tb.exe' }
+        Mock Get-PcaiLocalUsb4Identity { $script:Identity }
+        Mock Get-PcaiUsb4Ipv6State { @{ 23 = [pscustomobject]@{ Addresses = @(); HostRoutes = @() } } }
+        Mock Resolve-PcaiRegistryPath { 'registry' }
+        Mock Get-PcaiPeerUlaMap { $script:UlaToPeer }
+        Mock Invoke-PcaiReregisterStep { throw 'must not run in Observe mode' }
+        $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
+        $r = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter @(New-Adapter $script:NewGuid 23) -RunMode 'Observe' -Policy $policy
+        $r.State | Should -Be 'NeedsReregistration'
+        $r.Guidance[0] | Should -Match "register --apply --adapter $script:NewGuid --peer dtm-p1gen9"
+        Should -Invoke Invoke-PcaiReregisterStep -Times 0
+        $stored = Get-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Raw | ConvertFrom-Json
+        $stored.instances[0].guid | Should -Be $script:NewGuid
+        $stored.instances[0].routes | Should -Be @('fd00:7462:7032::9/128')
+    }
+}
+
+Describe 'Register-ThunderboltPeer hotplug trigger' -Tag 'Unit', 'Portable' {
+    # Protects: -RegisterHotplugTask installs the link-health SYSTEM triggers and surfaces their
+    # failure, instead of registering a logon-only task with errors suppressed. Detects: a
+    # reintroduced AtLogOn-only PC-AI-ThunderboltPeerAgent registration (it never fired on
+    # replug) or a silently missing installer. Needs: a temp script standing in for the
+    # installer. Breadcrumb: Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1.
+    It 'delegates to Install-PcaiLinkHealthTrigger -System -Component LinkHealth' {
+        $fake = Join-Path $TestDrive 'Install-PcaiLinkHealthTrigger.ps1'
+        Set-Content -LiteralPath $fake -Value 'param([switch]$System, [string[]]$Component) "system=$System component=$($Component -join ",")"'
+        Install-ThunderboltPeerHotplugTrigger -InstallerPath $fake | Should -Be 'system=True component=LinkHealth'
+        { Install-ThunderboltPeerHotplugTrigger -InstallerPath (Join-Path $TestDrive 'missing.ps1') } | Should -Throw '*not found*'
+    }
+
+    It 'no longer registers a logon-only task' {
+        $source = Get-Content -LiteralPath (Join-Path $repoRoot 'Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1') -Raw
+        $source | Should -Not -Match 'New-ScheduledTaskTrigger\s+-AtLogOn'
+        $source | Should -Not -Match "Register-ScheduledTask\s+-TaskName\s+'PC-AI-ThunderboltPeerAgent'"
+    }
+}

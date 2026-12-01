@@ -26,7 +26,8 @@
          InterfaceIndex where each peer was verified, preventing subnet collisions when
          multiple Thunderbolt peers are attached simultaneously to different ports.
       6. Optionally updates the Windows hosts file (<peer>-tb -> Peer PrimaryUla) and
-         registers an event-driven Scheduled Task triggered on NetworkProfile Event 10000.
+         installs the link-health hotplug triggers (Install-PcaiLinkHealthTrigger.ps1 -System),
+         which re-register this host on a replaced USB4 adapter instance.
 
     Configure inbound access separately for enrolled links using
     Tools/SystemScripts/Networking/Install-PcaiUsb4PrivateAccess.ps1.
@@ -67,8 +68,13 @@
     SMB Direct / Multichannel transfers.
 
 .PARAMETER RegisterHotplugTask
-    Register the PC-AI-ThunderboltPeerAgent Windows Scheduled Task triggered on
-    Microsoft-Windows-NetworkProfile/Operational Event ID 10000 (Link-Up) and Logon.
+    Install the \PC-AI\LinkHealthSystem task through
+    Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1 -System -Component LinkHealth.
+    It fires on boot, USB4 arrival/removal (Kernel-PnP 400/410/1010), NetworkProfile 10000/10001
+    and resume, and re-applies this host's registration to a replaced adapter instance under the
+    admin-owned auto-apply policy (docs/networking/ssh-resolution.md). Earlier versions registered
+    a logon-only PC-AI-ThunderboltPeerAgent task that never ran on replug; this no longer creates
+    it, and Install-Usb4PeerNetwork.ps1 retires an existing one with preimages.
 
 .PARAMETER Apply
     Execute the registration, addressing, routing, and hosts updates. Without -Apply,
@@ -301,7 +307,7 @@ function Register-ThunderboltPeer {
             InterfaceIndex = 0
             Step           = 'RegisterHotplugScheduledTask'
             Address        = 'PC-AI-ThunderboltPeerAgent'
-            Description    = 'Register Windows Scheduled Task triggered on NetworkProfile Operational Event 10000 (Link-Up)'
+            Description    = 'Install the link-health hotplug triggers (Install-PcaiLinkHealthTrigger.ps1 -System -Component LinkHealth)'
         })
     }
 
@@ -562,12 +568,7 @@ function Register-ThunderboltPeer {
     }
 
     if ($RegisterHotplugTask) {
-        $moduleRoot = Split-Path $PSScriptRoot -Parent
-        $taskCmd = "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"Import-Module '$moduleRoot\PC-AI.Drivers.psd1' -Force; Register-ThunderboltPeer -Apply -UpdateHostsFile -EnableSmbDirect -Confirm:`$false`""
-        $action = New-ScheduledTaskAction -Execute 'pwsh.exe' -Argument $taskCmd
-        $triggerLogon = New-ScheduledTaskTrigger -AtLogOn
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-        Register-ScheduledTask -TaskName 'PC-AI-ThunderboltPeerAgent' -Action $action -Trigger @($triggerLogon) -Settings $settings -RunLevel Highest -Force -ErrorAction SilentlyContinue | Out-Null
+        Install-ThunderboltPeerHotplugTrigger | Out-Null
     }
 
     return [PSCustomObject]@{
@@ -579,4 +580,23 @@ function Register-ThunderboltPeer {
         DiscoveredPeers = @($discoveredPeers)
         HostsFilePath   = $HostsFilePath
     }
+}
+
+function Install-ThunderboltPeerHotplugTrigger {
+    <#
+    .SYNOPSIS
+        Installs the link-health SYSTEM triggers that replace the old logon-only peer agent task.
+    .DESCRIPTION
+        Runs Install-PcaiLinkHealthTrigger.ps1 -System -Component LinkHealth from this checkout and
+        throws when it fails, instead of hiding the failure. Needs an elevated session.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$InstallerPath = (Join-Path $PSScriptRoot '../../../Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1')
+    )
+    if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
+        throw "Install-PcaiLinkHealthTrigger.ps1 not found at $InstallerPath; install the triggers from a PC-AI checkout."
+    }
+    $output = & $InstallerPath -System -Component LinkHealth
+    return $output
 }

@@ -452,6 +452,9 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         Mock Send-PcaiBusStatus { 'posted' }
         Mock Get-PcaiHostName { 'hosta' }
         Mock Invoke-PcaiBoundedCommand { [pscustomobject]@{ ExitCode = 0; Stdout = ''; Stderr = ''; TimedOut = $false } }
+        # The re-registration check has its own controls (PcaiUsb4Reregister.Tests.ps1); here it
+        # must only receive the run's mode and dry-run flag.
+        Mock Invoke-PcaiReregisterCheck { [pscustomobject]@{ State = 'NotApplicable'; Findings = @(); Commands = @(); Decision = $null; Outcomes = @(); Guidance = @() } }
     }
     It 'writes nothing, restarts nothing and posts nothing with -IsDryRun' {
         $root = Join-Path $TestDrive 'dry'
@@ -461,6 +464,9 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         Should -Invoke Invoke-PcaiServiceRecovery -Times 0 -Exactly
         Should -Invoke Send-PcaiBusStatus -Times 0 -Exactly
         Should -Invoke Invoke-PcaiBoundedCommand -Times 0 -Exactly
+        # Protects: a dry run reaches the re-registration check as a dry run in Observe mode.
+        # Detects: the instance-change path applying or writing its ledger during -DryRun.
+        Should -Invoke Invoke-PcaiReregisterCheck -Times 1 -Exactly -ParameterFilter { $IsDryRun -and $RunMode -eq 'Observe' }
     }
     It 'writes status and a review script but runs no apply in Observe mode' {
         $root = Join-Path $TestDrive 'observe'

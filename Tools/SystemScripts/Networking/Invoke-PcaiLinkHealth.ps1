@@ -899,7 +899,7 @@ function Compare-PcaiUsb4Instance {
     Classifies each present USB4 adapter against the instance ledger and this host's identity.
     Pure function.
     .OUTPUTS
-    Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, Unknown),
+    Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
     Registered, Missing (absent local link-local addresses) and HostRoutes. Replaced: ledger
     instances whose GUID is no longer present.
     #>
@@ -912,7 +912,10 @@ function Compare-PcaiUsb4Instance {
     )
     $rows = foreach ($a in $Adapter) {
         $prev = @($Ledger | Where-Object { $_.guid -eq $a.Guid }) | Select-Object -First 1
-        $instance = if (-not $Ledger.Count) { 'Unknown' } elseif (-not $prev) { 'New' } elseif ([int]$prev.ifIndex -ne $a.InterfaceIndex) { 'IndexChanged' } else { 'Same' }
+        # A recorded instance whose repair has not succeeded yet (it was down, or the repair was
+        # refused or failed) stays PendingRepair instead of becoming Same.
+        $pending = [bool]($prev -and $prev.PSObject.Properties['pendingRepair'] -and $prev.pendingRepair)
+        $instance = if (-not $Ledger.Count) { 'Unknown' } elseif (-not $prev) { 'New' } elseif ($pending) { 'PendingRepair' } elseif ([int]$prev.ifIndex -ne $a.InterfaceIndex) { 'IndexChanged' } else { 'Same' }
         $v6 = $Ipv6State[[int]$a.InterfaceIndex]
         $have = @(if ($v6) { $v6.Addresses })
         $missing = @(if ($LocalIdentity) { $LocalIdentity.LinkLocal | Where-Object { $_ -notin $have } })
@@ -955,7 +958,7 @@ function Get-PcaiReregisterPlan {
     # are no longer Up (an old instance Windows kept around).
     $replacedRoutes = @(@($Comparison.Replaced | ForEach-Object { @($_.routes) }) +
         @($Comparison.Adapters | Where-Object { $_.Status -ne 'Up' } | ForEach-Object { @($_.HostRoutes) }) | Where-Object { $_ })
-    foreach ($a in @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged') -and -not $_.Registered })) {
+    foreach ($a in @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $_.Registered })) {
         $routes = @($replacedRoutes) + @($a.PreviousRoutes)
         $peers = @($routes | ForEach-Object { $UlaToPeer[$_] } | Where-Object { $_ } | Sort-Object -Unique)
         $peer = if ($peers.Count -eq 1) { $peers[0] } else { $null }
@@ -1059,15 +1062,18 @@ function Update-PcaiInstanceLedger {
     .SYNOPSIS
     Returns the ledger to store: every present adapter with its /128 peer routes. A new
     instance that has no routes yet inherits the replaced instances' routes, so a later run can
-    still carry the peer forward. Pure function.
+    still carry the peer forward, and it is marked pendingRepair until it carries this host's
+    registration: a run that saw it down, or whose repair was refused or failed, must not turn
+    it into a Same instance that is never planned again. Pure function.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Comparison)
     $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
     return , @(foreach ($a in $Comparison.Adapters) {
             $routes = @($a.HostRoutes)
-            if (-not $routes.Count -and $a.Instance -in @('New', 'IndexChanged') -and -not $a.Registered) { $routes = @($a.PreviousRoutes) + $inherited | Sort-Object -Unique }
-            [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes) }
+            $pendingRepair = $a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.Registered
+            if (-not $routes.Count -and $pendingRepair) { $routes = @($a.PreviousRoutes) + $inherited | Sort-Object -Unique }
+            [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes); pendingRepair = [bool]$pendingRepair }
         })
 }
 
@@ -1087,6 +1093,15 @@ function Invoke-PcaiReregisterCheck {
     if (-not $IsWindows -or -not $Adapter.Count) { return [pscustomobject]$result }
     $pcaiTb = Resolve-PcaiTbPath -Configured $Config.pcaiTbPath -RunMode $RunMode
     if (-not $pcaiTb) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb not found; re-registration check skipped'); return [pscustomobject]$result }
+    # Custody before ANY invocation: a privileged run (the SYSTEM Apply task, or any elevated
+    # process) executes only an admin-owned binary, even for the read-only `identity` call.
+    $privileged = $RunMode -eq 'Apply' -or (Test-PcaiElevated)
+    $binaryTrusted = [bool](Test-PcaiAdminOwnedPath -Path $pcaiTb)
+    if ($privileged -and -not $binaryTrusted) {
+        $result.State = 'Unavailable'
+        $result.Guidance = @("pcai-tb at $pcaiTb is not admin-owned; a privileged run never executes it. Place an admin-owned copy at %ProgramData%\pcai-usb4\bin or set pcaiTbPath")
+        return [pscustomobject]$result
+    }
     $registry = Resolve-PcaiRegistryPath -Configured $Config.registryPath -RunMode $RunMode
     # Apply mode never lets pcai-tb fall back to a user-writable registry.
     $registryTrusted = $RunMode -ne 'Apply' -or [bool]($registry -and (Test-PcaiAdminOwnedPath -Path $registry))
@@ -1099,7 +1114,7 @@ function Invoke-PcaiReregisterCheck {
     $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer (Get-PcaiPeerUlaMap -RegistryPath $registry) -RegistryPath $registry
     $result.Findings = @($comparison.Adapters | ForEach-Object { "$($_.Guid) if$($_.InterfaceIndex) $($_.Status) instance=$($_.Instance) registered=$($_.Registered)" })
     $result.Commands = Format-PcaiReregisterCommand -Steps $steps -PcaiTb $pcaiTb
-    $binaryTrusted = $RunMode -eq 'Apply' -and (Test-PcaiAdminOwnedPath -Path $pcaiTb)
+    $binaryTrusted = $RunMode -eq 'Apply' -and $binaryTrusted
     $decision = Get-PcaiReregisterDecision -RunMode $RunMode -Elevated (Test-PcaiElevated) -Policy $Policy -RootTrusted $RootTrusted -BinaryTrusted $binaryTrusted -RegistryTrusted $registryTrusted -Steps $steps
     $result.Decision = $decision.Reason
     $unregistered = @($comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and -not $_.Registered })

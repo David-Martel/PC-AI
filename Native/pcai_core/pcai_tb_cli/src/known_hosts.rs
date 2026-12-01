@@ -344,13 +344,20 @@ pub fn plan_seed(sources: &[SeedSource], lines: &[KnownHostLine]) -> SeedPlan {
             }
         }
     }
-    // A blob seen for two hosts is ambiguous for both.
+    // A blob seen for two hosts is ambiguous for both. Keys already pinned under a canonical name
+    // count too: a stale address of host B that now carries host A's pinned key must not donate
+    // it to B.
     let mut owners: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
     for (host, types) in &found {
         for blobs in types.values() {
             for blob in blobs.keys() {
                 owners.entry(blob.clone()).or_default().insert(host.clone());
             }
+        }
+    }
+    for src in sources {
+        for (_, blob) in pinned_keys_for(&src.host, lines).accepted {
+            owners.entry(blob).or_default().insert(src.host.clone());
         }
     }
     let mut plan = SeedPlan::default();
@@ -539,6 +546,34 @@ mod tests {
         let ambiguous: BTreeSet<&str> = plan.ambiguous.iter().map(|i| i.host.as_str()).collect();
         assert_eq!(ambiguous, BTreeSet::from(["dtm-carbon", "dtm-p1gen7"]));
         assert_eq!(plan.no_trusted_key, ["dtm-nas"]);
+    }
+
+    // Protects: a key already pinned under host A's canonical name is never seeded under host B,
+    // even when B's only evidence is a stale address that now carries A's key (a reused DHCP
+    // lease). Detects: B's name pinned to A's key, which would let `connect` and ssh accept A
+    // as B. Needs: nothing. Breadcrumb: plan_seed (cross-host owners include canonical pins).
+    #[test]
+    fn seed_reports_a_key_already_pinned_under_another_canonical_name() {
+        let gen7 = other_key(7);
+        let text = format!("dtm-p1gen7 ssh-ed25519 {gen7}\n192.0.2.50 ssh-ed25519 {gen7}\n");
+        let sources = vec![
+            SeedSource {
+                host: "dtm-p1gen7".into(),
+                names: vec!["dtm-p1gen7".into()],
+            },
+            SeedSource {
+                host: "dtm-super-nuc".into(),
+                names: vec!["192.0.2.50".into()],
+            },
+        ];
+        let plan = plan_seed(&sources, &parse(&text));
+        assert!(!plan.additions.iter().any(|a| a.host == "dtm-super-nuc"), "{plan:?}");
+        let issue = plan
+            .ambiguous
+            .iter()
+            .find(|i| i.host == "dtm-super-nuc")
+            .expect("reported");
+        assert!(issue.reason.contains("dtm-p1gen7"), "{}", issue.reason);
     }
 
     // Protects: two different keys of one type for a host are never resolved by the planner.

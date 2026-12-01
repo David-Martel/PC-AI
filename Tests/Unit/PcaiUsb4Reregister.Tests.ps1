@@ -141,6 +141,69 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $ledger[0].routes | Should -Be @('fd00:7462:7032::9/128')
     }
 
+    # Protects: a new instance stays pending repair in the ledger until it carries this host's
+    # registration, so a run that saw it disconnected, or whose repair was refused or failed, does
+    # not turn it into a 'Same' instance that is never planned again (codex review of #466).
+    # Detects: a replugged link that stays unregistered forever after one unlucky run.
+    # Needs: nothing. Breadcrumb: Update-PcaiInstanceLedger, Compare-PcaiUsb4Instance, Get-PcaiReregisterPlan.
+    It 'still plans a repair on a later run after the new instance was down or its repair failed' -TestCases @(
+        @{ Case = 'disconnected when first seen'; FirstStatus = 'Disconnected' }
+        @{ Case = 'repair refused or failed'; FirstStatus = 'Up' }
+    ) {
+        $first = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23 -Status $FirstStatus) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        $ledger = Update-PcaiInstanceLedger -Comparison $first
+        $ledger[0].pendingRepair | Should -BeTrue
+        $second = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        $second.Adapters[0].Instance | Should -Be 'PendingRepair'
+        $steps = Get-PcaiReregisterPlan -Comparison $second -UlaToPeer $script:UlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--adapter', $script:NewGuid, '--peer', 'dtm-p1gen9', '--compact')
+        # Once registration succeeded the pending flag clears and nothing more is planned.
+        $done = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal) } -LocalIdentity $script:Identity
+        (Update-PcaiInstanceLedger -Comparison $done)[0].pendingRepair | Should -BeFalse
+        (Get-PcaiReregisterPlan -Comparison $done -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+    }
+
+    # Protects: a pcai-tb that is not admin-owned is never executed by a privileged run (Apply
+    # mode, or any elevated run), not even for the read-only `identity` call that precedes the
+    # custody check of the apply decision (codex review of #466). Detects: a user-writable
+    # ~/bin or configured binary running as SYSTEM. Needs: Windows; every provider mocked.
+    # Breadcrumb: Invoke-PcaiReregisterCheck.
+    It 'never executes a non-admin-owned pcai-tb in a privileged run (<Case>)' -Skip:(-not $IsWindows) -TestCases @(
+        @{ Case = 'Apply mode'; Mode = 'Apply'; Elevated = $false }
+        @{ Case = 'elevated Observe'; Mode = 'Observe'; Elevated = $true }
+    ) {
+        $root = Join-Path $TestDrive "custody-$Mode"
+        $null = New-Item -ItemType Directory -Path $root -Force
+        Mock Resolve-PcaiTbPath { 'C:\Users\fixture\bin\pcai-tb.exe' }
+        Mock Resolve-PcaiRegistryPath { $null }
+        Mock Test-PcaiAdminOwnedPath { $false }
+        Mock Test-PcaiElevated { $Elevated }
+        Mock Invoke-PcaiBoundedCommand { throw 'a non-admin-owned binary was executed' }
+        Mock Get-PcaiUsb4Ipv6State { @{} }
+        $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
+        $r = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter @(New-Adapter $script:NewGuid 23) -RunMode $Mode -RootTrusted $true -Policy $policy
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 0 -Exactly
+        $r.State | Should -Be 'Unavailable'
+        $r.Guidance[0] | Should -Match 'not admin-owned'
+    }
+
+    # Protects: an unprivileged Observe run may still read identity from a user's pcai-tb.
+    # Detects: the custody gate breaking the ordinary per-user check. Needs: Windows; mocks.
+    # Breadcrumb: Invoke-PcaiReregisterCheck.
+    It 'runs a user pcai-tb for identity in an unprivileged Observe run' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'user-observe'
+        $null = New-Item -ItemType Directory -Path $root -Force
+        Mock Resolve-PcaiTbPath { 'C:\Users\fixture\bin\pcai-tb.exe' }
+        Mock Resolve-PcaiRegistryPath { $null }
+        Mock Test-PcaiAdminOwnedPath { $false }
+        Mock Test-PcaiElevated { $false }
+        Mock Invoke-PcaiBoundedCommand { [pscustomobject]@{ ExitCode = 1; Stdout = ''; Stderr = 'fixture'; TimedOut = $false } }
+        $r = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter @(New-Adapter $script:NewGuid 23) -RunMode 'Observe' -Policy ([pscustomobject]@{ Enabled = $false; Reason = 'x' })
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq 'identity' }
+        $r.State | Should -Be 'Unavailable'
+    }
+
     # Protects: each executed step is journaled under a hash-named file with what register
     # reported applied. Detects: an unrecorded change that an operator cannot undo, or a
     # date-named file. Needs: a temp directory; Invoke-PcaiBoundedCommand mocked.
@@ -171,6 +234,9 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $ledgerJson = @{ schema = 'pcai.usb4-instance-ledger/v1'; instances = $script:Ledger } | ConvertTo-Json -Depth 4
         Set-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Value $ledgerJson
         Mock Resolve-PcaiTbPath { 'C:\fixture\pcai-tb.exe' }
+        # An unprivileged per-user run; hosted CI runners are elevated, which would engage the
+        # custody gate covered by its own control above.
+        Mock Test-PcaiElevated { $false }
         Mock Get-PcaiLocalUsb4Identity { $script:Identity }
         Mock Get-PcaiUsb4Ipv6State { @{ 23 = [pscustomobject]@{ Addresses = @(); HostRoutes = @() } } }
         Mock Resolve-PcaiRegistryPath { 'registry' }

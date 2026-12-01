@@ -138,8 +138,11 @@ After a verified selection, `connect` records the winner in
 under `host|path classes`, so `<host>-ts` and `<host>` keep separate entries. Next time that
 candidate starts first; it is still verified like any other. It is dropped when it fails, when
 the port changes, or when its interface GUID **or** index is no longer live (a new adapter
-instance). A LAN or tailnet hint is not put first while a USB4 interface is live, so a replugged
-link wins again instead of the last fallback sticking. `--no-hint` disables it.
+instance). A USB4 ULA hint counts only if this run's egress proof built that same ULA on the
+same interface instance; otherwise the OS could carry it over LAN or VPN, even under
+`--path usb4`, and the hint is dropped. A LAN or tailnet hint is not put first while a USB4
+interface is live, so a replugged link wins again instead of the last fallback sticking.
+`--no-hint` disables it.
 
 ## ssh configuration
 
@@ -183,7 +186,9 @@ accounts can write; one under `~/.ssh` inherits the right ACL.
 address (`dtm-p1gen9-usb4-pinned`, `100.64.0.9`, `[100.64.0.2]:31415`, registry `lanAddresses`,
 `~/.machine/fleet-paths.json` tailnet and LAN entries) to the canonical name. It never contacts a
 host. It refuses and reports, instead of choosing, when one host's names carry two keys of a type,
-when one key is trusted for two hosts, or when the host name already pins a different key. On
+when one key is trusted for two hosts (including a key already pinned under another host's
+canonical name, as when a stale address now belongs to that host), or when the host name already
+pins a different key. On
 dtm-carbon-two it found gen9's ed25519, ECDSA and RSA keys and ms01's ed25519 key, and reported
 three conflicts for the owner: gen7 and super-nuc share `10.10.15.38` (registry `lanAddresses` for
 super-nuc lists gen7's address), and super-nuc and dtm-work each have two different ed25519 keys
@@ -197,8 +202,10 @@ new instance has none of this host's deterministic addresses, MTU, metric or `/1
 status root) and on each run
 ([`Invoke-PcaiReregisterCheck`](../../Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1)):
 
-1. classifies each USB4 adapter as Same, New or IndexChanged against the ledger and checks that it
-   carries this host's link-local addresses (`pcai-tb identity`);
+1. classifies each USB4 adapter as Same, New, IndexChanged or PendingRepair against the ledger
+   and checks that it carries this host's link-local addresses (`pcai-tb identity`). A new
+   instance stays `pendingRepair` in the ledger until it carries them, so one that was down when
+   first seen, or whose repair was refused or failed, is planned again on a later run;
 2. for an Up, new or re-indexed instance without them, carries the peer forward from the `/128`
    routes the replaced instance had (mapped through the registry's short ULAs; a present but
    not-Up old adapter counts too), and plans `pcai-tb register --apply --adapter <GUID> --peer
@@ -211,7 +218,9 @@ status root) and on each run
    (`%ProgramData%\pcai-usb4\bin\pcai-tb.exe` or `pcaiTbPath`) and an admin-owned registry
    (`%ProgramData%\pcai-usb4\thunderbolt-peers.json` or `registryPath`), which is passed to
    `pcai-tb` with `--registry` so it never falls back to a user checkout, and journals each step
-   to `<status root>/reregister/<sha16 of the GUID>.journal`.
+   to `<status root>/reregister/<sha16 of the GUID>.journal`. A privileged run (Apply mode or any
+   elevated process) checks the binary's custody before invoking it at all, `identity`
+   included, and skips the check rather than run a `pcai-tb` that is not admin-owned.
 
 The first run only records a baseline. This re-applies the local host's own registration; it does
 not regenerate or apply a multi-host route plan, which still refuses on InstanceChanged. Peer

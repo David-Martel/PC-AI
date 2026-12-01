@@ -392,15 +392,21 @@ pub enum HintStatus {
     /// A LAN/tailnet hint is not tried first while a live USB4 interface offers candidates, so a
     /// replugged link wins again instead of the last fallback sticking. The hint is kept.
     SkippedUsb4Available,
+    /// A USB4 ULA hint that this run's egress proof did not produce: the OS would now send to
+    /// that address over another interface (LAN, VPN), so it is not a USB4 path.
+    DroppedEgressUnproven,
 }
 
-/// Turns a hint into a first candidate, or explains why it was dropped.
+/// Turns a hint into a first candidate, or explains why it was dropped. `usb4_built` are the USB4
+/// candidates this run built (and egress-proved); a routed (non-link-local) USB4 hint must be one
+/// of them on the same interface.
 #[must_use]
 pub fn hint_candidate(
     hint: &PathHint,
     port: u16,
     allowed: &[PathClass],
     interfaces: &[Usb4Interface],
+    usb4_built: &[Candidate],
 ) -> (Option<Candidate>, HintStatus) {
     if hint.port != port {
         return (None, HintStatus::DroppedPortChanged);
@@ -434,6 +440,20 @@ pub fn hint_candidate(
         (IpAddr::V6(v6), None) if is_unicast_link_local(&v6) => return (None, HintStatus::DroppedInterfaceChanged),
         (ip, _) => SocketAddr::new(ip, port),
     };
+    // A link-local hint is pinned to its interface by the zone. A routed USB4 address (a ULA) is
+    // not: the OS picks the egress, so it counts only if this run's egress proof built it on the
+    // same interface instance.
+    let routed = !matches!(addr.ip(), IpAddr::V6(v6) if is_unicast_link_local(&v6));
+    if hint.class == PathClass::Usb4 && routed {
+        let proven = usb4_built.iter().any(|c| {
+            c.class == PathClass::Usb4
+                && c.addr.ip() == addr.ip()
+                && c.interface.as_ref().map(|i| (&i.guid, i.index)) == interface.as_ref().map(|i| (&i.guid, i.index))
+        });
+        if !proven {
+            return (None, HintStatus::DroppedEgressUnproven);
+        }
+    }
     (
         Some(Candidate {
             addr,
@@ -1192,7 +1212,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let mut hinted_addr = None;
     if let Some(path) = &hint_path {
         if let Some(hint) = read_hint(path, &key) {
-            let (cand, status) = hint_candidate(&hint, port, &args.paths, &interfaces);
+            let (cand, status) = hint_candidate(&hint, port, &args.paths, &interfaces, &initial);
             hint_status = status.clone();
             if let Some(c) = cand {
                 hinted_addr = Some(c.addr);
@@ -1497,30 +1517,52 @@ mod tests {
     fn hint_is_dropped_when_the_interface_instance_changes() {
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
         let h = hint(Some("old-guid"), Some(6), "fe80::d700:9", PathClass::Usb4);
-        let (c, s) = hint_candidate(&h, 22, &all, &[usb4(6, "old-guid", &[])]);
+        let (c, s) = hint_candidate(&h, 22, &all, &[usb4(6, "old-guid", &[])], &[]);
         assert_eq!(s, HintStatus::Used);
         assert_eq!(scope_of(&c.unwrap()), 6);
-        let (c, s) = hint_candidate(&h, 22, &all, &[usb4(23, "new-guid", &[])]);
+        let (c, s) = hint_candidate(&h, 22, &all, &[usb4(23, "new-guid", &[])], &[]);
         assert!(c.is_none());
         assert_eq!(s, HintStatus::DroppedInterfaceChanged);
         // Same GUID but a new index is also a different instance binding.
-        let (_, s) = hint_candidate(&h, 22, &all, &[usb4(7, "old-guid", &[])]);
+        let (_, s) = hint_candidate(&h, 22, &all, &[usb4(7, "old-guid", &[])], &[]);
         assert_eq!(s, HintStatus::DroppedInterfaceChanged);
-        let (_, s) = hint_candidate(&h, 22, &[PathClass::Lan], &[usb4(6, "old-guid", &[])]);
+        let (_, s) = hint_candidate(&h, 22, &[PathClass::Lan], &[usb4(6, "old-guid", &[])], &[]);
         assert_eq!(s, HintStatus::DroppedPathExcluded);
-        let (_, s) = hint_candidate(&h, 2222, &all, &[usb4(6, "old-guid", &[])]);
+        let (_, s) = hint_candidate(&h, 2222, &all, &[usb4(6, "old-guid", &[])], &[]);
         assert_eq!(s, HintStatus::DroppedPortChanged);
         // A tailnet fallback hint is not tried first once a USB4 link is live again.
         let ts = hint(None, None, "100.64.0.9", PathClass::Tailnet);
-        let (c, s) = hint_candidate(&ts, 22, &all, &[usb4(6, "old-guid", &[])]);
+        let (c, s) = hint_candidate(&ts, 22, &all, &[usb4(6, "old-guid", &[])], &[]);
         assert!(c.is_none());
         assert_eq!(s, HintStatus::SkippedUsb4Available);
-        let (c, s) = hint_candidate(&ts, 22, &all, &[]);
+        let (c, s) = hint_candidate(&ts, 22, &all, &[], &[]);
         assert_eq!((c.map(|c| c.class), s), (Some(PathClass::Tailnet), HintStatus::Used));
         assert_ne!(
             hint_key("dtm-p1gen9", &[PathClass::Tailnet]),
             hint_key("dtm-p1gen9", &all)
         );
+    }
+
+    // Protects: a cached USB4 ULA hint is used only when this run's egress proof built that same
+    // ULA candidate on the same interface. Detects: `--path usb4` (or the USB4-first order)
+    // connecting to a remembered ULA that the OS would now route over LAN or VPN, after the link
+    // went away while its interface instance stayed. Needs: nothing. Breadcrumb: hint_candidate.
+    #[test]
+    fn usb4_ula_hint_requires_this_runs_egress_proof() {
+        let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
+        let mut h = hint(Some("g"), Some(6), "fd00:7462:7032::9", PathClass::Usb4);
+        h.source = CandidateSource::Usb4Ula;
+        let ifaces = [usb4(6, "g", &[])];
+        // Egress proof failed: usb4_candidates built only the link-locals.
+        let unproven = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("2001:db8::5"))));
+        let (c, s) = hint_candidate(&h, 22, &[PathClass::Usb4], &ifaces, &unproven);
+        assert!(c.is_none(), "{c:?}");
+        assert_eq!(s, HintStatus::DroppedEgressUnproven);
+        // Egress proof passed: the hint is the proven candidate, moved first.
+        let proven = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("fd00:7462:7032::c2"))));
+        let (c, s) = hint_candidate(&h, 22, &all, &ifaces, &proven);
+        assert_eq!(s, HintStatus::Used);
+        assert_eq!(c.unwrap().addr.ip(), IpAddr::V6(ll("fd00:7462:7032::9")));
     }
 
     // Protects: hints round-trip and a drop removes only that host. Detects: a corrupt or shared

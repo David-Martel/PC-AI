@@ -57,6 +57,18 @@ Describe 'install-claude-reviewer-token.sh' -Tag 'Unit', 'Windows' {
         Test-Path "$creds.bak" | Should -BeTrue
     }
 
+    It 'check reports the days left and fails under 30, because the token is never refreshed' {
+        $creds = Join-Path $script:Dir '.credentials.json'
+        $soon = [DateTimeOffset]::UtcNow.AddDays(10).ToUnixTimeMilliseconds()
+        [IO.File]::WriteAllText($creds, "{`"claudeAiOauth`":{`"expiresAt`":$soon}}")
+        $r = Invoke-Helper '' @('--check', '--config-dir', $script:UnixDir)
+        $r.Code | Should -Be 6
+        $r.Text | Should -Match '(9|10) days left'
+        $later = [DateTimeOffset]::UtcNow.AddDays(200).ToUnixTimeMilliseconds()
+        [IO.File]::WriteAllText($creds, "{`"claudeAiOauth`":{`"expiresAt`":$later}}")
+        (Invoke-Helper '' @('--check', '--config-dir', $script:UnixDir)).Code | Should -Be 0
+    }
+
     It 'writes nothing in dry-run mode' {
         $r = Invoke-Helper $script:Fake @('--config-dir', $script:UnixDir, '--dry-run')
         $r.Code | Should -Be 0

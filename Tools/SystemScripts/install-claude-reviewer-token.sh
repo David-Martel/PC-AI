@@ -20,6 +20,8 @@
 #   --service     install the merge-autopilot.service drop-in that sets CLAUDE_CONFIG_DIR, daemon-reload,
 #                 and request a DRAIN restart (only after --verify passed, when both are given)
 #   --dry-run     validate the token shape and print what would change; write nothing
+#   --check [--config-dir DIR]  print the days left on the stored token; exit 6 under 30 days
+#                 (must be the first argument; reads no stdin)
 #
 # Docs: PC-AI docs/usb4/fleet-storage.md#claude-reviewer-login-on-dtm-work
 set -euo pipefail
@@ -31,6 +33,20 @@ dry_run=0
 service=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --check)
+      # Days until the stored token's expiresAt; exit 6 when fewer than 30 remain. A setup-token is
+      # never refreshed, so this date is the only expiry signal. No stdin is read.
+      shift
+      [ "${1:-}" = "--config-dir" ] && config_dir="$2"
+      CREDS="$config_dir/.credentials.json" python3 - <<'PY'
+import json, os, sys, time
+with open(os.environ["CREDS"], encoding="utf-8") as fh:
+    exp = (json.load(fh).get("claudeAiOauth") or {}).get("expiresAt") or 0
+days = int((exp / 1000 - time.time()) // 86400)
+print(f"claude reviewer token: {days} days left (expiresAt {time.strftime('%Y-%m-%d', time.gmtime(exp / 1000))})")
+sys.exit(6 if days < 30 else 0)
+PY
+      exit $? ;;
     --service) service=1; shift ;;
     --config-dir) config_dir="$2"; shift 2 ;;
     --issued) issued="$2"; shift 2 ;;

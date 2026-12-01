@@ -321,6 +321,19 @@ in the WSL distro. That script does the following, in order:
 - touches `DRAIN`, so the autopilot finishes its running reviews and then
   restarts with exit 75.
 
+The drop-in sets `CLAUDE_CONFIG_DIR` on `merge-autopilot.service` itself, so
+the scheduler process sees the same directory as the reviewer it starts.
+sentinel-utils #1678 (commit b4cc9c5c) makes the autopilot watch that directory
+for credential changes.
+
+**Expiry.** A setup-token lasts a year, and nothing refreshes it. The
+`CLAUDE_CODE_OAUTH_TOKEN_ISSUED` field and `expiresAt` in the credentials file
+are the only record of when it runs out. To see how much time is left, run this
+in the WSL distro:
+`~/.local/share/claude-reviewer-token/install-claude-reviewer-token.sh --check`.
+It exits 6 when fewer than 30 days remain. When you install a token, set a
+calendar reminder about 11 months after the ISSUED date.
+
 [ClaudeReviewerToken.Tests.ps1](../../Tests/Unit/ClaudeReviewerToken.Tests.ps1)
 covers the refusal of non-token input, the merge and dry-run behaviour, and
 that the token is never printed. The token is never written to argv, a log or

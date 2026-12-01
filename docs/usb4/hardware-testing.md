@@ -4,6 +4,7 @@ Use the [HIL coordinator](../../Tests/Hardware/usb4_tcp_hil.py) from a trusted P
 
 The [custody controls](../../Tests/Portable/usb4-tcp-hil-custody-review.json) check listener contention and the cleanup time available within the SSH deadline.
 The [observation controls](../../Tests/Portable/usb4-tcp-hil-observation-review.json) cover neighbor rediscovery and directional rate sampling.
+The [start-up controls](../../Tests/Portable/usb4-tcp-hil-startup-review.json) cover the per-endpoint budgets described under [Run and review](#run-and-review).
 
 ## Describe the cables
 
@@ -44,6 +45,29 @@ uv run --no-project python Tests/Hardware/usb4_tcp_hil.py --profile $profile --v
 ```
 
 The receiver login needs read access to Windows Firewall's `PersistentStore`. If it needs a firewall exception, use `--allow-temporary-firewall` with a login authorized to write that store. The [Windows endpoint](../../Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1) scopes its rule to the peer, adapter, executable and port and removes the exact rule on exit. A forced process or host shutdown can interrupt cleanup. The next receiver trial refuses a leftover HIL rule and reports its name for review. With the flag omitted, the receiver uses existing host policy.
+
+**Start-up budgets.** Every endpoint receives a lifetime budget from the coordinator (`role_budget` in the [HIL coordinator](../../Tests/Hardware/usb4_tcp_hil.py)) and derives its deadlines from it, counted from its own start:
+
+- **Ready check.** It polls for its whole budget, which is longer than the listener's allowed start-up.
+- **Listener.** It waits for a client for whatever remains of its budget after its own start-up, less a 15 s cleanup reserve.
+- **Client.** It runs iperf3 for the test plus 25 s.
+- **Coordinator.** Its outer SSH deadline is the endpoint budget plus the connect timeout and 30 s for cleanup.
+
+`STARTUP_SECONDS` (120 s) is the start-up allowance for each endpoint. A cold Windows endpoint spends most of it before iperf3 runs. These start-up costs were measured on December 1, 2026:
+
+- The first CIM adapter and firewall queries took 10–18 s each on carbon-two and Gen9.
+- A Gen9 SSH session took 13–21 s, because its default shell is a profile-loading PowerShell 7.
+- A listener therefore bound about 50 s after launch.
+- A Gen9 client reached its listener 45–54 s after the listener launched, even when started 15 s after it.
+
+The earlier fixed deadlines broke in two ways:
+
+- **Ready window.** The 20 s ready window expired before a cold listener bound. The run then reported only the coordinator's outer deadline.
+- **Listener wait.** The flat `seconds + 45` s listener wait expired while the client was still starting, which surfaced as a client connect timeout.
+
+A listener killed during a test makes the client fail within seconds with "Connection reset by peer". It does not hang. One earlier run instead reported a client killed at its 30 s deadline. That run used a Gen9 iperf3 copy that has since been deleted, and the failure has not been reproduced.
+
+The receipt records `startup_seconds` for each endpoint. When the ready check or the client fails, the edge error also reports why the listener stopped.
 
 Each trial requires reciprocal neighbor identity, an on-link route, scoped sockets, and receiver throughput above the declared floor in each direction. Both adapter counter increases must cover the measured receiver payload. Adapter counters include other traffic on the same interface, so record a quiet link when measuring performance. Any incomplete edge fails the run. Exit codes are `0` for success, `1` for a failed edge, and `2` for an invalid input or receipt. A dry run returns `Planned`.
 

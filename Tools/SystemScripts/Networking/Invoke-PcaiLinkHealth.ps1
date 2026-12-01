@@ -911,8 +911,10 @@ function Compare-PcaiUsb4Instance {
     .OUTPUTS
     Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
     Registered, Missing (absent local link-local addresses), HostRoutes, PreviousRoutes,
-    RequiredRoutes, RoutesMissing and RepairComplete (Registered and no required route missing;
-    for a New, IndexChanged or PendingRepair instance also observed Up).
+    RequiredRoutes, RoutesMissing, RepairComplete (Registered and no required route missing;
+    for a New, IndexChanged or PendingRepair instance also observed Up) and NeedsRepair (Up, and
+    either a repair candidate that is not complete or a Same instance missing a recorded peer
+    route).
     Replaced: ledger instances whose GUID is no longer present.
     #>
     [CmdletBinding()]
@@ -941,8 +943,14 @@ function Compare-PcaiUsb4Instance {
         $previousRoutes = @(if ($prev) { $prev.routes })
         $required = @(if ($a.Status -eq 'Up' -and $instance -in @('New', 'IndexChanged', 'PendingRepair')) {
                 @($previousRoutes) + @($carried) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique
+            } elseif ($a.Status -eq 'Up' -and $instance -eq 'Same') {
+                # A Same instance owes the peer routes it recorded. After an earlier repair withdrew
+                # them while it was down, the cable can come back to it with the route left only on
+                # a now-down adapter (codex review of #466 at ff71d1cb).
+                @($previousRoutes) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique
             })
         $routesMissing = @($required | Where-Object { $_ -notin $upRoutes })
+        $repairComplete = [bool]($registered -and $routesMissing.Count -eq 0 -and ($a.Status -eq 'Up' -or $instance -notin @('New', 'IndexChanged', 'PendingRepair')))
         [pscustomobject]@{
             Guid = $a.Guid; Mac = $a.Mac; InterfaceIndex = [int]$a.InterfaceIndex; Status = $a.Status
             Instance = $instance
@@ -955,7 +963,10 @@ function Compare-PcaiUsb4Instance {
             # A repair candidate is complete only when observed Up: a down adapter cannot show its
             # peer routes, so "nothing required while down" must not clear a pending recovery and
             # forget the carried routes (codex review of #466 at 8aae4aea).
-            RepairComplete = [bool]($registered -and $routesMissing.Count -eq 0 -and ($a.Status -eq 'Up' -or $instance -notin @('New', 'IndexChanged', 'PendingRepair')))
+            RepairComplete = $repairComplete
+            # Up and owed a repair: a new, re-indexed or pending instance that is not complete, or a
+            # Same instance whose recorded peer route is on no Up adapter.
+            NeedsRepair = [bool]($a.Status -eq 'Up' -and (($instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $repairComplete) -or ($instance -eq 'Same' -and $routesMissing.Count -gt 0)))
         }
     }
     return [pscustomobject]@{
@@ -967,9 +978,10 @@ function Compare-PcaiUsb4Instance {
 function Get-PcaiReregisterPlan {
     <#
     .SYNOPSIS
-    Plans re-registration for Up adapters that are a new, re-indexed or pending-repair instance
-    whose repair is not complete: this host's addresses or a required peer route is missing
-    (Compare-PcaiUsb4Instance RepairComplete). Pure function.
+    Plans re-registration for Up adapters that need repair (Compare-PcaiUsb4Instance
+    NeedsRepair): a new, re-indexed or pending-repair instance whose addresses or required peer
+    route are missing, or a Same instance whose recorded peer route is on no Up adapter. Pure
+    function.
     .DESCRIPTION
     The peer comes from the /128 routes the replaced (or re-indexed) instance carried, mapped
     through the registry's short ULAs. Exactly one carried peer gives
@@ -988,7 +1000,7 @@ function Get-PcaiReregisterPlan {
     # are no longer Up (an old instance Windows kept around).
     $replacedRoutes = @(@($Comparison.Replaced | ForEach-Object { @($_.routes) }) +
         @($Comparison.Adapters | Where-Object { $_.Status -ne 'Up' } | ForEach-Object { @($_.HostRoutes) }) | Where-Object { $_ })
-    foreach ($a in @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $_.RepairComplete })) {
+    foreach ($a in @($Comparison.Adapters | Where-Object { $_.NeedsRepair })) {
         $routes = @($replacedRoutes) + @($a.PreviousRoutes)
         $peers = @($routes | ForEach-Object { $UlaToPeer[$_] } | Where-Object { $_ } | Sort-Object -Unique)
         $peer = if ($peers.Count -eq 1) { $peers[0] } else { $null }
@@ -1145,7 +1157,10 @@ function Update-PcaiInstanceLedger {
     $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
     return , @(foreach ($a in $Comparison.Adapters) {
             $routes = @($a.HostRoutes)
-            $pendingRepair = $a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.RepairComplete
+            # A down adapter's live routes are not authoritative: a repair elsewhere may have
+            # withdrawn them, and its recorded routes are what it must get back on reconnect.
+            if ($a.Status -ne 'Up') { $routes = @(@($a.PreviousRoutes) + @($routes) | Where-Object { $_ } | Sort-Object -Unique) }
+            $pendingRepair = ($a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.RepairComplete) -or $a.NeedsRepair
             if ($pendingRepair) { $routes = @(@($routes) + @($a.PreviousRoutes) + @($a.RequiredRoutes) + $inherited | Where-Object { $_ } | Sort-Object -Unique) }
             [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes); pendingRepair = [bool]$pendingRepair }
         })
@@ -1202,7 +1217,7 @@ function Invoke-PcaiReregisterCheck {
         # survive: a successful Withdraw just removed the only other copy from the old adapter.
         $comparison = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $comparison) -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
         # Exit 0 is not a repair: the addresses and every required peer route must be back.
-        $incomplete = @($comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $_.RepairComplete })
+        $incomplete = @($comparison.Adapters | Where-Object { $_.NeedsRepair })
         $result.State = if ($failed.Count) { 'ReregistrationFailed' } elseif ($incomplete.Count) { 'ReregistrationIncomplete' } else { 'Reregistered' }
         if ($incomplete.Count) {
             $result.Guidance = @(foreach ($a in $incomplete) {

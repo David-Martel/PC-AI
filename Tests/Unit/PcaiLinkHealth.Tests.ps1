@@ -1185,6 +1185,41 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $steps[0].Arguments | Should -Be @('register', '--apply', '--adapter', $RrNew, '--peer', 'hostb', '--compact')
     }
 
+    # Protects: the restoration obligation of an instance whose peer route was withdrawn. After an
+    # A -> B repair withdraws the peer route from the down instance A, the cable can return to A
+    # while B goes down. A is then a Same instance, but its recorded peer route is on no Up adapter,
+    # so it must be repaired. Detects: the #466 finding at ff71d1cb (A and B both Same, zero repair
+    # steps, the route only on disconnected B). Needs: nothing (pure functions).
+    # Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance, Update-PcaiInstanceLedger,
+    # Get-PcaiReregisterPlan.
+    It 'repairs a reconnected instance whose peer route was withdrawn during an earlier repair' {
+        $a = $RrOld; $b = $RrNew
+        $ll = $RrIdentity.LinkLocal
+        $ledger = @([pscustomobject]@{ guid = $a; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
+        # The cable moves to B: A is down (still holding the route), B is new with addresses only.
+        $moved = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $ll) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $plan = Get-PcaiReregisterPlan -Comparison $moved -UlaToPeer $RrUlaToPeer
+        @($plan | Where-Object Kind -eq 'Withdraw').Count | Should -Be 1
+        $ledger = Update-PcaiInstanceLedger -Comparison $moved
+        # The repair ran: the route is now on B and was withdrawn from A.
+        $repaired = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll); 64002 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        (Get-PcaiReregisterPlan -Comparison $repaired -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        $ledger = Update-PcaiInstanceLedger -Comparison $repaired
+        # The cable returns to A; B goes down still holding the route.
+        $back = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll); 64002 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $rowA = @($back.Adapters | Where-Object Guid -eq $a)[0]
+        $rowA.RoutesMissing | Should -Be @($RrRoute)
+        $steps = Get-PcaiReregisterPlan -Comparison $back -UlaToPeer $RrUlaToPeer
+        $register = @($steps | Where-Object Kind -eq 'Register')
+        $register.Count | Should -Be 1
+        $register[0].Arguments | Should -Be @('register', '--apply', '--adapter', $a, '--peer', 'hostb', '--compact')
+        @($steps | Where-Object { $_.Kind -eq 'Withdraw' -and $_.Guid -eq $b }).Count | Should -Be 1
+        # Positive control: once the route is back on A, nothing more is planned and A is not pending.
+        $healed = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $back) -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $ll) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        @((Update-PcaiInstanceLedger -Comparison $healed) | Where-Object guid -eq $a)[0].pendingRepair | Should -BeFalse
+    }
+
     # Protects: only routes the registry maps to a peer are required, so a stray /128 route the
     # replaced instance carried (no peer owns it, so register never restores it) cannot hold
     # recovery open forever. Detects: a permanent NeedsReregistration warning and a register run on

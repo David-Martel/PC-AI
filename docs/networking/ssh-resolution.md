@@ -212,7 +212,9 @@ status root) and on each run
    adapter (a run that sees it down keeps it pending), so one that was
    down when first seen, whose repair was refused or failed, or whose `register` found no peer, is
    planned again on a later run. A run whose steps exit 0 but leave a carried route missing
-   reports `ReregistrationIncomplete` (warn);
+   reports `ReregistrationIncomplete` (warn). A down adapter keeps its recorded peer routes in the
+   ledger even after a repair elsewhere withdrew them, so when the cable returns to it while the
+   other adapter is down, it is repaired like a new instance;
 2. for an Up, new or re-indexed instance without them, carries the peer forward from the `/128`
    routes the replaced instance had (mapped through the registry's short ULAs; a present but
    not-Up old adapter counts too), and plans `pcai-tb register --apply --adapter <GUID> --peer

@@ -215,6 +215,7 @@ class Usb4HilControls(unittest.TestCase):
     # Protects: a cold Windows listener stays alive until the client finishes.
     # Detects: a readiness window shorter than listener start-up, or a listener
     # deadline that omits the independent ready session or the serial client start.
+    # A fast readiness process must also outlast a listener with its own slow SSH session.
     # PC-AI#465 stopped the listener at 363 s while a client following slow readiness
     # began at 372 s. Needs: Python only. Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::role_budget.
     def test_listener_outlives_a_cold_ready_check_and_client(self):
@@ -223,9 +224,12 @@ class Usb4HilControls(unittest.TestCase):
                 edge = {**hil.profile(sample_profile())[0], 'seconds': duration}
                 listen, ready, client = (hil.role_budget(edge, role) for role in ('listen', 'ready', 'client'))
                 self.assertGreaterEqual(hil.STARTUP_SECONDS, 60, 'Cold start-up was measured at about 50 s.')
-                self.assertGreater(ready, hil.STARTUP_SECONDS)
                 self.assertGreaterEqual(client, hil.STARTUP_SECONDS + duration + hil.CLIENT_GRACE_SECONDS)
                 session_startup = cast(int, hil.SSH_CONNECT_TIMEOUT + hil.SESSION_SECONDS)
+                with self.subTest(timeline='fast-ready-slow-listener'):
+                    # The ready process polls at t=0 while the listener pays for its SSH and shell startup.
+                    listener_bind = session_startup + cast(int, hil.STARTUP_SECONDS)
+                    self.assertGreaterEqual(cast(int, ready) - listener_bind, cast(int, hil.CLEANUP_SECONDS))
                 listener_iperf_end = listen - hil.LISTENER_CLEANUP_RESERVE_SECONDS
                 # A separate ready process can finish after the listener binds.
                 # Cover both cold checks and success as the outer ready deadline expires.

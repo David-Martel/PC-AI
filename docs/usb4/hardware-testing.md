@@ -48,7 +48,7 @@ The receiver login needs read access to Windows Firewall's `PersistentStore`. If
 
 **Start-up budgets.** Every endpoint receives a lifetime budget from the coordinator (`role_budget` in the [HIL coordinator](../../Tests/Hardware/usb4_tcp_hil.py)) and derives its deadlines from it, counted from its own start:
 
-- **Ready check.** It polls for its whole budget, which is longer than the listener's allowed start-up.
+- **Ready check.** It can start polling before the listener finishes its own SSH and shell startup. Its 216 s budget covers the listener transport, cold start-up and a 30 s polling cushion.
 - **Listener.** It waits for a client for whatever remains of its budget after its own start-up, less a 15 s cleanup reserve.
   - The readiness process starts alongside the listener and can finish after the listener binds. The coordinator starts the client only after readiness succeeds.
   - The listener budget covers the readiness process's full outer deadline, the client's SSH connection and session start, the client's whole budget, and the listener's cleanup reserve.
@@ -76,7 +76,7 @@ A listener killed during a test makes the client fail within seconds with "Conne
 
 The receipt records `startup_seconds` for each endpoint. When the ready check or the client fails, the edge error also reports why the listener stopped.
 
-**Known limitation.** If the listener fails before readiness sees it, the coordinator waits for the separate readiness process to report failure. Its budget is 150 s inside the endpoint and 246 s with transport. If readiness fails while the listener is still running, the coordinator waits for the listener to exit and report its result.
+**Known limitation.** If the listener fails before readiness sees it, the coordinator waits for the separate readiness process to report failure. Its budget is 216 s inside the endpoint and 312 s with transport and exit time. If readiness fails while the listener is still running, the coordinator waits for the listener to exit and report its result.
 
 Each trial requires reciprocal neighbor identity, an on-link route, scoped sockets, and receiver throughput above the declared floor in each direction. Both adapter counter increases must cover the measured receiver payload. Adapter counters include other traffic on the same interface, so record a quiet link when measuring performance. Any incomplete edge fails the run. Exit codes are `0` for success, `1` for a failed edge, and `2` for an invalid input or receipt. A dry run returns `Planned`.
 

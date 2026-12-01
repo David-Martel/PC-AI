@@ -140,8 +140,9 @@ def role_budget(edge, role):
     client = STARTUP_SECONDS + edge['seconds'] + CLIENT_GRACE_SECONDS + CLEANUP_SECONDS
     if role == 'client':
         return client
-    # Poll for at least as long as a cold listener may take to bind.
-    ready = STARTUP_SECONDS + CLEANUP_SECONDS
+    # Readiness can begin polling before the listener finishes its own SSH
+    # and shell startup. Give the listener time to bind and be observed.
+    ready = TRANSPORT_STARTUP_SECONDS + STARTUP_SECONDS + CLEANUP_SECONDS
     if role == 'ready':
         return ready
     # Readiness starts alongside the listener and may take its whole outer

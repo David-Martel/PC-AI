@@ -25,6 +25,15 @@ The [repository discovery tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1)
 exercise both cases. The [review record](../../Tests/Unit/pcai-tooling-health-checkout-review.json)
 binds the new fixture to its source.
 
+The tooling check reads native subprocess stdout and stderr concurrently.
+Each stream can hold 262,144 UTF-16 code units. A larger response yields an
+output-limit failure, discards partial output and stops a still-running probe.
+The existing deadline also covers streams held open after the parent exits.
+The [output tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1) exercise each
+stream, the exact boundary and ordinary tool help. The
+[output review](../../Tests/Unit/pcai-tooling-health-output-review.json)
+binds those checks to the source.
+
 ## Install, run, remove
 
 ```powershell

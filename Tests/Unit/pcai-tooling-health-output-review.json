@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-01T17:59:39Z",
+  "reviewer": "codex parent source reviewer",
+  "reviewerType": "source review",
+  "sourceBaseline": "ba8f1e0d2a92b390413527e0b029f16e14e84153",
+  "followUpBaseline": "977443edf6c37de0d80da296c928d958b71bdb90",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and exact Pester It AST extent",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1": "665dd2a67bb26934f0cc2ae7d1938ba30033a18c0b708aed696ca42570a02d1a",
+    "Tests/Unit/PcaiToolingHealth.Tests.ps1": "f941e20fa6ebfc01fe9cfc181c0702a12fbe495f876f408c92ccf99e3c372393"
+  },
+  "selectors": [
+    {
+      "selector": "fails promptly when <Stream> exceeds the per-stream output limit",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "8b9ddecd2164bffff9535110ba3bbd5088145a81db12c4c9ab7a1981a63170c4",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep",
+      "reviewScope": "Protects probe memory and processes. An oversized native stdout or stderr producer holds its pipe open. The test requires both streams to report overflow and confirms the identified writer exited."
+    },
+    {
+      "selector": "preserves both streams through the inclusive limit and retains the native exit code",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "2ecf234c21a1de16c7b1bbe8163ab05f1e3a1665d9baf7593565ece813fa206f",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep",
+      "reviewScope": "Protects native exit and payload semantics. A nonzero process fills stdout to the exact boundary and writes enough stderr to exercise concurrent capture."
+    },
+    {
+      "selector": "still recognizes a working pwsh help banner",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "518d6dff1ebec062092103e18eb84e86fd22f2d5310b1ab7178c06d5469b6689",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep",
+      "reviewScope": "Protects shim classification. The test invokes the installed PowerShell application's normal help path and confirms its banner and successful exit."
+    },
+    {
+      "selector": "inspects a real behind checkout in the scheduled parallel runspace",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "58ffc4690b316bec16ca4420add0c8d6aedf2457910d76c4764e08563837b105",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep",
+      "reviewScope": "Protects scheduled repository inspection and its fast-forward decision. The test runs the production parallel probe against a temporary checkout whose local origin is one commit ahead. It detects missing runspace dependencies and checks that inspection leaves HEAD unchanged."
+    }
+  ],
+  "verification": "The parent independently retained the three bounded-output selectors and verified that the parallel runspace defines all five probe functions and initializes the output limit. On Gen9 Windows with Pester 5.7.1, the new unmocked test failed on the follow-up baseline with Git rev-parse, status and rev-list returning -1. The same test passed after the fix. The isolated MS01 Linux run passed all 72 tests with zero skipped. The earlier Windows focused run detected both original overflow paths."
+}

@@ -81,6 +81,58 @@ while (-not [IO.File]::Exists($env:PCAI_TEST_RELEASE) -and $limit.Elapsed.TotalS
     }
 }
 
+Describe 'Native tooling probe output' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        $childArguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-Command')
+    }
+
+    # Protects: scheduled probes from a native tool that continuously writes to either stream.
+    # Detects: output without a newline or EOF consuming memory until the process deadline.
+    # Needs: the current PowerShell binary and separate stdout/stderr fixture cases.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingCommand.
+    It 'fails promptly when <Stream> exceeds the per-stream output limit' -ForEach @(
+        @{ Stream = 'Out' }
+        @{ Stream = 'Error' }
+    ) {
+        $marker = Join-Path $TestDrive "output-writer-$Stream"
+        # Allow for cold process startup on a busy runner. The writer holds its pipe open past the deadline.
+        $probe = '[IO.File]::WriteAllText($env:PCAI_TEST_WRITER_PID, [string]$PID); [Console]::{0}.Write(''x'' * 300000); Start-Sleep -Seconds 60' -f $Stream
+        $result = Invoke-PcaiToolingCommand -FilePath $pwsh -TimeoutSeconds 25 -ArgumentList ($childArguments + $probe) `
+            -Environment @{ PCAI_TEST_WRITER_PID = $marker }
+        $result.ExitCode | Should -Be -3
+        $result.TimedOut | Should -BeFalse
+        $result.Stdout | Should -BeExactly ''
+        $result.Stderr | Should -Match 'output limit of 262144 characters per stream'
+        $writerPid = [int](Get-Content -LiteralPath $marker -Raw)
+        Get-Process -Id $writerPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+
+    # Protects: callers that rely on each complete stream and the native exit code.
+    # Detects: deadlocks while draining two full pipes, off-by-one limits, and lost output.
+    # Needs: the current PowerShell binary and synthetic output below or at the boundary.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingCommand.
+    It 'preserves both streams through the inclusive limit and retains the native exit code' {
+        $probe = "[Console]::Out.Write('o' * 262144); [Console]::Error.Write('e' * 65536); exit 7"
+        $result = Invoke-PcaiToolingCommand -FilePath $pwsh -TimeoutSeconds 30 -ArgumentList ($childArguments + $probe)
+        $result.TimedOut | Should -BeFalse
+        $result.ExitCode | Should -Be 7
+        ($result.Stdout -ceq ('o' * 262144)) | Should -BeTrue
+        ($result.Stderr -ceq ('e' * 65536)) | Should -BeTrue
+    }
+
+    # Protects: the --help health verdict and visible banner for ordinary tools.
+    # Detects: lost output when the shim path captures help with the shared probe reader.
+    # Needs: the current PowerShell binary with its standard --help output.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Test-PcaiToolShim.
+    It 'still recognizes a working pwsh help banner' {
+        $result = Test-PcaiToolShim -Name $pwsh -TimeoutSeconds 25
+        $result.Ok | Should -BeTrue
+        $result.ExitCode | Should -Be 0
+        $result.Help | Should -Match '(?i)usage|pwsh|powershell'
+    }
+}
+
 Describe 'Repository discovery helpers' -Tag 'Unit', 'Portable' {
     It 'reads the origin url from git config text without running git' {
         $text = "[core]`n`tbare = false`n[remote `"upstream`"]`n`turl = https://example.com/a.git`n[remote `"origin`"]`n`turl = https://github.com/David-Martel/PC-AI.git`n`tfetch = +refs/heads/*:refs/remotes/origin/*`n"
@@ -242,6 +294,29 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
             [pscustomobject]@{ Work = $work; State = $state; Old = (Invoke-TestGit $work @('rev-parse', 'featOld')) }
         }
     }
+
+    # Protects: scheduled parallel Git inspections and their fast-forward decisions.
+    # Detects: missing dependencies in the isolated runspace that make real Git probes fail.
+    # Needs: PowerShell 7, Git and the temporary checkout with a local origin created above.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiParallel.
+    It 'inspects a real behind checkout in the scheduled parallel runspace' {
+        $checkout = New-BehindCheckout 'parallel-probe'
+        $repo = [pscustomobject]@{ Path = $checkout.Work; Slug = 'x/y'; Name = 'y' }
+        $states = Invoke-PcaiParallel -Item @($repo) -Throttle 4 -Argument @{ NoFetch = $true } -Body {
+            param($repo, $a)
+            Get-PcaiRepoState -Repo $repo -NoFetch:($a.NoFetch)
+        }
+        $states.Count | Should -Be 1
+        $state = $states[0]
+        $state.InspectOk | Should -BeTrue -Because ($state.InspectErrors -join ', ')
+        $state.Branch | Should -Be 'main'
+        $state.Head | Should -Be $checkout.State.Head
+        $state.Target | Should -Be $checkout.State.Target
+        $state.Behind | Should -Be 1
+        Get-PcaiRepoAction -State $state | Should -Be 'FastForward'
+        Invoke-TestGit $checkout.Work @('rev-parse', 'HEAD') | Should -Be $state.Head
+    }
+
     It 'fast-forwards the sampled branch when nothing changes' {
         $c = New-BehindCheckout 'happy'
         (Get-PcaiRepoAction -State $c.State) | Should -Be 'FastForward'

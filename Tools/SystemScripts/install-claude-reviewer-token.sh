@@ -22,6 +22,8 @@
 #   --dry-run     validate the token shape and print what would change; write nothing
 #   --check [--config-dir DIR]  print the days left on the stored token; exit 6 under 30 days
 #                 (must be the first argument; reads no stdin)
+#   --check-notify [--config-dir DIR]  --check, then post to agent-bus thread machine-hygiene on failure;
+#                 run daily by claude-reviewer-token-check.timer, which --service installs
 #
 # Docs: PC-AI docs/usb4/fleet-storage.md#claude-reviewer-login-on-dtm-work
 set -euo pipefail
@@ -47,6 +49,20 @@ print(f"claude reviewer token: {days} days left (expiresAt {time.strftime('%Y-%m
 sys.exit(6 if days < 30 else 0)
 PY
       exit $? ;;
+    --check-notify)
+      # The daily timer's entry point: run --check, and post to agent-bus thread machine-hygiene when it
+      # fails (under 30 days, or an unreadable file). The message carries the day count only.
+      shift
+      [ "${1:-}" = "--config-dir" ] && config_dir="$2"
+      rc=0
+      out="$("$0" --check --config-dir "$config_dir" 2>&1)" || rc=$?
+      echo "$out"
+      if [ "$rc" != 0 ]; then
+        agent-bus send --from-agent claude-reviewer-token-check --to-agent all --topic status --schema status \
+          --thread-id machine-hygiene --tag repo:sentinel-utils --tag host:dtm-work --priority high \
+          --body "Claude reviewer token on dtm-work needs renewal (check exit $rc): ${out:0:300}. Owner: run claude setup-token, update Bitwarden item console.anthropic.com, then Set-ClaudeReviewerToken.ps1 -Service. Docs: PC-AI docs/usb4/fleet-storage.md#claude-reviewer-login-on-dtm-work"
+      fi
+      exit "$rc" ;;
     --service) service=1; shift ;;
     --config-dir) config_dir="$2"; shift 2 ;;
     --issued) issued="$2"; shift 2 ;;
@@ -130,7 +146,15 @@ if [ "$service" = 1 ]; then
   mkdir -p "$dropin_dir"
   printf '[Service]\n# Claude reviewer login: PC-AI Tools/SystemScripts/install-claude-reviewer-token.sh\nEnvironment=CLAUDE_CONFIG_DIR=%s\n' \
     "$config_dir" > "$dropin_dir/claude-reviewer.conf"
+  # Daily expiry check: nothing refreshes a setup-token, so warn on the bus 30 days ahead.
+  unit_dir="$HOME/.config/systemd/user"
+  self="$(readlink -f "$0")"
+  printf '[Unit]\nDescription=Claude reviewer token expiry check (PC-AI install-claude-reviewer-token.sh)\n\n[Service]\nType=oneshot\nEnvironment=PATH=%%h/.local/bin:/usr/local/bin:/usr/bin:/bin\nExecStart=%s --check-notify --config-dir %s\n' \
+    "$self" "$config_dir" > "$unit_dir/claude-reviewer-token-check.service"
+  printf '[Unit]\nDescription=Daily Claude reviewer token expiry check\n\n[Timer]\nOnCalendar=daily\nPersistent=true\nRandomizedDelaySec=1h\n\n[Install]\nWantedBy=timers.target\n' \
+    > "$unit_dir/claude-reviewer-token-check.timer"
   systemctl --user daemon-reload
+  systemctl --user enable --now claude-reviewer-token-check.timer
   if systemctl --user show merge-autopilot.service -p Environment | grep -q "CLAUDE_CONFIG_DIR=$config_dir"; then
     touch "$HOME/.local/state/merge-autopilot/DRAIN"
     echo "drop-in installed; DRAIN requested (the service restarts once its running reviews finish)"

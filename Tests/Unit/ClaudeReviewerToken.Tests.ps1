@@ -14,10 +14,11 @@ BeforeAll {
     # A fake token with the real shape; never a real credential.
     $script:Fake = 'sk-ant-oat01-' + ('A' * 95)
 
-    function Invoke-Helper([string]$Stdin, [string[]]$HelperArgs) {
+    function Invoke-Helper([string]$Stdin, [string[]]$HelperArgs, [string]$PathPrefix = '') {
         $unix = ($script:Helper -replace '\\', '/') -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLower() }
         $quoted = ($HelperArgs | ForEach-Object { "'$_'" }) -join ' '
-        $out = $Stdin | & $script:Bash -c "bash '$unix' $quoted" 2>&1
+        $envPrefix = if ($PathPrefix) { "PATH='${PathPrefix}':`$PATH " } else { '' }
+        $out = $Stdin | & $script:Bash -c "${envPrefix}bash '$unix' $quoted" 2>&1
         [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($out | Out-String) }
     }
 }
@@ -67,6 +68,29 @@ Describe 'install-claude-reviewer-token.sh' -Tag 'Unit', 'Windows' {
         $later = [DateTimeOffset]::UtcNow.AddDays(200).ToUnixTimeMilliseconds()
         [IO.File]::WriteAllText($creds, "{`"claudeAiOauth`":{`"expiresAt`":$later}}")
         (Invoke-Helper '' @('--check', '--config-dir', $script:UnixDir)).Code | Should -Be 0
+    }
+
+    It 'check-notify posts to the bus only when the check fails' {
+        # A fake agent-bus records its arguments, so the test never posts to the real bus.
+        $fake = Join-Path $script:Dir 'bin'
+        New-Item -ItemType Directory $fake | Out-Null
+        [IO.File]::WriteAllText((Join-Path $fake 'agent-bus'), "#!/bin/sh`nprintf '%s\n' `"`$@`" > `"`$(dirname `"`$0`")/posted`"`n")
+        $fakeUnix = ($fake -replace '\\', '/') -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLower() }
+        & $script:Bash -c "chmod +x '$fakeUnix/agent-bus'"
+        $creds = Join-Path $script:Dir '.credentials.json'
+        $posted = Join-Path $fake 'posted'
+
+        $later = [DateTimeOffset]::UtcNow.AddDays(200).ToUnixTimeMilliseconds()
+        [IO.File]::WriteAllText($creds, "{`"claudeAiOauth`":{`"expiresAt`":$later}}")
+        (Invoke-Helper '' @('--check-notify', '--config-dir', $script:UnixDir) $fakeUnix).Code | Should -Be 0
+        Test-Path $posted | Should -BeFalse
+
+        $soon = [DateTimeOffset]::UtcNow.AddDays(10).ToUnixTimeMilliseconds()
+        [IO.File]::WriteAllText($creds, "{`"claudeAiOauth`":{`"expiresAt`":$soon}}")
+        (Invoke-Helper '' @('--check-notify', '--config-dir', $script:UnixDir) $fakeUnix).Code | Should -Be 6
+        $sent = Get-Content -Raw $posted
+        $sent | Should -Match 'machine-hygiene'
+        $sent | Should -Match 'days left'
     }
 
     It 'writes nothing in dry-run mode' {

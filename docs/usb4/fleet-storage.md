@@ -331,8 +331,15 @@ for credential changes.
 are the only record of when it runs out. To see how much time is left, run this
 in the WSL distro:
 `~/.local/share/claude-reviewer-token/install-claude-reviewer-token.sh --check`.
-It exits 6 when fewer than 30 days remain. When you install a token, set a
-calendar reminder about 11 months after the ISSUED date.
+It exits 6 when fewer than 30 days remain.
+
+`-Service` also installs the user timer `claude-reviewer-token-check.timer`,
+which runs `--check-notify` once a day. When the check fails, it posts a
+high-priority status message to agent-bus thread `machine-hygiene`. The
+message carries the day count, not the token. As a backup, set a calendar
+reminder about 11 months after the ISSUED date. To revert the timer, run
+`systemctl --user disable --now claude-reviewer-token-check.timer` and remove
+its two unit files.
 
 [ClaudeReviewerToken.Tests.ps1](../../Tests/Unit/ClaudeReviewerToken.Tests.ps1)
 covers the refusal of non-token input, the merge and dry-run behaviour, and

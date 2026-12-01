@@ -13,6 +13,7 @@ BeforeAll {
     foreach ($name in @(
             'Get-PcaiMediaLoadedBridgePath',
             'Import-PcaiMediaManagedBridge',
+            'Resolve-PcaiMediaBridgeFilePath',
             'Initialize-PcaiMediaFFI')) {
         $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name

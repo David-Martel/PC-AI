@@ -43,7 +43,13 @@ while [ $# -gt 0 ]; do
       CREDS="$config_dir/.credentials.json" python3 - <<'PY'
 import json, os, sys, time
 with open(os.environ["CREDS"], encoding="utf-8") as fh:
-    exp = (json.load(fh).get("claudeAiOauth") or {}).get("expiresAt") or 0
+    oauth = json.load(fh).get("claudeAiOauth") or {}
+if oauth.get("refreshToken"):
+    # An interactive login renews itself until refreshTokenExpiresAt, which can be under 30 days away
+    # for its whole life; a daily alert would fire all month. sentinel-utils #1684 warns 72 h ahead.
+    print("claude reviewer login is interactive (has a refresh token); its expiry is watched by the autopilot (sentinel-utils #1684)")
+    sys.exit(0)
+exp = oauth.get("expiresAt") or 0
 days = int((exp / 1000 - time.time()) // 86400)
 print(f"claude reviewer token: {days} days left (expiresAt {time.strftime('%Y-%m-%d', time.gmtime(exp / 1000))})")
 sys.exit(6 if days < 30 else 0)

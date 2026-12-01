@@ -441,6 +441,14 @@ in the WSL distro:
 `~/.local/share/claude-reviewer-token/install-claude-reviewer-token.sh --check`.
 It exits 6 when fewer than 30 days remain.
 
+The 30-day window applies only to a setup-token. An interactive login
+(`claude auth login`) has a refresh token, and its `refreshTokenExpiresAt` can
+stay less than 30 days away for its whole life: the login made on 2026-12-01
+ends on 2026-12-30. For such a login, `--check` reports "interactive" and exits
+0. The 72-hour warning in sentinel-utils #1684, which reads
+`refreshTokenExpiresAt`, covers that case. Without this, a daily alert would
+fire for the whole month.
+
 `-Service` also installs the user timer `claude-reviewer-token-check.timer`,
 which runs `--check-notify` once a day. When the check fails, it posts a
 high-priority status message to agent-bus thread `machine-hygiene`. The

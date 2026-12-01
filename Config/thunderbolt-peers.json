@@ -229,6 +229,33 @@
       "linkSpeedIsHardwareMaximum": false,
       "measuredPayloadGbpsSamples": [7.86, 12.90, 14.12],
       "notes": "Measured host-port control via MS01 Plugable DFP7 (usb4-win, ifIndex=302) -> dtm-p1gen9 host Ethernet 5 (ifIndex=62) under USB4\\ROOT_DEVICE_ROUTER&VID_8086&PID_E333 (integrated CPU USB4 Host Router FW 11.7): three 512 MiB scoped LLA HTTP transfers at 7.86/12.90/14.12 Gb/s; ShareTBService/TBService/SharedAccess Running throughout, no default-route changes. Qualifies cable and Plugable port only (host_port_control_only), NOT the required two-hub inter-dock path."
+    },
+    {
+      "linkId": "carbon-two-gen9-usb4-direct",
+      "sourceHost": "dtm-carbon-two",
+      "sourceInterface": "Ethernet 5",
+      "sourceHubModel": "Intel USB4 Root Router PID_A73E (Direct Host Port)",
+      "sourceHubId": "USB4\\ROOT_DEVICE_ROUTER&VID_8086&PID_A73E\\4&28865647&0&0",
+      "targetHost": "dtm-p1gen9",
+      "targetInterface": "Ethernet 11",
+      "targetHubModel": "Intel USB4 Root Router (1.0) PID_E333 (Direct Host Port)",
+      "targetHubId": "USB4\\ROOT_DEVICE_ROUTER&VID_8086&PID_E333\\4&e448b37&0&0",
+      "linkIntent": "routed-p2p",
+      "bridgeDomain": null,
+      "l3Subnets": ["172.31.251.240/30", "fd00:7462:7032::/64"],
+      "lifecycleStateHint": "ready",
+      "alwaysOnTransitCapable": false,
+      "observedTopologyClass": "host_port_control",
+      "qualificationScope": "direct_host_port_pair_measured",
+      "windowsReportedLinkSpeedBps": 20000000000,
+      "linkSpeedIsNominalDriverDisplay": true,
+      "linkSpeedIsHardwareMaximum": false,
+      "measuredPayloadGbpsSamples": [3.18, 5.58],
+      "expectedPeerMacs": {
+        "dtm-carbon-two": "10-C5-05-C4-3A-54",
+        "dtm-p1gen9": "F0-1C-71-93-EB-7B"
+      },
+      "notes": "Direct cable between CPU host ports, no hub. Observed 2026-12-01: carbon-two Ethernet 5 (USB4 P2P Network Adapter #2, GUID 1139cfda-1612-4e30-9986-4bd36a565805) <-> dtm-p1gen9 Ethernet 11 (USB4 P2P Network Adapter #6, GUID ccae42aa-9338-40d9-9b13-b637b33df175). Addressed by a two-host pcai-tb route-plan (transit_hosts=[], plan dafcf517a8105343): 172.31.251.241/30 on carbon-two and 172.31.251.242/30 on Gen9, the deterministic pairwise derivation. MTU 62000 on both ends. Deterministic LLA/ULA (fe80::d700:c2, fd00:7462:7032::c2 <-> fe80::d700:9, fd00:7462:7032::9) with /128 peer routes. iperf3 3.22.1, 4 streams, 6 s, TCP receiver goodput over the /30: 3.18 Gb/s Gen9->carbon-two and 5.58 Gb/s carbon-two->Gen9; adapter rate 20 Gbps is the nominal driver display. Gen9 MACs are per adapter instance: an earlier enrollment pinned 08-93-C1-7B-39-51, which disappeared when the cable path changed, so re-observe after any replug. Not an L2 bridge: no MAC Bridge miniport exists on Gen9; ms_l2bridge is only the default binding."
     }
   ],
   "peers": {},

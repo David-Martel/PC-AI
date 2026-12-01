@@ -47,6 +47,8 @@ SSH_CONNECT_TIMEOUT = 6
 # outer deadline allows for them; otherwise it can kill a listener before its
 # firewall cleanup runs.
 SESSION_SECONDS = 60
+TRANSPORT_STARTUP_SECONDS = SSH_CONNECT_TIMEOUT + SESSION_SECONDS
+OUTER_DEADLINE_OVERHEAD_SECONDS = TRANSPORT_STARTUP_SECONDS + CLEANUP_SECONDS
 # The listener stops iperf3 this long before its budget ends, to remove its
 # firewall rule; equals $cleanupReserveSeconds in the endpoint (checked by tests).
 LISTENER_CLEANUP_RESERVE_SECONDS = 15
@@ -138,15 +140,14 @@ def role_budget(edge, role):
     client = STARTUP_SECONDS + edge['seconds'] + CLIENT_GRACE_SECONDS + CLEANUP_SECONDS
     if role == 'client':
         return client
+    # Poll for at least as long as a cold listener may take to bind.
+    ready = STARTUP_SECONDS + CLEANUP_SECONDS
     if role == 'ready':
-        # Poll for at least as long as a cold listener may take to bind.
-        return STARTUP_SECONDS + CLEANUP_SECONDS
-    # Timeline on the listener's clock: it binds within STARTUP_SECONDS; only then
-    # does the coordinator start the client, whose SSH connection and session
-    # start (outside the client's own clock) precede the client's whole budget.
-    # The listener stops iperf3 LISTENER_CLEANUP_RESERVE_SECONDS before its budget
-    # ends, so add that reserve on top.
-    return (STARTUP_SECONDS + SSH_CONNECT_TIMEOUT + SESSION_SECONDS + client
+        return ready
+    # Readiness starts alongside the listener and may take its whole outer
+    # deadline. The client starts afterward with its own SSH and shell startup.
+    ready_outer_deadline = ready + OUTER_DEADLINE_OVERHEAD_SECONDS
+    return (ready_outer_deadline + TRANSPORT_STARTUP_SECONDS + client
             + LISTENER_CLEANUP_RESERVE_SECONDS)
 
 
@@ -165,7 +166,7 @@ def run_endpoint(artifacts, edge, role, allow_firewall):
     try:
         response = subprocess.run(prefix + ['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', loader],
                                   input=payload.encode('utf-8'), capture_output=True,
-                                  timeout=budget + SSH_CONNECT_TIMEOUT + SESSION_SECONDS + CLEANUP_SECONDS)
+                                  timeout=budget + OUTER_DEADLINE_OVERHEAD_SECONDS)
     except subprocess.TimeoutExpired:
         raise ValueError(f'{role} endpoint did not finish within its outer deadline') from None
     if response.returncode:

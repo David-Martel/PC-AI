@@ -7,10 +7,17 @@ BeforeAll {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile($modulePath, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Media module must parse before loader verification.' }
-    foreach ($name in @('Get-PcaiMediaLoadedBridgePath', 'Import-PcaiMediaManagedBridge', 'Initialize-PcaiMediaFFI')) {
+    # Every function Initialize-PcaiMediaFFI calls must be extracted here. A missing
+    # helper makes the loader's catch block turn "command not found" into $false, so
+    # the rejection cases would pass for the wrong reason (PR #467 review).
+    foreach ($name in @(
+            'Get-PcaiMediaLoadedBridgePath',
+            'Import-PcaiMediaManagedBridge',
+            'Initialize-PcaiMediaFFI')) {
         $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $true)
+        if (-not $definition) { throw "PcaiMedia.psm1 no longer defines $name." }
         . ([scriptblock]::Create($definition.Extent.Text))
     }
     function Get-PcaiProjectRoot { $script:FixtureRepo }
@@ -53,14 +60,28 @@ Describe 'Standalone media bridge bundle selection' {
         } finally { Pop-Location }
     }
 
+    # The other bridge exists on disk so the loader reaches its identity check: a
+    # missing file would also return $false, but through a different error.
     It 'rejects a bridge already loaded from a different directory' {
-        Mock Get-PcaiMediaLoadedBridgePath { Join-Path $script:FixtureRepo 'previous/PcaiNative.dll' }
-        Initialize-PcaiMediaFFI -WarningAction SilentlyContinue | Should -BeFalse
+        $previous = Join-Path $script:FixtureRepo 'previous/PcaiNative.dll'
+        [void](New-Item -ItemType File -Path $previous -Force)
+        Mock Get-PcaiMediaLoadedBridgePath { $previous }
+        # Not -WarningVariable: Initialize-PcaiMediaFFI is not an advanced function, so
+        # common parameters are ignored. Redirect the warning stream instead.
+        $output = Initialize-PcaiMediaFFI 3>&1
+        @($output | Where-Object { $_ -is [bool] }) | Should -Be @($false)
+        "$(@($output | Where-Object { $_ -is [Management.Automation.WarningRecord] }))" | Should -BeLike '*A different PcaiNative bridge is already loaded*'
         Should -Invoke Import-PcaiMediaManagedBridge -Times 0
     }
 
     It 'rejects a loader that reused another assembly during initialization' {
-        Mock Import-PcaiMediaManagedBridge { Join-Path $script:FixtureRepo 'racing/PcaiNative.dll' }
-        Initialize-PcaiMediaFFI -WarningAction SilentlyContinue | Should -BeFalse
+        $racing = Join-Path $script:FixtureRepo 'racing/PcaiNative.dll'
+        [void](New-Item -ItemType File -Path $racing -Force)
+        Mock Import-PcaiMediaManagedBridge { $racing }
+        # Not -WarningVariable: Initialize-PcaiMediaFFI is not an advanced function, so
+        # common parameters are ignored. Redirect the warning stream instead.
+        $output = Initialize-PcaiMediaFFI 3>&1
+        @($output | Where-Object { $_ -is [bool] }) | Should -Be @($false)
+        "$(@($output | Where-Object { $_ -is [Management.Automation.WarningRecord] }))" | Should -BeLike '*Managed loading reused another PcaiNative bridge*'
     }
 }

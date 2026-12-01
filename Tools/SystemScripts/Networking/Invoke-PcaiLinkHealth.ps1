@@ -911,7 +911,8 @@ function Compare-PcaiUsb4Instance {
     .OUTPUTS
     Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
     Registered, Missing (absent local link-local addresses), HostRoutes, PreviousRoutes,
-    RequiredRoutes, RoutesMissing and RepairComplete (Registered and no required route missing).
+    RequiredRoutes, RoutesMissing and RepairComplete (Registered and no required route missing;
+    for a New, IndexChanged or PendingRepair instance also observed Up).
     Replaced: ledger instances whose GUID is no longer present.
     #>
     [CmdletBinding()]
@@ -951,7 +952,10 @@ function Compare-PcaiUsb4Instance {
             PreviousRoutes = $previousRoutes
             RequiredRoutes = $required
             RoutesMissing = $routesMissing
-            RepairComplete = [bool]($registered -and $routesMissing.Count -eq 0)
+            # A repair candidate is complete only when observed Up: a down adapter cannot show its
+            # peer routes, so "nothing required while down" must not clear a pending recovery and
+            # forget the carried routes (codex review of #466 at 8aae4aea).
+            RepairComplete = [bool]($registered -and $routesMissing.Count -eq 0 -and ($a.Status -eq 'Up' -or $instance -notin @('New', 'IndexChanged', 'PendingRepair')))
         }
     }
     return [pscustomobject]@{

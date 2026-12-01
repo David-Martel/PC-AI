@@ -208,7 +208,8 @@ status root) and on each run
 1. classifies each USB4 adapter as Same, New, IndexChanged or PendingRepair against the ledger
    and checks that it carries this host's link-local addresses (`pcai-tb identity`) and the
    registry peers' `/128` routes the replaced instance carried. A new instance stays
-   `pendingRepair` in the ledger, with its carried routes, until both are back, so one that was
+   `pendingRepair` in the ledger, with its carried routes, until both are seen back on an Up
+   adapter (a run that sees it down keeps it pending), so one that was
    down when first seen, whose repair was refused or failed, or whose `register` found no peer, is
    planned again on a later run. A run whose steps exit 0 but leave a carried route missing
    reports `ReregistrationIncomplete` (warn);

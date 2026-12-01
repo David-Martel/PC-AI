@@ -172,8 +172,14 @@ $success = & (Get-Module PcaiMedia) {
     Initialize-PcaiMediaFFI
 } $Root
 if (-not $success) { throw 'Fresh-process managed loading failed.' }
-$assembly = [Reflection.Assembly]::LoadFrom($DllPath)
-if ($assembly.Location -ne $DllPath) { throw 'Another assembly path was reused.' }
+$assembly = & (Get-Module PcaiMedia) {
+    param($SelectedDll)
+    $canonical = Resolve-PcaiMediaBridgeFilePath -Path $SelectedDll
+    [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object {
+        $_.Location -and (Resolve-PcaiMediaBridgeFilePath -Path $_.Location).Equals($canonical, [StringComparison]::OrdinalIgnoreCase)
+    } | Select-Object -First 1
+} $DllPath
+if (-not $assembly) { throw 'The initializer did not load the selected fixture assembly.' }
 Write-Output 'fresh-bridge-loaded'
 '@ | Set-Content -LiteralPath $probe
                 $shell = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })

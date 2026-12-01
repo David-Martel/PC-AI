@@ -30,6 +30,28 @@ try {
     exit 1
 }
 '''
+# Each endpoint gets one lifetime budget and derives its own deadlines from it.
+# A cold Windows endpoint pays for SSH, a default-shell start, Add-Type and its
+# first CIM adapter and firewall queries before iperf3 runs. On 2026-12-01 those
+# queries took 10-18 s each, a Gen9 SSH session took 13-21 s, and a listener
+# bound about 50 s after launch. STARTUP_SECONDS covers that with headroom.
+STARTUP_SECONDS = 120
+# iperf3 client runtime beyond the timed test: connect, result exchange and exit.
+CLIENT_GRACE_SECONDS = 25
+# Time after the endpoint's budget for firewall cleanup and the transport to exit.
+CLEANUP_SECONDS = 30
+SSH_CONNECT_TIMEOUT = 6
+# The endpoint's clock starts inside its script. Session set-up, the remote
+# default shell (a profile-loading PowerShell on Gen9, whose profile load was
+# logged at 40-46 s on 2026-12-01) and the inner pwsh start come first, so the
+# outer deadline allows for them; otherwise it can kill a listener before its
+# firewall cleanup runs.
+SESSION_SECONDS = 60
+TRANSPORT_STARTUP_SECONDS = SSH_CONNECT_TIMEOUT + SESSION_SECONDS
+OUTER_DEADLINE_OVERHEAD_SECONDS = TRANSPORT_STARTUP_SECONDS + CLEANUP_SECONDS
+# The listener stops iperf3 this long before its budget ends, to remove its
+# firewall rule; equals $cleanupReserveSeconds in the endpoint (checked by tests).
+LISTENER_CLEANUP_RESERVE_SECONDS = 15
 MANAGEMENT = re.compile(r'(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,126}\Z')
 HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]{0,62}\Z')
 
@@ -113,18 +135,39 @@ def load_sources():
     return revision, artifacts
 
 
+def role_budget(edge, role):
+    """Return the seconds an endpoint may live, measured from its own start."""
+    client = STARTUP_SECONDS + edge['seconds'] + CLIENT_GRACE_SECONDS + CLEANUP_SECONDS
+    if role == 'client':
+        return client
+    # Readiness can begin polling before the listener finishes its own SSH
+    # and shell startup. Give the listener time to bind and be observed.
+    ready = TRANSPORT_STARTUP_SECONDS + STARTUP_SECONDS + CLEANUP_SECONDS
+    if role == 'ready':
+        return ready
+    # Readiness starts alongside the listener and may take its whole outer
+    # deadline. The client starts afterward with its own SSH and shell startup.
+    ready_outer_deadline = ready + OUTER_DEADLINE_OVERHEAD_SECONDS
+    return (ready_outer_deadline + TRANSPORT_STARTUP_SECONDS + client
+            + LISTENER_CLEANUP_RESERVE_SECONDS)
+
+
 def run_endpoint(artifacts, edge, role, allow_firewall):
     local, peer = ('client', 'server') if role == 'client' else ('server', 'client')
     destination = edge[local]['management']
-    prefix = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=6', destination] if destination else []
+    prefix = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+              '-o', f'ConnectTimeout={SSH_CONNECT_TIMEOUT}', destination] if destination else []
     loader = base64.b64encode(SCRIPT_LOADER.encode('utf-16-le')).decode('ascii')
+    budget = role_budget(edge, role)
     request = {k: edge[k] for k in ('tcp_port', 'seconds', 'streams')}
-    request.update(role=role, local=edge[local], peer=edge[peer], allow_temporary_firewall=allow_firewall)
+    request.update(role=role, local=edge[local], peer=edge[peer], allow_temporary_firewall=allow_firewall,
+                   budget_seconds=budget)
     payload = json.dumps({'endpoint': artifacts[ENDPOINT].decode('utf-8-sig'),
                           'runner': artifacts[PROCESS_RUNNER].decode('utf-8-sig'), 'request': request})
     try:
         response = subprocess.run(prefix + ['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', loader],
-                                  input=payload.encode('utf-8'), capture_output=True, timeout=edge['seconds'] + 110)
+                                  input=payload.encode('utf-8'), capture_output=True,
+                                  timeout=budget + OUTER_DEADLINE_OVERHEAD_SECONDS)
     except subprocess.TimeoutExpired:
         raise ValueError(f'{role} endpoint did not finish within its outer deadline') from None
     if response.returncode:
@@ -192,8 +235,8 @@ def receiver_intervals(evidence, key):
 def describe_edge(client, server):
     """Summarize optional endpoint observations without changing admission."""
     return {
-        'client': {field: client.get(field) for field in ('index', 'mtu', 'link')},
-        'server': {field: server.get(field) for field in ('index', 'mtu', 'link')},
+        'client': {field: client.get(field) for field in ('index', 'mtu', 'link', 'startup_seconds')},
+        'server': {field: server.get(field) for field in ('index', 'mtu', 'link', 'startup_seconds')},
         'client_to_server_receiver_intervals_gbps': receiver_intervals(server, 'sum'),
         'server_to_client_receiver_intervals_gbps': receiver_intervals(client, 'sum_bidir_reverse'),
     }
@@ -204,12 +247,21 @@ def test_edge(artifacts, edge, allow_firewall):
     try:
         with ThreadPoolExecutor(max_workers=1) as worker:
             listening = worker.submit(run_endpoint, artifacts, edge, 'listen', allow_firewall)
-            ready = run_endpoint(artifacts, edge, 'ready', False)
-            if ready.get('ready') is not True:
-                # Preserve the receiver's admission error after its bounded job ends.
-                listening.result()
-                raise ValueError('USB4 benchmark listener was not ready on its exact address')
-            client = run_endpoint(artifacts, edge, 'client', False)
+            try:
+                ready = run_endpoint(artifacts, edge, 'ready', False)
+                if ready.get('ready') is not True:
+                    raise ValueError('USB4 benchmark listener was not ready on its exact address within '
+                                     f"{role_budget(edge, 'ready')} s")
+                client = run_endpoint(artifacts, edge, 'client', False)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as failure:
+                # The listener ends within its own budget. Report why it stopped with the failure,
+                # since a listener expiry before the client connects explains most client errors.
+                try:
+                    listening.result()
+                    outcome = 'listener exited without error'
+                except (OSError, ValueError, TypeError, KeyError, AttributeError) as stopped:
+                    outcome = f'listener: {stopped}'
+                raise ValueError(f'{failure}; {outcome}') from None
             server = listening.result()
         test.update(client=client, server=server)
         test['rates'] = qualify(edge, client, server)

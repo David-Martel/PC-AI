@@ -4,6 +4,9 @@ Run one bound endpoint of the Windows USB4 TCP hardware test.
 .DESCRIPTION
 Use the hardware test coordinator to supply the endpoint request and trusted
 bounded process runner. The ready role only polls for the selected listener.
+Every deadline comes from the request's budget_seconds, counted from this
+script's start, so a cold start (first CIM queries, Add-Type) cannot push
+iperf3 past the coordinator's outer deadline. See usb4_tcp_hil.py::role_budget.
 #>
 [CmdletBinding()]
 param(
@@ -12,7 +15,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$endpointClock = [Diagnostics.Stopwatch]::StartNew()
 $firewallGroup = 'PC-AI USB4 TCP HIL'
+# Kept back from the budget for firewall rule removal and result output.
+# Must stay below CLEANUP_SECONDS in usb4_tcp_hil.py (checked by its tests).
+$cleanupReserveSeconds = 15
+# iperf3 client runtime beyond the timed test; equals CLIENT_GRACE_SECONDS in usb4_tcp_hil.py.
+$clientGraceSeconds = 25
 
 function Get-LinkLocalAddress([string]$Address) {
     $parsed = $null
@@ -94,6 +103,11 @@ if ($port -lt 1024 -or $port -gt 65535 -or $seconds -lt 2 -or $seconds -gt 15 -o
     $streams -lt 1 -or $streams -gt 8 -or $Request.allow_temporary_firewall -isnot [bool]) {
     throw 'Expected a non-privileged TCP port, 2–15 seconds, 1–8 streams, and an explicit firewall choice.'
 }
+if ($Request.budget_seconds -isnot [int] -and $Request.budget_seconds -isnot [long]) {
+    throw 'Expected an integer endpoint budget_seconds from the coordinator.'
+}
+$budget = [int]$Request.budget_seconds
+if ($budget -lt 1 -or $budget -gt 900) { throw 'Expected an endpoint budget of 1–900 seconds.' }
 $adapterGuid = [guid]$Request.local.adapter_guid
 $localMac = ConvertTo-MacKey $Request.local.mac
 $peerMac = ConvertTo-MacKey $Request.peer.mac
@@ -135,7 +149,8 @@ if ($file -isnot [IO.FileInfo] -or $file.PSDrive.DisplayRoot -or
 $executable = $file.FullName
 
 if ($Request.role -eq 'ready') {
-    $clock = [Diagnostics.Stopwatch]::StartNew()
+    # Poll until the budget ends, not for a fixed window: a cold listener binds
+    # only after its own CIM and firewall queries, which this process pays for too.
     $ready = $false
     $scopedAddress = [Net.IPAddress]::Parse($source)
     do {
@@ -150,7 +165,7 @@ if ($Request.role -eq 'ready') {
             }
         }
         if (-not $ready) { Start-Sleep -Milliseconds 150 }
-    } until ($ready -or $clock.Elapsed.TotalSeconds -ge 20)
+    } until ($ready -or $endpointClock.Elapsed.TotalSeconds -ge $budget)
     @{ ready = $ready } | ConvertTo-Json -Compress
     return
 }
@@ -184,11 +199,20 @@ $version = $Matches[1]
 $arguments = @('-6', '-B', $source, '-p', "$port", '--json')
 if ($Request.role -eq 'listen') {
     $arguments += @('-s', '-1')
-    # Allow cold remote listener discovery before the benchmark client starts.
-    $processTimeout = $seconds + 45
 } else {
     $arguments += @('-c', $target, '--connect-timeout', '4000', '--bidir', '-P', "$streams", '-t', "$seconds")
-    $processTimeout = $seconds + 25
+}
+function Get-ProcessTimeout {
+    # The listener waits for the rest of its budget, which the coordinator sizes to
+    # cover a client's cold start. The client needs only the test plus its grace.
+    $startup = $endpointClock.Elapsed.TotalSeconds
+    $remaining = $budget - [int][Math]::Ceiling($startup) - $cleanupReserveSeconds
+    $needed = if ($Request.role -eq 'listen') { $seconds + 5 } else { $seconds + $clientGraceSeconds }
+    if ($remaining -lt $needed) {
+        throw ("Endpoint start-up took {0:N1} s of its {1} s budget, leaving {2} s for iperf3 (needs {3} s)." -f
+            $startup, $budget, $remaining, $needed)
+    }
+    if ($Request.role -eq 'listen') { $remaining } else { $needed }
 }
 $ruleName = $null
 $listenerMutex = $null
@@ -213,6 +237,8 @@ try {
         }
     }
     $before = Get-Usb4Counters
+    $processTimeout = Get-ProcessTimeout
+    $startupSeconds = $endpointClock.Elapsed.TotalSeconds
     $processResult = Invoke-VigilBoundedProcess -FilePath $executable -Arguments $arguments -TimeoutSeconds $processTimeout
     if ($processResult.ExitCode -ne 0 -and -not $processResult.Stdout.Trim()) {
         throw "iperf3 $($Request.role) failed (exit $($processResult.ExitCode)): $($processResult.Stderr.Trim())"
@@ -254,6 +280,7 @@ $identifierMode = try {
     version = $version
     binary_sha256 = $binaryHash
     mtu = $mtu
+    startup_seconds = [Math]::Round($startupSeconds, 1)
     link = @{
         tx_bps = if ($adapter.TransmitLinkSpeed -gt 0) { [uint64]$adapter.TransmitLinkSpeed }
         rx_bps = if ($adapter.ReceiveLinkSpeed -gt 0) { [uint64]$adapter.ReceiveLinkSpeed }

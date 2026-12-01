@@ -28,8 +28,12 @@ function Invoke-VigilBoundedProcess {
     if ($Arguments -contains '--version') {
         return @{ ExitCode = 0; Stdout = 'iperf 3.22'; Stderr = '' }
     }
-    $expectedTimeout = if ($Request.role -eq 'listen') { 48 } else { 28 }
-    if ($TimeoutSeconds -ne $expectedTimeout -or
+    # A listener waits for the rest of its budget less the 15 s cleanup reserve and its
+    # whole-second start-up; a client waits for the test plus its 25 s grace.
+    $timeoutValid = if ($Request.role -eq 'listen') {
+        $TimeoutSeconds -le $Request.budget_seconds - 16 -and $TimeoutSeconds -ge $Request.budget_seconds - 20
+    } else { $TimeoutSeconds -eq 28 }
+    if (-not $timeoutValid -or
         ($Arguments[0..5] -join ' ') -ne '-6 -B fe80::1%25 -p 42000 --json') {
         throw 'The process was not bounded and bound to the selected USB4 source.'
     }
@@ -128,9 +132,11 @@ function Remove-NetFirewallRule {
     $fixtureState.Removed++
 }
 
-function Invoke-FixtureEndpoint([string]$Role, [bool]$Firewall = $false) {
+function Invoke-FixtureEndpoint([string]$Role, [bool]$Firewall = $false, $Budget = $null) {
+    if ($null -eq $Budget) { $Budget = if ($Role -eq 'listen') { 120 } else { 60 } }
     $request = @{
         role = $Role; tcp_port = 42000; seconds = 3; streams = 2; allow_temporary_firewall = $Firewall
+        budget_seconds = $Budget
         local = @{ host = [Environment]::MachineName; adapter_guid = $fixtureGuid; mac = '02-00-00-00-00-01'; ip = 'fe80::1'; iperf_path = $fixturePath }
         peer = @{ host = 'fixture-peer'; mac = '02-00-00-00-00-02'; ip = 'fe80::2' }
     }
@@ -339,12 +345,57 @@ function Test-ListenerReportsExactRuleWhenFirewallCleanupFails {
     }
 }
 
+# Protects: a cold endpoint fails with its own start-up cause instead of an outer deadline.
+# Detects: a listener or client starting iperf3 with less time than the test needs, or an
+# exhausted budget leaking the temporary firewall rule. Measured 2026-12-01: cold CIM and
+# firewall queries took 10-18 s each, so start-up can consume most of a fixed deadline.
+# Needs: PowerShell 7 and the synthetic providers above.
+# Breadcrumb: Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1::Get-ProcessTimeout.
+function Test-EndpointRefusesExhaustedBudgetAndKeepsCustody {
+    foreach ($case in @(@('listen', 20), @('client', 40))) {
+        try {
+            Invoke-FixtureEndpoint -Role $case[0] -Firewall ($case[0] -eq 'listen') -Budget $case[1] | Out-Null
+            throw "The $($case[0]) started iperf3 without time for the test."
+        } catch {
+            if ($_.Exception.Message -notlike '*start-up took*budget*' -or $fixtureState.Transfers -ne 0 -or
+                $fixtureState.Added -ne $fixtureState.Removed) { throw }
+        }
+    }
+    foreach ($budget in @($null, '120', 0)) {
+        $request = @{
+            role = 'client'; tcp_port = 42000; seconds = 3; streams = 2; allow_temporary_firewall = $false
+            local = @{ host = [Environment]::MachineName; adapter_guid = $fixtureGuid; mac = '02-00-00-00-00-01'; ip = 'fe80::1'; iperf_path = $fixturePath }
+            peer = @{ host = 'fixture-peer'; mac = '02-00-00-00-00-02'; ip = 'fe80::2' }
+        }
+        if ($null -ne $budget) { $request.budget_seconds = $budget }
+        try {
+            & $endpoint -Request $request -ProcessRunnerSource $fixtureRunner | Out-Null
+            throw "The endpoint accepted budget '$budget'."
+        } catch {
+            if ($_.Exception.Message -notlike '*budget*' -or $_.Exception.Message -like 'The endpoint accepted*') { throw }
+        }
+    }
+}
+
+# Protects: readiness polling that lasts as long as the coordinator allows.
+# Detects: a fixed readiness window (formerly 20 s) that ends before a cold listener binds.
+# Needs: PowerShell 7; no listener exists on the fixture port, so polling runs to the budget.
+# Breadcrumb: Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1::ready role.
+function Test-ReadyPollsForItsWholeBudget {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $result = Invoke-FixtureEndpoint -Role ready -Budget 2
+    if ($result.ready -ne $false -or $clock.Elapsed.TotalSeconds -lt 2 -or $clock.Elapsed.TotalSeconds -gt 10) {
+        throw "Ready polling did not follow its 2 s budget (took $($clock.Elapsed.TotalSeconds) s)."
+    }
+}
+
 try {
     foreach ($selector in @('Test-ClientUsesScopedOnLinkRouteAndCounters', 'Test-ClientRejectsWrongNeighborIpOrMac',
             'Test-ClientRediscoversOnlyTheEnrolledNeighbor', 'Test-ClientReportsLinkAndIdentifierMode',
             'Test-ClientRejectsFlatReceiveOrTransmitCounter', 'Test-ListenerRemovesScopedFirewallRuleAfterSuccess',
             'Test-ListenerPreservesTimeoutAndRemovesScopedFirewallRule', 'Test-ListenerNamesAndPreservesAbandonedFirewallRules',
-            'Test-ListenerRefusesCompetingMutexOwner', 'Test-ListenerReportsExactRuleWhenFirewallCleanupFails')) {
+            'Test-ListenerRefusesCompetingMutexOwner', 'Test-ListenerReportsExactRuleWhenFirewallCleanupFails',
+            'Test-EndpointRefusesExhaustedBudgetAndKeepsCustody', 'Test-ReadyPollsForItsWholeBudget')) {
         $fixtureState = @{
             NextHop = '::'; DestinationPrefix = 'fe80::/64'; NeighborIp = 'fe80::2%25'; NeighborMac = '02-00-00-00-00-02'
             Counter = 0; FlatRx = $false; FlatTx = $false; Timeout = $false; Transfers = 0

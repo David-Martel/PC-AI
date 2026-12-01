@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+from typing import cast
 import unittest
 from unittest.mock import patch
 
@@ -168,36 +169,99 @@ class Usb4HilControls(unittest.TestCase):
             self.assertIn('fixture-name', result['error'])
             self.assertNotIn('client', [call.args[2] for call in run.call_args_list])
 
-    # Protects: the remote transport gives the owned listener time to exit and clean up.
-    # Detects: the outer timeout cutting off the remote job or leaving too little time for cleanup.
-    # Needs: PowerShell endpoint source, a synthetic profile and a subprocess mock. No network.
-    # Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::run_endpoint and Invoke-PcaiUsb4TcpEndpoint.ps1::$processTimeout.
+    # Protects: the remote transport gives each endpoint its whole budget plus time to exit and clean up.
+    # Detects: an outer timeout that cuts off the remote job before the endpoint's own budget ends (which
+    # leaks the listener's firewall rule), a request that omits the budget, or coordinator and endpoint
+    # grace/reserve constants drifting apart.
+    # Needs: the PowerShell endpoint source, a synthetic profile and a subprocess mock. No network.
+    # Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::run_endpoint and Invoke-PcaiUsb4TcpEndpoint.ps1::Get-ProcessTimeout.
     def test_remote_listener_deadline_leaves_time_for_owned_cleanup(self):
-        endpoint_source = (source.parents[2] / hil.ENDPOINT).read_bytes()
-        job_graces = re.findall(r'^\s*\$processTimeout = \$seconds \+ (\d+)\s*$',
-                                endpoint_source.decode('utf-8-sig'), re.MULTILINE)
-        self.assertEqual(len(job_graces), 2, 'Find both PowerShell role budgets to check the outer deadline.')
-        longest_job_grace = max(map(int, job_graces))
-        artifacts = {hil.ENDPOINT: endpoint_source, hil.PROCESS_RUNNER: b'fixture runner source'}
+        endpoint_source = (source.parents[2] / hil.ENDPOINT).read_bytes().decode('utf-8-sig')
+
+        def literal(name):
+            values = re.findall(rf'^\${name} = (\d+)\s*$', endpoint_source, re.MULTILINE)
+            self.assertEqual(len(values), 1, f'Find the endpoint ${name} literal.')
+            return int(values[0])
+
+        self.assertEqual(literal('clientGraceSeconds'), hil.CLIENT_GRACE_SECONDS)
+        self.assertEqual(literal('cleanupReserveSeconds'), hil.LISTENER_CLEANUP_RESERVE_SECONDS)
+        self.assertLess(hil.LISTENER_CLEANUP_RESERVE_SECONDS, hil.CLEANUP_SECONDS)
+        artifacts = {hil.ENDPOINT: b'fixture endpoint source', hil.PROCESS_RUNNER: b'fixture runner source'}
         data = sample_profile()
         data['edges'][0]['server']['management'] = 'test@management-b'
         response = subprocess.CompletedProcess([], 0, stdout=b'{}', stderr=b'')
-        for duration in (2, 15):
-            with self.subTest(duration=duration), patch.object(hil.subprocess, 'run', return_value=response) as run:
+        for duration, role in ((2, 'listen'), (15, 'listen'), (2, 'ready'), (15, 'client')):
+            with self.subTest(duration=duration, role=role), \
+                    patch.object(hil.subprocess, 'run', return_value=response) as run:
                 data['edges'][0]['seconds'] = duration
                 edge, = hil.profile(data)
-                self.assertEqual(hil.run_endpoint(artifacts, edge, 'listen', True), {})
+                self.assertEqual(hil.run_endpoint(artifacts, edge, role, role == 'listen'), {})
                 run.assert_called_once()
                 command = run.call_args.args[0]
                 self.assertEqual(command[0], 'ssh')
-                self.assertIn('test@management-b', command)
                 connect_option = next((arg for arg in command if arg.startswith('ConnectTimeout=')), '')
                 self.assertRegex(connect_option, r'^ConnectTimeout=[1-9]\d*$')
                 connect_timeout = int(connect_option.split('=', 1)[1])
+                budget = json.loads(run.call_args.kwargs['input'])['request']['budget_seconds']
+                self.assertEqual(budget, hil.role_budget(edge, role))
                 outer_timeout = run.call_args.kwargs['timeout']
                 self.assertIsInstance(outer_timeout, int)
-                # Reserve 30 s for remote PowerShell setup, CIM calls and firewall cleanup after the owned job.
-                self.assertGreaterEqual(outer_timeout, duration + longest_job_grace + connect_timeout + 30)
+                # The endpoint's clock starts after session set-up and both shell starts, and the endpoint
+                # stops within its budget; the transport then needs time to exit.
+                self.assertGreaterEqual(hil.SESSION_SECONDS, 46, 'Gen9 profile loads reached 46 s.')
+                self.assertGreaterEqual(outer_timeout,
+                                        budget + connect_timeout + hil.SESSION_SECONDS + hil.CLEANUP_SECONDS)
+
+    # Protects: a cold Windows listener stays alive until the client finishes.
+    # Detects: a readiness window shorter than listener start-up, or a listener
+    # deadline that omits the independent ready session or the serial client start.
+    # A fast readiness process must also outlast a listener with its own slow SSH session.
+    # PC-AI#465 stopped the listener at 363 s while a client following slow readiness
+    # began at 372 s. Needs: Python only. Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::role_budget.
+    def test_listener_outlives_a_cold_ready_check_and_client(self):
+        for duration in (2, 15):
+            with self.subTest(duration=duration):
+                edge = {**hil.profile(sample_profile())[0], 'seconds': duration}
+                listen, ready, client = (hil.role_budget(edge, role) for role in ('listen', 'ready', 'client'))
+                self.assertGreaterEqual(hil.STARTUP_SECONDS, 60, 'Cold start-up was measured at about 50 s.')
+                self.assertGreaterEqual(client, hil.STARTUP_SECONDS + duration + hil.CLIENT_GRACE_SECONDS)
+                session_startup = cast(int, hil.SSH_CONNECT_TIMEOUT + hil.SESSION_SECONDS)
+                with self.subTest(timeline='fast-ready-slow-listener'):
+                    # The ready process polls at t=0 while the listener pays for its SSH and shell startup.
+                    listener_bind = session_startup + cast(int, hil.STARTUP_SECONDS)
+                    self.assertGreaterEqual(cast(int, ready) - listener_bind, cast(int, hil.CLEANUP_SECONDS))
+                listener_iperf_end = listen - hil.LISTENER_CLEANUP_RESERVE_SECONDS
+                # A separate ready process can finish after the listener binds.
+                # Cover both cold checks and success as the outer ready deadline expires.
+                ready_returns: tuple[int, int] = (
+                    session_startup + hil.STARTUP_SECONDS,
+                    session_startup + ready + hil.CLEANUP_SECONDS,
+                )
+                for ready_return in ready_returns:
+                    with self.subTest(ready_return=ready_return):
+                        client_clock = ready_return + session_startup
+                        client_iperf_done = client_clock + hil.STARTUP_SECONDS + duration + hil.CLIENT_GRACE_SECONDS
+                        self.assertGreaterEqual(listener_iperf_end, client_iperf_done)
+                        self.assertGreaterEqual(listener_iperf_end, client_clock + client)
+
+    # Protects: diagnosable failures. Detects: a readiness or client failure that hides why the
+    # listener stopped, as in the 2026-12-01 runs that reported only an outer deadline or a client timeout.
+    # Needs: a process mock, no network. Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::test_edge.
+    def test_client_failure_reports_listener_outcome(self):
+        edge = hil.profile(sample_profile())[0]
+
+        def client_times_out(_, __, role, ___):
+            if role == 'listen':
+                raise ValueError('listen endpoint exited 1: listener iperf3 timed out after 210 seconds')
+            if role == 'client':
+                raise ValueError('client endpoint exited 1: iperf3 timed out after 30 seconds')
+            return {'ready': True}
+
+        with patch.object(hil, 'run_endpoint', side_effect=client_times_out):
+            result = hil.test_edge({}, edge, True)
+        self.assertEqual(result['state'], 'Failed')
+        self.assertIn('client endpoint exited 1', result['error'])
+        self.assertIn('listener iperf3 timed out after 210 seconds', result['error'])
 
     # Protects planning as a read-only diagnostic. Detects network execution,
     # output writes or a false qualified status. Needs a temporary profile only.

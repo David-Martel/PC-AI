@@ -64,8 +64,17 @@ object. They cover the SFP bridge and USB4 extension work (`switch.rs`,
   blobs on sentinel-spark `main` (`ops/fleet/tools/ms01-switch/`).
 - `/etc/systemd/system/pcai-usb4-networkd.service` matches PC-AI `main`
   (`Deploy/usb4/pcai-usb4-networkd.service`).
-- `/usr/local/sbin/ms01-network-switch`, `minisforum-usb4-carrier`,
-  `minisforum-local-access`, `minisforum-configure-network` and
-  `ms01-usb4-extension.service` are host bridge, carrier and firewall helpers.
-  They contain no sharing logic and were not found in git. They belong with the
-  private sentinel-spark host tooling, not in this public repository.
+- `/usr/local/sbin/ms01-network-switch` matches a blob in sentinel-spark
+  history (`ops/fleet/tools/ms01-switch/switch.py`, an earlier version).
+- `minisforum-usb4-carrier`, `minisforum-local-access`,
+  `minisforum-configure-network` and `ms01-usb4-extension.service` are host
+  carrier, firewall and netplan helpers. They contain no sharing logic and
+  were not found in any repository checked. They hold host MACs and a
+  machine-id, so they belong with the private sentinel-spark host tooling,
+  not in this public repository. They remain only on ms01.
+
+Blob check coverage: 251 of the 326 `.git` entries on ms01 opened as
+repositories. Positive control: the networkd unit blob was found in both PC-AI
+clones. The 75 that failed to open are uv sdist caches, pytest fixture
+directories and two orphaned worktree directories from a retired asuspro13
+backup.

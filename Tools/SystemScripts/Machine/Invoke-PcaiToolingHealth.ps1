@@ -53,6 +53,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $script:PcaiToolingSchema = 'pcai.tooling-health-status/v1'
+$script:PcaiToolingOutputLimit = 256KB
 
 function Get-PcaiToolingHostName {
     [CmdletBinding()]
@@ -61,34 +62,16 @@ function Get-PcaiToolingHostName {
     return ($name -split '\.')[0].ToLowerInvariant()
 }
 
-function Receive-PcaiToolingProcess {
-    <# Applies one deadline to both exit and pipe EOF. A descendant can retain a pipe after exit. #>
+function Close-PcaiToolingProcess {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][Diagnostics.Process]$Process,
-        [Parameter(Mandatory)][System.Threading.Tasks.Task[string]]$Output,
-        [Parameter(Mandatory)][System.Threading.Tasks.Task[string]]$ErrorOutput,
-        [Parameter(Mandatory)][int]$Milliseconds
-    )
-    $clock = [Diagnostics.Stopwatch]::StartNew()
+    param([Parameter(Mandatory)][Diagnostics.Process]$Process)
     try {
-        $exited = $Process.WaitForExit($Milliseconds)
-        if (-not $exited) {
-            try { $Process.Kill($true) } catch { Write-Verbose "kill failed: $_" }
+        if (-not $Process.HasExited) {
+            $Process.Kill($true)
             $null = $Process.WaitForExit(1000)
-        } else {
-            $remaining = [int][math]::Max(0, $Milliseconds - $clock.ElapsedMilliseconds)
-            try {
-                $captured = [System.Threading.Tasks.Task]::WaitAll(
-                    [System.Threading.Tasks.Task[]]@($Output, $ErrorOutput), $remaining)
-            } catch {
-                return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = 'Native command output could not be read.'; TimedOut = $false }
-            }
-            if ($captured) {
-                return [pscustomobject]@{ ExitCode = $Process.ExitCode; Stdout = $Output.Result; Stderr = $ErrorOutput.Result; TimedOut = $false }
-            }
         }
-        return [pscustomobject]@{ ExitCode = -2; Stdout = ''; Stderr = 'Native command exceeded its deadline.'; TimedOut = $true }
+    } catch {
+        Write-Verbose "Could not stop the probe process: $_"
     } finally {
         $Process.StandardOutput.Dispose()
         $Process.StandardError.Dispose()
@@ -96,8 +79,70 @@ function Receive-PcaiToolingProcess {
     }
 }
 
+function Start-PcaiToolingProcessCapture {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo)
+    # Read both streams concurrently until EOF or one UTF-16 code unit beyond the limit.
+    # The extra unit distinguishes exactly-at-limit output from overflow, even without newlines.
+    $outBuffer = [char[]]::new($script:PcaiToolingOutputLimit + 1)
+    $errBuffer = [char[]]::new($script:PcaiToolingOutputLimit + 1)
+    $process = [Diagnostics.Process]::Start($StartInfo)
+    try {
+        $process.StandardInput.Close()
+        return [pscustomobject]@{
+            Process = $process
+            OutputBuffer = $outBuffer
+            ErrorBuffer = $errBuffer
+            Output = $process.StandardOutput.ReadBlockAsync($outBuffer, 0, $outBuffer.Length)
+            ErrorOutput = $process.StandardError.ReadBlockAsync($errBuffer, 0, $errBuffer.Length)
+        }
+    } catch {
+        Close-PcaiToolingProcess -Process $process
+        throw
+    }
+}
+
+function Receive-PcaiToolingProcess {
+    <# One deadline covers both pipe EOF and exit. A descendant can retain a pipe after exit. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Capture, [Parameter(Mandatory)][int]$Milliseconds)
+    $process = $Capture.Process
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $pending = [Collections.Generic.List[System.Threading.Tasks.Task]]::new()
+    $pending.Add($Capture.Output)
+    $pending.Add($Capture.ErrorOutput)
+    try {
+        # Inspect each stream as soon as it completes so a full stream can stop a live producer.
+        while ($pending.Count -gt 0) {
+            $remaining = [int][math]::Max(0, $Milliseconds - $clock.ElapsedMilliseconds)
+            $completed = [System.Threading.Tasks.Task]::WaitAny($pending.ToArray(), $remaining)
+            if ($completed -lt 0) { break }
+            $length = $pending[$completed].GetAwaiter().GetResult()
+            if ($length -ge $Capture.OutputBuffer.Length) {
+                $limit = $Capture.OutputBuffer.Length - 1
+                return [pscustomobject]@{ ExitCode = -3; Stdout = ''; Stderr = "Native command exceeded the output limit of ${limit} characters per stream."; TimedOut = $false }
+            }
+            $pending.RemoveAt($completed)
+        }
+        $remaining = [int][math]::Max(0, $Milliseconds - $clock.ElapsedMilliseconds)
+        if ($pending.Count -eq 0 -and $process.WaitForExit($remaining)) {
+            return [pscustomobject]@{
+                ExitCode = $process.ExitCode
+                Stdout = [string]::new($Capture.OutputBuffer, 0, $Capture.Output.Result)
+                Stderr = [string]::new($Capture.ErrorBuffer, 0, $Capture.ErrorOutput.Result)
+                TimedOut = $false
+            }
+        }
+        return [pscustomobject]@{ ExitCode = -2; Stdout = ''; Stderr = 'Native command exceeded its deadline.'; TimedOut = $true }
+    } catch {
+        return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = 'Native command output could not be read.'; TimedOut = $false }
+    } finally {
+        Close-PcaiToolingProcess -Process $process
+    }
+}
+
 function Invoke-PcaiToolingCommand {
-    <# Runs a native command with a deadline; never throws for a non-zero exit. #>
+    <# Runs a native command with an output limit and a deadline. Reports nonzero exits. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [ValidateRange(1, 900)][int]$TimeoutSeconds = 30, [string]$WorkingDirectory, [string[]]$UnsetEnvironment = @(), [hashtable]$Environment = @{})
     $psi = [Diagnostics.ProcessStartInfo]::new($FilePath)
@@ -116,14 +161,11 @@ function Invoke-PcaiToolingCommand {
     $psi.Environment['GCM_INTERACTIVE'] = 'never'
     if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    try { $p = [Diagnostics.Process]::Start($psi) } catch {
+    try { $capture = Start-PcaiToolingProcessCapture -StartInfo $psi } catch {
         return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = $_.Exception.Message; TimedOut = $false; Seconds = 0 }
     }
-    $p.StandardInput.Close()
-    $out = $p.StandardOutput.ReadToEndAsync()
-    $err = $p.StandardError.ReadToEndAsync()
     $remaining = [int][math]::Max(0, $TimeoutSeconds * 1000 - $sw.ElapsedMilliseconds)
-    $result = Receive-PcaiToolingProcess -Process $p -Output $out -ErrorOutput $err -Milliseconds $remaining
+    $result = Receive-PcaiToolingProcess -Capture $capture -Milliseconds $remaining
     $result | Add-Member -NotePropertyName Seconds -NotePropertyValue ([math]::Round($sw.Elapsed.TotalSeconds, 2)) -PassThru
 }
 
@@ -256,32 +298,42 @@ function Test-PcaiToolShim {    <#
     param([Parameter(Mandatory)][string[]]$Name, [int]$TimeoutSeconds = 10, [switch]$ResolveOnly)
     $entries = foreach ($n in $Name) {
         $all = @(Get-Command $n -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object Source | Select-Object -Unique)
-        $proc = $null; $out = $null; $err = $null
+        $capture = $null
         # gh, rclone and pwsh each take 1.5-2 s to print --help on dtm-p1gen9, so -Quick only resolves.
         if ($all -and -not $ResolveOnly) {
             $psi = [Diagnostics.ProcessStartInfo]::new($all[0])
             $psi.ArgumentList.Add('--help')
             $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true
             $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-            try { $proc = [Diagnostics.Process]::Start($psi); $proc.StandardInput.Close(); $out = $proc.StandardOutput.ReadToEndAsync(); $err = $proc.StandardError.ReadToEndAsync() } catch { $proc = $null }
+            try { $capture = Start-PcaiToolingProcessCapture -StartInfo $psi } catch { $capture = $null }
         }
-        [pscustomobject]@{ Name = $n; All = $all; Proc = $proc; Out = $out; Err = $err }
+        [pscustomobject]@{ Name = $n; All = $all; Capture = $capture; Result = $null }
     }
     $clock = [Diagnostics.Stopwatch]::StartNew()
+    # Reap all probes before inspecting or hashing tool paths, which may change concurrently.
+    try {
+        foreach ($e in $entries) {
+            if (-not $e.Capture) { continue }
+            $left = [int][math]::Max(0, $TimeoutSeconds * 1000 - $clock.ElapsedMilliseconds)
+            $capture = $e.Capture
+            $e.Capture = $null
+            $e.Result = Receive-PcaiToolingProcess -Capture $capture -Milliseconds $left
+        }
+    } finally {
+        foreach ($e in $entries) {
+            if ($e.Capture) { Close-PcaiToolingProcess -Process $e.Capture.Process }
+        }
+    }
     $hashOf = { param($p) (Get-FileHash -LiteralPath $p).Hash.Substring(0, 12).ToLowerInvariant() }
     return , @(foreach ($e in $entries) {
             if (-not $e.All) { [pscustomobject]@{ Name = $e.Name; Path = $null; Hash = $null; Ok = $false; Help = 'not found on PATH'; Shadowed = @() }; continue }
             $line = $null; $exitCode = $null; $sample = $null
-            if ($e.Proc) {
-                $left = [int][math]::Max(0, $TimeoutSeconds * 1000 - $clock.ElapsedMilliseconds)
-                $capture = Receive-PcaiToolingProcess -Process $e.Proc -Output $e.Out -ErrorOutput $e.Err -Milliseconds $left
-                if (-not $capture.TimedOut) {
-                    # Classify on the first few lines: ssh prints an option complaint before its usage line.
-                    $lines = @(($capture.Stdout + "`n" + $capture.Stderr) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 6)
-                    $line = $lines | Select-Object -First 1
-                    $sample = $lines -join "`n"
-                    $exitCode = $capture.ExitCode
-                }
+            if ($e.Result -and -not $e.Result.TimedOut) {
+                # Classify on the first few lines: ssh prints an option complaint before its usage line.
+                $lines = @(($e.Result.Stdout + "`n" + $e.Result.Stderr) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 6)
+                $line = $lines | Select-Object -First 1
+                $sample = $lines -join "`n"
+                $exitCode = $e.Result.ExitCode
             }
             $first = $e.All[0]
             $firstItem = Get-Item -LiteralPath $first

@@ -54,6 +54,107 @@ reports 100 Gbit/s, so without a constraint SMB multichannel picks the tailnet
 over USB4. Check the path in use with
 `Get-SmbMultichannelConnection -ServerName dtm-super-nuc`.
 
+### Repeatable Gen9 read check
+
+On December 1, the live `N:` mapping negotiated signed SMB 3.1.1. Windows
+selected two TCP channels on the same 20 Gbit/s USB4 adapter. The local
+endpoint was `172.31.255.21` and the peer addresses were `172.31.255.22` and
+`172.31.248.198`. The existing constraint selected `Ethernet 22` at ifIndex
+66. The USB4 adapters reported neither RSS nor RDMA.
+
+An initial 384 MiB read using three distinct 128 MiB slices reached a median
+241.2 MiB/s and a peak 292.0 MiB/s. The USB4 adapter received 404,220,532 bytes
+while the application read 402,653,184 bytes. A separate trial with 128 MiB per
+reader reached 286.9, 512.7, and 285.2 MiB/s with one, two, and four readers.
+The equal-size control below held the application read at 256 MiB per run.
+
+| Offset of existing sample | One reader | Two readers | Four readers |
+| --- | ---: | ---: | ---: |
+| 1,536 MiB, run order 1 → 2 → 4 | 53.7 MiB/s | 78.8 MiB/s | 225.3 MiB/s |
+| 1,792 MiB, run order 4 → 2 → 1 | 77.1 MiB/s | 383.1 MiB/s | 239.8 MiB/s |
+| 1,536 MiB, rerun 1 → 2 → 4 | 226.8 MiB/s | 487.8 MiB/s | 457.7 MiB/s |
+| 1,792 MiB, rerun 4 → 2 → 1 | 168.5 MiB/s | 475.6 MiB/s | 484.6 MiB/s |
+
+Two readers beat one in all four equal-size runs. Two and four each led at
+two offsets or reruns. Start an independent-file bulk
+workload at two workers and measure its own rate before increasing concurrency.
+The NUC's concurrent load and server cache were uncontrolled. Signing and the
+existing disconnected-link tailnet fallback stayed in place. Keep incremental
+build working sets on local disk and use `N:` for disposable bulk staging.
+
+Run the following in a fresh PowerShell 7 session able to see `N:`. Verify
+the live selected path first. If the adapter was re-enumerated, resolve its
+current name with `Get-SmbMultichannelConnection` and use that name consistently
+in the counter reads. The sample must be an existing ordinary archive file
+at least 2 GiB. The command performs six bounded runs against that file and
+discards their contents. Windows uncached file handles and aligned 1 MiB
+buffers bypass client file caching. The adapter counter includes SMB overhead
+and any other concurrent link traffic. [Win32 file buffering](https://learn.microsoft.com/en-us/windows/win32/fileio/file-buffering)
+
+```powershell
+Get-SmbMultichannelConnection -ServerName dtm-super-nuc |
+    Select-Object Selected, ClientInterfaceFriendlyName, ClientIpAddress, ServerIpAddress, TcpConnectionCount
+$ErrorActionPreference='Stop'
+$f=Get-ChildItem -LiteralPath 'N:\obs-archive' -Depth 1 -File | Where-Object Length -ge 2147483648 | Sort-Object Length -Descending | Select-Object -First 1
+if(-not $f -or -not $f.FullName.StartsWith('N:\obs-archive\',[StringComparison]::OrdinalIgnoreCase)){throw 'No approved pre-existing large sample'}
+Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.ComponentModel;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+public static class UsbSmbParallel {
+ [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true, EntryPoint="CreateFileW")]
+ static extern SafeFileHandle Open(string path,uint access,uint sharing,IntPtr security,uint mode,uint flags,IntPtr templateFile);
+ [DllImport("kernel32",SetLastError=true)] static extern IntPtr VirtualAlloc(IntPtr a, UIntPtr size,uint allocation,uint protect);
+ [DllImport("kernel32",SetLastError=true)] static extern bool VirtualFree(IntPtr a, UIntPtr size,uint type);
+ [DllImport("kernel32",SetLastError=true)] static extern bool ReadFile(SafeFileHandle file,IntPtr buf,int wanted,out int bytes,IntPtr over);
+ [DllImport("kernel32",SetLastError=true)] static extern bool SetFilePointerEx(SafeFileHandle file,long offset,out long value,uint method);
+ static void Check(bool ok) { if(!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
+ static void Read(string path,long offset,int count) {
+  const int chunk=1048576;
+  using(var file=Open(path,0x80000000,7,IntPtr.Zero,3,0x28000000,IntPtr.Zero)) {
+   Check(!file.IsInvalid);
+   long position; Check(SetFilePointerEx(file,offset,out position,0)); Check(position==offset);
+   IntPtr block=VirtualAlloc(IntPtr.Zero,(UIntPtr)chunk,0x3000,4); Check(block!=IntPtr.Zero);
+   try {
+    for(var i=0;i<count;i++) {
+     int read; Check(ReadFile(file,block,chunk,out read,IntPtr.Zero));
+     if(read!=chunk) throw new InvalidOperationException("Short remote read");
+    }
+   } finally { VirtualFree(block,UIntPtr.Zero,0x8000); }
+  }
+ }
+ public static double ParallelRead(string path,long offset,int readers) {
+  var sw=Stopwatch.StartNew();
+  int blocks=256/readers;
+  Parallel.For(0,readers,i=>Read(path,offset+(i*1048576L*blocks),blocks));
+  sw.Stop();
+  return sw.Elapsed.TotalSeconds;
+ }
+}
+'@
+$tests=@([pscustomobject]@{Readers=1;OffsetMiB=1536},[pscustomobject]@{Readers=2;OffsetMiB=1536},[pscustomobject]@{Readers=4;OffsetMiB=1536},[pscustomobject]@{Readers=4;OffsetMiB=1792},[pscustomobject]@{Readers=2;OffsetMiB=1792},[pscustomobject]@{Readers=1;OffsetMiB=1792})
+@(foreach($t in $tests){
+ $before=Get-NetAdapterStatistics -Name 'Ethernet 22'
+ $elapsed=[UsbSmbParallel]::ParallelRead($f.FullName,([long]$t.OffsetMiB)*1MB,$t.Readers)
+ $after=Get-NetAdapterStatistics -Name 'Ethernet 22'
+ [pscustomobject]@{Readers=$t.Readers;OffsetMiB=$t.OffsetMiB;ReadMiB=256;MiBs=[math]::Round(256/$elapsed,1);USB4WireMiB=[math]::Round(($after.ReceivedBytes-$before.ReceivedBytes)/1MB,2)}
+})|ConvertTo-Json -Compress
+```
+
+The same inventory found 44.4 GiB free on Gen9 `C:` and 23.4 GiB on the
+ReFS `T:` Rust cache. Gen9 `K:` had 934.3 GiB free on FAT32. Keep single
+files of 4 GiB or larger and ACL-sensitive data on an
+appropriate volume. NUC `C:`, which hosts `fleet-bulk`, had 357.6 GiB free.
+Work had 639.6 GiB free on `F:`, 142.3 GiB on `C:`, 51.1 GiB on `T:`,
+and 279.8 GiB of 12,889.4 GiB on `R:`. Work `F:` is capacity available
+to jobs running there. The signed QNAP archive UNC reopened successfully
+through the existing mapping, and the archive volume reported 89% used and
+about 2.05 TiB free. Preserve the existing backup admission threshold and
+use the NUC scratch share for disposable transfers.
+
 ## Storage: `N:` is `\\dtm-super-nuc\fleet-bulk`
 
 | Item | Setting | Revert |

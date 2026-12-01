@@ -10,16 +10,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -33,16 +33,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -56,16 +56,39 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::passes the vetted registry to every register step",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -79,16 +102,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -102,16 +125,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -125,16 +148,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -148,16 +171,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -171,16 +194,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -194,16 +217,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -217,16 +240,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -240,16 +263,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "04672493ccc7674c9fcf5f3b93f21e0bb76613d3867b6f546ad31a46278881fd"
+          "sha256": "215c8838feeeb16e0e9c7fdc011f05c515b27d9a987f62fc3917017bc691ea49"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -263,7 +286,7 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "3531aa8cc8c12bdaa8b536d8bf156b1bdeebb160",
+      "base_commit": "2077ce1f2d54a30dbe1c4077d0e1db9a8870fa33",
       "rationale": "Added assertion: a dry run reaches the re-registration check as a dry run. Existing assertions unchanged; the check is mocked so the zero-external-command assertion keeps its meaning.",
       "source_files": [
         {
@@ -272,7 +295,7 @@
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "6474330cf1ac857ec94d043702b6b1107761d40cc05ae7acfb6aba8bbd0f21fd"
+          "sha256": "bd50f93f6c44431f55db432a8d3b40612b1d490577119b922c2f2c283562ab22"
         }
       ]
     }

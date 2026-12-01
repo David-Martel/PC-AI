@@ -77,6 +77,15 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
     # Protects: an ambiguous carry (two peers) never guesses: discovery binds peers instead.
     # Detects: a /128 route for one peer installed on the link to another. Needs: nothing.
     # Breadcrumb: Get-PcaiReregisterPlan.
+    # Protects: the vetted registry is passed to pcai-tb, so it cannot fall back to a cwd-ancestor
+    # or user-checkout registry. Detects: a SYSTEM apply deriving addresses from a user-writable
+    # file. Needs: nothing. Breadcrumb: Get-PcaiReregisterPlan.
+    It 'passes the vetted registry to every register step' {
+        $c = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
+        $steps = Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $script:UlaToPeer -RegistryPath 'C:\ProgramData\pcai-usb4\thunderbolt-peers.json'
+        $steps[0].Arguments[-2..-1] | Should -Be @('--registry', 'C:\ProgramData\pcai-usb4\thunderbolt-peers.json')
+    }
+
     It 'falls back to discovery when the replaced instances carried more than one peer' {
         $ledger = @([pscustomobject]@{ guid = $script:OldGuid; mac = 'x'; ifIndex = 6; routes = @('fd00:7462:7032::9/128', 'fd00:7462:7032::7/128') })
         $c = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
@@ -104,17 +113,18 @@ Describe 'Get-PcaiReregisterDecision' -Tag 'Unit', 'Portable' {
     # plus an admin-owned pcai-tb. Detects: a user-writable binary or root reaching a SYSTEM
     # apply, or Observe mode changing addresses. Needs: nothing. Breadcrumb: Get-PcaiReregisterDecision.
     It 'refuses unless every gate passes' -TestCases @(
-        @{ Case = 'observe'; Mode = 'Observe'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Expect = $false }
-        @{ Case = 'policy off'; Mode = 'Apply'; Elevated = $true; Enabled = $false; Root = $true; Binary = $true; Win = $true; Expect = $false }
-        @{ Case = 'not elevated'; Mode = 'Apply'; Elevated = $false; Enabled = $true; Root = $true; Binary = $true; Win = $true; Expect = $false }
-        @{ Case = 'untrusted root'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $false; Binary = $true; Win = $true; Expect = $false }
-        @{ Case = 'user binary'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $false; Win = $true; Expect = $false }
-        @{ Case = 'linux'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $false; Expect = $false }
-        @{ Case = 'all gates'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Expect = $true }
+        @{ Case = 'observe'; Mode = 'Observe'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Registry = $true; Expect = $false }
+        @{ Case = 'policy off'; Mode = 'Apply'; Elevated = $true; Enabled = $false; Root = $true; Binary = $true; Win = $true; Registry = $true; Expect = $false }
+        @{ Case = 'not elevated'; Mode = 'Apply'; Elevated = $false; Enabled = $true; Root = $true; Binary = $true; Win = $true; Registry = $true; Expect = $false }
+        @{ Case = 'untrusted root'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $false; Binary = $true; Win = $true; Registry = $true; Expect = $false }
+        @{ Case = 'user binary'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $false; Win = $true; Registry = $true; Expect = $false }
+        @{ Case = 'linux'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $false; Registry = $true; Expect = $false }
+        @{ Case = 'user registry'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Registry = $false; Expect = $false }
+        @{ Case = 'all gates'; Mode = 'Apply'; Elevated = $true; Enabled = $true; Root = $true; Binary = $true; Win = $true; Registry = $true; Expect = $true }
     ) {
         $policy = [pscustomobject]@{ Enabled = $Enabled; Reason = 'policy fixture' }
         $step = [pscustomobject]@{ Kind = 'Register' }
-        (Get-PcaiReregisterDecision -RunMode $Mode -Elevated $Elevated -Policy $policy -RootTrusted $Root -BinaryTrusted $Binary -Steps @($step) -IsWindowsHost $Win).Apply | Should -Be $Expect
+        (Get-PcaiReregisterDecision -RunMode $Mode -Elevated $Elevated -Policy $policy -RootTrusted $Root -BinaryTrusted $Binary -RegistryTrusted $Registry -Steps @($step) -IsWindowsHost $Win).Apply | Should -Be $Expect
     }
 }
 

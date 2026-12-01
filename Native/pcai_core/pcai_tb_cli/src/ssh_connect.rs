@@ -562,13 +562,19 @@ fn insert_ranked<T>(list: &mut Vec<Ranked<T>>, item: Ranked<T>) {
 }
 
 type ConnectDone<S> = (Candidate, (u8, usize), std::io::Result<S>, Duration);
-type VerifyDone<S> = (Candidate, S, Duration, Result<HostKeyProbe, ProbeError>, Duration);
+type VerifyDone<S> = (
+    Candidate,
+    S,
+    Duration,
+    Result<HostKeyProbe, ProbeError>,
+    Duration,
+    Instant,
+);
 
 /// Races candidates and returns the first one whose host key matches the pins.
 ///
 /// # Errors
 /// Returns a [`RaceFailure`] with every attempt when no candidate verifies before the deadline.
-#[allow(clippy::too_many_lines)]
 pub async fn race<D: Dialer>(
     dialer: Arc<D>,
     initial: Vec<Candidate>,
@@ -637,9 +643,10 @@ pub async fn race<D: Dialer>(
             diag.verbose(|| format!("verify {} (connected in {} ms)", cand.label(), ms(connect_dur)));
             let probe = dialer.probe(cand.addr, algorithms.clone());
             let verify_timeout = cfg.verify_timeout;
-            verify_starts.push(Instant::now());
+            let started = Instant::now();
+            verify_starts.push(started);
             verifying.spawn(async move {
-                let t0 = Instant::now();
+                let t0 = started;
                 let result = match tokio::time::timeout(verify_timeout, probe).await {
                     Ok(r) => r,
                     Err(_) => Err(ProbeError::Io(std::io::Error::new(
@@ -647,7 +654,7 @@ pub async fn race<D: Dialer>(
                         format!("no host key within {} ms", ms(verify_timeout)),
                     ))),
                 };
-                (cand, stream, connect_dur, result, t0.elapsed())
+                (cand, stream, connect_dur, result, t0.elapsed(), started)
             });
             if verifying.len() >= 2 {
                 break;
@@ -711,11 +718,16 @@ pub async fn race<D: Dialer>(
                 }
             }
             Some(done) = verifying.join_next(), if !verifying.is_empty() => {
-                // Completed verifications leave the hedge clock to the remaining one.
-                if !verify_starts.is_empty() {
-                    verify_starts.remove(0);
+                // A completed verification leaves the hedge clock to the one still running.
+                let Ok((cand, stream, connect_dur, result, verify_dur, started)) = done else {
+                    if !verify_starts.is_empty() {
+                        verify_starts.remove(0);
+                    }
+                    continue;
+                };
+                if let Some(pos) = verify_starts.iter().position(|t| *t == started) {
+                    verify_starts.remove(pos);
                 }
-                let Ok((cand, stream, connect_dur, result, verify_dur)) = done else { continue };
                 match result {
                     Ok(probe) => {
                         let fp = probe.fingerprint();
@@ -998,7 +1010,8 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
   --lan-domain <d>           Default lan.dtmventures.com
   --tailnet-domain <d>       Default vpn.dtmventures.com
   --connect-timeout-ms <ms>  Per-candidate TCP connect timeout (default 3000)
-  --verify-timeout-ms <ms>   Per-candidate host-key probe timeout (default 30000)
+  --verify-timeout-ms <ms>   Per-candidate host-key probe timeout (default: the deadline, so a
+                             slow sshd banner is waited for; hedging covers a stalled candidate)
   --deadline-ms <ms>         Whole selection budget (default 50000); keep below ssh ConnectTimeout
   --stagger-ms <ms>          RFC 8305 connection attempt delay (default 250)
   --resolve-only             Print the verified path as JSON instead of relaying
@@ -1026,6 +1039,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         race: RaceConfig::default(),
     };
     let mut i = 0;
+    let mut verify_explicit = false;
     let value = |i: &mut usize, flag: &str| -> anyhow::Result<String> {
         *i += 1;
         args.get(*i)
@@ -1073,7 +1087,10 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--lan-domain" => parsed.lan_domain = value(&mut i, flag)?,
             "--tailnet-domain" => parsed.tailnet_domain = value(&mut i, flag)?,
             "--connect-timeout-ms" => parsed.race.connect_timeout = millis(value(&mut i, flag)?, flag)?,
-            "--verify-timeout-ms" => parsed.race.verify_timeout = millis(value(&mut i, flag)?, flag)?,
+            "--verify-timeout-ms" => {
+                parsed.race.verify_timeout = millis(value(&mut i, flag)?, flag)?;
+                verify_explicit = true;
+            }
             "--deadline-ms" => parsed.race.deadline = millis(value(&mut i, flag)?, flag)?,
             "--stagger-ms" => parsed.race.stagger = millis(value(&mut i, flag)?, flag)?,
             "--resolve-only" => parsed.resolve_only = true,
@@ -1085,6 +1102,11 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             }
         }
         i += 1;
+    }
+    if !verify_explicit {
+        // A loaded Windows sshd took 39 s to send its banner on 2026-12-01; a fixed 30 s probe
+        // timeout would fail every candidate while the selection deadline still had time.
+        parsed.race.verify_timeout = parsed.race.deadline;
     }
     parsed.host = host.ok_or_else(|| anyhow::anyhow!("connect needs a host name"))?;
     anyhow::ensure!(
@@ -1428,6 +1450,18 @@ mod tests {
         assert_eq!(p.port, Some(31415));
         assert_eq!(p.paths, [PathClass::Lan, PathClass::Tailnet]);
         assert!(parse_connect_args(&args(&["dtm-work", "--path", "wifi"])).is_err());
+        // The probe timeout follows the deadline unless given, so a 39 s banner fits a 55 s budget.
+        let p = parse_connect_args(&args(&["dtm-p1gen9", "--deadline-ms", "55000"])).unwrap();
+        assert_eq!(p.race.verify_timeout, Duration::from_millis(55_000));
+        let p = parse_connect_args(&args(&[
+            "dtm-p1gen9",
+            "--deadline-ms",
+            "55000",
+            "--verify-timeout-ms",
+            "9000",
+        ]))
+        .unwrap();
+        assert_eq!(p.race.verify_timeout, Duration::from_millis(9_000));
     }
 
     // Protects: LAN answers interleave families with IPv6 first and drop link-local/loopback.

@@ -818,8 +818,10 @@ function Resolve-PcaiTbPath {
 function Get-PcaiLocalUsb4Identity {
     <# This host's deterministic link-local and ULA addresses from `pcai-tb identity`. #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$PcaiTb)
-    $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList @('identity', '--compact') -TimeoutSeconds 20
+    param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath)
+    $arguments = @('identity', '--compact')
+    if ($RegistryPath) { $arguments += @('--registry', $RegistryPath) }
+    $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList $arguments -TimeoutSeconds 20
     if ($r.ExitCode -ne 0 -or -not $r.Stdout.Trim()) { return $null }
     $id = $r.Stdout | ConvertFrom-Json
     return [pscustomobject]@{
@@ -944,8 +946,11 @@ function Get-PcaiReregisterPlan {
     addresses).
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{})
+    param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{}, [string]$RegistryPath)
     $steps = [Collections.Generic.List[object]]::new()
+    # pcai-tb otherwise searches its own fallbacks (cwd ancestors, a user checkout); the registry
+    # that was vetted here is the one it must use.
+    $registryArgs = if ($RegistryPath) { @('--registry', $RegistryPath) } else { @() }
     # Routes a peer was reached by before: replaced (absent) instances, and present adapters that
     # are no longer Up (an old instance Windows kept around).
     $replacedRoutes = @(@($Comparison.Replaced | ForEach-Object { @($_.routes) }) +
@@ -962,7 +967,7 @@ function Get-PcaiReregisterPlan {
                 }
             }
         }
-        $arguments = if ($peer) { @('register', '--apply', '--adapter', $a.Guid, '--peer', $peer, '--compact') } else { @('register', '--apply', '--compact') }
+        $arguments = if ($peer) { @('register', '--apply', '--adapter', $a.Guid, '--peer', $peer, '--compact') + $registryArgs } else { @('register', '--apply', '--compact') + $registryArgs }
         $steps.Add([pscustomobject]@{
                 Kind = 'Register'; Guid = $a.Guid; InterfaceIndex = $a.InterfaceIndex; Peer = $peer
                 CarriedPeers = $peers; Missing = $a.Missing; Arguments = $arguments
@@ -980,6 +985,7 @@ function Get-PcaiReregisterDecision {
         [Parameter(Mandatory)]$Policy,
         [Parameter(Mandatory)][bool]$RootTrusted,
         [Parameter(Mandatory)][bool]$BinaryTrusted,
+        [bool]$RegistryTrusted = $true,
         [AllowEmptyCollection()][object[]]$Steps = @(),
         [bool]$IsWindowsHost = $IsWindows
     )
@@ -991,6 +997,7 @@ function Get-PcaiReregisterDecision {
     if (-not $Elevated) { return (& $refuse 'Apply mode needs an elevated process') }
     if (-not $RootTrusted) { return (& $refuse 'Status root is not admin-owned and protected') }
     if (-not $BinaryTrusted) { return (& $refuse 'pcai-tb is not an admin-owned binary; place one at %ProgramData%\pcai-usb4\bin or set pcaiTbPath') }
+    if (-not $RegistryTrusted) { return (& $refuse 'No admin-owned thunderbolt-peers.json; place one at %ProgramData%\pcai-usb4 or set registryPath') }
     return [pscustomobject]@{ Apply = $true; Reason = 'New USB4 adapter instance lacks this host''s registration' }
 }
 
@@ -1080,18 +1087,20 @@ function Invoke-PcaiReregisterCheck {
     if (-not $IsWindows -or -not $Adapter.Count) { return [pscustomobject]$result }
     $pcaiTb = Resolve-PcaiTbPath -Configured $Config.pcaiTbPath -RunMode $RunMode
     if (-not $pcaiTb) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb not found; re-registration check skipped'); return [pscustomobject]$result }
-    $identity = Get-PcaiLocalUsb4Identity -PcaiTb $pcaiTb
+    $registry = Resolve-PcaiRegistryPath -Configured $Config.registryPath -RunMode $RunMode
+    # Apply mode never lets pcai-tb fall back to a user-writable registry.
+    $registryTrusted = $RunMode -ne 'Apply' -or [bool]($registry -and (Test-PcaiAdminOwnedPath -Path $registry))
+    if (-not $registryTrusted) { $registry = $null }
+    $identity = Get-PcaiLocalUsb4Identity -PcaiTb $pcaiTb -RegistryPath $registry
     if (-not $identity) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb identity failed; re-registration check skipped'); return [pscustomobject]$result }
     $ledger = Read-PcaiInstanceLedger -Root $Root
     $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
     $comparison = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity
-    $registry = Resolve-PcaiRegistryPath -Configured $Config.registryPath -RunMode $RunMode
-    if ($RunMode -eq 'Apply' -and $registry -and -not (Test-PcaiAdminOwnedPath -Path $registry)) { $registry = $null }
-    $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer (Get-PcaiPeerUlaMap -RegistryPath $registry)
+    $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer (Get-PcaiPeerUlaMap -RegistryPath $registry) -RegistryPath $registry
     $result.Findings = @($comparison.Adapters | ForEach-Object { "$($_.Guid) if$($_.InterfaceIndex) $($_.Status) instance=$($_.Instance) registered=$($_.Registered)" })
     $result.Commands = Format-PcaiReregisterCommand -Steps $steps -PcaiTb $pcaiTb
     $binaryTrusted = $RunMode -eq 'Apply' -and (Test-PcaiAdminOwnedPath -Path $pcaiTb)
-    $decision = Get-PcaiReregisterDecision -RunMode $RunMode -Elevated (Test-PcaiElevated) -Policy $Policy -RootTrusted $RootTrusted -BinaryTrusted $binaryTrusted -Steps $steps
+    $decision = Get-PcaiReregisterDecision -RunMode $RunMode -Elevated (Test-PcaiElevated) -Policy $Policy -RootTrusted $RootTrusted -BinaryTrusted $binaryTrusted -RegistryTrusted $registryTrusted -Steps $steps
     $result.Decision = $decision.Reason
     $unregistered = @($comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and -not $_.Registered })
     $result.State = if ($steps.Count) { 'NeedsReregistration' } elseif ($unregistered.Count) { 'Unregistered' } else { 'InSync' }

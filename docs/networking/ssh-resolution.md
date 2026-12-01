@@ -103,8 +103,10 @@ arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%
   one after the other.
 - While a verification runs, no new connects start; a loaded sshd should not see more probes than
   needed. After 2 s without a verdict, a second connected candidate may be verified in parallel
-  (at most two at once). The verification timeout is 30 s and the whole selection is bounded by
-  `--deadline-ms` (generated configs use ssh `ConnectTimeout` − 5 s).
+  (at most two at once). The whole selection is bounded by `--deadline-ms` (generated configs use
+  ssh `ConnectTimeout` − 5 s), and a probe may use all of it unless `--verify-timeout-ms` says
+  otherwise: gen9's banner took 39 s on 2026-12-01, and a shorter fixed probe timeout would have
+  failed every path while the deadline still had time.
 - **Match**: the held connection carries the session. stdout gets only SSH bytes, flushed after
   each write. **Mismatch or revoked key**: always printed on stderr (`WARNING ... presented a key
   that is not pinned for this host`), never only with `-v`, and the candidate is discarded. **No
@@ -206,8 +208,10 @@ status root) and on each run
 4. in Observe mode prints those commands for an elevated review; in Apply mode (the
    `\PC-AI\LinkHealthSystem` SYSTEM task) runs them only under the existing gates (admin-owned
    auto-apply policy, elevation, a protected status root) plus an admin-owned `pcai-tb`
-   (`%ProgramData%\pcai-usb4\bin\pcai-tb.exe` or `pcaiTbPath`), and journals each step to
-   `<status root>/reregister/<sha16 of the GUID>.journal`.
+   (`%ProgramData%\pcai-usb4\bin\pcai-tb.exe` or `pcaiTbPath`) and an admin-owned registry
+   (`%ProgramData%\pcai-usb4\thunderbolt-peers.json` or `registryPath`), which is passed to
+   `pcai-tb` with `--registry` so it never falls back to a user checkout, and journals each step
+   to `<status root>/reregister/<sha16 of the GUID>.journal`.
 
 The first run only records a baseline. This re-applies the local host's own registration; it does
 not regenerate or apply a multi-host route plan, which still refuses on InstanceChanged. Peer
@@ -229,12 +233,12 @@ the session), so session times are mostly gen9's sshd.
 | Path class | Winner | TCP connect | Key probe | Selection total |
 | --- | --- | ---: | ---: | ---: |
 | usb4 | `[fe80::d700:9%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
-| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 349–462 ms | 371–621 ms |
+| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
 | tailnet | `100.64.0.9:22` | 8–40 ms | 159–765 ms | 199–786 ms |
-| all | USB4 short link-local | 2–11 ms | 357–664 ms | 393–679 ms |
+| all | USB4 short link-local | 2–11 ms | 138–664 ms | 178–679 ms |
 
 `ssh -F <temp> <alias> hostname` returned `dtm-p1gen9` for `dtm-p1gen9`, `-tb`, `-lan` and `-ts`
-with both Win32-OpenSSH 9.5 and Git for Windows' OpenSSH 10.6, in 2.1–17 s; the existing
+with both Win32-OpenSSH 9.5 and Git for Windows' OpenSSH 10.6, in 1.5–17 s; the existing
 hand-written aliases took 5.4–15 s in the same minutes. With a deliberately wrong pin, all five
 USB4 candidates (short and hash link-local, the EUI-64 neighbour lead, both ULAs) were rejected
 with a warning each and `connect` exited 255 after 2.1 s.

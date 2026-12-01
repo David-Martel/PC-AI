@@ -238,6 +238,10 @@ dtm-super-nuc.
 | Defender | Exclusions for `C:\actions-runner\dtm-super-nuc-stm32n6570-win-{1,2}\_work` and the NETWORK SERVICE temp directory (`C:\fleet-bulk\tools\win-runner-defender.ps1`). They did not change the test step: 483 s and 508 s before, 497 s after; hosted `windows-2025` took 270-340 s. The cost was CPU, so stm32n6570 #265 parallelizes the step instead | `Remove-MpPreference -ExclusionPath <path>` |
 | Installer | `C:\fleet-bulk\tools\register-stm32-win-runners.ps1`; it reads a one-time registration token from a file that it deletes | |
 
+Three more Windows runners (two on dtm-work, one gated on dtm-p1gen7), two
+light-only Linux listeners on dtm-work and the runner self-healing are recorded
+in [fleet CI runners](fleet-ci-runners.md).
+
 The workflow reads the variable once stm32n6570's `ci.yml` change (#261) is
 merged.
 

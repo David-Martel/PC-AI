@@ -382,12 +382,20 @@ function Invoke-PcaiParallel {
     <# Runs a script block per item in parallel runspaces with this file's functions loaded. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][object[]]$Item, [Parameter(Mandatory)][scriptblock]$Body, [int]$Throttle = 8, [hashtable]$Argument = @{})
-    $functions = @('Receive-PcaiToolingProcess', 'Invoke-PcaiToolingCommand', 'Get-PcaiRepoState') | ForEach-Object { "function $_ {`n$((Get-Item "function:$_").Definition)`n}" }
-    $prelude = ($functions -join "`n")
+    $functionNames = @(
+        'Close-PcaiToolingProcess'
+        'Start-PcaiToolingProcessCapture'
+        'Receive-PcaiToolingProcess'
+        'Invoke-PcaiToolingCommand'
+        'Get-PcaiRepoState'
+    )
+    $prelude = ($functionNames | ForEach-Object { "function $_ {`n$((Get-Item "function:$_").Definition)`n}" }) -join "`n"
+    $outputLimit = $script:PcaiToolingOutputLimit
     $bodyText = $Body.ToString()
     return , @($Item | ForEach-Object -ThrottleLimit $Throttle -Parallel {
             Set-StrictMode -Version Latest
             $ErrorActionPreference = 'Stop'
+            $script:PcaiToolingOutputLimit = $using:outputLimit
             . ([scriptblock]::Create($using:prelude))
             $arg = $using:Argument
             & ([scriptblock]::Create($using:bodyText)) $_ $arg

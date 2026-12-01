@@ -294,6 +294,29 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
             [pscustomobject]@{ Work = $work; State = $state; Old = (Invoke-TestGit $work @('rev-parse', 'featOld')) }
         }
     }
+
+    # Protects: scheduled parallel Git inspections and their fast-forward decisions.
+    # Detects: missing dependencies in the isolated runspace that make real Git probes fail.
+    # Needs: PowerShell 7, Git and the temporary checkout with a local origin created above.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiParallel.
+    It 'inspects a real behind checkout in the scheduled parallel runspace' {
+        $checkout = New-BehindCheckout 'parallel-probe'
+        $repo = [pscustomobject]@{ Path = $checkout.Work; Slug = 'x/y'; Name = 'y' }
+        $states = Invoke-PcaiParallel -Item @($repo) -Throttle 4 -Argument @{ NoFetch = $true } -Body {
+            param($repo, $a)
+            Get-PcaiRepoState -Repo $repo -NoFetch:($a.NoFetch)
+        }
+        $states.Count | Should -Be 1
+        $state = $states[0]
+        $state.InspectOk | Should -BeTrue -Because ($state.InspectErrors -join ', ')
+        $state.Branch | Should -Be 'main'
+        $state.Head | Should -Be $checkout.State.Head
+        $state.Target | Should -Be $checkout.State.Target
+        $state.Behind | Should -Be 1
+        Get-PcaiRepoAction -State $state | Should -Be 'FastForward'
+        Invoke-TestGit $checkout.Work @('rev-parse', 'HEAD') | Should -Be $state.Head
+    }
+
     It 'fast-forwards the sampled branch when nothing changes' {
         $c = New-BehindCheckout 'happy'
         (Get-PcaiRepoAction -State $c.State) | Should -Be 'FastForward'

@@ -1,13 +1,14 @@
 {
   "schemaVersion": 1,
-  "reviewedAtUtc": "2026-12-01T17:29:45.9159192Z",
-  "reviewer": "codex-gen9-dev-throughput",
+  "reviewedAtUtc": "2026-12-01T17:59:39Z",
+  "reviewer": "codex parent source reviewer",
   "reviewerType": "source review",
   "sourceBaseline": "ba8f1e0d2a92b390413527e0b029f16e14e84153",
+  "followUpBaseline": "977443edf6c37de0d80da296c928d958b71bdb90",
   "hashConvention": "SHA-256 of UTF-8 LF file text and exact Pester It AST extent",
   "sourceBindings": {
-    "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1": "7ac7729145f40be29533ccd8a96304916e55d0cdc93b39d752440e57cbea389f",
-    "Tests/Unit/PcaiToolingHealth.Tests.ps1": "c632f390a4179e534d5186f946ccfe73fd1c0efe581cb30a263228645331e0bd"
+    "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1": "665dd2a67bb26934f0cc2ae7d1938ba30033a18c0b708aed696ca42570a02d1a",
+    "Tests/Unit/PcaiToolingHealth.Tests.ps1": "f941e20fa6ebfc01fe9cfc181c0702a12fbe495f876f408c92ccf99e3c372393"
   },
   "selectors": [
     {
@@ -33,7 +34,15 @@
       "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
       "disposition": "keep",
       "reviewScope": "Protects shim classification. The test invokes the installed PowerShell application's normal help path and confirms its banner and successful exit."
+    },
+    {
+      "selector": "inspects a real behind checkout in the scheduled parallel runspace",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "58ffc4690b316bec16ca4420add0c8d6aedf2457910d76c4764e08563837b105",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep",
+      "reviewScope": "Protects scheduled repository inspection and its fast-forward decision. The test runs the production parallel probe against a temporary checkout whose local origin is one commit ahead. It detects missing runspace dependencies and checks that inspection leaves HEAD unchanged."
     }
   ],
-  "verification": "The parent reviewed the bounded read, overflow and deadline paths, and full tests passed on the isolated MS01 Linux fixture with 71 passed and zero skipped. The initial Windows before/after focused run detected both original overflow paths. Test startup headroom was raised after a loaded Windows full run timed out before the stderr fixture reached its output."
+  "verification": "The parent independently retained the three bounded-output selectors and verified that the parallel runspace defines all five probe functions and initializes the output limit. On Gen9 Windows with Pester 5.7.1, the new unmocked test failed on the follow-up baseline with Git rev-parse, status and rev-list returning -1. The same test passed after the fix. The isolated MS01 Linux run passed all 72 tests with zero skipped. The earlier Windows focused run detected both original overflow paths."
 }

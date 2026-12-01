@@ -49,8 +49,6 @@ $bytes = [IO.File]::ReadAllBytes($helper)
 if ($bytes -contains 13) { throw "$helper has CR line endings; the WSL shell cannot run it." }
 $remote = '~/.local/share/claude-reviewer-token/install-claude-reviewer-token.sh'
 $b64 = [Convert]::ToBase64String($bytes)
-ssh $ComputerName "wsl -d $Distro -- bash -lc 'mkdir -p ~/.local/share/claude-reviewer-token && echo $b64 | base64 -d > $remote && chmod 700 $remote'"
-if ($LASTEXITCODE -ne 0) { throw "copying the helper to $ComputerName/$Distro failed ($LASTEXITCODE)" }
 
 $status = bw status | ConvertFrom-Json
 if ($status.status -ne 'unlocked') { throw "Bitwarden is $($status.status); unlock it first (see the bitwarden-gpg-signing skill)." }
@@ -60,13 +58,27 @@ $token = $item.fields | Where-Object name -eq $Field | ForEach-Object value | Se
 $issued = $item.fields | Where-Object name -eq $IssuedField | ForEach-Object value | Select-Object -First 1
 $item = $null
 if (-not $token) { throw "item $ItemId has no '$Field' field value" }
+if ($issued) {
+    $parsedIssued = [datetime]::MinValue
+    if ($issued -notmatch '^\d{4}-\d{2}-\d{2}$' -or -not [datetime]::TryParseExact($issued, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsedIssued)) {
+        throw "item $ItemId field '$IssuedField' must be YYYY-MM-DD (got '$issued')"
+    }
+}
 
-$flags = @('--verify')
-if ($issued) { $flags += @('--issued', $issued) }
-if ($Service) { $flags += '--service' }
-if ($DryRun) { $flags = @('--dry-run') }
+if ($DryRun) {
+    $flags = @('--dry-run')
+    if ($issued) { $flags += @('--issued', $issued) }
+    $remoteCmd = "wsl -d $Distro -- bash -lc 'bash <(printf %s $b64 | base64 -d) $($flags -join ' ')'"
+} else {
+    ssh $ComputerName "wsl -d $Distro -- bash -lc 'mkdir -p ~/.local/share/claude-reviewer-token && echo $b64 | base64 -d > $remote && chmod 700 $remote'"
+    if ($LASTEXITCODE -ne 0) { throw "copying the helper to $ComputerName/$Distro failed ($LASTEXITCODE)" }
+    $flags = @('--verify')
+    if ($issued) { $flags += @('--issued', $issued) }
+    if ($Service) { $flags += '--service' }
+    $remoteCmd = "wsl -d $Distro -- bash -lc '$remote $($flags -join ' ')'"
+}
 try {
-    $out = $token | ssh $ComputerName "wsl -d $Distro -- bash -lc '$remote $($flags -join ' ')'" 2>&1
+    $out = $token | ssh $ComputerName $remoteCmd 2>&1
     $code = $LASTEXITCODE
 } finally {
     $token = $null

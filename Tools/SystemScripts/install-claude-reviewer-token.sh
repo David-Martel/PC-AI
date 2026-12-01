@@ -83,6 +83,10 @@ if [ "${#token}" -lt 90 ] || [ "${#token}" -gt 200 ]; then
   exit 3
 fi
 
+if [[ ! "$issued" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  echo "refused: --issued must be YYYY-MM-DD (got '$issued')" >&2
+  exit 2
+fi
 expires_ms="$(date -u -d "$issued + 365 days" +%s)000"
 creds="$config_dir/.credentials.json"
 echo "config dir: $config_dir"
@@ -93,19 +97,23 @@ if [ "$dry_run" = 1 ]; then
 fi
 
 umask 077
-mkdir -p "$config_dir"
-chmod 700 "$config_dir"
-# Merge: replace claudeAiOauth only and keep every other key (mcpOAuth in a shared ~/.claude).
-# The previous file is kept once as .credentials.json.bak (no dated names, workspace naming rule).
-TOKEN="$token" EXPIRES_MS="$expires_ms" CREDS="$creds" python3 - <<'PY'
+
+write_merged_creds() {
+  local src_existing="$1"
+  local dest_path="$2"
+  local make_backup="$3"
+  TOKEN="$token" EXPIRES_MS="$expires_ms" SRC_EXISTING="$src_existing" DEST_PATH="$dest_path" MAKE_BACKUP="$make_backup" python3 - <<'PY'
 import json, os, shutil, tempfile
-path = os.environ["CREDS"]
+src = os.environ["SRC_EXISTING"]
+dest = os.environ["DEST_PATH"]
+make_backup = os.environ["MAKE_BACKUP"] == "1"
 data = {}
-if os.path.exists(path):
-    with open(path, encoding="utf-8") as fh:
+if src and os.path.exists(src):
+    with open(src, encoding="utf-8") as fh:
         data = json.load(fh)
-    shutil.copy2(path, path + ".bak")
-    os.chmod(path + ".bak", 0o600)
+    if make_backup:
+        shutil.copy2(src, dest + ".bak")
+        os.chmod(dest + ".bak", 0o600)
 data["claudeAiOauth"] = {
     "accessToken": os.environ["TOKEN"],
     "refreshToken": None,
@@ -113,21 +121,37 @@ data["claudeAiOauth"] = {
     "scopes": ["user:inference"],
     "subscriptionType": None,
 }
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".credentials.", suffix=".tmp")
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".credentials.", suffix=".tmp")
 with os.fdopen(fd, "w", encoding="utf-8") as fh:
     json.dump(data, fh)
 os.chmod(tmp, 0o600)
-os.replace(tmp, path)
-print("wrote", path, "keys:", sorted(data))
+os.replace(tmp, dest)
+if make_backup:
+    print("wrote", dest, "keys:", sorted(data))
 PY
-unset token
+}
+
+stage_dir=""
+cleanup_stage() {
+  if [ -n "$stage_dir" ] && [ -d "$stage_dir" ]; then
+    rm -rf -- "$stage_dir"
+  fi
+}
+trap cleanup_stage EXIT
 
 if [ "$verify" = 1 ]; then
+  # Stage the merged credentials in an isolated 0700 temp dir and verify before touching the live file.
+  stage_dir="$(mktemp -d)"
+  chmod 700 "$stage_dir"
+  staged_creds="$stage_dir/.credentials.json"
+  write_merged_creds "$creds" "$staged_creds" 0
+  unset token
+
   # Same shape as the service: a bare environment with the unit's PATH, and the reviewer's flags.
   run() {
-    env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" CLAUDE_CONFIG_DIR="$config_dir" "$@"
+    env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" CLAUDE_CONFIG_DIR="$stage_dir" "$@"
   }
-  run claude auth status | grep -E '"loggedIn"|"authMethod"'
+  run claude auth status | grep -E '"loggedIn"|"authMethod"' || true
   # The CLI can exit 0 on a 401 (seen on Linux 2.1.311), so the answer itself is the check.
   answer="$(echo 'Reply with exactly: OK' | run claude -p --permission-mode dontAsk --tools "Read,Grep,Glob" \
     --max-turns 2 --strict-mcp-config --setting-sources "" --no-session-persistence --output-format text 2>&1 || true)"
@@ -136,6 +160,33 @@ if [ "$verify" = 1 ]; then
     exit 4
   fi
   echo "verify ok: the reviewer-shaped prompt answered OK"
+
+  # Verification passed; now atomically promote the staged file into config_dir.
+  mkdir -p "$config_dir"
+  chmod 700 "$config_dir"
+  STAGED="$staged_creds" CREDS="$creds" python3 - <<'PY'
+import json, os, shutil, tempfile
+staged = os.environ["STAGED"]
+path = os.environ["CREDS"]
+if os.path.exists(path):
+    shutil.copy2(path, path + ".bak")
+    os.chmod(path + ".bak", 0o600)
+with open(staged, encoding="utf-8") as fh:
+    data = json.load(fh)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".credentials.", suffix=".tmp")
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    json.dump(data, fh)
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+print("wrote", path, "keys:", sorted(data))
+PY
+else
+  mkdir -p "$config_dir"
+  chmod 700 "$config_dir"
+  # Merge: replace claudeAiOauth only and keep every other key (mcpOAuth in a shared ~/.claude).
+  # The previous file is kept once as .credentials.json.bak (no dated names, workspace naming rule).
+  write_merged_creds "$creds" "$creds" 1
+  unset token
 fi
 
 if [ "$service" = 1 ]; then

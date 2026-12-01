@@ -309,10 +309,13 @@ key, which the reviewer cannot use.
 field from Bitwarden and pipes it on stdin to
 [install-claude-reviewer-token.sh](../../Tools/SystemScripts/install-claude-reviewer-token.sh)
 in the WSL distro. That script does the following, in order:
-- writes `~/.config/merge-autopilot/claude-reviewer/.credentials.json` with mode
-  600, merging into any existing file and keeping a single `.bak`;
-- runs `claude auth status` and a reviewer-shaped prompt under `env -i`, and
-  stops if the answer is not `OK`;
+- stages the candidate merged `.credentials.json` in a temporary 700 directory
+  and runs `claude auth status` and a reviewer-shaped prompt under `env -i`
+  against that staging directory, stopping without modifying the live file if
+  the answer is not `OK`;
+- promotes the verified file atomically to
+  `~/.config/merge-autopilot/claude-reviewer/.credentials.json` with mode 600,
+  keeping other keys and a single `.bak`;
 - installs the drop-in
   `~/.config/systemd/user/merge-autopilot.service.d/claude-reviewer.conf`, which
   sets `CLAUDE_CONFIG_DIR`. That variable passes `SECRET_ENV`. Using a separate

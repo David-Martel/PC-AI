@@ -14,10 +14,12 @@ BeforeAll {
     # A fake token with the real shape; never a real credential.
     $script:Fake = 'sk-ant-oat01-' + ('A' * 95)
 
-    function Invoke-Helper([string]$Stdin, [string[]]$HelperArgs, [string]$PathPrefix = '') {
+    function Invoke-Helper([string]$Stdin, [string[]]$HelperArgs, [string]$PathPrefix = '', [string]$HomeOverride = '') {
         $unix = ($script:Helper -replace '\\', '/') -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLower() }
         $quoted = ($HelperArgs | ForEach-Object { "'$_'" }) -join ' '
-        $envPrefix = if ($PathPrefix) { "PATH='${PathPrefix}':`$PATH " } else { '' }
+        $envPrefix = ''
+        if ($HomeOverride) { $envPrefix += "HOME='${HomeOverride}' " }
+        if ($PathPrefix) { $envPrefix += "PATH='${PathPrefix}':`$PATH " }
         $out = $Stdin | & $script:Bash -c "${envPrefix}bash '$unix' $quoted" 2>&1
         [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($out | Out-String) }
     }
@@ -98,5 +100,144 @@ Describe 'install-claude-reviewer-token.sh' -Tag 'Unit', 'Windows' {
         $r.Code | Should -Be 0
         $r.Text | Should -Match 'dry run'
         Test-Path (Join-Path $script:Dir '.credentials.json') | Should -BeFalse
+    }
+
+    It 'refuses malformed --issued dates and writes nothing' {
+        $r = Invoke-Helper $script:Fake @('--config-dir', $script:UnixDir, '--issued', '2026-12-01; id')
+        $r.Code | Should -Be 2
+        $r.Text | Should -Match 'YYYY-MM-DD'
+        Test-Path (Join-Path $script:Dir '.credentials.json') | Should -BeFalse
+    }
+
+    It 'keeps existing credentials untouched when --verify fails' {
+        $creds = Join-Path $script:Dir '.credentials.json'
+        $oldToken = 'sk-ant-oat01-' + ('B' * 95)
+        [IO.File]::WriteAllText($creds, "{`"mcpOAuth`":{`"keep`":1},`"claudeAiOauth`":{`"accessToken`":`"$oldToken`"}}")
+
+        $fakeHome = Join-Path $script:Dir 'home'
+        $fakeBin = Join-Path $fakeHome '.local' 'bin'
+        New-Item -ItemType Directory $fakeBin -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $fakeBin 'claude'), "#!/bin/sh`nif [ `"`$1`" = auth ]; then echo '{`"loggedIn`":false}'; exit 0; fi`necho '401 OAuth access token has expired'`nexit 0`n")
+        $fakeHomeUnix = ($fakeHome -replace '\\', '/') -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLower() }
+        & $script:Bash -c "chmod +x '$fakeHomeUnix/.local/bin/claude'"
+
+        $r = Invoke-Helper $script:Fake @('--config-dir', $script:UnixDir, '--verify') '' $fakeHomeUnix
+        $r.Code | Should -Be 4
+        $r.Text | Should -Match 'verify FAILED'
+        $data = Get-Content -Raw $creds | ConvertFrom-Json
+        $data.claudeAiOauth.accessToken | Should -BeExactly $oldToken
+        $data.mcpOAuth.keep | Should -Be 1
+        Test-Path "$creds.bak" | Should -BeFalse
+    }
+
+    It 'verifies in a staging dir before promoting new credentials' {
+        $creds = Join-Path $script:Dir '.credentials.json'
+        $oldToken = 'sk-ant-oat01-' + ('B' * 95)
+        [IO.File]::WriteAllText($creds, "{`"mcpOAuth`":{`"keep`":1},`"claudeAiOauth`":{`"accessToken`":`"$oldToken`"}}")
+
+        $fakeHome = Join-Path $script:Dir 'home'
+        $fakeBin = Join-Path $fakeHome '.local' 'bin'
+        New-Item -ItemType Directory $fakeBin -Force | Out-Null
+        $fakeClaude = @"
+#!/bin/sh
+if [ "`$CLAUDE_CONFIG_DIR" = "$($script:UnixDir)" ]; then
+  echo "ERROR: verified against live config_dir"
+  exit 1
+fi
+if ! grep -q "$oldToken" "$($script:UnixDir)/.credentials.json"; then
+  echo "ERROR: live credentials were overwritten before verify"
+  exit 1
+fi
+if ! grep -q "$($script:Fake)" "`$CLAUDE_CONFIG_DIR/.credentials.json"; then
+  echo "ERROR: staged credentials missing new token"
+  exit 1
+fi
+if [ "`$1" = auth ]; then
+  echo '{"loggedIn":true,"authMethod":"claude.ai"}'
+  exit 0
+fi
+echo 'OK'
+"@ -replace "`r`n", "`n"
+        [IO.File]::WriteAllText((Join-Path $fakeBin 'claude'), $fakeClaude)
+        $fakeHomeUnix = ($fakeHome -replace '\\', '/') -replace '^([A-Za-z]):', { '/' + $_.Groups[1].Value.ToLower() }
+        & $script:Bash -c "chmod +x '$fakeHomeUnix/.local/bin/claude'"
+
+        $r = Invoke-Helper $script:Fake @('--config-dir', $script:UnixDir, '--verify') '' $fakeHomeUnix
+        $r.Code | Should -Be 0
+        $r.Text | Should -Match 'verify ok'
+        $data = Get-Content -Raw $creds | ConvertFrom-Json
+        $data.claudeAiOauth.accessToken | Should -BeExactly $script:Fake
+        $data.mcpOAuth.keep | Should -Be 1
+        Test-Path "$creds.bak" | Should -BeTrue
+        $bak = Get-Content -Raw "$creds.bak" | ConvertFrom-Json
+        $bak.claudeAiOauth.accessToken | Should -BeExactly $oldToken
+    }
+}
+
+Describe 'Set-ClaudeReviewerToken.ps1' -Tag 'Unit', 'Windows' {
+    BeforeAll {
+        $script:Wrapper = Join-Path $script:Root 'Tools' 'Set-ClaudeReviewerToken.ps1'
+    }
+
+    BeforeEach {
+        $global:__CrtTestState = @{
+            SshCalls    = [System.Collections.Generic.List[string]]::new()
+            IssuedValue = '2026-12-01'
+            Fake        = $script:Fake
+        }
+
+        function bw {
+            param([Parameter(ValueFromRemainingArguments)]$Rest)
+            $global:LASTEXITCODE = 0
+            if ($Rest[0] -eq 'status') { return '{"status":"unlocked"}' }
+            if ($Rest[0] -eq 'sync') { return '' }
+            if ($Rest[0] -eq 'get') {
+                return (@{
+                    fields = @(
+                        @{ name = 'CLAUDE_CODE_OAUTH_TOKEN'; value = $global:__CrtTestState.Fake },
+                        @{ name = 'CLAUDE_CODE_OAUTH_TOKEN_ISSUED'; value = $global:__CrtTestState.IssuedValue }
+                    )
+                } | ConvertTo-Json -Depth 4 -Compress)
+            }
+            $global:LASTEXITCODE = 1
+        }
+
+        function ssh {
+            param(
+                [Parameter(ValueFromPipeline)][string]$Stdin,
+                [Parameter(Position = 0, ValueFromRemainingArguments)]$Rest
+            )
+            process {
+                if ($Stdin) { $global:__CrtTestState.SshStdin = $Stdin }
+            }
+            end {
+                $global:__CrtTestState.SshCalls.Add(($Rest -join ' '))
+                $global:LASTEXITCODE = 0
+                return 'dry run: no file written'
+            }
+        }
+    }
+
+    AfterEach {
+        Remove-Variable -Name __CrtTestState -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'does not deploy or write remote files in -DryRun mode' {
+        $global:__CrtTestState.IssuedValue = '2026-12-01'
+        $out = & $script:Wrapper -DryRun
+        $LASTEXITCODE | Should -Be 0
+        ($out | Out-String) | Should -Match 'dry run'
+        $global:__CrtTestState.SshCalls.Count | Should -Be 1
+        $global:__CrtTestState.SshCalls[0] | Should -Match '--dry-run'
+        $global:__CrtTestState.SshCalls[0] | Should -Match '--issued 2026-12-01'
+        $global:__CrtTestState.SshCalls[0] | Should -Not -Match 'mkdir -p'
+        $global:__CrtTestState.SshCalls[0] | Should -Not -Match 'chmod 700'
+        $global:__CrtTestState.SshCalls[0] | Should -Not -Match '> ~/.local/share/claude-reviewer-token'
+    }
+
+    It 'rejects malformed issued metadata before invoking ssh' {
+        $global:__CrtTestState.IssuedValue = '2026-12-01; touch /tmp/pwn'
+        { & $script:Wrapper -DryRun } | Should -Throw '*YYYY-MM-DD*'
+        $global:__CrtTestState.SshCalls.Count | Should -Be 0
     }
 }

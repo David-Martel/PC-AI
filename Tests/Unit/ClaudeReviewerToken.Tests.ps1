@@ -72,6 +72,16 @@ Describe 'install-claude-reviewer-token.sh' -Tag 'Unit', 'Windows' {
         (Invoke-Helper '' @('--check', '--config-dir', $script:UnixDir)).Code | Should -Be 0
     }
 
+    It 'check defers an interactive login to the autopilot, so it does not alert daily for a month' {
+        # An interactive login carries a refresh token and a short expiresAt; sentinel-utils #1684 watches it.
+        $creds = Join-Path $script:Dir '.credentials.json'
+        $soon = [DateTimeOffset]::UtcNow.AddDays(10).ToUnixTimeMilliseconds()
+        [IO.File]::WriteAllText($creds, "{`"claudeAiOauth`":{`"expiresAt`":$soon,`"refreshToken`":`"r`"}}")
+        $r = Invoke-Helper '' @('--check', '--config-dir', $script:UnixDir)
+        $r.Code | Should -Be 0
+        $r.Text | Should -Match 'interactive'
+    }
+
     It 'check-notify posts to the bus only when the check fails' {
         # A fake agent-bus records its arguments, so the test never posts to the real bus.
         $fake = Join-Path $script:Dir 'bin'

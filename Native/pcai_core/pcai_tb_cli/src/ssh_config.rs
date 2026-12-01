@@ -144,8 +144,41 @@ fn keyword(line: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The operands of a directive line, verbatim (quotes kept), split on whitespace outside double
+/// quotes, after the keyword and its whitespace or `=` separator.
+fn operands(line: &str) -> Vec<&str> {
+    let trimmed = line.trim_start();
+    let kw_len = trimmed
+        .find(|c: char| c.is_whitespace() || c == '=')
+        .unwrap_or(trimmed.len());
+    let rest = trimmed[kw_len..].trim_start_matches(|c: char| c.is_whitespace() || c == '=');
+    let mut out = Vec::new();
+    let mut start = None;
+    let mut quoted = false;
+    for (i, c) in rest.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if c.is_whitespace() && !quoted {
+            if let Some(s) = start.take() {
+                out.push(&rest[s..i]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(s) = start {
+        out.push(&rest[s..]);
+    }
+    out
+}
+
 /// Ensures `Include <fragment>` is a top-level directive placed before the first `Host` or
 /// `Match` line, and that no later copy remains. Returns the new text and what changed.
+///
+/// An `Include` line can name several files. Only the operand naming the fragment (by file name)
+/// is moved; the line keeps its other operands where it was, so `Include work.conf
+/// pcai-fleet.conf` inside `Host *` becomes `Include work.conf` there.
 #[must_use]
 pub fn place_include(config: &str, fragment: &Path) -> (String, IncludeChange) {
     let target = ssh_file_path(fragment);
@@ -158,7 +191,11 @@ pub fn place_include(config: &str, fragment: &Path) -> (String, IncludeChange) {
         .iter()
         .position(|l| matches!(keyword(l).as_str(), "host" | "match"))
         .unwrap_or(lines.len());
-    let is_ours = |l: &str| keyword(l) == "include" && l.replace('\\', "/").contains(&file_name);
+    let names_fragment = |op: &str| {
+        let op = op.trim_matches('"').replace('\\', "/");
+        op.rsplit('/').next() == Some(file_name.as_str())
+    };
+    let is_ours = |l: &str| keyword(l) == "include" && operands(l).into_iter().any(names_fragment);
     let top_level = lines[..first_block].iter().any(|l| is_ours(l));
     let later = lines[first_block..].iter().any(|l| is_ours(l));
     if top_level && !later {
@@ -174,6 +211,11 @@ pub fn place_include(config: &str, fragment: &Path) -> (String, IncludeChange) {
     }
     for (i, l) in lines.iter().enumerate() {
         if i >= first_block && is_ours(l) {
+            let others: Vec<&str> = operands(l).into_iter().filter(|op| !names_fragment(op)).collect();
+            if !others.is_empty() {
+                let indent = &l[..l.len() - l.trim_start().len()];
+                out.push(format!("{indent}Include {}", others.join(" ")));
+            }
             continue;
         }
         out.push((*l).to_string());
@@ -407,45 +449,60 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
 
 /// Builds the seed sources: every name, alias and address a host's key may already be trusted
 /// under, from the registry and (optionally) `fleet-paths.json`.
+///
+/// Sources come in two classes, and only the second depends on the port:
+/// - HostKeyAlias-style names (`<host>-tb`, `-ts`, `-lan`, `-usb4`, `-usb4-pinned` and the
+///   registry `tbHostAlias`) are read bare, because OpenSSH records and looks up a HostKeyAlias
+///   without a `[name]:port` wrapper. On a non-22 port the `[alias]:port` form is read as well.
+/// - Network names and addresses (registry `aliases` and `lanAddresses`, `.local`, the LAN and
+///   tailnet FQDNs, and every `fleet-paths.json` value) name one sshd per port: OpenSSH writes the
+///   bare form for port 22 and `[addr]:port` for any other. So a port-22 host reads only bare
+///   forms and any other host reads only `[addr]:port`; a bare address on a port-31415 host is a
+///   different service (a WSL or Linux sshd, say) whose key must not become the canonical pin.
 #[must_use]
 pub fn seed_sources(peers: &[PeerRegistryEntry], fleet_paths: Option<&serde_json::Value>) -> Vec<SeedSource> {
     let mut out = Vec::new();
     for p in peers {
         let host = p.name.to_ascii_lowercase();
         let port = p.ssh_port.unwrap_or(22);
-        let mut names: Vec<String> = vec![
+        let mut aliases: Vec<String> = vec![
             format!("{host}-tb"),
             format!("{host}-ts"),
             format!("{host}-lan"),
             format!("{host}-usb4"),
             format!("{host}-usb4-pinned"),
+        ];
+        aliases.extend(p.tb_host_alias.iter().cloned());
+        let mut network: Vec<String> = vec![
             format!("{host}.local"),
             format!("{host}.{DEFAULT_LAN_DOMAIN}"),
             format!("{host}.{DEFAULT_TAILNET_DOMAIN}"),
         ];
-        names.extend(p.aliases.iter().cloned());
-        names.extend(p.tb_host_alias.iter().cloned());
-        names.extend(p.lan_addresses.iter().cloned());
+        network.extend(p.aliases.iter().cloned());
+        network.extend(p.lan_addresses.iter().cloned());
         if let Some(hosts) = fleet_paths.and_then(|f| f.get("hosts")).and_then(|h| h.as_object()) {
             for (name, entry) in hosts {
                 if canonicalize_peer_name(name, peers) != host {
                     continue;
                 }
-                names.push(name.clone());
+                network.push(name.clone());
                 for key in ["tailnet", "magicDns"] {
                     if let Some(v) = entry.get(key).and_then(|v| v.as_str()) {
-                        names.push(v.to_string());
+                        network.push(v.to_string());
                     }
                 }
                 if let Some(lan) = entry.get("lan").and_then(|v| v.as_array()) {
-                    names.extend(lan.iter().filter_map(|v| v.as_str().map(str::to_string)));
+                    network.extend(lan.iter().filter_map(|v| v.as_str().map(str::to_string)));
                 }
             }
         }
-        if port != 22 {
-            let bracketed: Vec<String> = names.iter().map(|n| format!("[{n}]:{port}")).collect();
+        let mut names = aliases.clone();
+        if port == 22 {
+            names.extend(network);
+        } else {
+            // The bare canonical name is the seeding target, but `[host]:port` is a source.
             names.push(format!("[{host}]:{port}"));
-            names.extend(bracketed);
+            names.extend(network.iter().chain(&aliases).map(|n| format!("[{n}]:{port}")));
         }
         let mut seen = std::collections::BTreeSet::new();
         names.retain(|n| !n.trim().is_empty() && seen.insert(n.to_ascii_lowercase()));
@@ -654,8 +711,9 @@ mod tests {
     }
 
     // Protects: seed sources cover the registry name forms, addresses, fleet-paths tailnet/LAN
-    // entries and [addr]:port forms for non-22 ports. Detects: a trusted key under the tailnet
-    // address or a pinned USB4 alias being missed. Needs: nothing. Breadcrumb: seed_sources.
+    // entries and [addr]:port forms for non-22 ports (and, since the codex review of #466, no bare
+    // address for them). Detects: a trusted key under the tailnet address or a pinned USB4 alias
+    // being missed. Needs: nothing. Breadcrumb: seed_sources.
     #[test]
     fn seed_sources_include_aliases_addresses_and_bracketed_ports() {
         let fp = serde_json::json!({"hosts": {"dtm-work": {"tailnet": "100.64.0.2", "lan": ["192.0.2.133"]}}});
@@ -664,12 +722,118 @@ mod tests {
         for n in [
             "dtm-work-ts",
             "dtm-work-usb4-pinned",
-            "100.64.0.2",
-            "192.0.2.133",
             "[100.64.0.2]:31415",
+            "[192.0.2.133]:31415",
             "[dtm-work]:31415",
         ] {
             assert!(names.iter().any(|x| x == n), "missing {n}: {names:?}");
         }
+        // A non-22 host takes no bare address: that form names the port-22 service.
+        for n in ["100.64.0.2", "192.0.2.133"] {
+            assert!(!names.iter().any(|x| x == n), "bare {n} for port 31415: {names:?}");
+        }
+    }
+
+    fn known_hosts_text(text: &str) -> Vec<crate::known_hosts::KnownHostLine> {
+        crate::known_hosts::parse_known_hosts(text, Path::new("fixture_known_hosts"))
+    }
+
+    fn key(seed: u8) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(crate::ssh_wire::tests::ed25519_blob(seed))
+    }
+
+    // Protects: network-address seed sources respect the host's configured ssh port. A bare
+    // address or DNS name in known_hosts is the port-22 service; `[addr]:port` is any other. For
+    // dtm-work (port 31415) only bracketed forms are read, and for a port-22 host only bare forms;
+    // HostKeyAlias-style names (`-tb`, `-ts`, `-usb4-pinned`, ...) stay bare, as OpenSSH looks
+    // them up without a port wrapper. Detects: a key trusted only for another sshd on the same
+    // machine (port 22, for example a WSL or Linux sshd) becoming dtm-work's canonical pin (codex
+    // review of #466, finding 1). Needs: nothing. Breadcrumb: seed_sources.
+    #[test]
+    fn seed_sources_keep_network_addresses_on_the_configured_port() {
+        // Behaviour: a key trusted only under the bare (port-22) address is not copied to the
+        // port-31415 host, and a key under `[addr]:31415` is (positive control).
+        let fp_lan = serde_json::json!({"hosts": {"dtm-work": {"lan": ["192.0.2.133"]}}});
+        let sources = seed_sources(&[peer("dtm-work", 31415, None)], Some(&fp_lan));
+        let only_22 = known_hosts_text(&format!("192.0.2.133 ssh-ed25519 {}\n", key(22)));
+        let plan = crate::known_hosts::plan_seed(&sources, &only_22);
+        assert!(plan.additions.is_empty(), "port-22 key seeded: {:?}", plan.additions);
+        assert_eq!(plan.no_trusted_key, ["dtm-work"]);
+
+        let both = known_hosts_text(&format!(
+            "192.0.2.133 ssh-ed25519 {}\n[192.0.2.133]:31415 ssh-ed25519 {}\n",
+            key(22),
+            key(31)
+        ));
+        let plan = crate::known_hosts::plan_seed(&sources, &both);
+        assert!(plan.ambiguous.is_empty(), "{:?}", plan.ambiguous);
+        assert_eq!(plan.additions.len(), 1, "{:?}", plan.additions);
+        assert_eq!(plan.additions[0].line, format!("dtm-work ssh-ed25519 {}", key(31)));
+
+        let fp = serde_json::json!({"hosts": {"dtm-work": {
+            "tailnet": "100.64.0.2", "magicDns": "dtm-work.tail0.ts.net", "lan": ["192.0.2.133"]
+        }}});
+        let work = seed_sources(&[peer("dtm-work", 31415, None)], Some(&fp));
+        let names = &work[0].names;
+        for bare in [
+            "192.0.2.90",
+            "192.0.2.133",
+            "100.64.0.2",
+            "dtm-work.local",
+            "dtm-work.tail0.ts.net",
+            "dtm-work.lan.dtmventures.com",
+        ] {
+            assert!(
+                !names.iter().any(|x| x == bare),
+                "bare {bare} for port 31415: {names:?}"
+            );
+            let bracketed = format!("[{bare}]:31415");
+            assert!(names.contains(&bracketed), "missing {bracketed}: {names:?}");
+        }
+        for alias in ["dtm-work-tb", "dtm-work-ts", "dtm-work-usb4-pinned"] {
+            assert!(names.iter().any(|x| x == alias), "missing alias {alias}: {names:?}");
+        }
+
+        // Port 22: bare forms only, no bracketed form of any port.
+        let gen9 = seed_sources(&[peer("dtm-p1gen9", 22, None)], None);
+        let names = &gen9[0].names;
+        assert!(names.iter().any(|x| x == "192.0.2.90"), "{names:?}");
+        assert!(names.iter().all(|x| !x.starts_with('[')), "{names:?}");
+    }
+
+    // Protects: moving the fleet Include out of a Host block keeps every other operand of that
+    // Include line where it was. Detects: `Include config.d/work.conf config.d/pcai-fleet.conf`
+    // inside `Host *` losing `work.conf` when the fleet fragment is moved to the top level
+    // (codex review of #466, finding 2), and a file such as `pcai-fleet.conf.bak` being taken for
+    // the fragment. Needs: nothing. Breadcrumb: place_include.
+    #[test]
+    fn include_move_keeps_unrelated_operands_on_the_same_line() {
+        let frag = Path::new("C:/Users/fixture/.ssh/config.d/pcai-fleet.conf");
+        let cfg = "Host *\n    Include config.d/work.conf config.d/pcai-fleet.conf\nHost x\n";
+        let (out, change) = place_include(cfg, frag);
+        assert_eq!(change, IncludeChange::MovedToTopLevel);
+        let host = out.find("Host *").unwrap();
+        assert_eq!(out.matches("pcai-fleet.conf").count(), 1, "{out}");
+        assert!(out.find("pcai-fleet.conf").unwrap() < host, "{out}");
+        let work = out.find("    Include config.d/work.conf\n").expect(&out);
+        assert!(work > host, "work.conf must stay inside Host *: {out}");
+        let (again, change) = place_include(&out, frag);
+        assert_eq!(change, IncludeChange::AlreadyTopLevel);
+        assert_eq!(again, out);
+
+        // Fleet operand first and quoted, a `=` separator, and a near-miss name kept.
+        let cfg = "Host *\n  Include=\"config.d/pcai-fleet.conf\" a.conf config.d/pcai-fleet.conf.bak\n";
+        let (out, change) = place_include(cfg, frag);
+        assert_eq!(change, IncludeChange::MovedToTopLevel);
+        assert!(
+            out.contains("\n  Include a.conf config.d/pcai-fleet.conf.bak\n"),
+            "{out}"
+        );
+        assert_eq!(out.matches("\"config.d/pcai-fleet.conf\"").count(), 0, "{out}");
+
+        // A line whose only operand is the fragment is still removed whole.
+        let (out, _) = place_include("Host *\n    Include config.d/pcai-fleet.conf\n", frag);
+        assert!(!out.contains("    Include"), "{out}");
     }
 }

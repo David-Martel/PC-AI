@@ -898,18 +898,35 @@ function Compare-PcaiUsb4Instance {
     .SYNOPSIS
     Classifies each present USB4 adapter against the instance ledger and this host's identity.
     Pure function.
+    .DESCRIPTION
+    A repair candidate (an Up adapter that is New, IndexChanged or PendingRepair) needs more than
+    this host's addresses: it also needs the /128 peer routes the replaced instance carried.
+    `register --apply` can install the addresses while discovery binds no peer, and a recovery
+    that stopped there would never restore the routes (codex review of #466 at 7c4fea99).
+    RequiredRoutes are the carried routes (the ledger's routes for this instance, the replaced
+    instances' routes and the routes of present adapters that are no longer Up), limited to the
+    prefixes UlaToPeer maps to a peer when a map is given, since register restores nothing else.
+    A required route counts as restored when it is on any Up USB4 adapter, so a peer that moved
+    to another port does not hold this one open.
     .OUTPUTS
     Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
-    Registered, Missing (absent local link-local addresses) and HostRoutes. Replaced: ledger
-    instances whose GUID is no longer present.
+    Registered, Missing (absent local link-local addresses), HostRoutes, PreviousRoutes,
+    RequiredRoutes, RoutesMissing and RepairComplete (Registered and no required route missing).
+    Replaced: ledger instances whose GUID is no longer present.
     #>
     [CmdletBinding()]
     param(
         [AllowEmptyCollection()][object[]]$Ledger = @(),
         [AllowEmptyCollection()][object[]]$Adapter = @(),
         [hashtable]$Ipv6State = @{},
-        $LocalIdentity
+        $LocalIdentity,
+        [hashtable]$UlaToPeer = @{}
     )
+    $present = @($Adapter | ForEach-Object Guid)
+    $replaced = @($Ledger | Where-Object { $_.guid -notin $present })
+    $routesOf = { param($a) $v = $Ipv6State[[int]$a.InterfaceIndex]; if ($v) { @($v.HostRoutes) } }
+    $carried = @(@($replaced | ForEach-Object { @($_.routes) }) + @($Adapter | Where-Object Status -ne 'Up' | ForEach-Object { & $routesOf $_ }) | Where-Object { $_ })
+    $upRoutes = @($Adapter | Where-Object Status -eq 'Up' | ForEach-Object { & $routesOf $_ } | Where-Object { $_ })
     $rows = foreach ($a in $Adapter) {
         $prev = @($Ledger | Where-Object { $_.guid -eq $a.Guid }) | Select-Object -First 1
         # A recorded instance whose repair has not succeeded yet (it was down, or the repair was
@@ -919,27 +936,36 @@ function Compare-PcaiUsb4Instance {
         $v6 = $Ipv6State[[int]$a.InterfaceIndex]
         $have = @(if ($v6) { $v6.Addresses })
         $missing = @(if ($LocalIdentity) { $LocalIdentity.LinkLocal | Where-Object { $_ -notin $have } })
+        $registered = [bool]($LocalIdentity -and $missing.Count -eq 0)
+        $previousRoutes = @(if ($prev) { $prev.routes })
+        $required = @(if ($a.Status -eq 'Up' -and $instance -in @('New', 'IndexChanged', 'PendingRepair')) {
+                @($previousRoutes) + @($carried) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique
+            })
+        $routesMissing = @($required | Where-Object { $_ -notin $upRoutes })
         [pscustomobject]@{
             Guid = $a.Guid; Mac = $a.Mac; InterfaceIndex = [int]$a.InterfaceIndex; Status = $a.Status
             Instance = $instance
-            Registered = [bool]($LocalIdentity -and $missing.Count -eq 0)
+            Registered = $registered
             Missing = $missing
             HostRoutes = @(if ($v6) { $v6.HostRoutes })
-            PreviousRoutes = @(if ($prev) { $prev.routes })
+            PreviousRoutes = $previousRoutes
+            RequiredRoutes = $required
+            RoutesMissing = $routesMissing
+            RepairComplete = [bool]($registered -and $routesMissing.Count -eq 0)
         }
     }
-    $present = @($Adapter | ForEach-Object Guid)
     return [pscustomobject]@{
         Adapters = @($rows)
-        Replaced = @($Ledger | Where-Object { $_.guid -notin $present })
+        Replaced = $replaced
     }
 }
 
 function Get-PcaiReregisterPlan {
     <#
     .SYNOPSIS
-    Plans re-registration for Up adapters that are a new or re-indexed instance and lack this
-    host's addresses. Pure function.
+    Plans re-registration for Up adapters that are a new, re-indexed or pending-repair instance
+    whose repair is not complete: this host's addresses or a required peer route is missing
+    (Compare-PcaiUsb4Instance RepairComplete). Pure function.
     .DESCRIPTION
     The peer comes from the /128 routes the replaced (or re-indexed) instance carried, mapped
     through the registry's short ULAs. Exactly one carried peer gives
@@ -958,7 +984,7 @@ function Get-PcaiReregisterPlan {
     # are no longer Up (an old instance Windows kept around).
     $replacedRoutes = @(@($Comparison.Replaced | ForEach-Object { @($_.routes) }) +
         @($Comparison.Adapters | Where-Object { $_.Status -ne 'Up' } | ForEach-Object { @($_.HostRoutes) }) | Where-Object { $_ })
-    foreach ($a in @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $_.Registered })) {
+    foreach ($a in @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $_.RepairComplete })) {
         $routes = @($replacedRoutes) + @($a.PreviousRoutes)
         $peers = @($routes | ForEach-Object { $UlaToPeer[$_] } | Where-Object { $_ } | Sort-Object -Unique)
         $peer = if ($peers.Count -eq 1) { $peers[0] } else { $null }
@@ -1031,18 +1057,60 @@ function Write-PcaiReregisterJournal {
     return $path
 }
 
+function Get-PcaiWithdrawRevalidation {
+    <#
+    .SYNOPSIS
+    Re-reads the adapter and route a Withdraw step names, immediately before removal.
+    .DESCRIPTION
+    The plan observed an old, not-Up adapter by ifIndex. Hotplug can recycle that ifIndex for
+    another adapter before the step runs, and SYSTEM must never delete a route there (codex
+    review of #466 at 7c4fea99). Returns Skip $null and the live route row when the index still
+    names the recorded interface GUID, the adapter is still not Up and the exact on-link /128
+    route is on it; otherwise Skip names why (AdapterAbsent, AdapterChanged, AdapterUp,
+    RouteAbsent).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Step)
+    $skip = { param($r) [pscustomobject]@{ Skip = $r; Route = $null } }
+    try { $live = @(Get-NetAdapter -InterfaceIndex $Step.InterfaceIndex -ErrorAction Stop) } catch { return (& $skip 'AdapterAbsent') }
+    if ($live.Count -ne 1) { return (& $skip 'AdapterAbsent') }
+    if (([string]$live[0].InterfaceGuid).Trim('{}').ToLowerInvariant() -ne ([string]$Step.Guid).Trim('{}').ToLowerInvariant()) { return (& $skip 'AdapterChanged') }
+    if ([string]$live[0].Status -eq 'Up') { return (& $skip 'AdapterUp') }
+    # An interface-filtered Get-NetRoute reports a missing row as an error; read the table and filter.
+    $prefix = ConvertTo-PcaiIpText $Step.Prefix
+    $match = @(Get-NetRoute -AddressFamily IPv6 -ErrorAction Stop | Where-Object {
+            [int]$_.ifIndex -eq [int]$Step.InterfaceIndex -and [string]$_.NextHop -eq '::' -and (ConvertTo-PcaiIpText ([string]$_.DestinationPrefix)) -eq $prefix })
+    if ($match.Count -ne 1) { return (& $skip 'RouteAbsent') }
+    return [pscustomobject]@{ Skip = $null; Route = $match[0] }
+}
+
 function Invoke-PcaiReregisterStep {
-    <# Runs the planned steps and journals each one. Returns the outcomes. #>
+    <#
+    .SYNOPSIS
+    Runs the planned steps and journals each one. Returns the outcomes.
+    .DESCRIPTION
+    A Withdraw step removes nothing unless Get-PcaiWithdrawRevalidation confirms, at that moment,
+    that the ifIndex still names the recorded adapter and holds the exact route. A skip is
+    journaled with its reason. RouteAbsent is ok (the route is already gone from the old
+    adapter); an adapter that vanished, changed or came back Up is reported as not ok.
+    #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$PcaiTb, [AllowEmptyCollection()][object[]]$Steps = @())
     $outcomes = [Collections.Generic.List[object]]::new()
     foreach ($s in $Steps) {
         $entry = [ordered]@{ schema = $script:PcaiReregisterJournalSchema; t = [DateTime]::UtcNow.ToString('o'); kind = $s.Kind; guid = $s.Guid; interfaceIndex = $s.InterfaceIndex; peer = $s.Peer }
         if ($s.Kind -eq 'Withdraw') {
+            $entry.prefix = $s.Prefix
             try {
-                Remove-NetRoute -InterfaceIndex $s.InterfaceIndex -DestinationPrefix $s.Prefix -Confirm:$false -ErrorAction Stop
-                $entry.prefix = $s.Prefix; $entry.ok = $true
-            } catch { $entry.prefix = $s.Prefix; $entry.ok = $false; $entry.error = $_.Exception.Message }
+                $check = Get-PcaiWithdrawRevalidation -Step $s
+                if ($check.Skip) {
+                    $entry.skipped = $check.Skip
+                    $entry.ok = $check.Skip -eq 'RouteAbsent'
+                } else {
+                    Remove-NetRoute -InterfaceIndex $s.InterfaceIndex -DestinationPrefix ([string]$check.Route.DestinationPrefix) -NextHop '::' -Confirm:$false -ErrorAction Stop
+                    $entry.ok = $true
+                }
+            } catch { $entry.ok = $false; $entry.error = $_.Exception.Message }
         } else {
             $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList $s.Arguments -TimeoutSeconds 120
             $entry.arguments = $s.Arguments; $entry.exitCode = $r.ExitCode; $entry.ok = $r.ExitCode -eq 0
@@ -1061,18 +1129,20 @@ function Update-PcaiInstanceLedger {
     <#
     .SYNOPSIS
     Returns the ledger to store: every present adapter with its /128 peer routes. A new
-    instance that has no routes yet inherits the replaced instances' routes, so a later run can
-    still carry the peer forward, and it is marked pendingRepair until it carries this host's
-    registration: a run that saw it down, or whose repair was refused or failed, must not turn
-    it into a Same instance that is never planned again. Pure function.
+    instance is marked pendingRepair until its repair is complete, meaning it carries this
+    host's addresses AND every required peer route (Compare-PcaiUsb4Instance RepairComplete). A
+    run that saw it down, whose repair was refused or failed, or whose register installed the
+    addresses but no peer route (codex review of #466 at 7c4fea99), must not turn it into a Same
+    instance that is never planned again. While pending it keeps its own routes plus every
+    carried route, so a partial restore does not discard the rest. Pure function.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Comparison)
     $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
     return , @(foreach ($a in $Comparison.Adapters) {
             $routes = @($a.HostRoutes)
-            $pendingRepair = $a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.Registered
-            if (-not $routes.Count -and $pendingRepair) { $routes = @($a.PreviousRoutes) + $inherited | Sort-Object -Unique }
+            $pendingRepair = $a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.RepairComplete
+            if ($pendingRepair) { $routes = @(@($routes) + @($a.PreviousRoutes) + @($a.RequiredRoutes) + $inherited | Where-Object { $_ } | Sort-Object -Unique) }
             [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes); pendingRepair = [bool]$pendingRepair }
         })
 }
@@ -1110,8 +1180,9 @@ function Invoke-PcaiReregisterCheck {
     if (-not $identity) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb identity failed; re-registration check skipped'); return [pscustomobject]$result }
     $ledger = Read-PcaiInstanceLedger -Root $Root
     $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
-    $comparison = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity
-    $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer (Get-PcaiPeerUlaMap -RegistryPath $registry) -RegistryPath $registry
+    $ulaToPeer = Get-PcaiPeerUlaMap -RegistryPath $registry
+    $comparison = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
+    $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $ulaToPeer -RegistryPath $registry
     $result.Findings = @($comparison.Adapters | ForEach-Object { "$($_.Guid) if$($_.InterfaceIndex) $($_.Status) instance=$($_.Instance) registered=$($_.Registered)" })
     $result.Commands = Format-PcaiReregisterCommand -Steps $steps -PcaiTb $pcaiTb
     $binaryTrusted = $RunMode -eq 'Apply' -and $binaryTrusted
@@ -1122,11 +1193,20 @@ function Invoke-PcaiReregisterCheck {
     if ($steps.Count -and $decision.Apply -and -not $IsDryRun) {
         $result.Outcomes = Invoke-PcaiReregisterStep -Root $Root -PcaiTb $pcaiTb -Steps $steps
         $failed = @($result.Outcomes | Where-Object { -not $_.ok })
-        $result.State = if ($failed.Count) { 'ReregistrationFailed' } else { 'Reregistered' }
         $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
-        $comparison = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity
+        # Recompare against the ledger as this run found it, so the routes the repair still needs
+        # survive: a successful Withdraw just removed the only other copy from the old adapter.
+        $comparison = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $comparison) -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
+        # Exit 0 is not a repair: the addresses and every required peer route must be back.
+        $incomplete = @($comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $_.RepairComplete })
+        $result.State = if ($failed.Count) { 'ReregistrationFailed' } elseif ($incomplete.Count) { 'ReregistrationIncomplete' } else { 'Reregistered' }
+        if ($incomplete.Count) {
+            $result.Guidance = @(foreach ($a in $incomplete) {
+                    "USB4 adapter if$($a.InterfaceIndex) re-registration is incomplete (missing addresses: $(@($a.Missing) -join ', '); missing peer routes: $(@($a.RoutesMissing) -join ', ')); it stays pending and is retried on the next run"
+                })
+        }
     } elseif ($steps.Count) {
-        $result.Guidance = @("USB4 adapter instance changed and lacks this host's addresses ($($decision.Reason)); review then run elevated: $($result.Commands -join '; ')")
+        $result.Guidance = @("USB4 adapter instance changed and lacks this host's addresses or a carried peer route ($($decision.Reason)); review then run elevated: $($result.Commands -join '; ')")
     } elseif ($unregistered.Count) {
         $result.Guidance = @("USB4 adapter(s) $(@($unregistered | ForEach-Object { "if$($_.InterfaceIndex)" }) -join ', ') lack this host's registration and are not a recorded instance change; register manually: & '$pcaiTb' register --apply")
     }
@@ -1283,7 +1363,7 @@ function Invoke-PcaiLinkHealth {
             mode         = $RunMode
             dryRun       = [bool]$IsDryRun
             state        = $comparison.State
-            severity     = if ($rereg.State -in @('NeedsReregistration', 'ReregistrationFailed', 'Error') -or $planError -or $untrustedRoot -or $planWindow.State -notin @('Fresh', 'Missing') -or ($auto.Outcome -and -not $auto.Applied)) { 'warn' } else { Get-PcaiLinkHealthSeverity -State $comparison.State -Reachability $reach }
+            severity     = if ($rereg.State -in @('NeedsReregistration', 'ReregistrationFailed', 'ReregistrationIncomplete', 'Error') -or $planError -or $untrustedRoot -or $planWindow.State -notin @('Fresh', 'Missing') -or ($auto.Outcome -and -not $auto.Applied)) { 'warn' } else { Get-PcaiLinkHealthSeverity -State $comparison.State -Reachability $reach }
             adapters     = $adapters
             plan         = [ordered]@{
                 path = $cfg.planPath; planId = $planId

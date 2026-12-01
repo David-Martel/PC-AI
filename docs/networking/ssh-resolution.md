@@ -171,7 +171,8 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
 first value it reads for each option, and an `Include` inside a `Host` block applies only to that
 block (the dtm-work failure of 2026-12-01). `--install-include` enforces this: it inserts
 `Include ~/.ssh/config.d/pcai-fleet.conf` above the first `Host`/`Match` line, moves a copy found
-inside a block out of it, and keeps a hash-named backup. It uses a `~/` path because Git for
+inside a block out of it, and keeps a hash-named backup. Other files on the same `Include` line
+stay where they were; only the fleet operand moves. It uses a `~/` path because Git for
 Windows' ssh reads a `C:/...` Include relative to `~/.ssh` and skips it silently (found in the
 smoke test below). It also reports existing `Host` blocks for the same names: they only add
 options the fragment leaves unset (such as `IdentityFile`), and the owner should retire their
@@ -185,7 +186,9 @@ accounts can write; one under `~/.ssh` inherits the right ACL.
 `pcai-tb ssh-known-hosts --seed` copies keys that are **already trusted** under an alias or an
 address (`dtm-p1gen9-usb4-pinned`, `100.64.0.9`, `[100.64.0.2]:31415`, registry `lanAddresses`,
 `~/.machine/fleet-paths.json` tailnet and LAN entries) to the canonical name. It never contacts a
-host. It refuses and reports, instead of choosing, when one host's names carry two keys of a type,
+host. Network names (addresses, LAN and tailnet names) are read only for the host's configured
+port: bare for port 22, `[name]:port` otherwise, so a key trusted for port 22 never becomes the
+pin of a service on 31415. `HostKeyAlias` names are read bare, as OpenSSH stores them. It refuses and reports, instead of choosing, when one host's names carry two keys of a type,
 when one key is trusted for two hosts (including a key already pinned under another host's
 canonical name, as when a stale address now belongs to that host), or when the host name already
 pins a different key. On
@@ -203,15 +206,21 @@ status root) and on each run
 ([`Invoke-PcaiReregisterCheck`](../../Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1)):
 
 1. classifies each USB4 adapter as Same, New, IndexChanged or PendingRepair against the ledger
-   and checks that it carries this host's link-local addresses (`pcai-tb identity`). A new
-   instance stays `pendingRepair` in the ledger until it carries them, so one that was down when
-   first seen, or whose repair was refused or failed, is planned again on a later run;
+   and checks that it carries this host's link-local addresses (`pcai-tb identity`) and the
+   registry peers' `/128` routes the replaced instance carried. A new instance stays
+   `pendingRepair` in the ledger, with its carried routes, until both are back, so one that was
+   down when first seen, whose repair was refused or failed, or whose `register` found no peer, is
+   planned again on a later run. A run whose steps exit 0 but leave a carried route missing
+   reports `ReregistrationIncomplete` (warn);
 2. for an Up, new or re-indexed instance without them, carries the peer forward from the `/128`
    routes the replaced instance had (mapped through the registry's short ULAs; a present but
    not-Up old adapter counts too), and plans `pcai-tb register --apply --adapter <GUID> --peer
    <name>`, or `register --apply` with discovery when zero or several peers were carried;
 3. withdraws that peer's `/128` route from a still-present, not-Up old adapter (its addresses are
-   left alone);
+   left alone). Just before removal it re-reads the adapter at that ifIndex and requires the
+   recorded interface GUID, a not-Up status and exactly one matching on-link route; otherwise it
+   skips, deletes nothing and journals the reason (hotplug recycled the index, adapter gone or Up
+   again, route already gone);
 4. in Observe mode prints those commands for an elevated review; in Apply mode (the
    `\PC-AI\LinkHealthSystem` SYSTEM task) runs them only under the existing gates (admin-owned
    auto-apply policy, elevation, a protected status root) plus an admin-owned `pcai-tb`

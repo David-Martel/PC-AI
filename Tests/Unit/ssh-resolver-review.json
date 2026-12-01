@@ -15,11 +15,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -38,11 +38,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -61,11 +61,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -84,11 +84,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -107,11 +107,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -130,11 +130,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -153,11 +153,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -176,11 +176,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -199,11 +199,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -222,11 +222,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -245,11 +245,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -268,11 +268,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -291,11 +291,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -314,11 +314,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -337,11 +337,11 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "d96b53801f00166da33f05188a5bdbc072624ef333ec9a156af4c0dae8b7ae06"
+          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -360,11 +360,106 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "8027947c2bfb2d65565b5e47f54c046437579d467b0128d06755e3e8d5a9f8b6"
+          "sha256": "f3231dea539544b19819b4ddd123d0074fd11e2830c29bfd2360a6a597638ce6"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "8483e88af28e4b03f2c809facd140f3fa53fcddc8915462cc8a85e5ad2ac6190"
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::keeps recovery pending until the carried peer route is back, not only the local addresses",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Finding 1 (codex review of #466 at 7c4fea99, PR comment 7325440849). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: pendingRepair was false after register installed the addresses without the peer route. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "f3231dea539544b19819b4ddd123d0074fd11e2830c29bfd2360a6a597638ce6"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::does not hold recovery open for a carried route that no registry peer owns",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Finding 1 companion: required routes are limited to registry-mapped peers so recovery cannot stay pending forever. Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "f3231dea539544b19819b4ddd123d0074fd11e2830c29bfd2360a6a597638ce6"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::reports an incomplete repair and keeps the carried peer after an apply that restored no route",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Finding 1 (codex review of #466 at 7c4fea99). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: State was Reregistered with the peer route missing. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "f3231dea539544b19819b4ddd123d0074fd11e2830c29bfd2360a6a597638ce6"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
+        }
+      ]
+    },
+    {
+      "selector": "Route withdrawal revalidates the recorded adapter before deleting::removes the route once when the index still names the recorded adapter and holds the exact route",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Finding 2 positive control (codex review of #466 at 7c4fea99). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "f3231dea539544b19819b4ddd123d0074fd11e2830c29bfd2360a6a597638ce6"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
+        }
+      ]
+    },
+    {
+      "selector": "Route withdrawal revalidates the recorded adapter before deleting::skips and reports, deleting nothing, when <Case>",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Finding 2 (codex review of #466 at 7c4fea99, PR comment 7325440849). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: Remove-NetRoute ran in every case. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "f3231dea539544b19819b4ddd123d0074fd11e2830c29bfd2360a6a597638ce6"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "98584865f6b244c288189ce03db6977562e372a00ecb61bb9f7d4ab063dbe9b6"
         }
       ]
     }

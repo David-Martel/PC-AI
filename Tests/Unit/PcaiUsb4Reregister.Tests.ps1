@@ -95,11 +95,12 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
         $steps[0].CarriedPeers | Should -Be @('dtm-p1gen7', 'dtm-p1gen9')
     }
 
-    # Protects: no step for a registered adapter, a down adapter, or a first observation.
+    # Protects: no step for a registered adapter (addresses and carried peer route present), a
+    # down adapter, or a first observation.
     # Detects: churn on healthy links and acting without a baseline. Needs: nothing.
     # Breadcrumb: Get-PcaiReregisterPlan.
     It 'plans nothing for registered, down or first-seen adapters' {
-        $registered = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal) } -LocalIdentity $script:Identity
+        $registered = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
         (Get-PcaiReregisterPlan -Comparison $registered -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
         $down = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23 -Status 'Disconnected') -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
         (Get-PcaiReregisterPlan -Comparison $down -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
@@ -158,8 +159,9 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $steps = Get-PcaiReregisterPlan -Comparison $second -UlaToPeer $script:UlaToPeer
         $steps.Count | Should -Be 1
         $steps[0].Arguments | Should -Be @('register', '--apply', '--adapter', $script:NewGuid, '--peer', 'dtm-p1gen9', '--compact')
-        # Once registration succeeded the pending flag clears and nothing more is planned.
-        $done = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal) } -LocalIdentity $script:Identity
+        # Once registration restored the addresses and the carried peer route, the pending flag
+        # clears and nothing more is planned (addresses alone are not enough: codex review of #466).
+        $done = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
         (Update-PcaiInstanceLedger -Comparison $done)[0].pendingRepair | Should -BeFalse
         (Get-PcaiReregisterPlan -Comparison $done -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
     }

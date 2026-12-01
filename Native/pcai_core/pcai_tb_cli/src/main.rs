@@ -40,6 +40,10 @@ SUBCOMMANDS:
   vnv             Emit vigil_ai (DOC-036) V&V evidence (vigil.hil-device-evidence/v1 + vigil.ms01-usb4-check/v1)
   benchmark       Profile NativeKernelFfi vs AsyncMultiplexedHandshake vs LegacyPowerShellCim
   install         Install pcai-tb binary and thunderbolt-peers.json into user/repo paths
+  connect         ssh ProxyCommand: race USB4/LAN/tailnet paths, verify the pinned host key, relay stdio
+                  (pcai-tb connect --help; docs/networking/ssh-resolution.md)
+  ssh-config      Render ~/.ssh/config.d/pcai-fleet.conf from the registry (--apply writes it)
+  ssh-known-hosts --seed: copy already-trusted host keys to canonical host names (--apply appends)
 
 COMMON OPTIONS:
   --computer <name>          Target computer name (defaults to local hostname)
@@ -265,6 +269,14 @@ fn read_topology_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) ->
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
+    // The ssh subcommands parse their own arguments. `connect` is dispatched before the global
+    // help/version handling so nothing but the SSH stream can ever reach its stdout.
+    match args.first().map(|a| a.to_ascii_lowercase()).as_deref() {
+        Some("connect") => return pcai_tb::ssh_connect::run_connect(&args[1..]).await,
+        Some("ssh-config") => return pcai_tb::ssh_config::run_ssh_config(&args[1..]),
+        Some("ssh-known-hosts") => return pcai_tb::ssh_config::run_ssh_known_hosts(&args[1..]),
+        _ => {}
+    }
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help" || a == "help") {
         print_usage();
         return Ok(());

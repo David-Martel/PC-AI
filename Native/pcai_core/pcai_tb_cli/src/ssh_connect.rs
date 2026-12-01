@@ -1,0 +1,1870 @@
+//! `pcai-tb connect <host>`: an ssh `ProxyCommand` that finds a working path to a fleet host by
+//! observation, proves each path presents the host's pinned SSH key, and relays stdio over it.
+//!
+//! Candidate classes, in order (docs/networking/ssh-resolution.md):
+//!
+//! 1. **USB4.** On each Up USB4/Thunderbolt interface, the peer's registry short link-local
+//!    address and its SHA-256-derived link-local address, scoped to that interface's *current*
+//!    index; then link-local neighbours already seen on that interface (leads only: the key check
+//!    decides who they are); then the peer's ULAs, only when the OS would send to them from an
+//!    address of a live USB4 interface (egress proof).
+//! 2. **LAN.** `<host>.<lan domain>.` AAAA and A records, families interleaved (RFC 8305 s4).
+//! 3. **Tailnet.** `<host>.<tailnet domain>.`.
+//!
+//! Names are always fully qualified with a trailing dot: a bare fleet name resolves through a
+//! Tailscale-written hosts section with a week-long lifetime, which is exactly the stale cache
+//! this resolver replaces.
+//!
+//! TCP connects race with a staggered start (RFC 8305 s5). The first connected candidate is
+//! verified: a separate probe connection reads the server's host key (see [`crate::ssh_wire`])
+//! and compares it with the `known_hosts` pins for the `HostKeyAlias`. The raced connection is
+//! held untouched meanwhile and becomes the relay on a match. A mismatch is always reported on
+//! stderr and the candidate is discarded. ssh itself then authenticates the host with
+//! `StrictHostKeyChecking yes`; the probe only selects the path.
+
+use crate::identity::{resolve_peer_identity, ThunderboltPeerIdentity};
+use crate::known_hosts::{
+    default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
+};
+use crate::ssh_wire::{host_key_algorithms_for, probe_host_key, HostKeyProbe, ProbeError};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+
+/// Default domain that carries the UDM's LAN records (TTL 0).
+pub const DEFAULT_LAN_DOMAIN: &str = "lan.dtmventures.com";
+/// Default domain that carries MagicDNS tailnet records.
+pub const DEFAULT_TAILNET_DOMAIN: &str = "vpn.dtmventures.com";
+
+/// A boxed, sendable future (the crate has no `futures` dependency).
+pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
+
+/// The path class a candidate belongs to; `--path` restricts the set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathClass {
+    Usb4,
+    Lan,
+    Tailnet,
+}
+
+impl PathClass {
+    /// Parses `usb4`, `lan` or `tailnet` (`tb` and `ts` are accepted aliases).
+    ///
+    /// # Errors
+    /// Fails on any other name.
+    pub fn parse(raw: &str) -> anyhow::Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "usb4" | "tb" | "thunderbolt" => Ok(Self::Usb4),
+            "lan" => Ok(Self::Lan),
+            "tailnet" | "ts" | "vpn" => Ok(Self::Tailnet),
+            other => anyhow::bail!("unknown path class '{other}' (expected usb4, lan or tailnet)"),
+        }
+    }
+}
+
+/// Where a candidate address came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CandidateSource {
+    Usb4ShortLinkLocal,
+    Usb4HashLinkLocal,
+    Usb4Neighbor,
+    Usb4Ula,
+    LanDns,
+    TailnetDns,
+}
+
+/// The interface a USB4 candidate is bound to, as observed in this run.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterfaceRef {
+    pub index: u32,
+    pub guid: String,
+    pub alias: String,
+}
+
+/// One address to try.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub addr: SocketAddr,
+    pub class: PathClass,
+    pub source: CandidateSource,
+    pub interface: Option<InterfaceRef>,
+    /// True when this candidate came from the last-good-path hint.
+    pub hinted: bool,
+}
+
+impl Candidate {
+    fn label(&self) -> String {
+        format!("{} {} {:?}", class_name(self.class), self.addr, self.source)
+    }
+}
+
+fn class_name(c: PathClass) -> &'static str {
+    match c {
+        PathClass::Usb4 => "usb4",
+        PathClass::Lan => "lan",
+        PathClass::Tailnet => "tailnet",
+    }
+}
+
+/// A live USB4/Thunderbolt interface as seen now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Usb4Interface {
+    pub index: u32,
+    pub guid: String,
+    pub alias: String,
+    pub addresses: Vec<IpAddr>,
+    /// Link-local neighbours with a resolved link-layer address.
+    pub neighbors: Vec<Ipv6Addr>,
+}
+
+impl Usb4Interface {
+    fn reference(&self) -> InterfaceRef {
+        InterfaceRef {
+            index: self.index,
+            guid: self.guid.clone(),
+            alias: self.alias.clone(),
+        }
+    }
+}
+
+/// The addresses the registry derives for a peer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerTarget {
+    pub canonical: String,
+    pub known: bool,
+    pub port: u16,
+    /// Short alias first, then the hash-derived address.
+    pub link_locals: Vec<(Ipv6Addr, CandidateSource)>,
+    pub ulas: Vec<Ipv6Addr>,
+}
+
+impl PeerTarget {
+    /// Builds the target from a resolved registry identity.
+    #[must_use]
+    pub fn from_identity(id: &ThunderboltPeerIdentity, port: u16) -> Self {
+        let mut link_locals = Vec::new();
+        for addr in &id.all_link_local_addresses {
+            if let Ok(ip) = addr.parse::<Ipv6Addr>() {
+                let source = if id.short_link_local.as_deref() == Some(addr.as_str()) {
+                    CandidateSource::Usb4ShortLinkLocal
+                } else {
+                    CandidateSource::Usb4HashLinkLocal
+                };
+                link_locals.push((ip, source));
+            }
+        }
+        let ulas = id
+            .all_ula_addresses
+            .iter()
+            .filter_map(|a| a.parse::<Ipv6Addr>().ok())
+            .collect();
+        Self {
+            canonical: id.computer_name.clone(),
+            known: id.is_known_fleet_peer,
+            port,
+            link_locals,
+            ulas,
+        }
+    }
+}
+
+/// Most neighbour leads tried per interface.
+const MAX_NEIGHBOR_LEADS: usize = 4;
+
+/// Builds the USB4 candidates: deterministic link-locals and neighbour leads per live interface
+/// (scoped to the interface's current index), then ULAs that pass the egress proof.
+pub fn usb4_candidates(
+    peer: &PeerTarget,
+    interfaces: &[Usb4Interface],
+    egress_source: &dyn Fn(IpAddr) -> Option<IpAddr>,
+) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for iface in interfaces {
+        let own: HashSet<IpAddr> = iface.addresses.iter().copied().collect();
+        for (ip, source) in &peer.link_locals {
+            if own.contains(&IpAddr::V6(*ip)) {
+                continue;
+            }
+            out.push(Candidate {
+                addr: SocketAddr::V6(SocketAddrV6::new(*ip, peer.port, 0, iface.index)),
+                class: PathClass::Usb4,
+                source: *source,
+                interface: Some(iface.reference()),
+                hinted: false,
+            });
+        }
+        out.extend(neighbor_leads(peer, iface, &HashSet::new()));
+    }
+    for ula in &peer.ulas {
+        let dst = IpAddr::V6(*ula);
+        let Some(src) = egress_source(dst) else { continue };
+        let Some(iface) = interfaces.iter().find(|i| i.addresses.contains(&src)) else {
+            continue;
+        };
+        if iface.addresses.contains(&dst) {
+            continue;
+        }
+        out.push(Candidate {
+            addr: SocketAddr::new(dst, peer.port),
+            class: PathClass::Usb4,
+            source: CandidateSource::Usb4Ula,
+            interface: Some(iface.reference()),
+            hinted: false,
+        });
+    }
+    out
+}
+
+fn neighbor_leads(peer: &PeerTarget, iface: &Usb4Interface, skip: &HashSet<Ipv6Addr>) -> Vec<Candidate> {
+    iface
+        .neighbors
+        .iter()
+        .filter(|n| is_unicast_link_local(n))
+        .filter(|n| !iface.addresses.contains(&IpAddr::V6(**n)))
+        .filter(|n| !peer.link_locals.iter().any(|(ip, _)| ip == *n))
+        .filter(|n| !skip.contains(n))
+        .take(MAX_NEIGHBOR_LEADS)
+        .map(|n| Candidate {
+            addr: SocketAddr::V6(SocketAddrV6::new(*n, peer.port, 0, iface.index)),
+            class: PathClass::Usb4,
+            source: CandidateSource::Usb4Neighbor,
+            interface: Some(iface.reference()),
+            hinted: false,
+        })
+        .collect()
+}
+
+fn is_unicast_link_local(ip: &Ipv6Addr) -> bool {
+    (ip.segments()[0] & 0xffc0) == 0xfe80
+}
+
+/// The fully qualified, absolute DNS names for a host's LAN and tailnet records.
+#[must_use]
+pub fn dns_names(canonical: &str, lan_domain: &str, tailnet_domain: &str) -> Vec<(PathClass, String)> {
+    let fq = |domain: &str| format!("{}.{}.", canonical.trim_end_matches('.'), domain.trim_matches('.'));
+    vec![
+        (PathClass::Lan, fq(lan_domain)),
+        (PathClass::Tailnet, fq(tailnet_domain)),
+    ]
+}
+
+/// Orders resolved addresses for one name: link-local and unspecified dropped, duplicates
+/// removed, IPv6 first, families alternating (RFC 8305 section 4).
+#[must_use]
+pub fn interleave_families(addrs: &[IpAddr]) -> Vec<IpAddr> {
+    let mut seen = HashSet::new();
+    let usable: Vec<IpAddr> = addrs
+        .iter()
+        .copied()
+        .filter(|a| !a.is_unspecified() && !a.is_loopback())
+        .filter(|a| !matches!(a, IpAddr::V6(v6) if is_unicast_link_local(v6)))
+        .filter(|a| seen.insert(*a))
+        .collect();
+    let v6: Vec<IpAddr> = usable.iter().copied().filter(IpAddr::is_ipv6).collect();
+    let v4: Vec<IpAddr> = usable.iter().copied().filter(IpAddr::is_ipv4).collect();
+    let mut out = Vec::with_capacity(usable.len());
+    for i in 0..v6.len().max(v4.len()) {
+        if let Some(a) = v6.get(i) {
+            out.push(*a);
+        }
+        if let Some(a) = v4.get(i) {
+            out.push(*a);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Last-good-path hint
+// ---------------------------------------------------------------------------------------------
+
+/// The remembered winner for one host. A hint only reorders candidates: it is verified like any
+/// other candidate, and it is dropped when it fails or when its interface instance is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathHint {
+    pub class: PathClass,
+    pub source: CandidateSource,
+    /// The address without a zone.
+    pub address: IpAddr,
+    pub port: u16,
+    /// Interface GUID and index the winner used; both must still match.
+    pub interface_guid: Option<String>,
+    pub interface_index: Option<u32>,
+    pub fingerprint: String,
+    pub recorded_utc: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct HintFile {
+    schema: String,
+    hosts: BTreeMap<String, PathHint>,
+}
+
+const HINT_SCHEMA: &str = "pcai.ssh-path-hints/v1";
+
+/// Default hint file: `%LOCALAPPDATA%\PC-AI\ssh-resolver\path-hints.json`, or
+/// `$XDG_STATE_HOME/pcai/ssh-resolver/path-hints.json` (`~/.local/state` without it).
+#[must_use]
+pub fn default_hint_file() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("PC-AI").join("ssh-resolver").join("path-hints.json"))
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| crate::known_hosts::home_dir().map(|h| h.join(".local").join("state")))
+            .map(|p| p.join("pcai").join("ssh-resolver").join("path-hints.json"))
+    }
+}
+
+/// The hint key: host plus the allowed path classes, so `<host>-ts` and `<host>` keep separate
+/// winners.
+#[must_use]
+pub fn hint_key(host: &str, paths: &[PathClass]) -> String {
+    let mut names: Vec<&str> = paths.iter().map(|p| class_name(*p)).collect();
+    names.sort_unstable();
+    format!("{}|{}", host.to_ascii_lowercase(), names.join(","))
+}
+
+/// Reads the hint for `host` (a [`hint_key`]); an unreadable file counts as no hint.
+#[must_use]
+pub fn read_hint(path: &Path, host: &str) -> Option<PathHint> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let file: HintFile = serde_json::from_str(&text).ok()?;
+    (file.schema == HINT_SCHEMA).then_some(())?;
+    file.hosts.get(&host.to_ascii_lowercase()).cloned()
+}
+
+/// Stores (`Some`) or drops (`None`) the hint for `host`. Writes go through a temporary file and
+/// a rename so concurrent ssh sessions never read a torn file.
+///
+/// # Errors
+/// Fails when the directory or file cannot be written.
+pub fn write_hint(path: &Path, host: &str, hint: Option<&PathHint>) -> std::io::Result<()> {
+    let mut file: HintFile = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(|f: &HintFile| f.schema == HINT_SCHEMA)
+        .unwrap_or_default();
+    file.schema = HINT_SCHEMA.to_string();
+    let key = host.to_ascii_lowercase();
+    match hint {
+        Some(h) => {
+            file.hosts.insert(key, h.clone());
+        }
+        None => {
+            if file.hosts.remove(&key).is_none() {
+                return Ok(());
+            }
+        }
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&file).unwrap_or_default())?;
+    std::fs::rename(&tmp, path)
+}
+
+/// What happened to the hint in this run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HintStatus {
+    None,
+    Used,
+    /// The hint's interface GUID/index is not live any more (replug, new adapter instance).
+    DroppedInterfaceChanged,
+    DroppedPathExcluded,
+    DroppedPortChanged,
+    /// A LAN/tailnet hint is not tried first while a live USB4 interface offers candidates, so a
+    /// replugged link wins again instead of the last fallback sticking. The hint is kept.
+    SkippedUsb4Available,
+}
+
+/// Turns a hint into a first candidate, or explains why it was dropped.
+#[must_use]
+pub fn hint_candidate(
+    hint: &PathHint,
+    port: u16,
+    allowed: &[PathClass],
+    interfaces: &[Usb4Interface],
+) -> (Option<Candidate>, HintStatus) {
+    if hint.port != port {
+        return (None, HintStatus::DroppedPortChanged);
+    }
+    if !allowed.contains(&hint.class) {
+        return (None, HintStatus::DroppedPathExcluded);
+    }
+    if hint.class != PathClass::Usb4 && allowed.contains(&PathClass::Usb4) && !interfaces.is_empty() {
+        return (None, HintStatus::SkippedUsb4Available);
+    }
+    let interface = match (&hint.interface_guid, hint.interface_index) {
+        (Some(guid), Some(index)) => {
+            match interfaces
+                .iter()
+                .find(|i| i.guid.eq_ignore_ascii_case(guid) && i.index == index)
+            {
+                Some(i) => Some(i.reference()),
+                None => return (None, HintStatus::DroppedInterfaceChanged),
+            }
+        }
+        (None, None) => None,
+        _ => return (None, HintStatus::DroppedInterfaceChanged),
+    };
+    if hint.class == PathClass::Usb4 && interface.is_none() {
+        return (None, HintStatus::DroppedInterfaceChanged);
+    }
+    let addr = match (hint.address, &interface) {
+        (IpAddr::V6(v6), Some(i)) if is_unicast_link_local(&v6) => {
+            SocketAddr::V6(SocketAddrV6::new(v6, port, 0, i.index))
+        }
+        (IpAddr::V6(v6), None) if is_unicast_link_local(&v6) => return (None, HintStatus::DroppedInterfaceChanged),
+        (ip, _) => SocketAddr::new(ip, port),
+    };
+    (
+        Some(Candidate {
+            addr,
+            class: hint.class,
+            source: hint.source,
+            interface,
+            hinted: true,
+        }),
+        HintStatus::Used,
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Race
+// ---------------------------------------------------------------------------------------------
+
+/// Opens connections and runs host-key probes. The production dialer uses TCP; tests use fakes.
+pub trait Dialer: Send + Sync + 'static {
+    type Stream: Send + 'static;
+    /// Connects to `addr`.
+    fn connect(&self, addr: SocketAddr) -> BoxFuture<std::io::Result<Self::Stream>>;
+    /// Opens a separate connection to `addr` and reads its host key.
+    fn probe(&self, addr: SocketAddr, algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>>;
+}
+
+/// Race timing. Defaults suit a healthy fleet; the verify budget is long because a loaded
+/// Windows sshd can take tens of seconds to send its banner.
+#[derive(Debug, Clone)]
+pub struct RaceConfig {
+    /// RFC 8305 connection attempt delay.
+    pub stagger: Duration,
+    pub connect_timeout: Duration,
+    pub verify_timeout: Duration,
+    /// After this long verifying one candidate, a second connected candidate may be verified too.
+    pub hedge_after: Duration,
+    pub max_verifying: usize,
+    pub deadline: Duration,
+}
+
+impl Default for RaceConfig {
+    fn default() -> Self {
+        Self {
+            stagger: Duration::from_millis(250),
+            connect_timeout: Duration::from_millis(3000),
+            verify_timeout: Duration::from_millis(30_000),
+            hedge_after: Duration::from_millis(2000),
+            max_verifying: 2,
+            deadline: Duration::from_millis(50_000),
+        }
+    }
+}
+
+/// One candidate's fate, for `-v` and `--resolve-only`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptRecord {
+    pub candidate: Candidate,
+    pub outcome: String,
+    pub connect_ms: Option<u64>,
+    pub verify_ms: Option<u64>,
+    pub fingerprint: Option<String>,
+}
+
+/// The verified winner.
+pub struct RaceWin<S> {
+    pub candidate: Candidate,
+    pub stream: S,
+    pub probe: HostKeyProbe,
+    pub connect_ms: u64,
+    pub verify_ms: u64,
+    pub attempts: Vec<AttemptRecord>,
+}
+
+/// No candidate verified.
+#[derive(Debug, Clone, Serialize)]
+pub struct RaceFailure {
+    pub reason: String,
+    pub attempts: Vec<AttemptRecord>,
+}
+
+/// Late candidates (DNS answers, neighbours found after a wake).
+pub type LateCandidates = BoxFuture<Vec<Candidate>>;
+
+/// Diagnostics sink: verbose lines only with `-v`; security warnings always.
+#[derive(Debug, Clone, Default)]
+pub struct Diagnostics {
+    pub verbose: bool,
+}
+
+impl Diagnostics {
+    fn verbose(&self, line: impl FnOnce() -> String) {
+        if self.verbose {
+            eprintln!("pcai-tb connect: {}", line());
+        }
+    }
+
+    fn warn(&self, line: &str) {
+        eprintln!("pcai-tb connect: WARNING {line}");
+    }
+}
+
+fn ms(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+struct Ranked<T> {
+    rank: (u8, usize),
+    item: T,
+}
+
+fn rank_of(c: &Candidate, seq: usize) -> (u8, usize) {
+    if c.hinted {
+        return (0, seq);
+    }
+    let class = match c.class {
+        PathClass::Usb4 => 1,
+        PathClass::Lan => 2,
+        PathClass::Tailnet => 3,
+    };
+    (class, seq)
+}
+
+fn insert_ranked<T>(list: &mut Vec<Ranked<T>>, item: Ranked<T>) {
+    let pos = list.partition_point(|r| r.rank <= item.rank);
+    list.insert(pos, item);
+}
+
+type ConnectDone<S> = (Candidate, (u8, usize), std::io::Result<S>, Duration);
+type VerifyDone<S> = (Candidate, S, Duration, Result<HostKeyProbe, ProbeError>, Duration);
+
+/// Races candidates and returns the first one whose host key matches the pins.
+///
+/// # Errors
+/// Returns a [`RaceFailure`] with every attempt when no candidate verifies before the deadline.
+#[allow(clippy::too_many_lines)]
+pub async fn race<D: Dialer>(
+    dialer: Arc<D>,
+    initial: Vec<Candidate>,
+    late: Vec<LateCandidates>,
+    pinned: &PinnedKeys,
+    cfg: &RaceConfig,
+    diag: &Diagnostics,
+) -> Result<RaceWin<D::Stream>, RaceFailure> {
+    let algorithms = host_key_algorithms_for(&pinned.key_types());
+    let start = Instant::now();
+    let deadline = start + cfg.deadline;
+    let mut attempts: Vec<AttemptRecord> = Vec::new();
+    if algorithms.is_empty() {
+        return Err(RaceFailure {
+            reason: "no usable host key is pinned for this alias in the known_hosts files".to_string(),
+            attempts,
+        });
+    }
+    let mut seen: HashSet<SocketAddr> = HashSet::new();
+    let mut seq = 0usize;
+    let mut pending: Vec<Ranked<Candidate>> = Vec::new();
+    let mut add = |pending: &mut Vec<Ranked<Candidate>>, seen: &mut HashSet<SocketAddr>, c: Candidate| {
+        if seen.insert(c.addr) {
+            seq += 1;
+            insert_ranked(
+                pending,
+                Ranked {
+                    rank: rank_of(&c, seq),
+                    item: c,
+                },
+            );
+        }
+    };
+    for c in initial {
+        add(&mut pending, &mut seen, c);
+    }
+    let mut late_set: JoinSet<Vec<Candidate>> = JoinSet::new();
+    for f in late {
+        late_set.spawn(f);
+    }
+    let mut connecting: JoinSet<ConnectDone<D::Stream>> = JoinSet::new();
+    let mut connected: Vec<Ranked<(Candidate, D::Stream, Duration)>> = Vec::new();
+    let mut verifying: JoinSet<VerifyDone<D::Stream>> = JoinSet::new();
+    let mut verify_starts: Vec<Instant> = Vec::new();
+    let mut last_connect: Option<Instant> = None;
+
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(RaceFailure {
+                reason: format!("no candidate verified within {} ms", ms(cfg.deadline)),
+                attempts,
+            });
+        }
+        // Verify the best connected candidate; hedge with a second after `hedge_after`.
+        let oldest_verify = verify_starts.iter().min().copied();
+        while verifying.len() < cfg.max_verifying.max(1) && !connected.is_empty() {
+            let may_hedge = oldest_verify.is_none_or(|t| now.duration_since(t) >= cfg.hedge_after);
+            if !verifying.is_empty() && !may_hedge {
+                break;
+            }
+            let Ranked {
+                item: (cand, stream, connect_dur),
+                ..
+            } = connected.remove(0);
+            diag.verbose(|| format!("verify {} (connected in {} ms)", cand.label(), ms(connect_dur)));
+            let probe = dialer.probe(cand.addr, algorithms.clone());
+            let verify_timeout = cfg.verify_timeout;
+            verify_starts.push(Instant::now());
+            verifying.spawn(async move {
+                let t0 = Instant::now();
+                let result = match tokio::time::timeout(verify_timeout, probe).await {
+                    Ok(r) => r,
+                    Err(_) => Err(ProbeError::Io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("no host key within {} ms", ms(verify_timeout)),
+                    ))),
+                };
+                (cand, stream, connect_dur, result, t0.elapsed())
+            });
+            if verifying.len() >= 2 {
+                break;
+            }
+        }
+        // Start the next connect: none while a fresh verification runs or a connected candidate
+        // waits (a loaded sshd should not see more probes than needed); otherwise one per stagger.
+        // Re-read: the loop above may have just started the first verification.
+        let oldest_verify = verify_starts.iter().min().copied();
+        let hedging = oldest_verify.is_some_and(|t| now.duration_since(t) >= cfg.hedge_after);
+        let verification_blocks = (!verifying.is_empty() && !hedging) || !connected.is_empty();
+        let stagger_due = last_connect.is_none_or(|t| now.duration_since(t) >= cfg.stagger) || connecting.is_empty();
+        if !pending.is_empty() && !verification_blocks && stagger_due {
+            let Ranked { rank, item: cand } = pending.remove(0);
+            diag.verbose(|| format!("connect {}", cand.label()));
+            let fut = dialer.connect(cand.addr);
+            let connect_timeout = cfg.connect_timeout;
+            last_connect = Some(Instant::now());
+            connecting.spawn(async move {
+                let t0 = Instant::now();
+                let r = match tokio::time::timeout(connect_timeout, fut).await {
+                    Ok(r) => r,
+                    Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "connect timed out")),
+                };
+                (cand, rank, r, t0.elapsed())
+            });
+            continue;
+        }
+        if pending.is_empty()
+            && connecting.is_empty()
+            && connected.is_empty()
+            && verifying.is_empty()
+            && late_set.is_empty()
+        {
+            return Err(RaceFailure {
+                reason: "every candidate failed".to_string(),
+                attempts,
+            });
+        }
+        // Sleep until the next stagger or hedge point, or the deadline.
+        let mut wake = deadline;
+        if !pending.is_empty() && !verification_blocks {
+            if let Some(t) = last_connect {
+                wake = wake.min(t + cfg.stagger);
+            }
+        }
+        if let Some(t) = oldest_verify {
+            if !hedging {
+                wake = wake.min(t + cfg.hedge_after);
+            }
+        }
+        tokio::select! {
+            Some(done) = connecting.join_next(), if !connecting.is_empty() => {
+                let Ok((cand, rank, result, dur)) = done else { continue };
+                match result {
+                    Ok(stream) => insert_ranked(&mut connected, Ranked { rank, item: (cand, stream, dur) }),
+                    Err(e) => {
+                        diag.verbose(|| format!("connect failed {} after {} ms: {e}", cand.label(), ms(dur)));
+                        attempts.push(AttemptRecord { candidate: cand, outcome: format!("connect failed: {e}"), connect_ms: Some(ms(dur)), verify_ms: None, fingerprint: None });
+                    }
+                }
+            }
+            Some(done) = verifying.join_next(), if !verifying.is_empty() => {
+                // Completed verifications leave the hedge clock to the remaining one.
+                if !verify_starts.is_empty() {
+                    verify_starts.remove(0);
+                }
+                let Ok((cand, stream, connect_dur, result, verify_dur)) = done else { continue };
+                match result {
+                    Ok(probe) => {
+                        let fp = probe.fingerprint();
+                        match verdict(pinned, &probe.key_blob) {
+                            KeyVerdict::Match => {
+                                diag.verbose(|| format!("verified {} {fp} in {} ms", cand.label(), ms(verify_dur)));
+                                attempts.push(AttemptRecord { candidate: cand.clone(), outcome: "verified".to_string(), connect_ms: Some(ms(connect_dur)), verify_ms: Some(ms(verify_dur)), fingerprint: Some(fp) });
+                                return Ok(RaceWin { candidate: cand, stream, probe, connect_ms: ms(connect_dur), verify_ms: ms(verify_dur), attempts });
+                            }
+                            KeyVerdict::Mismatch | KeyVerdict::Revoked => {
+                                let what = if verdict(pinned, &probe.key_blob) == KeyVerdict::Revoked { "a REVOKED key" } else { "a key that is not pinned for this host" };
+                                diag.warn(&format!("{} presented {what} ({} {fp}); candidate discarded", cand.label(), probe.algorithm));
+                                attempts.push(AttemptRecord { candidate: cand, outcome: format!("host key mismatch ({})", probe.algorithm), connect_ms: Some(ms(connect_dur)), verify_ms: Some(ms(verify_dur)), fingerprint: Some(fp) });
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        diag.verbose(|| format!("unverified {} after {} ms: {e}", cand.label(), ms(verify_dur)));
+                        attempts.push(AttemptRecord { candidate: cand, outcome: format!("unverified: {e}"), connect_ms: Some(ms(connect_dur)), verify_ms: Some(ms(verify_dur)), fingerprint: None });
+                    }
+                }
+                drop(stream);
+            }
+            Some(done) = late_set.join_next(), if !late_set.is_empty() => {
+                if let Ok(cands) = done {
+                    for c in cands {
+                        add(&mut pending, &mut seen, c);
+                    }
+                }
+            }
+            () = tokio::time::sleep_until(wake) => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Production plumbing
+// ---------------------------------------------------------------------------------------------
+
+/// TCP dialer.
+pub struct TcpDialer;
+
+impl Dialer for TcpDialer {
+    type Stream = tokio::net::TcpStream;
+
+    fn connect(&self, addr: SocketAddr) -> BoxFuture<std::io::Result<Self::Stream>> {
+        Box::pin(async move {
+            let s = tokio::net::TcpStream::connect(addr).await?;
+            let _ = s.set_nodelay(true);
+            Ok(s)
+        })
+    }
+
+    fn probe(&self, addr: SocketAddr, algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>> {
+        Box::pin(async move {
+            let mut s = tokio::net::TcpStream::connect(addr).await?;
+            let _ = s.set_nodelay(true);
+            probe_host_key(&mut s, &algorithms).await
+        })
+    }
+}
+
+/// Live interfaces from the platform snapshot (Up USB4/Thunderbolt adapters only).
+#[must_use]
+pub fn live_usb4_interfaces() -> Vec<Usb4Interface> {
+    let Ok(snapshot) = crate::platform::collect_platform_snapshot(false) else {
+        return Vec::new();
+    };
+    snapshot
+        .adapters
+        .into_iter()
+        .filter(|a| a.operational_status == "Up")
+        .map(|a| Usb4Interface {
+            index: a.interface_index,
+            guid: a
+                .adapter_guid
+                .trim_matches(|c| c == '{' || c == '}')
+                .to_ascii_lowercase(),
+            alias: a.interface_alias,
+            addresses: a
+                .addresses
+                .iter()
+                .filter_map(|e| e.address.split('%').next().and_then(|s| s.parse().ok()))
+                .collect(),
+            neighbors: a
+                .neighbors
+                .iter()
+                .filter(|n| {
+                    let mac = n.link_layer_address.replace(['-', ':'], "");
+                    !mac.is_empty() && mac.chars().any(|c| c != '0')
+                })
+                .filter_map(|n| n.ip_address.split('%').next().and_then(|s| s.parse().ok()))
+                .collect(),
+        })
+        .collect()
+}
+
+/// The source address the OS would use to reach `dst`: a connected UDP socket sends nothing, but
+/// the OS runs its route and source selection for it. Windows uses the strong host model, so the
+/// source belongs to the egress interface.
+#[must_use]
+pub fn os_egress_source(dst: IpAddr) -> Option<IpAddr> {
+    let bind: SocketAddr = match dst {
+        IpAddr::V4(_) => SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0),
+        IpAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+    };
+    let sock = std::net::UdpSocket::bind(bind).ok()?;
+    sock.connect(SocketAddr::new(dst, 9)).ok()?;
+    sock.local_addr().ok().map(|a| a.ip())
+}
+
+/// Resolves an absolute name; blocking (getaddrinfo).
+pub trait NameResolver: Send + Sync + 'static {
+    fn resolve(&self, fqdn: &str) -> Vec<IpAddr>;
+}
+
+/// getaddrinfo through the standard library.
+pub struct SystemResolver;
+
+impl NameResolver for SystemResolver {
+    fn resolve(&self, fqdn: &str) -> Vec<IpAddr> {
+        use std::net::ToSocketAddrs;
+        (fqdn, 0u16)
+            .to_socket_addrs()
+            .map(|it| it.map(|a| a.ip()).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Builds the late DNS lookups for the allowed classes.
+pub fn dns_lookups(
+    resolver: Arc<dyn NameResolver>,
+    canonical: &str,
+    port: u16,
+    allowed: &[PathClass],
+    lan_domain: &str,
+    tailnet_domain: &str,
+) -> Vec<LateCandidates> {
+    dns_names(canonical, lan_domain, tailnet_domain)
+        .into_iter()
+        .filter(|(class, _)| allowed.contains(class))
+        .map(|(class, name)| {
+            let resolver = Arc::clone(&resolver);
+            let fut: LateCandidates = Box::pin(async move {
+                let addrs = tokio::task::spawn_blocking(move || resolver.resolve(&name))
+                    .await
+                    .unwrap_or_default();
+                interleave_families(&addrs)
+                    .into_iter()
+                    .map(|ip| Candidate {
+                        addr: SocketAddr::new(ip, port),
+                        class,
+                        source: if class == PathClass::Lan {
+                            CandidateSource::LanDns
+                        } else {
+                            CandidateSource::TailnetDns
+                        },
+                        interface: None,
+                        hinted: false,
+                    })
+                    .collect()
+            });
+            fut
+        })
+        .collect()
+}
+
+/// Fires `ping ff02::1%<zone>` on each interface where no deterministic peer address is a known
+/// neighbour, then after `settle` returns the neighbour leads that appeared. The SYN to a
+/// deterministic address already triggers neighbour discovery, so this only matters for a peer
+/// that has not re-applied its deterministic addresses (for example after a replug).
+pub fn wake_and_rescan(peer: PeerTarget, interfaces: Vec<Usb4Interface>, settle: Duration) -> Option<LateCandidates> {
+    let cold: Vec<&Usb4Interface> = interfaces
+        .iter()
+        .filter(|i| !peer.link_locals.iter().any(|(ip, _)| i.neighbors.contains(ip)))
+        .collect();
+    if cold.is_empty() {
+        return None;
+    }
+    for iface in &cold {
+        let mut cmd = if cfg!(windows) {
+            let mut c = crate::platform::hidden_command("ping");
+            c.args(["-6", "-n", "1", "-w", "500", &format!("ff02::1%{}", iface.index)]);
+            c
+        } else {
+            let mut c = crate::platform::hidden_command("ping");
+            c.args(["-6", "-c", "1", "-W", "1", &format!("ff02::1%{}", iface.alias)]);
+            c
+        };
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // Reaped by a detached thread; the result does not matter, only the neighbour entries.
+        if let Ok(mut child) = cmd.spawn() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+    let known: HashSet<Ipv6Addr> = interfaces.iter().flat_map(|i| i.neighbors.iter().copied()).collect();
+    Some(Box::pin(async move {
+        tokio::time::sleep(settle).await;
+        let now = tokio::task::spawn_blocking(live_usb4_interfaces)
+            .await
+            .unwrap_or_default();
+        now.iter().flat_map(|i| neighbor_leads(&peer, i, &known)).collect()
+    }))
+}
+
+/// Copies stdin to the socket and the socket to stdout until the server closes, then exits.
+/// stdout carries only SSH bytes and is flushed after every write.
+pub fn relay_stdio(stream: std::net::TcpStream) -> ! {
+    use std::io::{Read, Write};
+    let upstream = stream.try_clone();
+    if let Ok(mut up) = upstream {
+        std::thread::spawn(move || {
+            let mut stdin = std::io::stdin().lock();
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match stdin.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if up.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = up.shutdown(std::net::Shutdown::Write);
+        });
+    }
+    let mut down = stream;
+    let mut stdout = std::io::stdout().lock();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match down.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if stdout.write_all(&buf[..n]).and_then(|()| stdout.flush()).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = stdout.flush();
+    std::process::exit(0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------------------------
+
+/// Parsed `connect` options.
+#[derive(Debug, Clone)]
+pub struct ConnectArgs {
+    pub host: String,
+    pub port: Option<u16>,
+    pub paths: Vec<PathClass>,
+    pub host_key_alias: Option<String>,
+    pub known_hosts: Vec<PathBuf>,
+    pub registry: Option<PathBuf>,
+    pub hint_file: Option<PathBuf>,
+    pub no_hint: bool,
+    pub resolve_only: bool,
+    pub verbose: bool,
+    pub lan_domain: String,
+    pub tailnet_domain: String,
+    pub race: RaceConfig,
+}
+
+/// Usage for `connect`; printed to stderr so stdout stays an SSH stream.
+pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an ssh ProxyCommand)
+
+  --port <n>                 Port (ssh passes %p); default: registry sshPort, else 22
+  --path <list>              Restrict path classes: usb4,lan,tailnet (default: all)
+  --host-key-alias <alias>   known_hosts name to verify against (default: canonical host)
+  --known-hosts <file>       known_hosts file to read (repeatable; default ~/.ssh/known_hosts{,2})
+  --registry <path>          thunderbolt-peers.json
+  --hint-file <path>         Last-good-path hint file; --no-hint disables hints
+  --lan-domain <d>           Default lan.dtmventures.com
+  --tailnet-domain <d>       Default vpn.dtmventures.com
+  --connect-timeout-ms <ms>  Per-candidate TCP connect timeout (default 3000)
+  --verify-timeout-ms <ms>   Per-candidate host-key probe timeout (default 30000)
+  --deadline-ms <ms>         Whole selection budget (default 50000); keep below ssh ConnectTimeout
+  --stagger-ms <ms>          RFC 8305 connection attempt delay (default 250)
+  --resolve-only             Print the verified path as JSON instead of relaying
+  -v                         Diagnostics on stderr";
+
+/// Parses `connect` arguments (everything after the subcommand).
+///
+/// # Errors
+/// Fails on unknown options, missing values or an invalid number.
+pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
+    let mut host = None;
+    let mut parsed = ConnectArgs {
+        host: String::new(),
+        port: None,
+        paths: vec![PathClass::Usb4, PathClass::Lan, PathClass::Tailnet],
+        host_key_alias: None,
+        known_hosts: Vec::new(),
+        registry: None,
+        hint_file: None,
+        no_hint: false,
+        resolve_only: false,
+        verbose: false,
+        lan_domain: DEFAULT_LAN_DOMAIN.to_string(),
+        tailnet_domain: DEFAULT_TAILNET_DOMAIN.to_string(),
+        race: RaceConfig::default(),
+    };
+    let mut i = 0;
+    let value = |i: &mut usize, flag: &str| -> anyhow::Result<String> {
+        *i += 1;
+        args.get(*i)
+            .filter(|v| !v.starts_with("--"))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+    };
+    let millis = |raw: String, flag: &str| -> anyhow::Result<Duration> {
+        let n: u64 = raw
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid {flag} '{raw}': {e}"))?;
+        anyhow::ensure!((1..=600_000).contains(&n), "{flag} must be 1..=600000 ms");
+        Ok(Duration::from_millis(n))
+    };
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--port" | "-p" => {
+                let raw = value(&mut i, flag)?;
+                let port: u16 = raw.parse().map_err(|e| anyhow::anyhow!("invalid port '{raw}': {e}"))?;
+                anyhow::ensure!(port != 0, "port must be 1..=65535");
+                parsed.port = Some(port);
+            }
+            "--path" => {
+                let raw = value(&mut i, flag)?;
+                if raw.eq_ignore_ascii_case("auto") || raw.eq_ignore_ascii_case("all") {
+                    continue_paths_all(&mut parsed.paths);
+                } else {
+                    let mut list = Vec::new();
+                    for part in raw.split(',').filter(|p| !p.trim().is_empty()) {
+                        let class = PathClass::parse(part)?;
+                        if !list.contains(&class) {
+                            list.push(class);
+                        }
+                    }
+                    anyhow::ensure!(!list.is_empty(), "--path needs at least one class");
+                    parsed.paths = list;
+                }
+            }
+            "--host-key-alias" => parsed.host_key_alias = Some(value(&mut i, flag)?),
+            "--known-hosts" => parsed.known_hosts.push(PathBuf::from(value(&mut i, flag)?)),
+            "--registry" => parsed.registry = Some(PathBuf::from(value(&mut i, flag)?)),
+            "--hint-file" => parsed.hint_file = Some(PathBuf::from(value(&mut i, flag)?)),
+            "--no-hint" => parsed.no_hint = true,
+            "--lan-domain" => parsed.lan_domain = value(&mut i, flag)?,
+            "--tailnet-domain" => parsed.tailnet_domain = value(&mut i, flag)?,
+            "--connect-timeout-ms" => parsed.race.connect_timeout = millis(value(&mut i, flag)?, flag)?,
+            "--verify-timeout-ms" => parsed.race.verify_timeout = millis(value(&mut i, flag)?, flag)?,
+            "--deadline-ms" => parsed.race.deadline = millis(value(&mut i, flag)?, flag)?,
+            "--stagger-ms" => parsed.race.stagger = millis(value(&mut i, flag)?, flag)?,
+            "--resolve-only" => parsed.resolve_only = true,
+            "-v" | "--verbose" => parsed.verbose = true,
+            other if other.starts_with('-') => anyhow::bail!("unknown connect option '{other}'"),
+            other => {
+                anyhow::ensure!(host.is_none(), "unexpected argument '{other}'");
+                host = Some(other.to_string());
+            }
+        }
+        i += 1;
+    }
+    parsed.host = host.ok_or_else(|| anyhow::anyhow!("connect needs a host name"))?;
+    anyhow::ensure!(
+        parsed.host.parse::<IpAddr>().is_err(),
+        "connect takes a fleet host name, not an IP address"
+    );
+    Ok(parsed)
+}
+
+fn continue_paths_all(paths: &mut Vec<PathClass>) {
+    *paths = vec![PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
+}
+
+/// Output of `--resolve-only`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveReport {
+    pub schema: &'static str,
+    pub host: String,
+    pub host_key_alias: String,
+    pub port: u16,
+    pub paths: Vec<PathClass>,
+    pub hint: HintStatus,
+    pub selected: Option<Candidate>,
+    pub fingerprint: Option<String>,
+    pub server_ident: Option<String>,
+    pub connect_ms: Option<u64>,
+    pub verify_ms: Option<u64>,
+    pub total_ms: u64,
+    pub error: Option<String>,
+    pub attempts: Vec<AttemptRecord>,
+}
+
+/// Runs `pcai-tb connect`. On success with relaying this never returns.
+///
+/// # Errors
+/// Fails on bad arguments or registry errors; selection failures exit with status 255.
+pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
+    if raw_args.iter().any(|a| a == "-h" || a == "--help") {
+        eprintln!("{CONNECT_USAGE}");
+        return Ok(());
+    }
+    let args = parse_connect_args(raw_args)?;
+    let t0 = std::time::Instant::now();
+    let diag = Diagnostics { verbose: args.verbose };
+    let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
+    let port = args.port.unwrap_or(id.ssh_port);
+    let target = PeerTarget::from_identity(&id, port);
+    let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
+    let files = if args.known_hosts.is_empty() {
+        default_known_hosts_files()
+    } else {
+        args.known_hosts.clone()
+    };
+    let pinned = pinned_keys_for(&alias, &load_known_hosts(&files));
+    diag.verbose(|| {
+        format!(
+            "{} (alias {alias}, port {port}, known peer {}): pinned types [{}] from {} file(s)",
+            target.canonical,
+            target.known,
+            pinned.key_types().join(","),
+            files.len()
+        )
+    });
+
+    let interfaces = if args.paths.contains(&PathClass::Usb4) {
+        live_usb4_interfaces()
+    } else {
+        Vec::new()
+    };
+    let mut initial = if args.paths.contains(&PathClass::Usb4) {
+        usb4_candidates(&target, &interfaces, &os_egress_source)
+    } else {
+        Vec::new()
+    };
+    let hint_path = if args.no_hint {
+        None
+    } else {
+        args.hint_file.clone().or_else(default_hint_file)
+    };
+    let key = hint_key(&target.canonical, &args.paths);
+    let mut hint_status = HintStatus::None;
+    let mut hinted_addr = None;
+    if let Some(path) = &hint_path {
+        if let Some(hint) = read_hint(path, &key) {
+            let (cand, status) = hint_candidate(&hint, port, &args.paths, &interfaces);
+            hint_status = status.clone();
+            if let Some(c) = cand {
+                hinted_addr = Some(c.addr);
+                initial.retain(|x| x.addr != c.addr);
+                initial.insert(0, c);
+            } else if !matches!(
+                status,
+                HintStatus::DroppedPathExcluded | HintStatus::SkippedUsb4Available
+            ) {
+                diag.verbose(|| format!("hint dropped: {status:?}"));
+                let _ = write_hint(path, &key, None);
+            }
+        }
+    }
+    let mut late = dns_lookups(
+        Arc::new(SystemResolver),
+        &target.canonical,
+        port,
+        &args.paths,
+        &args.lan_domain,
+        &args.tailnet_domain,
+    );
+    if args.paths.contains(&PathClass::Usb4) {
+        if let Some(w) = wake_and_rescan(target.clone(), interfaces.clone(), Duration::from_millis(600)) {
+            late.push(w);
+        }
+    }
+    diag.verbose(|| {
+        format!(
+            "{} usb4 interface(s), {} immediate candidate(s), hint {hint_status:?}",
+            interfaces.len(),
+            initial.len()
+        )
+    });
+
+    let outcome = race(Arc::new(TcpDialer), initial, late, &pinned, &args.race, &diag).await;
+    let total_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+    match outcome {
+        Ok(win) => {
+            if let Some(path) = &hint_path {
+                let hint = PathHint {
+                    class: win.candidate.class,
+                    source: win.candidate.source,
+                    address: win.candidate.addr.ip(),
+                    port,
+                    interface_guid: win.candidate.interface.as_ref().map(|i| i.guid.clone()),
+                    interface_index: win.candidate.interface.as_ref().map(|i| i.index),
+                    fingerprint: win.probe.fingerprint(),
+                    recorded_utc: chrono::Utc::now().to_rfc3339(),
+                };
+                let _ = write_hint(path, &key, Some(&hint));
+            }
+            diag.verbose(|| {
+                format!(
+                    "selected {} in {total_ms} ms (connect {} ms, verify {} ms)",
+                    win.candidate.label(),
+                    win.connect_ms,
+                    win.verify_ms
+                )
+            });
+            if args.resolve_only {
+                let report = ResolveReport {
+                    schema: "pcai.ssh-resolve/v1",
+                    host: target.canonical,
+                    host_key_alias: alias,
+                    port,
+                    paths: args.paths,
+                    hint: hint_status,
+                    fingerprint: Some(win.probe.fingerprint()),
+                    server_ident: Some(win.probe.server_ident.clone()),
+                    selected: Some(win.candidate),
+                    connect_ms: Some(win.connect_ms),
+                    verify_ms: Some(win.verify_ms),
+                    total_ms,
+                    error: None,
+                    attempts: win.attempts,
+                };
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(());
+            }
+            let std_stream = win.stream.into_std()?;
+            std_stream.set_nonblocking(false)?;
+            relay_stdio(std_stream)
+        }
+        Err(failure) => {
+            if let (Some(path), Some(addr)) = (&hint_path, hinted_addr) {
+                if failure.attempts.iter().any(|a| a.candidate.addr == addr) {
+                    let _ = write_hint(path, &key, None);
+                }
+            }
+            if args.resolve_only {
+                let report = ResolveReport {
+                    schema: "pcai.ssh-resolve/v1",
+                    host: target.canonical.clone(),
+                    host_key_alias: alias.clone(),
+                    port,
+                    paths: args.paths.clone(),
+                    hint: hint_status,
+                    selected: None,
+                    fingerprint: None,
+                    server_ident: None,
+                    connect_ms: None,
+                    verify_ms: None,
+                    total_ms,
+                    error: Some(failure.reason.clone()),
+                    attempts: failure.attempts.clone(),
+                };
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            eprintln!(
+                "pcai-tb connect: no verified path to {} (alias {alias}, port {port}) after {total_ms} ms: {}; {} attempt(s){}",
+                target.canonical,
+                failure.reason,
+                failure.attempts.len(),
+                if args.verbose { "" } else { "; rerun with -v for details" }
+            );
+            if pinned.accepted.is_empty() {
+                eprintln!(
+                    "pcai-tb connect: no key is pinned for '{alias}'; copy a trusted key with `pcai-tb ssh-known-hosts --seed`"
+                );
+            }
+            std::process::exit(if args.resolve_only { 1 } else { 255 });
+        }
+    }
+}
+
+/// Tests for candidate building, hints and the race. Review register:
+/// tests/ssh-resolver-review.json.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::known_hosts::parse_known_hosts;
+    use std::sync::Mutex;
+
+    fn ll(s: &str) -> Ipv6Addr {
+        s.parse().unwrap()
+    }
+
+    fn gen9() -> PeerTarget {
+        PeerTarget {
+            canonical: "dtm-p1gen9".to_string(),
+            known: true,
+            port: 22,
+            link_locals: vec![
+                (ll("fe80::d700:9"), CandidateSource::Usb4ShortLinkLocal),
+                (ll("fe80::d700:c546:83ee:7cdf"), CandidateSource::Usb4HashLinkLocal),
+            ],
+            ulas: vec![ll("fd00:7462:7032::9")],
+        }
+    }
+
+    fn usb4(index: u32, guid: &str, neighbors: &[&str]) -> Usb4Interface {
+        Usb4Interface {
+            index,
+            guid: guid.to_string(),
+            alias: format!("Ethernet {index}"),
+            addresses: vec![IpAddr::V6(ll("fe80::d700:c2")), IpAddr::V6(ll("fd00:7462:7032::c2"))],
+            neighbors: neighbors.iter().map(|n| ll(n)).collect(),
+        }
+    }
+
+    fn scope_of(c: &Candidate) -> u32 {
+        match c.addr {
+            SocketAddr::V6(v6) => v6.scope_id(),
+            SocketAddr::V4(_) => 0,
+        }
+    }
+
+    // Protects: link-local candidates carry the interface's CURRENT index and the deterministic
+    // addresses come first, then neighbour leads. A replug (new ifIndex and GUID) yields
+    // candidates on the new index only. Detects: a stale zone (the #459 failure: ssh pinned to an
+    // interface instance that no longer exists). Needs: nothing (fake interface table).
+    // Breadcrumb: src/ssh_connect.rs usb4_candidates.
+    #[test]
+    fn replug_moves_link_local_candidates_to_the_new_interface_index() {
+        let before = usb4_candidates(&gen9(), &[usb4(6, "old-guid", &["fe80::fe1f:b2ff:fe29:eb8a"])], &|_| {
+            None
+        });
+        assert!(before.iter().all(|c| scope_of(c) == 6));
+        assert_eq!(before[0].source, CandidateSource::Usb4ShortLinkLocal);
+        assert_eq!(before[1].source, CandidateSource::Usb4HashLinkLocal);
+        assert_eq!(before[2].source, CandidateSource::Usb4Neighbor);
+        let after = usb4_candidates(
+            &gen9(),
+            &[usb4(23, "new-guid", &["fe80::f21c:71ff:fe93:eb7b"])],
+            &|_| None,
+        );
+        assert!(after.iter().all(|c| scope_of(c) == 23), "{after:?}");
+        assert!(after.iter().all(|c| c.interface.as_ref().unwrap().guid == "new-guid"));
+        assert!(after
+            .iter()
+            .any(|c| c.addr.ip() == IpAddr::V6(ll("fe80::f21c:71ff:fe93:eb7b"))));
+    }
+
+    // Protects: a ULA is a candidate only when the OS would send to it from an address of a live
+    // USB4 interface. Detects: a ULA connect that leaves through LAN or VPN on a network that
+    // routes the same prefix (an unrelated host answering as "the peer"). Needs: nothing.
+    // Breadcrumb: usb4_candidates.
+    #[test]
+    fn ula_requires_egress_proof_over_a_live_usb4_interface() {
+        let ifaces = [usb4(6, "g", &[])];
+        let via_usb4 = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("fd00:7462:7032::c2"))));
+        assert!(via_usb4.iter().any(|c| c.source == CandidateSource::Usb4Ula));
+        let via_lan = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("2001:db8::5"))));
+        assert!(!via_lan.iter().any(|c| c.source == CandidateSource::Usb4Ula));
+        let no_route = usb4_candidates(&gen9(), &ifaces, &|_| None);
+        assert!(!no_route.iter().any(|c| c.source == CandidateSource::Usb4Ula));
+    }
+
+    // Protects: DNS names are absolute FQDNs under the LAN and tailnet domains, never the bare
+    // host name. Detects: a lookup that hits the Tailscale hosts section (a 7-day stale cache)
+    // or a search-suffix guess. Needs: nothing. Breadcrumb: dns_names, dns_lookups.
+    #[tokio::test]
+    async fn dns_lookups_use_only_absolute_fleet_domains() {
+        struct Recording(Mutex<Vec<String>>);
+        impl NameResolver for Recording {
+            fn resolve(&self, fqdn: &str) -> Vec<IpAddr> {
+                self.0.lock().unwrap().push(fqdn.to_string());
+                Vec::new()
+            }
+        }
+        let rec = Arc::new(Recording(Mutex::new(Vec::new())));
+        let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
+        for f in dns_lookups(
+            rec.clone(),
+            "dtm-p1gen9",
+            22,
+            &all,
+            DEFAULT_LAN_DOMAIN,
+            DEFAULT_TAILNET_DOMAIN,
+        ) {
+            f.await;
+        }
+        let names = rec.0.lock().unwrap().clone();
+        assert_eq!(
+            names,
+            ["dtm-p1gen9.lan.dtmventures.com.", "dtm-p1gen9.vpn.dtmventures.com."]
+        );
+        assert!(names
+            .iter()
+            .all(|n| n.ends_with('.') && n != "dtm-p1gen9" && n != "dtm-p1gen9."));
+        // --path usb4 resolves nothing.
+        rec.0.lock().unwrap().clear();
+        assert!(dns_lookups(rec.clone(), "dtm-p1gen9", 22, &[PathClass::Usb4], "a", "b").is_empty());
+    }
+
+    // Protects: `connect` refuses an IP literal as the host. Detects: generated or hand-written
+    // configs that smuggle an address back in. Needs: nothing. Breadcrumb: parse_connect_args.
+    #[test]
+    fn connect_refuses_ip_literal_hosts_and_parses_path_modes() {
+        let args = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert!(parse_connect_args(&args(&["192.0.2.1"])).is_err());
+        assert!(parse_connect_args(&args(&["fe80::1"])).is_err());
+        let p = parse_connect_args(&args(&["dtm-work", "--port", "31415", "--path", "lan,ts"])).unwrap();
+        assert_eq!(p.port, Some(31415));
+        assert_eq!(p.paths, [PathClass::Lan, PathClass::Tailnet]);
+        assert!(parse_connect_args(&args(&["dtm-work", "--path", "wifi"])).is_err());
+    }
+
+    // Protects: LAN answers interleave families with IPv6 first and drop link-local/loopback.
+    // Detects: an all-IPv6 wait before any IPv4 attempt. Needs: nothing.
+    // Breadcrumb: interleave_families.
+    #[test]
+    fn dns_answers_interleave_families_ipv6_first() {
+        let a: Vec<IpAddr> = ["192.0.2.1", "2001:db8::1", "2001:db8::2", "fe80::1", "192.0.2.1"]
+            .iter()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let out: Vec<String> = interleave_families(&a).iter().map(ToString::to_string).collect();
+        assert_eq!(out, ["2001:db8::1", "192.0.2.1", "2001:db8::2"]);
+    }
+
+    fn hint(guid: Option<&str>, index: Option<u32>, address: &str, class: PathClass) -> PathHint {
+        PathHint {
+            class,
+            source: CandidateSource::Usb4ShortLinkLocal,
+            address: address.parse().unwrap(),
+            port: 22,
+            interface_guid: guid.map(str::to_string),
+            interface_index: index,
+            fingerprint: "SHA256:x".into(),
+            recorded_utc: "2026-12-01T00:00:00Z".into(),
+        }
+    }
+
+    // Protects: a USB4 hint is used only while its interface GUID AND index are live; a new
+    // adapter instance drops it. Detects: a cached zone surviving a replug. Needs: nothing.
+    // Breadcrumb: hint_candidate.
+    #[test]
+    fn hint_is_dropped_when_the_interface_instance_changes() {
+        let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
+        let h = hint(Some("old-guid"), Some(6), "fe80::d700:9", PathClass::Usb4);
+        let (c, s) = hint_candidate(&h, 22, &all, &[usb4(6, "old-guid", &[])]);
+        assert_eq!(s, HintStatus::Used);
+        assert_eq!(scope_of(&c.unwrap()), 6);
+        let (c, s) = hint_candidate(&h, 22, &all, &[usb4(23, "new-guid", &[])]);
+        assert!(c.is_none());
+        assert_eq!(s, HintStatus::DroppedInterfaceChanged);
+        // Same GUID but a new index is also a different instance binding.
+        let (_, s) = hint_candidate(&h, 22, &all, &[usb4(7, "old-guid", &[])]);
+        assert_eq!(s, HintStatus::DroppedInterfaceChanged);
+        let (_, s) = hint_candidate(&h, 22, &[PathClass::Lan], &[usb4(6, "old-guid", &[])]);
+        assert_eq!(s, HintStatus::DroppedPathExcluded);
+        let (_, s) = hint_candidate(&h, 2222, &all, &[usb4(6, "old-guid", &[])]);
+        assert_eq!(s, HintStatus::DroppedPortChanged);
+        // A tailnet fallback hint is not tried first once a USB4 link is live again.
+        let ts = hint(None, None, "100.64.0.9", PathClass::Tailnet);
+        let (c, s) = hint_candidate(&ts, 22, &all, &[usb4(6, "old-guid", &[])]);
+        assert!(c.is_none());
+        assert_eq!(s, HintStatus::SkippedUsb4Available);
+        let (c, s) = hint_candidate(&ts, 22, &all, &[]);
+        assert_eq!((c.map(|c| c.class), s), (Some(PathClass::Tailnet), HintStatus::Used));
+        assert_ne!(
+            hint_key("dtm-p1gen9", &[PathClass::Tailnet]),
+            hint_key("dtm-p1gen9", &all)
+        );
+    }
+
+    // Protects: hints round-trip and a drop removes only that host. Detects: a corrupt or shared
+    // hint file breaking every host. Needs: a temp directory. Breadcrumb: read_hint, write_hint.
+    #[test]
+    fn hint_file_round_trips_and_drops_per_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("hints.json");
+        let h = hint(None, None, "100.64.0.9", PathClass::Tailnet);
+        write_hint(&path, "dtm-p1gen9", Some(&h)).unwrap();
+        write_hint(&path, "dtm-work", Some(&h)).unwrap();
+        assert_eq!(read_hint(&path, "DTM-P1GEN9"), Some(h.clone()));
+        write_hint(&path, "dtm-p1gen9", None).unwrap();
+        assert_eq!(read_hint(&path, "dtm-p1gen9"), None);
+        assert_eq!(read_hint(&path, "dtm-work"), Some(h));
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(read_hint(&path, "dtm-work"), None);
+    }
+
+    // ---- race -------------------------------------------------------------------------------
+
+    #[derive(Clone)]
+    enum Conn {
+        Ok(u64),
+        Refused(u64),
+        Hang,
+    }
+
+    #[derive(Clone)]
+    struct Behaviour {
+        connect: Conn,
+        probe_ms: u64,
+        key: Option<Vec<u8>>,
+    }
+
+    struct FakeDialer {
+        by_addr: BTreeMap<String, Behaviour>,
+        probes: Mutex<Vec<String>>,
+    }
+
+    impl FakeDialer {
+        fn new(entries: &[(&str, Behaviour)]) -> Arc<Self> {
+            Arc::new(Self {
+                by_addr: entries.iter().map(|(a, b)| ((*a).to_string(), b.clone())).collect(),
+                probes: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl Dialer for FakeDialer {
+        type Stream = String;
+
+        fn connect(&self, addr: SocketAddr) -> BoxFuture<std::io::Result<String>> {
+            let b = self.by_addr.get(&addr.to_string()).cloned();
+            Box::pin(async move {
+                match b.map(|b| b.connect) {
+                    Some(Conn::Ok(ms)) => {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        Ok(addr.to_string())
+                    }
+                    Some(Conn::Refused(ms)) => {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        Err(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))
+                    }
+                    Some(Conn::Hang) | None => {
+                        std::future::pending::<()>().await;
+                        unreachable!()
+                    }
+                }
+            })
+        }
+
+        fn probe(&self, addr: SocketAddr, _algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>> {
+            self.probes.lock().unwrap().push(addr.to_string());
+            let b = self.by_addr.get(&addr.to_string()).cloned();
+            Box::pin(async move {
+                let b = b.expect("probe of unknown address");
+                tokio::time::sleep(Duration::from_millis(b.probe_ms)).await;
+                match b.key {
+                    Some(key_blob) => Ok(HostKeyProbe {
+                        server_ident: "SSH-2.0-fake".into(),
+                        algorithm: "ssh-ed25519".into(),
+                        key_blob,
+                    }),
+                    None => Err(ProbeError::Io(std::io::Error::from(std::io::ErrorKind::TimedOut))),
+                }
+            })
+        }
+    }
+
+    fn cand(addr: &str, class: PathClass, source: CandidateSource) -> Candidate {
+        Candidate {
+            addr: addr.parse().unwrap(),
+            class,
+            source,
+            interface: None,
+            hinted: false,
+        }
+    }
+
+    fn gen9_pins() -> PinnedKeys {
+        let key = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            crate::ssh_wire::tests::ed25519_blob(9),
+        );
+        pinned_keys_for(
+            "dtm-p1gen9",
+            &parse_known_hosts(&format!("dtm-p1gen9 ssh-ed25519 {key}\n"), Path::new("kh")),
+        )
+    }
+
+    fn good(connect_ms: u64, probe_ms: u64) -> Behaviour {
+        Behaviour {
+            connect: Conn::Ok(connect_ms),
+            probe_ms,
+            key: Some(crate::ssh_wire::tests::ed25519_blob(9)),
+        }
+    }
+
+    // Protects: a candidate that answers with another host's key is discarded and the race falls
+    // back to the next candidate, with the mismatch recorded. Detects: a wrong host (an address
+    // reused on another network, a VLAN leak) carrying the ssh session or ending the selection.
+    // Needs: nothing (fake dialer, paused clock). Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn wrong_host_key_is_rejected_and_next_candidate_wins() {
+        let wrong = Behaviour {
+            connect: Conn::Ok(5),
+            probe_ms: 20,
+            key: Some(crate::ssh_wire::tests::ed25519_blob(66)),
+        };
+        let dialer = FakeDialer::new(&[("[fe80::d700:9%6]:22", wrong), ("[2001:db8::9]:22", good(10, 30))]);
+        let win = race(
+            dialer.clone(),
+            vec![
+                cand(
+                    "[fe80::d700:9%6]:22",
+                    PathClass::Usb4,
+                    CandidateSource::Usb4ShortLinkLocal,
+                ),
+                cand("[2001:db8::9]:22", PathClass::Lan, CandidateSource::LanDns),
+            ],
+            Vec::new(),
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("fallback wins");
+        assert_eq!(win.candidate.addr.to_string(), "[2001:db8::9]:22");
+        assert_eq!(win.stream, "[2001:db8::9]:22");
+        assert!(
+            win.attempts[0].outcome.starts_with("host key mismatch"),
+            "{:?}",
+            win.attempts[0]
+        );
+    }
+
+    // Protects: a dead LAN AAAA (foreign prefix from the RA leak: the connect never completes)
+    // loses to a live IPv4 answer within the stagger, without waiting for its timeout.
+    // Detects: a resolver that serialises on a black-holed address. Needs: nothing.
+    // Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn dead_lan_aaaa_loses_the_race_to_a_live_address() {
+        let dialer = FakeDialer::new(&[
+            (
+                "[2600:1702:7220:fb52::9]:22",
+                Behaviour {
+                    connect: Conn::Hang,
+                    probe_ms: 0,
+                    key: None,
+                },
+            ),
+            ("192.0.2.9:22", good(8, 15)),
+        ]);
+        let started = Instant::now();
+        let win = race(
+            dialer.clone(),
+            Vec::new(),
+            vec![Box::pin(async {
+                vec![
+                    cand("[2600:1702:7220:fb52::9]:22", PathClass::Lan, CandidateSource::LanDns),
+                    cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns),
+                ]
+            })],
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("live address wins");
+        assert_eq!(win.candidate.addr.to_string(), "192.0.2.9:22");
+        // stagger (250) + connect (8) + verify (15), far below the 3 s connect timeout.
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(dialer.probes.lock().unwrap().as_slice(), ["192.0.2.9:22"]);
+    }
+
+    // Protects: USB4 wins when it works even if a LAN answer connects faster, because the first
+    // connected candidate is verified before later ones are started. Detects: the resolver
+    // preferring LAN/tailnet over a working USB4 link. Needs: nothing. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn usb4_link_local_is_preferred_when_it_connects() {
+        let dialer = FakeDialer::new(&[("[fe80::d700:9%23]:22", good(40, 100)), ("192.0.2.9:22", good(1, 1))]);
+        let win = race(
+            dialer.clone(),
+            vec![cand(
+                "[fe80::d700:9%23]:22",
+                PathClass::Usb4,
+                CandidateSource::Usb4ShortLinkLocal,
+            )],
+            vec![Box::pin(async {
+                vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)]
+            })],
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("usb4 wins");
+        assert_eq!(win.candidate.class, PathClass::Usb4);
+        assert_eq!(dialer.probes.lock().unwrap().len(), 1);
+    }
+
+    // Protects: with no pinned key the resolver refuses before touching the network. Detects:
+    // trust on first use through the ProxyCommand. Needs: nothing. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn no_pinned_key_fails_closed_without_connecting() {
+        let dialer = FakeDialer::new(&[("192.0.2.9:22", good(1, 1))]);
+        let err = race(
+            dialer.clone(),
+            vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)],
+            Vec::new(),
+            &PinnedKeys::default(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .err()
+        .expect("refused");
+        assert!(err.reason.contains("no usable host key"), "{}", err.reason);
+        assert!(dialer.probes.lock().unwrap().is_empty());
+    }
+
+    // Protects: a slow verification (loaded sshd) is hedged by verifying a second connected path
+    // after `hedge_after`, and refused/hanging candidates do not end the race. Detects: one
+    // stalled banner consuming the whole deadline while another path works. Needs: nothing.
+    // Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn slow_verification_is_hedged_by_a_second_path() {
+        let dialer = FakeDialer::new(&[
+            ("[fe80::d700:9%6]:22", good(5, 20_000)),
+            (
+                "[fe80::d700:c546:83ee:7cdf%6]:22",
+                Behaviour {
+                    connect: Conn::Refused(2),
+                    probe_ms: 0,
+                    key: None,
+                },
+            ),
+            ("100.64.0.9:22", good(30, 500)),
+        ]);
+        let started = Instant::now();
+        let win = race(
+            dialer.clone(),
+            vec![
+                cand(
+                    "[fe80::d700:9%6]:22",
+                    PathClass::Usb4,
+                    CandidateSource::Usb4ShortLinkLocal,
+                ),
+                cand(
+                    "[fe80::d700:c546:83ee:7cdf%6]:22",
+                    PathClass::Usb4,
+                    CandidateSource::Usb4HashLinkLocal,
+                ),
+                cand("100.64.0.9:22", PathClass::Tailnet, CandidateSource::TailnetDns),
+            ],
+            Vec::new(),
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("hedged path wins");
+        assert_eq!(win.candidate.class, PathClass::Tailnet);
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    }
+
+    async fn loopback_sshd(key_seed: u8) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            // Each accepted connection is either the held relay stream or a probe; serve both.
+            while let Ok((sock, _)) = listener.accept().await {
+                tokio::spawn(crate::ssh_wire::tests::fake_server(
+                    sock,
+                    &["SSH-2.0-OpenSSH_for_Windows_10.4"],
+                    "ssh-ed25519",
+                    crate::ssh_wire::tests::ed25519_blob(key_seed),
+                ));
+            }
+        });
+        (addr, task)
+    }
+
+    // Protects: the production TCP dialer, the wire probe and the race work together over real
+    // sockets: a listener presenting another host's key is skipped and the next one carries the
+    // session. Detects: an integration gap between the fakes and real sockets (framing, held
+    // relay stream, probe on a second connection). Needs: loopback TCP.
+    // Breadcrumb: race, TcpDialer, ssh_wire::probe_host_key.
+    #[tokio::test]
+    async fn real_sockets_skip_wrong_host_and_verify_the_pinned_one() {
+        let (wrong, t1) = loopback_sshd(66).await;
+        let (right, t2) = loopback_sshd(9).await;
+        let win = race(
+            Arc::new(TcpDialer),
+            vec![Candidate {
+                addr: wrong,
+                class: PathClass::Lan,
+                source: CandidateSource::LanDns,
+                interface: None,
+                hinted: false,
+            }],
+            vec![Box::pin(async move {
+                vec![Candidate {
+                    addr: right,
+                    class: PathClass::Tailnet,
+                    source: CandidateSource::TailnetDns,
+                    interface: None,
+                    hinted: false,
+                }]
+            })],
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("pinned listener wins");
+        assert_eq!(win.candidate.addr, right);
+        assert_eq!(win.stream.peer_addr().unwrap(), right);
+        assert!(win
+            .attempts
+            .iter()
+            .any(|a| a.candidate.addr == wrong && a.outcome.contains("mismatch")));
+        t1.abort();
+        t2.abort();
+    }
+
+    // Protects: the deadline bounds the whole selection and every attempt is reported.
+    // Detects: a ProxyCommand that outlives ssh's ConnectTimeout. Needs: nothing. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn deadline_bounds_selection_and_reports_attempts() {
+        let dialer = FakeDialer::new(&[("192.0.2.9:22", good(1, 60_000))]);
+        let cfg = RaceConfig {
+            deadline: Duration::from_secs(5),
+            ..RaceConfig::default()
+        };
+        let err = race(
+            dialer,
+            vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)],
+            Vec::new(),
+            &gen9_pins(),
+            &cfg,
+            &Diagnostics::default(),
+        )
+        .await
+        .err()
+        .expect("deadline");
+        assert!(err.reason.contains("within 5000 ms"), "{}", err.reason);
+    }
+}

@@ -1,20 +1,20 @@
 {
   "SchemaVersion": 1,
-  "SourceBaseline": "ba8f1e0d2a92b390413527e0b029f16e14e84153",
-  "ReviewedAtUtc": "2026-12-01T17:33:49.966439+00:00",
+  "SourceBaseline": "6ef5145e4ab8b950a4862ef17517ae4f5d9b05bd",
+  "ReviewedAtUtc": "2026-12-01T17:48:41.144188+00:00",
   "HashConvention": "UTF-8 LF sources; complete Python test method lines with their rationale comments; PowerShell rationale through closing brace and LF",
   "SourceBindings": {
     "Tests/Portable/Test-Usb4TcpEndpoint.ps1": "daf23503dc88cbd168e10ce80b1cfb4d206258c9d6f79e7526a112a2e564102d",
-    "Tests/Portable/test_usb4_tcp_hil.py": "e13f4103959e4bd9aca69d561b003d1518d93e78e6d30d8e66a4482632053e76",
-    "Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1": "6ce1a50a655e20f49ccef3145d9a9df523f5f7d5fc2bf9ab5366283a0bceac1d",
-    "Tests/Hardware/usb4_tcp_hil.py": "46539f881708f2a6ab4d8298e8a35e23df6c95e65c96416575f37364b24af1db",
-    "docs/usb4/hardware-testing.md": "c71f79b1181be9c44cd062e69bd76e3e9ef6a0772403dbb75ccf3ba4fde85997"
+    "Tests/Portable/test_usb4_tcp_hil.py": "2b1c9d8c754aec39dbd09184267a6257302797ee19d23f8c47388f83838a2c76",
+    "Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1": "0601ed03065369618276409c952f01a7dcc008bfcea71fc6d0a75badb7f64688",
+    "Tests/Hardware/usb4_tcp_hil.py": "b7720955f76d2bf73311369a93efc205834731df67e405e17f0f278ed35153d1",
+    "docs/usb4/hardware-testing.md": "9164cb9f7b75ea5d6e6afbcefbf021d17b70768eb5f1c9b6f26863f452c0fd3a"
   },
   "Selectors": [
     {
       "Selector": "test_remote_listener_deadline_leaves_time_for_owned_cleanup",
       "Source": "Tests/Portable/test_usb4_tcp_hil.py",
-      "Sha256": "aab73d13f655566592558fcfb1607f86a21e850f8ad9f4116ce6fc4cc19c0a54",
+      "Sha256": "e0960c538ff63581df181b12ec733fc2868add47c8cc3b0d1231e7e294f08343",
       "Protects": "Each endpoint request carries its budget and the outer SSH deadline covers it plus cleanup",
       "Detects": "An outer deadline that cuts off an endpoint before its own budget ends, or a missing budget",
       "Needs": "Python 3.10+ and a mocked SSH subprocess",

@@ -51,23 +51,30 @@ The receiver login needs read access to Windows Firewall's `PersistentStore`. If
 - **Ready check.** It polls for its whole budget, which is longer than the listener's allowed start-up.
 - **Listener.** It waits for a client for whatever remains of its budget after its own start-up, less a 15 s cleanup reserve.
 - **Client.** It runs iperf3 for the test plus 25 s.
-- **Coordinator.** Its outer SSH deadline is the endpoint budget plus the connect timeout and 30 s for cleanup.
+- **Coordinator.** Its outer SSH deadline is the endpoint budget, plus the connect timeout, plus `SESSION_SECONDS` (60 s), plus 30 s for cleanup.
+  - The endpoint's clock starts inside its script, so session set-up, the remote default shell and the inner `pwsh` start all fall outside the budget.
+  - Gen9's default shell loads the PowerShell profile, and its tooling health logged profile loads of 40–46 s on December 1, 2026.
+  - An outer deadline that fires before the listener finishes leaves its temporary firewall rule behind.
 
-`STARTUP_SECONDS` (120 s) is the start-up allowance for each endpoint. A cold Windows endpoint spends most of it before iperf3 runs. These start-up costs were measured on December 1, 2026:
+`STARTUP_SECONDS` (120 s) is the start-up allowance for each endpoint. A cold Windows endpoint spends much of it before iperf3 runs. The figures below were measured on December 1, 2026, while Gen9 was under memory pressure (about 15:57–17:11 UTC) and carbon-two was building packages, so they are upper-range values:
 
-- The first CIM adapter and firewall queries took 10–18 s each on carbon-two and Gen9.
-- A Gen9 SSH session took 13–21 s, because its default shell is a profile-loading PowerShell 7.
-- A listener therefore bound about 50 s after launch.
-- A Gen9 client reached its listener 45–54 s after the listener launched, even when started 15 s after it.
+- **Cold queries.** The first CIM adapter and firewall queries took 10–18 s each on carbon-two and Gen9.
+- **Gen9 SSH session.** It took 13–21 s for a trivial command. Connection, authentication, the default shell and the inner shell start each took several seconds.
+- **Listener bind.** Summed cold queries put a listener's bind at about 50 s after launch, and one run timed out after 1 min 58 s.
+- **Client arrival.** A Gen9 client started 15 s after its listener reached it 45–54 s after the listener launched.
+- **Passing run.** The receipt recorded `startup_seconds` of 31.5 on Gen9 (client) and 17.7 on carbon-two (listener), plus Gen9's SSH session before its script started.
 
-The earlier fixed deadlines broke in two ways:
+The earlier fixed deadlines broke in three ways:
 
 - **Ready window.** The 20 s ready window expired before a cold listener bound. The run then reported only the coordinator's outer deadline.
-- **Listener wait.** The flat `seconds + 45` s listener wait expired while the client was still starting, which surfaced as a client connect timeout.
+- **Listener wait.** The flat `seconds + 45` s listener wait could expire while the client was still starting, which surfaced as a client connect timeout.
+- **Leaked rule.** When the outer deadline killed a listener, its temporary firewall rule was left behind. The next run then refused to start until the rule was removed.
 
 A listener killed during a test makes the client fail within seconds with "Connection reset by peer". It does not hang. One earlier run instead reported a client killed at its 30 s deadline. That run used a Gen9 iperf3 copy that has since been deleted, and the failure has not been reproduced.
 
 The receipt records `startup_seconds` for each endpoint. When the ready check or the client fails, the edge error also reports why the listener stopped.
+
+**Known limitation.** The ready check runs in its own process and cannot see the listener's result. If the listener fails at once, for example on an abandoned firewall rule, the coordinator still waits for the full ready budget (150 s) before it reports that failure.
 
 Each trial requires reciprocal neighbor identity, an on-link route, scoped sockets, and receiver throughput above the declared floor in each direction. Both adapter counter increases must cover the measured receiver payload. Adapter counters include other traffic on the same interface, so record a quiet link when measuring performance. Any incomplete edge fails the run. Exit codes are `0` for success, `1` for a failed edge, and `2` for an invalid input or receipt. A dry run returns `Planned`.
 

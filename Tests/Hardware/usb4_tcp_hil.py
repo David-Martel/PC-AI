@@ -41,6 +41,12 @@ CLIENT_GRACE_SECONDS = 25
 # Time after the endpoint's budget for firewall cleanup and the transport to exit.
 CLEANUP_SECONDS = 30
 SSH_CONNECT_TIMEOUT = 6
+# The endpoint's clock starts inside its script. Session set-up, the remote
+# default shell (a profile-loading PowerShell on Gen9, whose profile load was
+# logged at 40-46 s on 2026-12-01) and the inner pwsh start come first, so the
+# outer deadline allows for them; otherwise it can kill a listener before its
+# firewall cleanup runs.
+SESSION_SECONDS = 60
 MANAGEMENT = re.compile(r'(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,126}\Z')
 HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]{0,62}\Z')
 
@@ -152,7 +158,7 @@ def run_endpoint(artifacts, edge, role, allow_firewall):
     try:
         response = subprocess.run(prefix + ['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', loader],
                                   input=payload.encode('utf-8'), capture_output=True,
-                                  timeout=budget + SSH_CONNECT_TIMEOUT + CLEANUP_SECONDS)
+                                  timeout=budget + SSH_CONNECT_TIMEOUT + SESSION_SECONDS + CLEANUP_SECONDS)
     except subprocess.TimeoutExpired:
         raise ValueError(f'{role} endpoint did not finish within its outer deadline') from None
     if response.returncode:

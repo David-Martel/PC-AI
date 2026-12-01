@@ -18,7 +18,10 @@ $ErrorActionPreference = 'Stop'
 $endpointClock = [Diagnostics.Stopwatch]::StartNew()
 $firewallGroup = 'PC-AI USB4 TCP HIL'
 # Kept back from the budget for firewall rule removal and result output.
+# Must stay below CLEANUP_SECONDS in usb4_tcp_hil.py (checked by its tests).
 $cleanupReserveSeconds = 15
+# iperf3 client runtime beyond the timed test; equals CLIENT_GRACE_SECONDS in usb4_tcp_hil.py.
+$clientGraceSeconds = 25
 
 function Get-LinkLocalAddress([string]$Address) {
     $parsed = $null
@@ -204,7 +207,7 @@ function Get-ProcessTimeout {
     # cover a client's cold start. The client needs only the test plus its grace.
     $startup = $endpointClock.Elapsed.TotalSeconds
     $remaining = $budget - [int][Math]::Ceiling($startup) - $cleanupReserveSeconds
-    $needed = if ($Request.role -eq 'listen') { $seconds + 5 } else { $seconds + 25 }
+    $needed = if ($Request.role -eq 'listen') { $seconds + 5 } else { $seconds + $clientGraceSeconds }
     if ($remaining -lt $needed) {
         throw ("Endpoint start-up took {0:N1} s of its {1} s budget, leaving {2} s for iperf3 (needs {3} s)." -f
             $startup, $budget, $remaining, $needed)

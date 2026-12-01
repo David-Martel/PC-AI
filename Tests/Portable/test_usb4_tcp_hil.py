@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -168,11 +169,21 @@ class Usb4HilControls(unittest.TestCase):
             self.assertNotIn('client', [call.args[2] for call in run.call_args_list])
 
     # Protects: the remote transport gives each endpoint its whole budget plus time to exit and clean up.
-    # Detects: an outer timeout that cuts off the remote job before the endpoint's own budget ends, or a
-    # request that omits the budget the endpoint derives its iperf3 deadline from.
-    # Needs: a synthetic profile and a subprocess mock. No network.
-    # Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::run_endpoint and role_budget.
+    # Detects: an outer timeout that cuts off the remote job before the endpoint's own budget ends (which
+    # leaks the listener's firewall rule), a request that omits the budget, or coordinator and endpoint
+    # grace/reserve constants drifting apart.
+    # Needs: the PowerShell endpoint source, a synthetic profile and a subprocess mock. No network.
+    # Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::run_endpoint and Invoke-PcaiUsb4TcpEndpoint.ps1::Get-ProcessTimeout.
     def test_remote_listener_deadline_leaves_time_for_owned_cleanup(self):
+        endpoint_source = (source.parents[2] / hil.ENDPOINT).read_bytes().decode('utf-8-sig')
+
+        def literal(name):
+            values = re.findall(rf'^\${name} = (\d+)\s*$', endpoint_source, re.MULTILINE)
+            self.assertEqual(len(values), 1, f'Find the endpoint ${name} literal.')
+            return int(values[0])
+
+        self.assertEqual(literal('clientGraceSeconds'), hil.CLIENT_GRACE_SECONDS)
+        self.assertLess(literal('cleanupReserveSeconds'), hil.CLEANUP_SECONDS)
         artifacts = {hil.ENDPOINT: b'fixture endpoint source', hil.PROCESS_RUNNER: b'fixture runner source'}
         data = sample_profile()
         data['edges'][0]['server']['management'] = 'test@management-b'
@@ -193,8 +204,11 @@ class Usb4HilControls(unittest.TestCase):
                 self.assertEqual(budget, hil.role_budget(edge, role))
                 outer_timeout = run.call_args.kwargs['timeout']
                 self.assertIsInstance(outer_timeout, int)
-                # The endpoint stops its own work within its budget; the transport then needs time to exit.
-                self.assertGreaterEqual(outer_timeout, budget + connect_timeout + hil.CLEANUP_SECONDS)
+                # The endpoint's clock starts after session set-up and both shell starts, and the endpoint
+                # stops within its budget; the transport then needs time to exit.
+                self.assertGreaterEqual(hil.SESSION_SECONDS, 46, 'Gen9 profile loads reached 46 s.')
+                self.assertGreaterEqual(outer_timeout,
+                                        budget + connect_timeout + hil.SESSION_SECONDS + hil.CLEANUP_SECONDS)
 
     # Protects: a cold Windows endpoint still meets its peer. Measured 2026-12-01 on carbon-two and
     # Gen9: first CIM adapter and firewall queries took 10-18 s each and a Gen9 SSH session took 13-21 s,

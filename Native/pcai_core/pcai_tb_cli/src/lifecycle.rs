@@ -2025,9 +2025,14 @@ mod tests {
                 continue;
             }
             let selected = format!("lifecycle::tests::{fixture}");
+            let expect_timeout = fixture == "windows_power_provider_delayed_child" || cfg!(target_os = "windows");
+            // The Unix success control includes test executable startup under parallel nextest.
+            // Its descendant still holds the pipe longer than the return bound below.
+            let timeout_ms = if expect_timeout { 100 } else { 1_000 };
             let started = Instant::now();
-            let result = windows_power_provider_command(&executable, &["--exact", &selected, "--nocapture"], 100, 4096);
-            if fixture == "windows_power_provider_delayed_child" || cfg!(target_os = "windows") {
+            let result =
+                windows_power_provider_command(&executable, &["--exact", &selected, "--nocapture"], timeout_ms, 4096);
+            if expect_timeout {
                 assert!(
                     result.is_err(),
                     "delayed provider or open Windows descendant pipe must not produce success"

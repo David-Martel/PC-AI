@@ -101,12 +101,13 @@ arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%
   alias, a KEX_ECDH_INIT, and the host key from the KEX_ECDH_REPLY. The raced connection is held
   untouched meanwhile and becomes the relay, so the two sshd spawns overlap instead of running
   one after the other.
-- While a verification runs, no new connects start; a loaded sshd should not see more probes than
-  needed. After 2 s without a verdict, a second connected candidate may be verified in parallel
-  (at most two at once). The whole selection is bounded by `--deadline-ms` (generated configs use
-  ssh `ConnectTimeout` − 5 s), and a probe may use all of it unless `--verify-timeout-ms` says
-  otherwise: gen9's banner took 39 s on 2026-12-01, and a shorter fixed probe timeout would have
-  failed every path while the deadline still had time.
+- During the first 2 s of verification, the selector pauses new connections. It then opens a
+  second verification slot so the next candidate can proceed. A hedge gets at most 2 s while
+  other candidates remain, which frees the slot if the hedge does not finish. The primary probe
+  and the last hedge use the full probe budget. `--verify-timeout-ms` sets its ceiling and
+  defaults to `--deadline-ms`. The whole selection still ends at `--deadline-ms`, which the
+  generated configuration sets to SSH `ConnectTimeout` minus 5 s. The longer primary budget
+  accommodates the 39 s banner observed on Gen9 on 2026-12-01.
 - **Match**: the held connection carries the session. stdout gets only SSH bytes, flushed after
   each write. **Mismatch or revoked key**: always printed on stderr (`WARNING ... presented a key
   that is not pinned for this host`), never only with `-v`, and the candidate is discarded. **No

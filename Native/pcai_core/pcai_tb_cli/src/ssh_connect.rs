@@ -662,7 +662,15 @@ pub async fn race<D: Dialer>(
             } = connected.remove(0);
             diag.verbose(|| format!("verify {} (connected in {} ms)", cand.label(), ms(connect_dur)));
             let probe = dialer.probe(cand.addr, algorithms.clone());
-            let verify_timeout = cfg.verify_timeout;
+            let more_candidates =
+                !connected.is_empty() || !pending.is_empty() || !connecting.is_empty() || !late_set.is_empty();
+            // Let the first slot wait for a loaded sshd. Rotate a stalled hedge while another
+            // path can still be tried so the primary and hedge cannot consume the deadline together.
+            let verify_timeout = if more_candidates && (!verifying.is_empty() || cfg.max_verifying <= 1) {
+                cfg.verify_timeout.min(cfg.hedge_after.max(Duration::from_millis(1)))
+            } else {
+                cfg.verify_timeout
+            };
             let started = Instant::now();
             verify_starts.push(started);
             verifying.spawn(async move {
@@ -1030,8 +1038,8 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
   --lan-domain <d>           Default lan.dtmventures.com
   --tailnet-domain <d>       Default vpn.dtmventures.com
   --connect-timeout-ms <ms>  Per-candidate TCP connect timeout (default 3000)
-  --verify-timeout-ms <ms>   Per-candidate host-key probe timeout (default: the deadline, so a
-                             slow sshd banner is waited for; hedging covers a stalled candidate)
+  --verify-timeout-ms <ms>   Host-key probe timeout ceiling (default: the deadline; a hedge
+                             uses a shorter timeout while other candidates are waiting)
   --deadline-ms <ms>         Whole selection budget (default 50000); keep below ssh ConnectTimeout
   --stagger-ms <ms>          RFC 8305 connection attempt delay (default 250)
   --resolve-only             Print the verified path as JSON instead of relaying
@@ -1856,6 +1864,46 @@ mod tests {
         .expect("hedged path wins");
         assert_eq!(win.candidate.class, PathClass::Tailnet);
         assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    }
+
+    // Protects: an unresponsive primary and hedge leave time to verify a third path.
+    // Detects: full-deadline probes occupying both slots and starving later candidates.
+    // Needs: a fake dialer and paused Tokio clock. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn stalled_hedge_leaves_time_for_later_candidate() {
+        let primary = "[fe80::d700:9%6]:22";
+        let hedge = "192.0.2.9:22";
+        let fallback = "100.64.0.9:22";
+        let dialer = FakeDialer::new(&[
+            (primary, good(5, 60_000)),
+            (hedge, good(5, 60_000)),
+            (fallback, good(5, 5)),
+        ]);
+        let deadline = Duration::from_secs(50);
+        let cfg = RaceConfig {
+            verify_timeout: deadline,
+            deadline,
+            ..RaceConfig::default()
+        };
+        let started = Instant::now();
+        let win = race(
+            dialer.clone(),
+            vec![
+                cand(primary, PathClass::Usb4, CandidateSource::Usb4ShortLinkLocal),
+                cand(hedge, PathClass::Lan, CandidateSource::LanDns),
+                cand(fallback, PathClass::Tailnet, CandidateSource::TailnetDns),
+            ],
+            Vec::new(),
+            &gen9_pins(),
+            &cfg,
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("the third candidate wins");
+        assert_eq!(win.candidate.class, PathClass::Tailnet);
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert_eq!(dialer.probes.lock().unwrap().as_slice(), [primary, hedge, fallback]);
     }
 
     async fn loopback_sshd(key_seed: u8) -> (SocketAddr, tokio::task::JoinHandle<()>) {

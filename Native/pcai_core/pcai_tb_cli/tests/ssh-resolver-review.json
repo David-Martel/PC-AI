@@ -257,7 +257,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -280,7 +280,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -303,7 +303,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -326,7 +326,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -349,7 +349,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -372,7 +372,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -395,7 +395,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -418,7 +418,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -441,7 +441,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -464,7 +464,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -487,7 +487,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -510,7 +510,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -533,7 +533,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -542,6 +542,21 @@
         {
           "path": "src/known_hosts.rs",
           "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::stalled_hedge_leaves_time_for_later_candidate",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5f56e1b6e1f1ad8e549ae9d8c576f83d23cffcb8",
+      "rationale": "The paused-clock fixture fails at the parent head because both stalled probes use the full deadline. The selector comment records the protected fallback and its prerequisites.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         }
       ]
     },
@@ -556,7 +571,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -579,7 +594,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -705,7 +720,7 @@
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_config.rs",
@@ -732,7 +747,7 @@
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_config.rs",
@@ -759,7 +774,7 @@
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_config.rs",
@@ -786,7 +801,7 @@
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "faa96bc569f778d5d103cc273688974c390a596cc35584d44a0e3ad3772460a4"
+          "sha256": "99a7ec09291b5fdcfd2ec56ad0fcf7f1af25a84342118291007da16296477947"
         },
         {
           "path": "src/ssh_config.rs",

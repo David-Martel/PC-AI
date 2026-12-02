@@ -226,7 +226,9 @@ status root) and on each run
    ledger even after a repair elsewhere withdrew them, so when the cable returns to it while the
    other adapter is down, it is repaired like a new instance;
 2. retains the replaced instance's `/128` routes as repair obligations. The registry maps them to
-   peers for diagnostics. One `pcai-tb register --apply` pass uses its own verified discovery
+   peers' primary ULAs. If a peer omits `shortUla`, `pcai-tb identity --computer <peer>` resolves
+   its primary ULA from the same registry. A failed lookup or a shared prefix leaves the ledger
+   available for retry. One `pcai-tb register --apply` pass uses its own verified discovery
    across all links. Repeat `--repair-adapter <GUID>` for each pending adapter. The native command
    permits changes on those connected adapters only and fails the batch if a GUID is stale or ambiguous.
    Deploy the script and binary from the same release so the installed command supports this option.

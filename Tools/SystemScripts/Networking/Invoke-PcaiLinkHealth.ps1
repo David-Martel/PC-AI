@@ -819,15 +819,24 @@ function Resolve-PcaiTbPath {
     return $null
 }
 
+function Get-PcaiNativeUsb4Identity {
+    <# Reads the native identity for this host or a named peer. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath, [string]$ComputerName)
+    $arguments = @('identity', '--compact')
+    if ($ComputerName) { $arguments += @('--computer', $ComputerName) }
+    if ($RegistryPath) { $arguments += @('--registry', $RegistryPath) }
+    $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList $arguments -TimeoutSeconds 20
+    if ($r.ExitCode -ne 0 -or -not $r.Stdout.Trim()) { return $null }
+    return ($r.Stdout | ConvertFrom-Json -AsHashtable -ErrorAction Stop)
+}
+
 function Get-PcaiLocalUsb4Identity {
     <# This host's deterministic link-local and ULA addresses from `pcai-tb identity`. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath)
-    $arguments = @('identity', '--compact')
-    if ($RegistryPath) { $arguments += @('--registry', $RegistryPath) }
-    $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList $arguments -TimeoutSeconds 20
-    if ($r.ExitCode -ne 0 -or -not $r.Stdout.Trim()) { return $null }
-    $id = $r.Stdout | ConvertFrom-Json
+    $id = Get-PcaiNativeUsb4Identity -PcaiTb $PcaiTb -RegistryPath $RegistryPath
+    if (-not $id) { return $null }
     return [pscustomobject]@{
         ComputerName = [string]$id.ComputerName
         LinkLocal    = @($id.AllLinkLocalAddresses | ForEach-Object { ConvertTo-PcaiIpText $_ } | Where-Object { $_ })
@@ -857,17 +866,31 @@ function Get-PcaiUsb4Ipv6State {
 function Get-PcaiPeerUlaMap {
     <#
     .SYNOPSIS
-    Maps registry short ULAs (`fleetPeers[].shortUla`) to peer names, so a /128 route on a
-    replaced instance names the peer it served. Pure apart from reading the file.
+    Maps each peer's primary ULA to its name. `pcai-tb identity` supplies the derived primary
+    ULA for peers that omit the optional `shortUla` registry field.
     #>
     [CmdletBinding()]
-    param([string]$RegistryPath)
+    param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath)
     $map = @{}
-    if (-not $RegistryPath -or -not (Test-Path -LiteralPath $RegistryPath -PathType Leaf)) { return $map }
-    $reg = Get-Content -LiteralPath $RegistryPath -Raw | ConvertFrom-Json
-    foreach ($p in @($reg.fleetPeers)) {
-        $ula = ConvertTo-PcaiIpText ([string]$p.shortUla)
-        if ($ula -and $p.name) { $map["$ula/128"] = ([string]$p.name).ToLowerInvariant() }
+    if (-not $RegistryPath) { return $map }
+    $reg = Get-Content -LiteralPath $RegistryPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    $peers = $reg['fleetPeers']
+    if (-not $peers -and $reg['peers'] -is [array]) { $peers = $reg['peers'] }
+    foreach ($p in $peers) {
+        $name = ([string]$p['name']).ToLowerInvariant()
+        $address = [string]$p['shortUla']
+        if (-not $address) {
+            $id = Get-PcaiNativeUsb4Identity -PcaiTb $PcaiTb -RegistryPath $RegistryPath -ComputerName $name
+            if (-not $id -or $id['IsKnownFleetPeer'] -ne $true -or $id['ComputerName'] -ne $name) {
+                throw "pcai-tb identity could not resolve '$name' from the selected registry"
+            }
+            $address = [string]$id['PrimaryUla']
+        }
+        $ula = ConvertTo-PcaiIpText $address
+        if (-not $ula -or -not $ula.Contains(':') -or $ula.Contains('/')) { throw "Peer '$name' has no valid primary ULA" }
+        $prefix = "$ula/128"
+        if ($map.ContainsKey($prefix)) { throw "Peer primary ULA $prefix is shared by '$($map[$prefix])' and '$name'" }
+        $map[$prefix] = $name
     }
     return $map
 }
@@ -1250,9 +1273,15 @@ function Invoke-PcaiReregisterCheck {
     if (-not $registryTrusted) { $registry = $null }
     $identity = Get-PcaiLocalUsb4Identity -PcaiTb $pcaiTb -RegistryPath $registry
     if (-not $identity) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb identity failed; re-registration check skipped'); return [pscustomobject]$result }
+    try {
+        $ulaToPeer = Get-PcaiPeerUlaMap -PcaiTb $pcaiTb -RegistryPath $registry
+    } catch {
+        $result.State = 'Unavailable'
+        $result.Guidance = @("USB4 peer identity unavailable. Re-registration will retry with the saved ledger. $($_.Exception.Message)")
+        return [pscustomobject]$result
+    }
     $ledger = Read-PcaiInstanceLedger -Root $Root
     $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
-    $ulaToPeer = Get-PcaiPeerUlaMap -RegistryPath $registry
     $comparison = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
     $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $ulaToPeer -RegistryPath $registry
     $result.Findings = @($comparison.Adapters | ForEach-Object { "$($_.Guid) if$($_.InterfaceIndex) $($_.Status) instance=$($_.Instance) registered=$($_.Registered)" })

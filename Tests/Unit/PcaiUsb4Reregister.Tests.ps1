@@ -323,6 +323,64 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $stored.instances[0].guid | Should -Be $script:NewGuid
         $stored.instances[0].routes | Should -Be @('fd00:7462:7032::9/128')
     }
+
+    # Protects: a valid omitted shortUla keeps the native derived route owed during recovery.
+    # Detects: strict-mode optional-property failure, lost ledger evidence, or planning with an
+    # unresolved peer prefix. Needs: Windows, temporary registry and mocked native/IPv6 providers.
+    # Breadcrumb: Invoke-PcaiReregisterCheck, Get-PcaiPeerUlaMap, pcai-tb identity PrimaryUla.
+    It 'handles an omitted shortUla in recovery (<Case>)' -Skip:(-not $IsWindows) -TestCases @(
+        @{ Case = 'native identity returns the derived address'; RegistryKey = 'fleetPeers'; Mode = 'Observe'; ExitCode = 0; Collision = $false; Expected = 'NeedsReregistration' }
+        @{ Case = 'legacy peers array uses the same native identity'; RegistryKey = 'peers'; Mode = 'Observe'; ExitCode = 0; Collision = $false; Expected = 'NeedsReregistration' }
+        @{ Case = 'native identity is unavailable'; RegistryKey = 'fleetPeers'; Mode = 'Apply'; ExitCode = 17; Collision = $false; Expected = 'Unavailable' }
+        @{ Case = 'two peer identities share a prefix'; RegistryKey = 'fleetPeers'; Mode = 'Apply'; ExitCode = 0; Collision = $true; Expected = 'Unavailable' }
+    ) {
+        param($RegistryKey, $Mode, $ExitCode, $Collision, $Expected)
+        $root = Join-Path $TestDrive 'optional-ula'
+        $null = New-Item -ItemType Directory -Path $root -Force
+        $script:OptionalRegistry = Join-Path $root 'thunderbolt-peers.json'
+        $script:OptionalUla = 'fd12:3456:789a:d700::1a2b'
+        $script:OptionalExit = $ExitCode
+        $script:OptionalMode = $Mode
+        $route = "$script:OptionalUla/128"
+        $shortUla = if ($Collision) { $script:OptionalUla } else { 'fd12:3456:789a::7' }
+        $registry = @{ schemaVersion = 1; ulaPrefix = 'fd12:3456:789a' }
+        $registry[$RegistryKey] = @(@{ name = 'dtm-p1gen9' }, @{ name = 'dtm-p1gen7'; shortUla = $shortUla })
+        Set-Content -LiteralPath $script:OptionalRegistry -Value ($registry | ConvertTo-Json -Depth 4)
+        $ledgerPath = Join-Path $root 'usb4-instances.json'
+        $ledger = @{ schema = 'pcai.usb4-instance-ledger/v1'; instances = @(@{ guid = $script:OldGuid; mac = '02-00-00-00-00-01'; ifIndex = 6; routes = @($route) }) } | ConvertTo-Json -Depth 4
+        Set-Content -LiteralPath $ledgerPath -Value $ledger
+        $originalLedger = Get-Content -LiteralPath $ledgerPath -Raw
+        Mock Resolve-PcaiTbPath { 'C:\fixture\pcai-tb.exe' }
+        Mock Resolve-PcaiRegistryPath { $script:OptionalRegistry }
+        Mock Test-PcaiElevated { $script:OptionalMode -eq 'Apply' }
+        Mock Test-PcaiAdminOwnedPath { $true }
+        Mock Get-PcaiLocalUsb4Identity { $script:Identity }
+        Mock Get-PcaiUsb4Ipv6State { @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal) } }
+        Mock Invoke-PcaiBoundedCommand {
+            $identity = @{ ComputerName = 'dtm-p1gen9'; IsKnownFleetPeer = $true; PrimaryUla = $script:OptionalUla }
+            [pscustomobject]@{ ExitCode = $script:OptionalExit; Stdout = ($identity | ConvertTo-Json -Compress); Stderr = ''; TimedOut = $false }
+        }
+        Mock Invoke-PcaiReregisterStep { throw 'This fixture must not execute a repair' }
+
+        $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
+        $r = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter @(New-Adapter $script:NewGuid 23) -RunMode $Mode -RootTrusted $true -Policy $policy
+        $r.State | Should -Be $Expected
+        if ($Expected -eq 'NeedsReregistration') {
+            $r.Commands[0] | Should -Match '--repair-adapter'
+            $stored = Get-Content -LiteralPath $ledgerPath -Raw | ConvertFrom-Json
+            $stored.instances[0].pendingRepair | Should -BeTrue
+            $stored.instances[0].routes | Should -Be @($route)
+        } else {
+            $r.Guidance[0] | Should -Match 'dtm-p1gen9'
+            @($r.Commands).Count | Should -Be 0
+            (Get-Content -LiteralPath $ledgerPath -Raw) | Should -BeExactly $originalLedger
+        }
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 1 -Exactly
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 1 -Exactly -ParameterFilter {
+            $FilePath -eq 'C:\fixture\pcai-tb.exe' -and ($ArgumentList -join '|') -eq "identity|--compact|--computer|dtm-p1gen9|--registry|$script:OptionalRegistry"
+        }
+        Should -Invoke Invoke-PcaiReregisterStep -Times 0 -Exactly
+    }
 }
 
 Describe 'Register-ThunderboltPeer hotplug trigger' -Tag 'Unit', 'Portable' {

@@ -216,6 +216,12 @@ The check reads an optional `config.json` in its status root and refuses unknown
 | `busEnabled`, `busThread` | `true`, `machine-hygiene` |
 | `restartAllowList` | `pcai-usb4-observer.service` (`\PC-AI\Configure-ThunderboltSwitchRoutes` is not listed: its deployment can run the startup coordinator, which applies) |
 | `tcpProbePort` | `22` (0 disables) |
+| `pcaiTbPath` | `null`: Apply mode uses `%ProgramData%/pcai-usb4/bin/pcai-tb.exe` only if admin-owned; Observe also searches PATH and `~/bin` |
+| `registryPath` | `null`: `%ProgramData%/pcai-usb4/thunderbolt-peers.json`, then (Observe only) `~/.machine/` and the checkout's `Config/` |
+
+Each run also checks this host's own USB4 registration against an adapter instance ledger and, after a cable-path
+change creates a new adapter instance, re-applies it (Apply mode, same gates) or prints the reviewed commands
+(Observe). See [adapter instance changes](../networking/ssh-resolution.md#adapter-instance-changes-link-health).
 
 ## Limits
 

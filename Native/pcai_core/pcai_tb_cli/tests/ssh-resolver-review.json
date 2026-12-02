@@ -1,0 +1,912 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 bytes with CRLF converted to LF",
+  "author": "claude-carbon-two-ssh-resolver",
+  "guide": "docs/networking/ssh-resolution.md",
+  "reviews": [
+    {
+      "selector": "ssh_wire::tests::probe_reads_host_key_blob_after_banner_noise",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_wire::tests::probe_reports_no_common_host_key_algorithm",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_wire::tests::probe_rejects_non_ssh_peer",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_wire::tests::packet_framing_is_block_aligned_with_minimum_padding",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_wire::tests::host_key_algorithm_offer_follows_pinned_types",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_wire::tests::fingerprint_is_openssh_sha256_without_padding",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::hashed_entry_produced_by_ssh_keygen_matches_only_its_name",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::hmac_sha1_matches_rfc2202_case_1",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::patterns_support_lists_wildcards_and_negation",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::revoked_and_cert_authority_lines_never_pin",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::alias_lookup_is_verbatim_without_port_wrapper",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::seed_copies_trusted_keys_and_reports_ambiguity",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::seed_reports_a_key_already_pinned_under_another_canonical_name",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "known_hosts::tests::seed_refuses_conflicting_keys_of_one_type",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::replug_moves_link_local_candidates_to_the_new_interface_index",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::ula_requires_egress_proof_over_a_live_usb4_interface",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::dns_lookups_use_only_absolute_fleet_domains",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::connect_refuses_ip_literal_hosts_and_parses_path_modes",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::dns_answers_interleave_families_ipv6_first",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::hint_is_dropped_when_the_interface_instance_changes",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::usb4_ula_hint_requires_this_runs_egress_proof",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::hint_file_round_trips_and_drops_per_host",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::wrong_host_key_is_rejected_and_next_candidate_wins",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::dead_lan_aaaa_loses_the_race_to_a_live_address",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::usb4_link_local_is_preferred_when_it_connects",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::no_pinned_key_fails_closed_without_connecting",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::slow_verification_is_hedged_by_a_second_path",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::stalled_hedge_leaves_time_for_later_candidate",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "The paused-clock fixture fails at the parent head because both stalled probes use the full deadline. The selector comment records the protected fallback and its prerequisites.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::real_sockets_skip_wrong_host_and_verify_the_pinned_one",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::deadline_bounds_selection_and_reports_attempts",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_wire.rs",
+          "sha256": "07751edd71fcd4875c52a1afa23a741cee45e40c3357c153afa36b04ae0cefdd"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::tests::fragment_routes_every_alias_through_connect_with_no_ip_literal",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::tests::include_is_placed_before_any_host_block_and_moved_out_of_one",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::tests::seed_sources_include_aliases_addresses_and_bracketed_ports",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::tests::seed_sources_keep_network_addresses_on_the_configured_port",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::tests::include_move_keeps_unrelated_operands_on_the_same_line",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/known_hosts.rs",
+          "sha256": "60e9e71116a00fa1779c9703057bbbd86fd6bb5bf886125df3a5e6efc35b9023"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::connect_help_and_errors_stay_off_stdout",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::connect_without_pinned_key_fails_closed_with_status_255",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::ssh_config_dry_run_for_the_registry_has_no_ip_literals",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::seed_dry_run_changes_nothing_and_apply_appends_with_backup",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::retries_shortened_hedge_when_untried_paths_fail",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T19:25:03Z",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Independent review verified the paused-clock sole-viable hedge, refused alternative, unresolved lookup variant, exact retry sequence, and deadline.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+        }
+      ]
+    },
+    {
+      "selector": "configure::tests::scoped_registration_limits_changes_to_exact_connected_guids",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "src/configure.rs",
+          "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::ssh_config_binds_every_alias_to_the_selected_registry",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T20:15:27Z",
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Independent review verified one absolute path per alias. Two OpenSSH clients passed the relative-path, spaces and percent controls locally.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::ssh_config_refuses_shell_expansion_in_the_registry_path",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T20:15:27Z",
+      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
+      "rationale": "Independent review verified portable quoting rejects shell expansion and leaves the requested output absent.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        }
+      ]
+    },
+    {
+      "selector": "handshake::tests::repair_discovery_requires_a_link_local_target_on_the_exact_adapter",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T22:07:09Z",
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Independent review verified exact link-local scope admission before both discovery tiers. A live read-only repair report also confirmed scoped observations on both connected USB4 links.",
+      "source_files": [
+        {
+          "path": "src/handshake.rs",
+          "sha256": "9ec259301b05d2e6a6e6825dfa736850a36ad6867b507e12a3a7f22ed08fc89e"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
+        }
+      ]
+    }
+  ]
+}

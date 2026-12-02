@@ -272,5 +272,17 @@
     "reviewer": "codex-terminal-audit",
     "disposition": "keep",
     "second_reviewer": "codex-terminal-fleet-review"
+  },
+  "runner_startup_successor": {
+    "selector": "windows_power_provider_deadline_bounds_delay_and_inherited_pipe",
+    "source_path": "Native/pcai_core/pcai_tb_cli/src/lifecycle.rs",
+    "source_sha256": "a78f83c4cad69e067a4fb545c7fb0fc101a23dc0e2bcde0b4bfccc9dcce4c3d1",
+    "selector_sha256": "7447efa87b78f78f437a3feede577e207b24bcda74f04c9c1f2f8734803f117f",
+    "baseline_head": "4e952fd7dd8e00dc5902e00c062c3aed0da0182e",
+    "baseline_ci_job": "https://github.com/David-Martel/PC-AI/actions/runs/46933262983/job/143647817573",
+    "observed_failure": "The Unix inherited-pipe success control reached the 100 ms provider deadline before its fixture finished starting. The Linux nextest job reported 885 passes and one failure.",
+    "fixture_change": "The Unix success control allows 1000 ms for startup. The delayed-provider and Windows inherited-pipe controls still use 100 ms. The 1500 ms elapsed bound and two-second descendant are unchanged.",
+    "linux_control": "An extracted production executor and the same test selector in local WSL with an injected 300 ms startup delay reproduced the original positive-control timeout. The successor passed five runs in 0.42 to 0.44 seconds each.",
+    "review_status": "Independent review pending for these successor hashes. The earlier independent reviews remain bound to their recorded source."
   }
 }

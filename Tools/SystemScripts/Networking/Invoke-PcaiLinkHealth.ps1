@@ -17,7 +17,12 @@ Apply mode is the owner opt-in. It runs only when the process is elevated, an ad
 auto-apply policy says enabled, the plan file is admin-owned, and every guard (ifIndex, MAC,
 interface GUID) still matches. It then runs this host's guard and apply lines from the plan.
 A replaced adapter instance (new GUID) is never applied: the plan must be regenerated from a
-fresh observation of every host, which `route-plan` itself requires.
+fresh observation of every host, which `route-plan` itself requires. This host's OWN
+registration (deterministic link-local/ULA addresses, MTU, metric and /128 peer routes) is a
+separate, local-only step: under the same Apply gates it is re-applied to the new instance with
+`pcai-tb register --apply --repair-adapter <GUID>`, routes to the moved peer are withdrawn from a
+still-present old instance, and each step is journaled under <StatusRoot>/reregister/. See
+docs/networking/ssh-resolution.md.
 
 See docs/usb4/link-health.md.
 .PARAMETER Mode
@@ -111,6 +116,10 @@ function Read-PcaiLinkHealthConfig {
         restartAllowList     = @('pcai-usb4-observer.service')
         tcpProbePort         = 22
         regenerateHint       = 'Recollect every host and rerun pcai-tb route-plan (docs/usb4/multi-hop-routing.md), then replace the recorded plan.'
+        # Re-registration after a USB4 adapter instance change (docs/networking/ssh-resolution.md).
+        # Apply mode only runs an admin-owned pcai-tb; $null searches the default locations.
+        pcaiTbPath           = $null
+        registryPath         = $null
     }
     if ($Path -and (Test-Path -LiteralPath $Path)) {
         $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
@@ -696,6 +705,7 @@ function Get-PcaiLinkHealthFingerprint {
         services = @($Status.services | ForEach-Object { "$($_.Name)|$($_.State)" })
         planId   = $Status.plan.planId
         planValidity = $Status.plan.validity
+        reregistration = if ($Status.PSObject.Properties['reregistration'] -and $Status.reregistration) { "$($Status.reregistration.State)|$(@($Status.reregistration.Findings) -join ';')" }
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($facts | ConvertTo-Json -Depth 5 -Compress))
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
@@ -713,6 +723,7 @@ function Format-PcaiLinkHealthSummary {
     if ($Status.plan.planId) { $text += " plan=$($Status.plan.planId)" }
     if ($missing) { $text += '; ' + ($missing -join '; ') }
     if ($Status.autoApply.Outcome) { $text += "; auto-apply: $($Status.autoApply.Outcome)" }
+    if ($Status.PSObject.Properties['reregistration'] -and $Status.reregistration -and $Status.reregistration.State -notin @('NotApplicable', 'InSync')) { $text += "; reregistration: $($Status.reregistration.State)" }
     foreach ($g in @($Status.guidance)) { $text += "; $g" }
     return $text
 }
@@ -750,6 +761,570 @@ function Enter-PcaiRunLock {
     try {
         return [IO.File]::Open((Join-Path $Root 'run.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     } catch [IO.IOException] { return $null }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Re-registration after a USB4 adapter instance change
+#
+# Windows creates a new adapter instance (new GUID, MAC and ifIndex) when a USB4 cable path
+# changes. The new instance has none of this host's deterministic link-local/ULA addresses, MTU,
+# metric or /128 peer routes, so every alias pinned to the old instance breaks (PC-AI#459). The
+# route-plan comparison above deliberately never re-applies a plan across an instance change.
+# This path re-applies only this host's selected adapters (`pcai-tb register --apply --repair-adapter`),
+# carries the peer forward from the replaced instance's /128 routes, withdraws those routes from
+# a still-present old instance, and journals every step. Peer identity is not taken from a MAC:
+# `pcai-tb register` binds peers by discovery, and ssh paths verify host keys (pcai-tb connect).
+# ---------------------------------------------------------------------------------------------
+
+$script:PcaiInstanceLedgerSchema = 'pcai.usb4-instance-ledger/v1'
+$script:PcaiReregisterJournalSchema = 'pcai.usb4-reregister-journal/v1'
+
+function ConvertTo-PcaiIpText {
+    <# Canonical text for an IPv6/IPv4 address or prefix; $null when unparsable. Pure. #>
+    [CmdletBinding()]
+    param([string]$Value)
+    if (-not $Value) { return $null }
+    $addr, $len = ([string]$Value -split '%')[0] -split '/', 2
+    $ip = $null
+    if (-not [Net.IPAddress]::TryParse($addr, [ref]$ip)) { return $null }
+    $text = $ip.ToString().ToLowerInvariant()
+    if ($len) { return "$text/$len" }
+    return $text
+}
+
+function Resolve-PcaiTbPath {
+    <#
+    .SYNOPSIS
+    Finds pcai-tb. Apply mode only accepts the configured path or the admin-owned
+    %ProgramData%\pcai-usb4\bin copy, never a user-writable ~/bin or PATH entry.
+    #>
+    [CmdletBinding()]
+    param([string]$Configured, [ValidateSet('Observe', 'Apply')][string]$RunMode = 'Observe')
+    $exe = if ($IsWindows) { 'pcai-tb.exe' } else { 'pcai-tb' }
+    $candidates = [Collections.Generic.List[string]]::new()
+    if ($Configured) { $candidates.Add($Configured) }
+    if ($IsWindows -and $env:ProgramData) { $candidates.Add((Join-Path $env:ProgramData "pcai-usb4\bin\$exe")) }
+    if (-not $IsWindows) { $candidates.Add("/usr/local/bin/$exe") }
+    if ($RunMode -eq 'Observe') {
+        $onPath = Get-Command pcai-tb -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($onPath) { $candidates.Add($onPath.Source) }
+        $candidates.Add((Join-Path $HOME "bin/$exe"))
+        $candidates.Add((Join-Path $HOME ".local/bin/$exe"))
+    }
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
+            return (Get-Item -LiteralPath $c -Force).FullName
+        }
+    }
+    return $null
+}
+
+function Get-PcaiNativeUsb4Identity {
+    <# Reads the native identity for this host or a named peer. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath, [string]$ComputerName)
+    $arguments = @('identity', '--compact')
+    if ($ComputerName) { $arguments += @('--computer', $ComputerName) }
+    if ($RegistryPath) { $arguments += @('--registry', $RegistryPath) }
+    $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList $arguments -TimeoutSeconds 20
+    if ($r.ExitCode -ne 0 -or -not $r.Stdout.Trim()) { return $null }
+    return ($r.Stdout | ConvertFrom-Json -AsHashtable -ErrorAction Stop)
+}
+
+function Get-PcaiLocalUsb4Identity {
+    <# This host's deterministic link-local and ULA addresses from `pcai-tb identity`. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath)
+    $id = Get-PcaiNativeUsb4Identity -PcaiTb $PcaiTb -RegistryPath $RegistryPath
+    if (-not $id) { return $null }
+    return [pscustomobject]@{
+        ComputerName = [string]$id.ComputerName
+        LinkLocal    = @($id.AllLinkLocalAddresses | ForEach-Object { ConvertTo-PcaiIpText $_ } | Where-Object { $_ })
+        Ula          = @($id.AllUlaAddresses | ForEach-Object { ConvertTo-PcaiIpText $_ } | Where-Object { $_ })
+    }
+}
+
+function Get-PcaiUsb4Ipv6State {
+    <# IPv6 addresses and /128 host routes per USB4 ifIndex (Windows). Keys are ifIndex values. #>
+    [CmdletBinding()]
+    param([int[]]$InterfaceIndex)
+    $state = @{}
+    if (-not $IsWindows -or -not $InterfaceIndex) { return $state }
+    foreach ($idx in $InterfaceIndex) { $state[$idx] = [pscustomobject]@{ Addresses = @(); HostRoutes = @() } }
+    $addresses = @(Get-NetIPAddress -AddressFamily IPv6 -ErrorAction Stop | Where-Object { [int]$_.InterfaceIndex -in $InterfaceIndex })
+    $routes = @(Get-NetRoute -AddressFamily IPv6 -ErrorAction Stop | Where-Object { [int]$_.ifIndex -in $InterfaceIndex -and ([string]$_.DestinationPrefix).EndsWith('/128') })
+    foreach ($idx in $InterfaceIndex) {
+        $state[$idx].Addresses = @($addresses | Where-Object { [int]$_.InterfaceIndex -eq $idx } | ForEach-Object { ConvertTo-PcaiIpText $_.IPAddress })
+        # A host's own addresses also appear as Local /128 routes; only on-link peer routes count.
+        $state[$idx].HostRoutes = @($routes | Where-Object { [int]$_.ifIndex -eq $idx -and [string]$_.NextHop -eq '::' } |
+                ForEach-Object { ConvertTo-PcaiIpText $_.DestinationPrefix } |
+                Where-Object { (($_ -split '/')[0]) -notin $state[$idx].Addresses })
+    }
+    return $state
+}
+
+function Get-PcaiPeerUlaMap {
+    <#
+    .SYNOPSIS
+    Maps each peer's primary ULA to its name. `pcai-tb identity` supplies the derived primary
+    ULA for peers that omit the optional `shortUla` registry field.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$PcaiTb, [string]$RegistryPath)
+    $map = @{}
+    if (-not $RegistryPath) { return $map }
+    $reg = Get-Content -LiteralPath $RegistryPath -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    $peers = $reg['fleetPeers']
+    if (-not $peers -and $reg['peers'] -is [array]) { $peers = $reg['peers'] }
+    foreach ($p in $peers) {
+        $name = ([string]$p['name']).ToLowerInvariant()
+        $address = [string]$p['shortUla']
+        if (-not $address) {
+            $id = Get-PcaiNativeUsb4Identity -PcaiTb $PcaiTb -RegistryPath $RegistryPath -ComputerName $name
+            if (-not $id -or $id['IsKnownFleetPeer'] -ne $true -or $id['ComputerName'] -ne $name) {
+                throw "pcai-tb identity could not resolve '$name' from the selected registry"
+            }
+            $address = [string]$id['PrimaryUla']
+        }
+        $ula = ConvertTo-PcaiIpText $address
+        if (-not $ula -or -not $ula.Contains(':') -or $ula.Contains('/')) { throw "Peer '$name' has no valid primary ULA" }
+        $prefix = "$ula/128"
+        if ($map.ContainsKey($prefix)) { throw "Peer primary ULA $prefix is shared by '$($map[$prefix])' and '$name'" }
+        $map[$prefix] = $name
+    }
+    return $map
+}
+
+function Resolve-PcaiRegistryPath {
+    [CmdletBinding()]
+    param([string]$Configured, [ValidateSet('Observe', 'Apply')][string]$RunMode = 'Observe')
+    $candidates = @(
+        $Configured
+        if ($IsWindows -and $env:ProgramData) { Join-Path $env:ProgramData 'pcai-usb4\thunderbolt-peers.json' }
+        if ($RunMode -eq 'Observe') {
+            Join-Path $HOME '.machine/thunderbolt-peers.json'
+            Join-Path $PSScriptRoot '../../../Config/thunderbolt-peers.json'
+        }
+    )
+    foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return (Resolve-Path -LiteralPath $c).Path } }
+    return $null
+}
+
+function Read-PcaiInstanceLedger {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Root)
+    $path = Join-Path $Root 'usb4-instances.json'
+    if (-not (Test-Path -LiteralPath $path)) { return , @() }
+    try { $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { return , @() }
+    if ($raw.schema -ne $script:PcaiInstanceLedgerSchema) { return , @() }
+    return , @($raw.instances)
+}
+
+function Compare-PcaiUsb4Instance {
+    <#
+    .SYNOPSIS
+    Classifies each present USB4 adapter against the instance ledger and this host's identity.
+    Pure function.
+    .DESCRIPTION
+    A repair candidate (an Up adapter that is New, IndexChanged or PendingRepair) needs more than
+    this host's link-local and ULA addresses: it also needs the /128 peer routes the replaced instance carried.
+    `register --apply` can install the addresses while discovery binds no peer, and a recovery
+    that stopped there would never restore the routes (codex review of #466 at 7c4fea99).
+    RequiredRoutes are the ledger routes for this instance and the recorded or live routes from
+    absent or disconnected adapters. When a peer map is given, only mapped prefixes qualify.
+    A required route counts as restored when it is on any Up USB4 adapter, so a peer that moved
+    to another port does not hold this one open.
+    .OUTPUTS
+    Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
+    Registered, Missing (absent local link-local or ULA addresses), HostRoutes, PreviousRoutes,
+    RequiredRoutes, RoutesMissing, RepairComplete (Registered and no required route missing;
+    for a New, IndexChanged or PendingRepair instance also observed Up) and NeedsRepair (Up, and
+    either a repair candidate that is not complete or a Same instance missing a recorded peer
+    route).
+    Replaced: ledger instances whose GUID is no longer present.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyCollection()][object[]]$Ledger = @(),
+        [AllowEmptyCollection()][object[]]$Adapter = @(),
+        [hashtable]$Ipv6State = @{},
+        $LocalIdentity,
+        [hashtable]$UlaToPeer = @{}
+    )
+    $present = @($Adapter | ForEach-Object Guid)
+    $replaced = @($Ledger | Where-Object { $_.guid -notin $present })
+    $routesOf = { param($a) $v = $Ipv6State[[int]$a.InterfaceIndex]; if ($v) { @($v.HostRoutes) } }
+    $upAdapters = @($Adapter | Where-Object Status -eq 'Up')
+    $upGuids = @($upAdapters | ForEach-Object Guid)
+    $carried = @(
+        $Ledger | Where-Object { $_.guid -notin $upGuids } | ForEach-Object routes
+        $Adapter | Where-Object Status -ne 'Up' | ForEach-Object { & $routesOf $_ }
+    )
+    $upRoutes = @($upAdapters | ForEach-Object { & $routesOf $_ } | Where-Object { $_ })
+    $hasLocalIdentity = $LocalIdentity -and $LocalIdentity.LinkLocal -and $LocalIdentity.Ula
+    $requiredAddresses = @(
+        if ($LocalIdentity) {
+            $LocalIdentity.LinkLocal
+            $LocalIdentity.Ula
+        }
+    )
+    $rows = foreach ($a in $Adapter) {
+        $prev = @($Ledger | Where-Object { $_.guid -eq $a.Guid }) | Select-Object -First 1
+        # A recorded instance whose repair has not succeeded yet (it was down, or the repair was
+        # refused or failed) stays PendingRepair instead of becoming Same.
+        $pending = [bool]($prev -and $prev.PSObject.Properties['pendingRepair'] -and $prev.pendingRepair)
+        $instance = if (-not $Ledger.Count) { 'Unknown' } elseif (-not $prev) { 'New' } elseif ($pending) { 'PendingRepair' } elseif ([int]$prev.ifIndex -ne $a.InterfaceIndex) { 'IndexChanged' } else { 'Same' }
+        $v6 = $Ipv6State[[int]$a.InterfaceIndex]
+        $have = @(if ($v6) { $v6.Addresses })
+        $missing = @($requiredAddresses | Where-Object { $_ -notin $have })
+        $registered = [bool]($hasLocalIdentity -and $missing.Count -eq 0)
+        $previousRoutes = @(if ($prev) { $prev.routes })
+        $required = @(if ($a.Status -eq 'Up' -and $instance -in @('New', 'IndexChanged', 'PendingRepair')) {
+                @($previousRoutes) + @($carried) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique
+            } elseif ($a.Status -eq 'Up' -and $instance -eq 'Same') {
+                # A Same instance owes the peer routes it recorded. After an earlier repair withdrew
+                # them while it was down, the cable can come back to it with the route left only on
+                # a now-down adapter (codex review of #466 at ff71d1cb).
+                @($previousRoutes) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique
+            })
+        $routesMissing = @($required | Where-Object { $_ -notin $upRoutes })
+        $repairComplete = [bool]($registered -and $routesMissing.Count -eq 0 -and ($a.Status -eq 'Up' -or $instance -notin @('New', 'IndexChanged', 'PendingRepair')))
+        [pscustomobject]@{
+            Guid = $a.Guid; Mac = $a.Mac; InterfaceIndex = [int]$a.InterfaceIndex; Status = $a.Status
+            Instance = $instance
+            Registered = $registered
+            Missing = $missing
+            HostRoutes = @(if ($v6) { $v6.HostRoutes })
+            PreviousRoutes = $previousRoutes
+            RequiredRoutes = $required
+            RoutesMissing = $routesMissing
+            # A repair candidate is complete only when observed Up: a down adapter cannot show its
+            # peer routes, so "nothing required while down" must not clear a pending recovery and
+            # forget the carried routes (codex review of #466 at 8aae4aea).
+            RepairComplete = $repairComplete
+            # Up and owed a repair: a new, re-indexed or pending instance that is not complete, or a
+            # Same instance whose recorded peer route is on no Up adapter.
+            NeedsRepair = [bool]($a.Status -eq 'Up' -and (($instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $repairComplete) -or ($instance -eq 'Same' -and $routesMissing.Count -gt 0)))
+        }
+    }
+    return [pscustomobject]@{
+        Adapters = @($rows)
+        Replaced = $replaced
+    }
+}
+
+function Get-PcaiReregisterPlan {
+    <#
+    .SYNOPSIS
+    Plans re-registration for Up adapters that need repair (Compare-PcaiUsb4Instance
+    NeedsRepair): a new, re-indexed or pending-repair instance whose addresses or required peer
+    route are missing, or a Same instance whose recorded peer route is on no Up adapter. Pure
+    function.
+    .DESCRIPTION
+    RequiredRoutes describe repair obligations. Native registration discovers the live peer
+    bindings itself across all links. Only the selected repair adapters may be changed.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{}, [string]$RegistryPath)
+    $candidates = @($Comparison.Adapters | Where-Object NeedsRepair)
+    if (-not $candidates.Count) { return , @() }
+    # pcai-tb otherwise searches its own fallbacks (cwd ancestors, a user checkout); the registry
+    # that was vetted here is the one it must use.
+    $registryArgs = if ($RegistryPath) { @('--registry', $RegistryPath) } else { @() }
+    $repairArgs = @($candidates | ForEach-Object { '--repair-adapter'; $_.Guid })
+    $peers = @($candidates | ForEach-Object RequiredRoutes | ForEach-Object { $UlaToPeer[$_] } | Where-Object { $_ } | Sort-Object -Unique)
+    return , @([pscustomobject]@{
+            Kind = 'Register'; Guid = $candidates[0].Guid; InterfaceIndex = $candidates[0].InterfaceIndex; Peer = $null
+            CarriedPeers = $peers; Missing = @($candidates | ForEach-Object Missing | Sort-Object -Unique)
+            Arguments = @('register', '--apply', '--compact') + $repairArgs + $registryArgs
+        })
+}
+
+function Get-PcaiVerifiedUsb4Bindings {
+    <# Returns a native registration report's verified peer observations with adapter GUIDs. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Report)
+    if (-not $Report.PSObject.Properties['DiscoveredPeers'] -or -not $Report.PSObject.Properties['Adapters']) { return }
+    foreach ($peer in @($Report.DiscoveredPeers | Where-Object { $_.VerifiedHandshake -and $_.IsKnownFleetPeer -and $_.PeerName })) {
+        $interfaces = @($Report.Adapters | Where-Object { $_.InterfaceIndex -eq $peer.InterfaceIndex -and $_.AdapterGuid })
+        if ($interfaces.Count -eq 1) {
+            [pscustomobject]@{
+                Peer = [string]$peer.PeerName
+                Guid = ([string]$interfaces[0].AdapterGuid).Trim('{}')
+                InterfaceIndex = [int]$peer.InterfaceIndex
+            }
+        }
+    }
+}
+
+function Get-PcaiReregisterWithdrawalPlan {
+    <# Plans cleanup after a unique live binding and route readback confirm the replacement. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Before, [Parameter(Mandatory)]$After, [object[]]$Bindings = @(), [hashtable]$UlaToPeer = @{})
+    $bindings = @($Bindings | Sort-Object Peer, Guid, InterfaceIndex -Unique)
+    $routesOwed = @($Before.Adapters | Where-Object NeedsRepair | ForEach-Object RoutesMissing)
+    foreach ($binding in $bindings) {
+        if (@($bindings | Where-Object Peer -eq $binding.Peer).Count -ne 1 -or
+            @($bindings | Where-Object InterfaceIndex -eq $binding.InterfaceIndex).Count -ne 1) { continue }
+        $current = @($After.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Guid -eq $binding.Guid -and $_.InterfaceIndex -eq $binding.InterfaceIndex })
+        if ($current.Count -ne 1) { continue }
+        $restored = @($current[0].HostRoutes | Where-Object { $_ -in $routesOwed -and $UlaToPeer[$_] -eq $binding.Peer })
+        foreach ($old in @($After.Adapters | Where-Object Status -ne 'Up')) {
+            foreach ($route in @($old.HostRoutes | Where-Object { $_ -in $restored })) {
+                [pscustomobject]@{
+                    Kind = 'Withdraw'; Guid = $old.Guid; InterfaceIndex = $old.InterfaceIndex; Prefix = $route; Peer = $binding.Peer
+                    BoundGuid = $binding.Guid; BoundInterfaceIndex = $binding.InterfaceIndex
+                }
+            }
+        }
+    }
+}
+
+function Get-PcaiReregisterDecision {
+    <# Same gates as the route-plan apply: Apply mode, Windows, policy, elevation, trusted root and binary. Pure function. #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RunMode,
+        [Parameter(Mandatory)][bool]$Elevated,
+        [Parameter(Mandatory)]$Policy,
+        [Parameter(Mandatory)][bool]$RootTrusted,
+        [Parameter(Mandatory)][bool]$BinaryTrusted,
+        [bool]$RegistryTrusted = $true,
+        [AllowEmptyCollection()][object[]]$Steps = @(),
+        [bool]$IsWindowsHost = $IsWindows
+    )
+    $refuse = { param($r) [pscustomobject]@{ Apply = $false; Reason = $r } }
+    if (-not $Steps.Count) { return (& $refuse 'No adapter instance needs re-registration') }
+    if ($RunMode -ne 'Apply') { return (& $refuse 'Observe mode') }
+    if (-not $IsWindowsHost) { return (& $refuse 'Re-registration apply is Windows-only') }
+    if (-not $Policy.Enabled) { return (& $refuse $Policy.Reason) }
+    if (-not $Elevated) { return (& $refuse 'Apply mode needs an elevated process') }
+    if (-not $RootTrusted) { return (& $refuse 'Status root is not admin-owned and protected') }
+    if (-not $BinaryTrusted) { return (& $refuse 'pcai-tb is not an admin-owned binary; place one at %ProgramData%\pcai-usb4\bin or set pcaiTbPath') }
+    if (-not $RegistryTrusted) { return (& $refuse 'No admin-owned thunderbolt-peers.json; place one at %ProgramData%\pcai-usb4 or set registryPath') }
+    return [pscustomobject]@{ Apply = $true; Reason = 'New USB4 adapter instance lacks this host''s registration' }
+}
+
+function Format-PcaiReregisterCommand {
+    <# The elevated command lines an operator can review and run. Pure function. #>
+    [CmdletBinding()]
+    param([AllowEmptyCollection()][object[]]$Steps = @(), [string]$PcaiTb = 'pcai-tb')
+    return , @(foreach ($s in $Steps) {
+            if ($s.Kind -eq 'Withdraw') { "Remove-NetRoute -InterfaceIndex $($s.InterfaceIndex) -DestinationPrefix $($s.Prefix) -Confirm:`$false" }
+            else { "& '$PcaiTb' $($s.Arguments -join ' ')" }
+        })
+}
+
+function Write-PcaiReregisterJournal {
+    <#
+    .SYNOPSIS
+    Appends one JSON line per step to <Root>/reregister/<sha16 of the new instance GUID>.journal.
+    The name is a hash, never a date; the file lists what was withdrawn and which register
+    actions reported applied, so an operator can undo them.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Entry)
+    $dir = Join-Path $Root 'reregister'
+    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir }
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([string]$Entry.guid))).Substring(0, 16).ToLowerInvariant()
+    $path = Join-Path $dir "$hash.journal"
+    Add-Content -LiteralPath $path -Value ($Entry | ConvertTo-Json -Depth 6 -Compress)
+    return $path
+}
+
+function Get-PcaiWithdrawRevalidation {
+    <#
+    .SYNOPSIS
+    Re-reads the adapter and route a Withdraw step names, immediately before removal.
+    .DESCRIPTION
+    The plan observed an old, not-Up adapter by ifIndex. Hotplug can recycle that ifIndex for
+    another adapter before the step runs, and SYSTEM must never delete a route there (codex
+    review of #466 at 7c4fea99). Returns Skip $null and the live route row when the index still
+    names the recorded interface GUID, the adapter is still not Up and the exact on-link /128
+    route is on it. The destination adapter must still be Up and hold the replacement route.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Step)
+    $skip = { param($r) [pscustomobject]@{ Skip = $r; Route = $null } }
+    try { $live = @(Get-NetAdapter -InterfaceIndex $Step.InterfaceIndex -ErrorAction Stop) } catch { return (& $skip 'AdapterAbsent') }
+    if ($live.Count -ne 1) { return (& $skip 'AdapterAbsent') }
+    if (([string]$live[0].InterfaceGuid).Trim('{}').ToLowerInvariant() -ne ([string]$Step.Guid).Trim('{}').ToLowerInvariant()) { return (& $skip 'AdapterChanged') }
+    if ([string]$live[0].Status -eq 'Up') { return (& $skip 'AdapterUp') }
+    if (-not $Step.PSObject.Properties['BoundGuid'] -or -not $Step.PSObject.Properties['BoundInterfaceIndex']) { return (& $skip 'BoundAdapterUnavailable') }
+    try { $bound = @(Get-NetAdapter -InterfaceIndex $Step.BoundInterfaceIndex -ErrorAction Stop) } catch { return (& $skip 'BoundAdapterUnavailable') }
+    if ($bound.Count -ne 1 -or [string]$bound[0].Status -ne 'Up' -or ([string]$bound[0].InterfaceGuid).Trim('{}') -ne $Step.BoundGuid) { return (& $skip 'BoundAdapterUnavailable') }
+    # An interface-filtered Get-NetRoute reports a missing row as an error; read the table and filter.
+    $prefix = ConvertTo-PcaiIpText $Step.Prefix
+    $routes = @(Get-NetRoute -AddressFamily IPv6 -ErrorAction Stop | Where-Object { [string]$_.NextHop -eq '::' -and (ConvertTo-PcaiIpText ([string]$_.DestinationPrefix)) -eq $prefix })
+    if (@($routes | Where-Object { [int]$_.ifIndex -eq [int]$Step.BoundInterfaceIndex }).Count -ne 1) { return (& $skip 'BoundRouteAbsent') }
+    $match = @($routes | Where-Object { [int]$_.ifIndex -eq [int]$Step.InterfaceIndex })
+    if ($match.Count -ne 1) { return (& $skip 'RouteAbsent') }
+    return [pscustomobject]@{ Skip = $null; Route = $match[0] }
+}
+
+function Invoke-PcaiReregisterStep {
+    <#
+    .SYNOPSIS
+    Runs the planned steps and journals each one. Returns the outcomes.
+    .DESCRIPTION
+    A Withdraw step removes nothing unless Get-PcaiWithdrawRevalidation confirms, at that moment,
+    that the ifIndex still names the recorded adapter and holds the exact route. A skip is
+    journaled with its reason. RouteAbsent is ok (the route is already gone from the old
+    adapter); an adapter that vanished, changed or came back Up is reported as not ok.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$PcaiTb, [AllowEmptyCollection()][object[]]$Steps = @())
+    $outcomes = [Collections.Generic.List[object]]::new()
+    foreach ($s in $Steps) {
+        $entry = [ordered]@{ schema = $script:PcaiReregisterJournalSchema; t = [DateTime]::UtcNow.ToString('o'); kind = $s.Kind; guid = $s.Guid; interfaceIndex = $s.InterfaceIndex; peer = $s.Peer }
+        if ($s.Kind -eq 'Withdraw') {
+            $entry.prefix = $s.Prefix
+            try {
+                $check = Get-PcaiWithdrawRevalidation -Step $s
+                if ($check.Skip) {
+                    $entry.skipped = $check.Skip
+                    $entry.ok = $check.Skip -eq 'RouteAbsent'
+                } else {
+                    Remove-NetRoute -InterfaceIndex $s.InterfaceIndex -DestinationPrefix ([string]$check.Route.DestinationPrefix) -NextHop '::' -Confirm:$false -ErrorAction Stop
+                    $entry.ok = $true
+                }
+            } catch { $entry.ok = $false; $entry.error = $_.Exception.Message }
+        } else {
+            $r = Invoke-PcaiBoundedCommand -FilePath $PcaiTb -ArgumentList $s.Arguments -TimeoutSeconds 120
+            $entry.arguments = $s.Arguments; $entry.exitCode = $r.ExitCode; $entry.ok = $r.ExitCode -eq 0
+            $applied = @()
+            try {
+                $report = $r.Stdout | ConvertFrom-Json
+                $applied = @($report.Actions | Where-Object Applied | ForEach-Object { "$($_.Category) $($_.Target) if$($_.InterfaceIndex)" })
+                if ($entry.ok) { $entry.boundPeers = @(Get-PcaiVerifiedUsb4Bindings -Report $report) }
+            } catch { $entry.parseError = $_.Exception.Message }
+            $entry.applied = $applied
+            if (-not $entry.ok) { $entry.error = (($r.Stderr + ' ' + $r.Stdout).Trim() -replace '\s+', ' ') }
+        }
+        $null = Write-PcaiReregisterJournal -Root $Root -Entry ([pscustomobject]$entry)
+        $outcomes.Add([pscustomobject]$entry)
+    }
+    return , $outcomes.ToArray()
+}
+
+function Update-PcaiInstanceLedger {
+    <#
+    .SYNOPSIS
+    Returns the ledger to store: every present adapter and unresolved peer routes from absent
+    adapters. A new instance is marked pendingRepair until its repair is complete, meaning it carries this
+    host's addresses AND every required peer route (Compare-PcaiUsb4Instance RepairComplete). A
+    run that saw it down, whose repair was refused or failed, or whose register installed the
+    addresses but no peer route (codex review of #466 at 7c4fea99), must not turn it into a Same
+    instance that is never planned again. While pending it keeps its own routes plus every
+    carried route, so a partial restore does not discard the rest. Pure function.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{})
+    $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
+    $upRoutes = @($Comparison.Adapters | Where-Object Status -eq 'Up' | ForEach-Object HostRoutes)
+    $present = @(
+        foreach ($a in $Comparison.Adapters) {
+            $routes = @($a.HostRoutes)
+            # A down adapter's live routes are not authoritative: a repair elsewhere may have
+            # withdrawn them, and its recorded routes are what it must get back on reconnect.
+            if ($a.Status -ne 'Up') { $routes = @(@($a.PreviousRoutes) + @($routes) | Where-Object { $_ } | Sort-Object -Unique) }
+            $pendingRepair = ($a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.RepairComplete) -or $a.NeedsRepair
+            if ($pendingRepair) { $routes = @(@($routes) + @($a.PreviousRoutes) + @($a.RequiredRoutes) + $inherited | Where-Object { $_ } | Sort-Object -Unique) }
+            if ($UlaToPeer.Count) { $routes = @($routes | Where-Object { $_ -and $UlaToPeer.ContainsKey([string]$_) }) }
+            [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes); pendingRepair = [bool]$pendingRepair }
+        }
+    )
+    $coveredRoutes = $upRoutes + @($present | Where-Object pendingRepair | ForEach-Object routes)
+    return , @(
+        $present
+        # Windows can remove an adapter before it exposes the replacement. Keep any old peer route
+        # until an Up adapter carries it or a present pending record carries its repair obligation.
+        foreach ($absent in $Comparison.Replaced) {
+            $routes = @($absent.routes | Where-Object { $_ -and $_ -notin $coveredRoutes -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) })
+            if ($routes.Count) {
+                [pscustomobject]@{ guid = $absent.guid; mac = $absent.mac; ifIndex = $absent.ifIndex; routes = $routes; pendingRepair = $true }
+            }
+        }
+    )
+}
+
+function Invoke-PcaiReregisterCheck {
+    <#
+    .SYNOPSIS
+    Detects USB4 adapter instance changes and re-applies this host's registration when the
+    Apply gates allow it; otherwise reports the reviewed commands.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Config,
+        [AllowEmptyCollection()][object[]]$Adapter = @(), [string]$RunMode = 'Observe',
+        [bool]$RootTrusted = $false, $Policy, [switch]$IsDryRun
+    )
+    $result = [ordered]@{ State = 'NotApplicable'; Findings = @(); Commands = @(); Decision = $null; Outcomes = @(); Guidance = @() }
+    if (-not $IsWindows -or -not $Adapter.Count) { return [pscustomobject]$result }
+    $pcaiTb = Resolve-PcaiTbPath -Configured $Config.pcaiTbPath -RunMode $RunMode
+    if (-not $pcaiTb) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb not found; re-registration check skipped'); return [pscustomobject]$result }
+    # Privileged identity and Apply both require an admin-owned executable and directory.
+    # Check the directory directly because an ancestor may otherwise allow users to add files.
+    $privileged = $RunMode -eq 'Apply' -or (Test-PcaiElevated)
+    $binaryDirectory = Split-Path -Parent $pcaiTb
+    $binaryTrusted = [bool]($binaryDirectory -and (Test-PcaiAdminOwnedPath -Path $pcaiTb) -and (Test-PcaiAdminOwnedPath -Path $binaryDirectory))
+    if ($privileged -and -not $binaryTrusted) {
+        $result.State = 'Unavailable'
+        $result.Guidance = @("pcai-tb at $pcaiTb or its directory is not admin-owned or is writable by another account. Use a protected executable and directory at %ProgramData%\pcai-usb4\bin or set pcaiTbPath")
+        return [pscustomobject]$result
+    }
+    $registry = Resolve-PcaiRegistryPath -Configured $Config.registryPath -RunMode $RunMode
+    # Apply mode never lets pcai-tb fall back to a user-writable registry.
+    $registryTrusted = $RunMode -ne 'Apply' -or [bool]($registry -and (Test-PcaiAdminOwnedPath -Path $registry))
+    if (-not $registryTrusted) { $registry = $null }
+    $identity = Get-PcaiLocalUsb4Identity -PcaiTb $pcaiTb -RegistryPath $registry
+    if (-not $identity) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb identity failed; re-registration check skipped'); return [pscustomobject]$result }
+    try {
+        $ulaToPeer = Get-PcaiPeerUlaMap -PcaiTb $pcaiTb -RegistryPath $registry
+    } catch {
+        $result.State = 'Unavailable'
+        $result.Guidance = @("USB4 peer identity unavailable. Re-registration will retry with the saved ledger. $($_.Exception.Message)")
+        return [pscustomobject]$result
+    }
+    $ledger = Read-PcaiInstanceLedger -Root $Root
+    $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
+    $comparison = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
+    $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $ulaToPeer -RegistryPath $registry
+    $result.Findings = @($comparison.Adapters | ForEach-Object { "$($_.Guid) if$($_.InterfaceIndex) $($_.Status) instance=$($_.Instance) registered=$($_.Registered)" })
+    $result.Commands = Format-PcaiReregisterCommand -Steps $steps -PcaiTb $pcaiTb
+    $binaryTrusted = $RunMode -eq 'Apply' -and $binaryTrusted
+    $decision = Get-PcaiReregisterDecision -RunMode $RunMode -Elevated (Test-PcaiElevated) -Policy $Policy -RootTrusted $RootTrusted -BinaryTrusted $binaryTrusted -RegistryTrusted $registryTrusted -Steps $steps
+    $result.Decision = $decision.Reason
+    $unregistered = @($comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and -not $_.Registered })
+    $result.State = if ($steps.Count) { 'NeedsReregistration' } elseif ($unregistered.Count) { 'Unregistered' } else { 'InSync' }
+    if ($steps.Count -and $decision.Apply -and -not $IsDryRun) {
+        $result.Outcomes = Invoke-PcaiReregisterStep -Root $Root -PcaiTb $pcaiTb -Steps $steps
+        $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
+        $before = $comparison
+        $comparison = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $before -UlaToPeer $ulaToPeer) -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
+        $bindings = @($result.Outcomes | Where-Object { $_.ok -and $_.PSObject.Properties['boundPeers'] } | ForEach-Object boundPeers)
+        $withdrawals = @(Get-PcaiReregisterWithdrawalPlan -Before $before -After $comparison -Bindings $bindings -UlaToPeer $ulaToPeer)
+        if ($withdrawals.Count) { $result.Outcomes += Invoke-PcaiReregisterStep -Root $Root -PcaiTb $pcaiTb -Steps $withdrawals }
+        $failed = @($result.Outcomes | Where-Object { -not $_.ok })
+        # Exit 0 is not a repair: the addresses and every required peer route must be back.
+        $incomplete = @($comparison.Adapters | Where-Object { $_.NeedsRepair })
+        $result.State = if ($failed.Count) { 'ReregistrationFailed' } elseif ($incomplete.Count) { 'ReregistrationIncomplete' } else { 'Reregistered' }
+        if ($incomplete.Count) {
+            $result.Guidance = @(foreach ($a in $incomplete) {
+                    "USB4 adapter if$($a.InterfaceIndex) re-registration is incomplete (missing addresses: $(@($a.Missing) -join ', '); missing peer routes: $(@($a.RoutesMissing) -join ', ')); it stays pending and is retried on the next run"
+                })
+        }
+    } elseif ($steps.Count) {
+        $result.Guidance = @("USB4 adapter instance changed and lacks this host's addresses or a carried peer route ($($decision.Reason)); review then run elevated: $($result.Commands -join '; ')")
+    } elseif ($unregistered.Count) {
+        $result.Guidance = @("USB4 adapter(s) $(@($unregistered | ForEach-Object { "if$($_.InterfaceIndex)" }) -join ', ') lack this host's registration and are not a recorded instance change; register manually: & '$pcaiTb' register --apply")
+    }
+    if (-not $IsDryRun) {
+        $ledgerJson = [pscustomobject]@{ schema = $script:PcaiInstanceLedgerSchema; updatedAtUtc = [DateTime]::UtcNow.ToString('o'); instances = (Update-PcaiInstanceLedger -Comparison $comparison -UlaToPeer $ulaToPeer) } | ConvertTo-Json -Depth 5
+        Write-PcaiAtomicFile -Path (Join-Path $Root 'usb4-instances.json') -Content $ledgerJson
+    }
+    return [pscustomobject]$result
 }
 
 function Invoke-PcaiLinkHealth {
@@ -834,6 +1409,13 @@ function Invoke-PcaiLinkHealth {
         $planId = if ($planObj) { Get-PcaiRoutePlanId -Plan $planObj } else { $null }
         $guidance = [Collections.Generic.List[string]]::new()
         if ($debounceGuidance) { $guidance.Add($debounceGuidance) }
+        # Own registration on a replaced adapter instance; never fails the rest of the check.
+        try {
+            $rereg = Invoke-PcaiReregisterCheck -Root $Root -Config $cfg -Adapter $adapters -RunMode $RunMode -RootTrusted $rootTrusted -Policy $policy -IsDryRun:$IsDryRun
+        } catch {
+            $rereg = [pscustomobject]@{ State = 'Error'; Findings = @(); Commands = @(); Decision = $null; Outcomes = @(); Guidance = @("Re-registration check failed: $($_.Exception.Message)") }
+        }
+        foreach ($g in @($rereg.Guidance)) { $guidance.Add($g) }
         if ($planError) { $guidance.Add("Plan unreadable: $planError") }
         $planWindow = Get-PcaiRoutePlanWindow -Plan $planObj
         if ($planWindow.State -notin @('Fresh', 'Missing')) {
@@ -891,7 +1473,7 @@ function Invoke-PcaiLinkHealth {
             mode         = $RunMode
             dryRun       = [bool]$IsDryRun
             state        = $comparison.State
-            severity     = if ($planError -or $untrustedRoot -or $planWindow.State -notin @('Fresh', 'Missing') -or ($auto.Outcome -and -not $auto.Applied)) { 'warn' } else { Get-PcaiLinkHealthSeverity -State $comparison.State -Reachability $reach }
+            severity     = if ($rereg.State -in @('NeedsReregistration', 'ReregistrationFailed', 'ReregistrationIncomplete', 'Error') -or $planError -or $untrustedRoot -or $planWindow.State -notin @('Fresh', 'Missing') -or ($auto.Outcome -and -not $auto.Applied)) { 'warn' } else { Get-PcaiLinkHealthSeverity -State $comparison.State -Reachability $reach }
             adapters     = $adapters
             plan         = [ordered]@{
                 path = $cfg.planPath; planId = $planId
@@ -904,6 +1486,7 @@ function Invoke-PcaiLinkHealth {
             recovery     = $recovery
             observer     = Get-PcaiObserverReceipt
             autoApply    = $auto
+            reregistration = $rereg
             guidance     = $guidance.ToArray()
         }
         $status.fingerprint = Get-PcaiLinkHealthFingerprint -Status ([pscustomobject]$status)

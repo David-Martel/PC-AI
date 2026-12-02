@@ -1,7 +1,8 @@
 use anyhow::Result;
 use pcai_tb::benchmark::run_architecture_benchmarks;
 use pcai_tb::configure::{
-    check_applied_actions, install_framework, register_local_thunderbolt_fabric, unregister_local_thunderbolt_fabric,
+    check_applied_actions, install_framework, register_local_thunderbolt_fabric_scoped,
+    unregister_local_thunderbolt_fabric,
 };
 use pcai_tb::fabric_plan::{build_plan, FabricObservation, FabricPlan};
 use pcai_tb::handshake::discover_thunderbolt_peers;
@@ -40,11 +41,16 @@ SUBCOMMANDS:
   vnv             Emit vigil_ai (DOC-036) V&V evidence (vigil.hil-device-evidence/v1 + vigil.ms01-usb4-check/v1)
   benchmark       Profile NativeKernelFfi vs AsyncMultiplexedHandshake vs LegacyPowerShellCim
   install         Install pcai-tb binary and thunderbolt-peers.json into user/repo paths
+  connect         ssh ProxyCommand: race USB4/LAN/tailnet paths, verify the pinned host key, relay stdio
+                  (pcai-tb connect --help; docs/networking/ssh-resolution.md)
+  ssh-config      Render ~/.ssh/config.d/pcai-fleet.conf from the registry (--apply writes it)
+  ssh-known-hosts --seed: copy already-trusted host keys to canonical host names (--apply appends)
 
 COMMON OPTIONS:
   --computer <name>          Target computer name (defaults to local hostname)
   --peer <name>              Peer computer name for commutative pairwise /30 IPv4 or route hint
   --adapter <GUID|MAC>       Select the USB4 adapter for --peer (register/unregister); needed on hub/multi-port hosts
+  --repair-adapter <GUID>    Limit register changes to this adapter; repeat for multiple repairs (discovery stays global)
   --registry <path>          Explicit path to thunderbolt-peers.json
   --output <path>            Output file path for V&V evidence artifact (used by vnv)
   --input <path>             Explicit observation JSON for topology-plan (maximum 1 MiB)
@@ -91,6 +97,7 @@ pub struct ParsedCliArgs {
     pub computer: Option<String>,
     pub peer: Option<String>,
     pub adapter: Option<String>,
+    pub repair_adapters: Vec<String>,
     pub registry: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub input: Option<PathBuf>,
@@ -118,6 +125,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
         computer: None,
         peer: None,
         adapter: None,
+        repair_adapters: Vec::new(),
         registry: None,
         output: None,
         input: None,
@@ -151,6 +159,12 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
             }
             "--adapter" => {
                 parsed.adapter = Some(require_arg_value(args, i, flag)?.to_string());
+                i += 1;
+            }
+            "--repair-adapter" => {
+                parsed
+                    .repair_adapters
+                    .push(require_arg_value(args, i, flag)?.to_string());
                 i += 1;
             }
             "--registry" | "-r" => {
@@ -265,6 +279,14 @@ fn read_topology_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) ->
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
+    // The ssh subcommands parse their own arguments. `connect` is dispatched before the global
+    // help/version handling so nothing but the SSH stream can ever reach its stdout.
+    match args.first().map(|a| a.to_ascii_lowercase()).as_deref() {
+        Some("connect") => return pcai_tb::ssh_connect::run_connect(&args[1..]).await,
+        Some("ssh-config") => return pcai_tb::ssh_config::run_ssh_config(&args[1..]),
+        Some("ssh-known-hosts") => return pcai_tb::ssh_config::run_ssh_known_hosts(&args[1..]),
+        _ => {}
+    }
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help" || a == "help") {
         print_usage();
         return Ok(());
@@ -280,6 +302,10 @@ async fn main() -> Result<()> {
     }
 
     let parsed = parse_cli_args(&args)?;
+    anyhow::ensure!(
+        parsed.repair_adapters.is_empty() || parsed.subcommand == "register",
+        "--repair-adapter is only supported by register"
+    );
 
     if parsed.subcommand == "stream-preflight" {
         if args[1..].iter().any(|arg| arg != "--compact") {
@@ -393,13 +419,14 @@ async fn main() -> Result<()> {
             if parsed.computer.is_some() {
                 anyhow::bail!("register targets this machine; --computer is only supported for identity inspection");
             }
-            let report = register_local_thunderbolt_fabric(
+            let report = register_local_thunderbolt_fabric_scoped(
                 parsed.apply,
                 parsed.mtu_bytes,
                 parsed.metric,
                 parsed.assign_pairwise_ipv4,
                 parsed.peer.as_deref(),
                 parsed.adapter.as_deref(),
+                &parsed.repair_adapters,
                 parsed.registry.as_deref(),
             )
             .await?;

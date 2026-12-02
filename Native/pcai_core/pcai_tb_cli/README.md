@@ -52,7 +52,15 @@ pcai-tb observe --registry ../../../Config/thunderbolt-peers.json --compact
 pcai-tb vnv --registry ../../../Config/thunderbolt-peers.json --output vnv-evidence.json --compact
 pcai-tb route-plan --input observation.json --policy route-policy.json --registry ../../../Config/thunderbolt-peers.json
 pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19 --registry ../../../Config/thunderbolt-peers.json
+pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
+pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
+pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
 ```
+
+`connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
+LAN DNS and tailnet DNS, an RFC 8305 race, and a host-key check against `known_hosts` before ssh gets the stream. They
+are described in [fleet SSH resolution](../../../docs/networking/ssh-resolution.md); their test review register is
+[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json).
 
 Use `stream-preflight` to check local Linux USB4STREAM control and device visibility.
 It reports the observed `CONFIG_USB4_STREAM` setting from `/proc/config.gz` or

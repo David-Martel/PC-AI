@@ -25,6 +25,8 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# HMAC-SHA1 for hashed known_hosts names (same digest 0.10 family as sha2).
+sha1 = "0.10"
 hex.workspace = true
 base64.workspace = true
 tokio.workspace = true
@@ -48,6 +50,8 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 tempfile = "3.27"
+# Paused clock for deterministic RFC 8305 race tests.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

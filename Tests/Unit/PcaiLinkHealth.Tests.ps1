@@ -452,6 +452,9 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         Mock Send-PcaiBusStatus { 'posted' }
         Mock Get-PcaiHostName { 'hosta' }
         Mock Invoke-PcaiBoundedCommand { [pscustomobject]@{ ExitCode = 0; Stdout = ''; Stderr = ''; TimedOut = $false } }
+        # The re-registration check has its own controls (PcaiUsb4Reregister.Tests.ps1); here it
+        # must only receive the run's mode and dry-run flag.
+        Mock Invoke-PcaiReregisterCheck { [pscustomobject]@{ State = 'NotApplicable'; Findings = @(); Commands = @(); Decision = $null; Outcomes = @(); Guidance = @() } }
     }
     It 'writes nothing, restarts nothing and posts nothing with -IsDryRun' {
         $root = Join-Path $TestDrive 'dry'
@@ -461,6 +464,9 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         Should -Invoke Invoke-PcaiServiceRecovery -Times 0 -Exactly
         Should -Invoke Send-PcaiBusStatus -Times 0 -Exactly
         Should -Invoke Invoke-PcaiBoundedCommand -Times 0 -Exactly
+        # Protects: a dry run reaches the re-registration check as a dry run in Observe mode.
+        # Detects: the instance-change path applying or writing its ledger during -DryRun.
+        Should -Invoke Invoke-PcaiReregisterCheck -Times 1 -Exactly -ParameterFilter { $IsDryRun -and $RunMode -eq 'Observe' }
     }
     It 'writes status and a review script but runs no apply in Observe mode' {
         $root = Join-Path $TestDrive 'observe'
@@ -1105,5 +1111,373 @@ Describe 'SYSTEM task files get Administrators as owner' -Tag 'Unit' {
     It 'throws when a file still fails the trust check' -Skip:(-not $IsWindows) {
         Mock Test-PcaiSystemTrustedPath { $Path -notlike '*manifest.json' }
         { Protect-PcaiSystemFile -Directory $dir } | Should -Throw '*manifest.json is not admin-owned and protected*'
+    }
+}
+
+# Re-registration recovery after a USB4 adapter instance change (codex review of #466 at 7c4fea99,
+# PR comment 7325440849). Fixtures use documentation-range 2001:db8:: prefixes and interface
+# indices 64001-65001 that no real adapter uses; every network cmdlet is mocked inside its It block.
+Describe 'Re-registration recovery stays pending until the peer route is back' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        $script:RrOld = 'aaaaaaaa-0000-0000-0000-000000000001'
+        $script:RrNew = 'bbbbbbbb-0000-0000-0000-000000000002'
+        $script:RrRoute = '2001:db8:7462::9/128'
+        $script:RrIdentity = [pscustomobject]@{ ComputerName = 'hosta'; LinkLocal = @('fe80::d700:a1'); Ula = @('2001:db8:7462::a1') }
+        $script:RrLocalAddresses = $script:RrIdentity.LinkLocal + $script:RrIdentity.Ula
+        $script:RrUlaToPeer = @{ '2001:db8:7462::9/128' = 'hostb' }
+        function New-RrAdapter {
+            param([string]$Guid, [int]$Index, [string]$Status = 'Up')
+            [pscustomobject]@{ Guid = $Guid; Mac = '02-00-00-00-00-0B'; InterfaceIndex = $Index; Status = $Status; Name = "Ethernet $Index"; Description = 'USB4(TM) P2P Network Adapter'; Ipv4 = @(); Forwarding = 'Disabled'; LinkSpeed = '20 Gbps' }
+        }
+        function New-RrV6 {
+            param([string[]]$Addresses = @(), [string[]]$HostRoutes = @())
+            [pscustomobject]@{ Addresses = $Addresses; HostRoutes = $HostRoutes }
+        }
+    }
+
+    # Protects: recovery of a replaced adapter instance stays pending until this host's addresses
+    # AND the carried /128 peer route are back. Detects: the #466 finding where `register --apply`
+    # installed the link-local addresses while discovery bound no peer, the ledger cleared
+    # pendingRepair and dropped the carried route, and the next run planned zero repairs.
+    # Needs: nothing (pure functions). Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance,
+    # Update-PcaiInstanceLedger, Get-PcaiReregisterPlan.
+    It 'keeps recovery pending until the carried peer route is back, not only the local addresses' {
+        $ledger = @([pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
+        $addressesOnly = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses) }
+        $after = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity
+        $stored = Update-PcaiInstanceLedger -Comparison $after
+        $stored[0].pendingRepair | Should -BeTrue
+        $stored[0].routes | Should -Be @($RrRoute)
+        # The next run is where the reviewer's direct invocation planned nothing.
+        $next = Compare-PcaiUsb4Instance -Ledger $stored -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity
+        $steps = Get-PcaiReregisterPlan -Comparison $next -UlaToPeer $RrUlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
+        # Positive control: once the route is back the repair is complete and nothing more is planned.
+        $restored = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)) }
+        $done = Compare-PcaiUsb4Instance -Ledger $stored -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $restored -LocalIdentity $RrIdentity
+        (Update-PcaiInstanceLedger -Comparison $done)[0].pendingRepair | Should -BeFalse
+        (Get-PcaiReregisterPlan -Comparison $done -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+    }
+
+    # Protects: a pending recovery survives a down/up transition. A run that sees the pending
+    # instance down cannot observe its peer route, so it must keep pendingRepair and the carried
+    # route instead of treating "addresses present, no route required" as a finished repair.
+    # Detects: the #466 finding at 8aae4aea (pending -> disconnected -> ledger keeps zero routes ->
+    # Up again as Same -> zero repair steps). Needs: nothing (pure functions).
+    # Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance, Update-PcaiInstanceLedger.
+    It 'keeps a pending recovery and its carried route while the adapter is down, then repairs on reconnect' {
+        $ledger = @([pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
+        $addressesOnly = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses) }
+        $pending = Update-PcaiInstanceLedger -Comparison (Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity)
+        $pending[0].pendingRepair | Should -BeTrue
+        # The cable is pulled: the adapter keeps its addresses but is Disconnected.
+        $down = Compare-PcaiUsb4Instance -Ledger $pending -Adapter @(New-RrAdapter $RrNew 64002 -Status 'Disconnected') -Ipv6State $addressesOnly -LocalIdentity $RrIdentity
+        $down.Adapters[0].RepairComplete | Should -BeFalse
+        $stored = Update-PcaiInstanceLedger -Comparison $down
+        $stored[0].pendingRepair | Should -BeTrue
+        $stored[0].routes | Should -Be @($RrRoute)
+        (Get-PcaiReregisterPlan -Comparison $down -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        # Reconnected: still PendingRepair, and the repair is planned again.
+        $up = Compare-PcaiUsb4Instance -Ledger $stored -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity
+        $up.Adapters[0].Instance | Should -Be 'PendingRepair'
+        $steps = Get-PcaiReregisterPlan -Comparison $up -UlaToPeer $RrUlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
+    }
+
+    # Protects: the restoration obligation of an instance whose peer route was withdrawn. After an
+    # A -> B repair withdraws the peer route from the down instance A, the cable can return to A
+    # while B goes down. A is then a Same instance, but its recorded peer route is on no Up adapter,
+    # so it must be repaired. Detects: the #466 finding at ff71d1cb (A and B both Same, zero repair
+    # steps, the route only on disconnected B). Needs: nothing (pure functions).
+    # Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance, Update-PcaiInstanceLedger,
+    # Get-PcaiReregisterPlan.
+    It 'repairs a reconnected instance whose peer route was withdrawn during an earlier repair' {
+        $a = $RrOld; $b = $RrNew
+        $localAddresses = $RrLocalAddresses
+        $ledger = @([pscustomobject]@{ guid = $a; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
+        # The cable moves to B: A is down (still holding the route), B is new with addresses only.
+        $moved = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $localAddresses) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $plan = Get-PcaiReregisterPlan -Comparison $moved -UlaToPeer $RrUlaToPeer
+        @($plan | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
+        $ledger = Update-PcaiInstanceLedger -Comparison $moved
+        # Native discovery found B and installed the replacement before withdrawing the route from A.
+        $onBoth = @{ 64001 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)) }
+        $registered = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State $onBoth -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $bound = [pscustomobject]@{ Peer = 'hostb'; Guid = $b; InterfaceIndex = 64002 }
+        @(Get-PcaiReregisterWithdrawalPlan -Before $moved -After $registered -Bindings @($bound) -UlaToPeer $RrUlaToPeer).Guid | Should -Be @($a)
+        $repaired = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses); 64002 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        (Get-PcaiReregisterPlan -Comparison $repaired -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        $ledger = Update-PcaiInstanceLedger -Comparison $repaired
+        # The cable returns to A; B goes down still holding the route.
+        $back = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses); 64002 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $rowA = @($back.Adapters | Where-Object Guid -eq $a)[0]
+        $rowA.RoutesMissing | Should -Be @($RrRoute)
+        $steps = Get-PcaiReregisterPlan -Comparison $back -UlaToPeer $RrUlaToPeer
+        $register = @($steps | Where-Object Kind -eq 'Register')
+        $register.Count | Should -Be 1
+        $register[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $a)
+        @($steps | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
+        # Positive control: once the route is back on A, nothing more is planned and A is not pending.
+        $healed = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $back) -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $localAddresses) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        @((Update-PcaiInstanceLedger -Comparison $healed) | Where-Object guid -eq $a)[0].pendingRepair | Should -BeFalse
+    }
+
+    # Protects: an absent adapter's peer route survives a poll before its replacement appears.
+    # Detects: a still-healthy adapter masking the lost route, leaving a later replacement with
+    # its local addresses and zero repair steps. Needs: only these in-memory adapter fixtures.
+    # Breadcrumb: Compare-PcaiUsb4Instance, Update-PcaiInstanceLedger, Get-PcaiReregisterPlan.
+    It 'retains an absent adapter peer route until the replacement restores it' {
+        $healthy = 'cccccccc-0000-0000-0000-000000000003'
+        $ledger = @(
+            [pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) }
+            [pscustomobject]@{ guid = $healthy; mac = '02-00-00-00-00-0C'; ifIndex = 64003; routes = @() }
+        )
+        $connected = New-RrAdapter $healthy 64003
+        $replacement = New-RrAdapter $RrNew 64002
+        $addressesOnly = New-RrV6 -Addresses $RrLocalAddresses
+        $context = @{ LocalIdentity = $RrIdentity; UlaToPeer = $RrUlaToPeer }
+
+        $unplugged = Compare-PcaiUsb4Instance @context -Ledger $ledger -Adapter @($connected) -Ipv6State @{ 64003 = $addressesOnly }
+        (Get-PcaiReregisterPlan -Comparison $unplugged -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        $stored = Update-PcaiInstanceLedger -Comparison $unplugged -UlaToPeer $RrUlaToPeer
+        $newAdapterState = @{ 64002 = $addressesOnly; 64003 = $addressesOnly }
+        $appeared = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
+        $steps = Get-PcaiReregisterPlan -Comparison $appeared -UlaToPeer $RrUlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
+
+        $newAdapterState[64002] = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
+        $healed = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
+        (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+        (Update-PcaiInstanceLedger -Comparison $healed -UlaToPeer $RrUlaToPeer).guid | Should -Not -Contain $RrOld
+    }
+
+    # Protects: a disconnected adapter's recorded peer route still reaches a replacement after
+    # the live route has been removed. Detects: address-only success when discovery has not
+    # restored the peer route. Needs: only in-memory adapter fixtures.
+    # Breadcrumb: Compare-PcaiUsb4Instance and Get-PcaiReregisterPlan.
+    It 'recovers a disconnected adapter ledger route without a live route (<Case>)' -TestCases @(
+        @{ Case = 'local addresses already present'; HasAddresses = $true }
+        @{ Case = 'local addresses missing'; HasAddresses = $false }
+    ) {
+        $ledger = @([pscustomobject]@{
+                guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001
+                routes = @($RrRoute, '2001:db8:7462::99/128')
+            })
+        $adapters = @((New-RrAdapter $RrOld 64001 -Status 'Disconnected'), (New-RrAdapter $RrNew 64002))
+        $state = @{
+            64001 = New-RrV6 -Addresses $RrLocalAddresses
+            64002 = if ($HasAddresses) { New-RrV6 -Addresses $RrLocalAddresses } else { New-RrV6 }
+        }
+        $context = @{ Adapter = $adapters; Ipv6State = $state; LocalIdentity = $RrIdentity; UlaToPeer = $RrUlaToPeer }
+        $comparison = Compare-PcaiUsb4Instance @context -Ledger $ledger
+        $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $RrUlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Kind | Should -Be 'Register'
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
+        $steps[0].CarriedPeers | Should -Be @('hostb')
+        ($comparison.Adapters | Where-Object Guid -eq $RrNew).RoutesMissing | Should -Be @($RrRoute)
+
+        $stored = Update-PcaiInstanceLedger -Comparison $comparison -UlaToPeer $RrUlaToPeer
+        ($stored | Where-Object guid -eq $RrOld).routes | Should -Be @($RrRoute)
+        ($stored | Where-Object guid -eq $RrNew).routes | Should -Be @($RrRoute)
+        $state[64002] = New-RrV6 -Addresses $RrLocalAddresses
+        $pending = Compare-PcaiUsb4Instance @context -Ledger $stored
+        ($pending.Adapters | Where-Object Guid -eq $RrNew).RepairComplete | Should -BeFalse
+        (Get-PcaiReregisterPlan -Comparison $pending -UlaToPeer $RrUlaToPeer).Count | Should -Be 1
+
+        $state[64002] = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
+        $healed = Compare-PcaiUsb4Instance @context -Ledger $stored
+        ($healed.Adapters | Where-Object Guid -eq $RrNew).RepairComplete | Should -BeTrue
+        (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+    }
+
+    # Protects: only routes the registry maps to a peer are required, so a stray /128 route the
+    # replaced instance carried (no peer owns it, so register never restores it) cannot hold
+    # recovery open forever. Detects: a permanent NeedsReregistration warning and a register run on
+    # every Apply pass. Needs: nothing (pure functions). Breadcrumb: Compare-PcaiUsb4Instance.
+    It 'does not hold recovery open for a carried route that no registry peer owns' {
+        $ledger = @([pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute, '2001:db8:7462::99/128') })
+        $v6 = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)) }
+        $c = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $v6 -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $c.Adapters[0].RepairComplete | Should -BeTrue
+        $stored = Update-PcaiInstanceLedger -Comparison $c -UlaToPeer $RrUlaToPeer
+        $stored[0].pendingRepair | Should -BeFalse
+        $stored.guid | Should -Not -Contain $RrOld
+        (Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
+    }
+
+    # Protects: an Apply run whose steps all exit 0 but leave the peer route missing reports an
+    # incomplete repair and stores the carried route, leaving the old route alone until discovery
+    # and readback confirm the new one. Detects: 'Reregistered' (severity ok) and a ledger
+    # that forgot the peer, so no later run repairs it. Needs: Windows (the check is Windows-only);
+    # every provider and the step runner mocked, so no route or address changes.
+    # Breadcrumb: Invoke-PcaiReregisterCheck, Update-PcaiInstanceLedger.
+    It 'reports an incomplete repair and keeps the carried peer after an apply that restored no route' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'rereg-incomplete'
+        $null = New-Item -ItemType Directory -Path $root
+        $seed = @{ schema = 'pcai.usb4-instance-ledger/v1'; instances = @(@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) }) } | ConvertTo-Json -Depth 4
+        Set-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Value $seed
+        $script:RrApplied = $false
+        Mock Resolve-PcaiTbPath { 'C:\fixture\pcai-tb.exe' }
+        Mock Resolve-PcaiRegistryPath { 'C:\fixture\thunderbolt-peers.json' }
+        Mock Test-PcaiAdminOwnedPath { $true }
+        Mock Test-PcaiElevated { $true }
+        Mock Get-PcaiLocalUsb4Identity { $RrIdentity }
+        Mock Get-PcaiPeerUlaMap { $RrUlaToPeer }
+        Mock Invoke-PcaiBoundedCommand { throw 'no native command may run in this test' }
+        Mock Remove-NetRoute { throw 'no route may be removed in this test' }
+        # Before: the old instance is down and still holds the peer route; the new one has nothing.
+        Mock Get-PcaiUsb4Ipv6State {
+            if ($script:RrApplied) { @{ 64001 = (New-RrV6 -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $RrLocalAddresses) } }
+            else { @{ 64001 = (New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6) } }
+        }
+        Mock Invoke-PcaiReregisterStep {
+            $script:RrApplied = $true
+            , @(foreach ($s in $Steps) { [pscustomobject]@{ kind = $s.Kind; guid = $s.Guid; ok = $true } })
+        }
+        $adapters = @((New-RrAdapter $RrNew 64002), (New-RrAdapter $RrOld 64001 -Status 'Disconnected'))
+        $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
+        $r = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter $adapters -RunMode 'Apply' -RootTrusted $true -Policy $policy
+        Should -Invoke Invoke-PcaiReregisterStep -Times 1 -Exactly
+        Should -Invoke Invoke-PcaiReregisterStep -Times 0 -Exactly -ParameterFilter { @($Steps | Where-Object Kind -eq 'Withdraw').Count -gt 0 }
+        $r.State | Should -Be 'ReregistrationIncomplete'
+        ($r.Guidance -join ' ') | Should -Match ([regex]::Escape($RrRoute))
+        $stored = Get-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Raw | ConvertFrom-Json
+        $new = @($stored.instances | Where-Object guid -eq $RrNew)[0]
+        $new.pendingRepair | Should -BeTrue
+        @($new.routes) | Should -Contain $RrRoute
+        # The next run plans the repair again from the stored ledger.
+        $next = Compare-PcaiUsb4Instance -Ledger @($stored.instances) -Adapter $adapters -Ipv6State @{ 64001 = (New-RrV6); 64002 = (New-RrV6 -Addresses $RrLocalAddresses) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $register = @((Get-PcaiReregisterPlan -Comparison $next -UlaToPeer $RrUlaToPeer) | Where-Object Kind -eq 'Register')
+        $register.Count | Should -Be 1
+        $register[0].CarriedPeers | Should -Be @('hostb')
+    }
+
+    # Protects: Apply wires the successful native binding and readback into route cleanup.
+    # Detects: withdrawing the old route before verified registration completes.
+    # Needs: mocked Windows providers and journal in TestDrive. Breadcrumb: Invoke-PcaiReregisterCheck.
+    It 'revalidates and withdraws the old route after successful discovery-only registration' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'rereg-success'
+        $null = New-Item -ItemType Directory -Path $root
+        $seed = @{ schema = 'pcai.usb4-instance-ledger/v1'; instances = @(@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) }) } | ConvertTo-Json -Depth 4
+        Set-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Value $seed
+        $script:RrApplied = $false
+        Mock Resolve-PcaiTbPath { 'C:\fixture\pcai-tb.exe' }
+        Mock Resolve-PcaiRegistryPath { 'C:\fixture\thunderbolt-peers.json' }
+        Mock Test-PcaiAdminOwnedPath { $true }
+        Mock Test-PcaiElevated { $true }
+        Mock Get-PcaiLocalUsb4Identity { $RrIdentity }
+        Mock Get-PcaiPeerUlaMap { $RrUlaToPeer }
+        Mock Invoke-PcaiBoundedCommand {
+            $script:RrApplied = $true
+            $report = @{
+                Actions = @()
+                Adapters = @(@{ InterfaceIndex = 64002; AdapterGuid = $RrNew })
+                DiscoveredPeers = @(@{ InterfaceIndex = 64002; PeerName = 'hostb'; VerifiedHandshake = $true; IsKnownFleetPeer = $true })
+            }
+            [pscustomobject]@{ ExitCode = 0; Stdout = ($report | ConvertTo-Json -Depth 5); Stderr = ''; TimedOut = $false }
+        }
+        Mock Get-PcaiUsb4Ipv6State {
+            @{
+                64001 = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
+                64002 = if ($script:RrApplied) { New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute) } else { New-RrV6 }
+            }
+        }
+        Mock Get-NetAdapter {
+            if ($InterfaceIndex -eq 64002) { [pscustomobject]@{ InterfaceGuid = $RrNew; Status = 'Up' }; return }
+            [pscustomobject]@{ InterfaceGuid = $RrOld; Status = 'Disconnected' }
+        }
+        Mock Get-NetRoute {
+            [pscustomobject]@{ ifIndex = 64001; DestinationPrefix = $RrRoute; NextHop = '::' }
+            [pscustomobject]@{ ifIndex = 64002; DestinationPrefix = $RrRoute; NextHop = '::' }
+        }
+        Mock Remove-NetRoute {
+            if (-not $script:RrApplied) { throw 'old route withdrawn before register' }
+        }
+        $adapters = @((New-RrAdapter $RrNew 64002), (New-RrAdapter $RrOld 64001 -Status 'Disconnected'))
+        $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
+        $result = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter $adapters -RunMode 'Apply' -RootTrusted $true -Policy $policy
+        $result.State | Should -Be 'Reregistered'
+        $result.Outcomes.kind | Should -Be @('Register', 'Withdraw')
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -eq "register --apply --compact --repair-adapter $RrNew --registry C:\fixture\thunderbolt-peers.json" }
+        Should -Invoke Remove-NetRoute -Times 1 -Exactly -ParameterFilter { $InterfaceIndex -eq 64001 }
+    }
+}
+
+Describe 'Route withdrawal revalidates the recorded adapter before deleting' -Tag 'Unit' {
+    BeforeAll {
+        $script:WdGuid = 'aaaaaaaa-0000-0000-0000-000000000001'
+        $script:WdPrefix = '2001:db8:7462::9/128'
+        $script:WdBoundGuid = 'bbbbbbbb-0000-0000-0000-000000000002'
+        $script:WdStep = [pscustomobject]@{ Kind = 'Withdraw'; Guid = $WdGuid; InterfaceIndex = 65000; Prefix = $WdPrefix; Peer = 'hostb'; BoundGuid = $WdBoundGuid; BoundInterfaceIndex = 65002 }
+    }
+
+    # Protects: the withdrawal deletes the planned route, by its exact index, prefix and on-link
+    # next hop, only after the index still names the recorded old adapter. Detects: a guard that
+    # also blocks the legitimate withdrawal (positive control for the skip cases below).
+    # Needs: Windows; Get-NetAdapter, Get-NetRoute and Remove-NetRoute mocked in this It block.
+    # Breadcrumb: Invoke-PcaiLinkHealth.ps1::Invoke-PcaiReregisterStep.
+    It 'removes the route once when the index still names the recorded adapter and holds the exact route' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'withdraw-ok'
+        $null = New-Item -ItemType Directory -Path $root
+        Mock Get-NetAdapter {
+            if ($InterfaceIndex -eq 65002) { [pscustomobject]@{ ifIndex = 65002; InterfaceGuid = $WdBoundGuid; Status = 'Up' }; return }
+            [pscustomobject]@{ ifIndex = 65000; InterfaceGuid = '{AAAAAAAA-0000-0000-0000-000000000001}'; Status = 'Disconnected' }
+        }
+        Mock Get-NetRoute {
+            [pscustomobject]@{ ifIndex = 65000; DestinationPrefix = '2001:db8:7462::9/128'; NextHop = '::' }
+            [pscustomobject]@{ ifIndex = 65000; DestinationPrefix = '2001:db8:7462::7/128'; NextHop = '::' }
+            [pscustomobject]@{ ifIndex = 65001; DestinationPrefix = '2001:db8:7462::9/128'; NextHop = '::' }
+            [pscustomobject]@{ ifIndex = 65002; DestinationPrefix = '2001:db8:7462::9/128'; NextHop = '::' }
+        }
+        Mock Remove-NetRoute { }
+        $out = Invoke-PcaiReregisterStep -Root $root -PcaiTb 'pcai-tb' -Steps @($WdStep)
+        $out[0].ok | Should -BeTrue
+        Should -Invoke Remove-NetRoute -Times 1 -Exactly
+        Should -Invoke Remove-NetRoute -Times 1 -Exactly -ParameterFilter { @($InterfaceIndex) -eq 65000 -and @($DestinationPrefix) -eq $WdPrefix -and @($NextHop) -eq '::' }
+    }
+
+    # Protects: SYSTEM never deletes a route on another adapter. Hotplug can recycle the ifIndex
+    # between planning and execution, so the step re-reads the adapter at that index and the route
+    # table immediately before removal and skips (journaled, reported) on any mismatch. Detects:
+    # the #466 finding where withdrawal ran on the previously observed index and prefix alone.
+    # Needs: Windows; Get-NetAdapter, Get-NetRoute and Remove-NetRoute mocked in this It block.
+    # Breadcrumb: Invoke-PcaiReregisterStep.
+    It 'skips and reports, deleting nothing, when <Case>' -Skip:(-not $IsWindows) -TestCases @(
+        @{ Case = 'hotplug recycled the index for another adapter'; AdapterGuid = '{CCCCCCCC-0000-0000-0000-000000000003}'; AdapterStatus = 'Disconnected'; AdapterGone = $false; RouteIndex = 65000; Reason = 'AdapterChanged'; Ok = $false }
+        @{ Case = 'the recorded adapter is gone'; AdapterGuid = $null; AdapterStatus = $null; AdapterGone = $true; RouteIndex = 65000; Reason = 'AdapterAbsent'; Ok = $false }
+        @{ Case = 'the recorded adapter is Up again'; AdapterGuid = '{AAAAAAAA-0000-0000-0000-000000000001}'; AdapterStatus = 'Up'; AdapterGone = $false; RouteIndex = 65000; Reason = 'AdapterUp'; Ok = $false }
+        @{ Case = 'the exact route is no longer on that adapter'; AdapterGuid = '{AAAAAAAA-0000-0000-0000-000000000001}'; AdapterStatus = 'Disconnected'; AdapterGone = $false; RouteIndex = 65001; Reason = 'RouteAbsent'; Ok = $true }
+        @{ Case = 'the verified destination adapter disconnected'; AdapterGuid = '{AAAAAAAA-0000-0000-0000-000000000001}'; AdapterStatus = 'Disconnected'; AdapterGone = $false; RouteIndex = 65000; Reason = 'BoundAdapterUnavailable'; Ok = $false }
+        @{ Case = 'the replacement route disappeared'; AdapterGuid = '{AAAAAAAA-0000-0000-0000-000000000001}'; AdapterStatus = 'Disconnected'; AdapterGone = $false; RouteIndex = 65000; Reason = 'BoundRouteAbsent'; Ok = $false }
+    ) {
+        $root = Join-Path $TestDrive "withdraw-$Reason"
+        $null = New-Item -ItemType Directory -Path $root
+        Mock Get-NetAdapter {
+            if ($InterfaceIndex -eq 65002) {
+                $status = if ($Reason -eq 'BoundAdapterUnavailable') { 'Disconnected' } else { 'Up' }
+                [pscustomobject]@{ ifIndex = 65002; InterfaceGuid = $WdBoundGuid; Status = $status }
+                return
+            }
+            if ($AdapterGone) { throw 'No MSFT_NetAdapter objects found with property ''InterfaceIndex'' equal to ''65000''' }
+            [pscustomobject]@{ ifIndex = 65000; InterfaceGuid = $AdapterGuid; Status = $AdapterStatus }
+        }
+        Mock Get-NetRoute {
+            if ($Reason -ne 'BoundRouteAbsent') { [pscustomobject]@{ ifIndex = 65002; DestinationPrefix = '2001:db8:7462::9/128'; NextHop = '::' } }
+            [pscustomobject]@{ ifIndex = $RouteIndex; DestinationPrefix = '2001:db8:7462::9/128'; NextHop = '::' }
+            # A gatewayed route to the same prefix is not the on-link host route that was planned.
+            [pscustomobject]@{ ifIndex = 65000; DestinationPrefix = '2001:db8:7462::9/128'; NextHop = 'fe80::1' }
+        }
+        Mock Remove-NetRoute { }
+        $out = Invoke-PcaiReregisterStep -Root $root -PcaiTb 'pcai-tb' -Steps @($WdStep)
+        Should -Invoke Remove-NetRoute -Times 0 -Exactly
+        $out[0].ok | Should -Be $Ok
+        $out[0].skipped | Should -Be $Reason
+        $journal = @(Get-ChildItem -LiteralPath (Join-Path $root 'reregister'))
+        (Get-Content -LiteralPath $journal[0].FullName | ConvertFrom-Json).skipped | Should -Be $Reason
     }
 }

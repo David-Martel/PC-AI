@@ -927,7 +927,7 @@ function Compare-PcaiUsb4Instance {
     Pure function.
     .DESCRIPTION
     A repair candidate (an Up adapter that is New, IndexChanged or PendingRepair) needs more than
-    this host's addresses: it also needs the /128 peer routes the replaced instance carried.
+    this host's link-local and ULA addresses: it also needs the /128 peer routes the replaced instance carried.
     `register --apply` can install the addresses while discovery binds no peer, and a recovery
     that stopped there would never restore the routes (codex review of #466 at 7c4fea99).
     RequiredRoutes are the ledger routes for this instance and the recorded or live routes from
@@ -936,7 +936,7 @@ function Compare-PcaiUsb4Instance {
     to another port does not hold this one open.
     .OUTPUTS
     Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
-    Registered, Missing (absent local link-local addresses), HostRoutes, PreviousRoutes,
+    Registered, Missing (absent local link-local or ULA addresses), HostRoutes, PreviousRoutes,
     RequiredRoutes, RoutesMissing, RepairComplete (Registered and no required route missing;
     for a New, IndexChanged or PendingRepair instance also observed Up) and NeedsRepair (Up, and
     either a repair candidate that is not complete or a Same instance missing a recorded peer
@@ -961,6 +961,13 @@ function Compare-PcaiUsb4Instance {
         $Adapter | Where-Object Status -ne 'Up' | ForEach-Object { & $routesOf $_ }
     )
     $upRoutes = @($upAdapters | ForEach-Object { & $routesOf $_ } | Where-Object { $_ })
+    $hasLocalIdentity = $LocalIdentity -and $LocalIdentity.LinkLocal -and $LocalIdentity.Ula
+    $requiredAddresses = @(
+        if ($LocalIdentity) {
+            $LocalIdentity.LinkLocal
+            $LocalIdentity.Ula
+        }
+    )
     $rows = foreach ($a in $Adapter) {
         $prev = @($Ledger | Where-Object { $_.guid -eq $a.Guid }) | Select-Object -First 1
         # A recorded instance whose repair has not succeeded yet (it was down, or the repair was
@@ -969,8 +976,8 @@ function Compare-PcaiUsb4Instance {
         $instance = if (-not $Ledger.Count) { 'Unknown' } elseif (-not $prev) { 'New' } elseif ($pending) { 'PendingRepair' } elseif ([int]$prev.ifIndex -ne $a.InterfaceIndex) { 'IndexChanged' } else { 'Same' }
         $v6 = $Ipv6State[[int]$a.InterfaceIndex]
         $have = @(if ($v6) { $v6.Addresses })
-        $missing = @(if ($LocalIdentity) { $LocalIdentity.LinkLocal | Where-Object { $_ -notin $have } })
-        $registered = [bool]($LocalIdentity -and $missing.Count -eq 0)
+        $missing = @($requiredAddresses | Where-Object { $_ -notin $have })
+        $registered = [bool]($hasLocalIdentity -and $missing.Count -eq 0)
         $previousRoutes = @(if ($prev) { $prev.routes })
         $required = @(if ($a.Status -eq 'Up' -and $instance -in @('New', 'IndexChanged', 'PendingRepair')) {
                 @($previousRoutes) + @($carried) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique

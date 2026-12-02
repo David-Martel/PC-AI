@@ -1123,6 +1123,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $script:RrNew = 'bbbbbbbb-0000-0000-0000-000000000002'
         $script:RrRoute = '2001:db8:7462::9/128'
         $script:RrIdentity = [pscustomobject]@{ ComputerName = 'hosta'; LinkLocal = @('fe80::d700:a1'); Ula = @('2001:db8:7462::a1') }
+        $script:RrLocalAddresses = $script:RrIdentity.LinkLocal + $script:RrIdentity.Ula
         $script:RrUlaToPeer = @{ '2001:db8:7462::9/128' = 'hostb' }
         function New-RrAdapter {
             param([string]$Guid, [int]$Index, [string]$Status = 'Up')
@@ -1142,7 +1143,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
     # Update-PcaiInstanceLedger, Get-PcaiReregisterPlan.
     It 'keeps recovery pending until the carried peer route is back, not only the local addresses' {
         $ledger = @([pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
-        $addressesOnly = @{ 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal) }
+        $addressesOnly = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses) }
         $after = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity
         $stored = Update-PcaiInstanceLedger -Comparison $after
         $stored[0].pendingRepair | Should -BeTrue
@@ -1153,7 +1154,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $steps.Count | Should -Be 1
         $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
         # Positive control: once the route is back the repair is complete and nothing more is planned.
-        $restored = @{ 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)) }
+        $restored = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)) }
         $done = Compare-PcaiUsb4Instance -Ledger $stored -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $restored -LocalIdentity $RrIdentity
         (Update-PcaiInstanceLedger -Comparison $done)[0].pendingRepair | Should -BeFalse
         (Get-PcaiReregisterPlan -Comparison $done -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
@@ -1167,7 +1168,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
     # Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance, Update-PcaiInstanceLedger.
     It 'keeps a pending recovery and its carried route while the adapter is down, then repairs on reconnect' {
         $ledger = @([pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
-        $addressesOnly = @{ 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal) }
+        $addressesOnly = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses) }
         $pending = Update-PcaiInstanceLedger -Comparison (Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity)
         $pending[0].pendingRepair | Should -BeTrue
         # The cable is pulled: the adapter keeps its addresses but is Disconnected.
@@ -1194,23 +1195,23 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
     # Get-PcaiReregisterPlan.
     It 'repairs a reconnected instance whose peer route was withdrawn during an earlier repair' {
         $a = $RrOld; $b = $RrNew
-        $ll = $RrIdentity.LinkLocal
+        $localAddresses = $RrLocalAddresses
         $ledger = @([pscustomobject]@{ guid = $a; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute) })
         # The cable moves to B: A is down (still holding the route), B is new with addresses only.
-        $moved = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $ll) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $moved = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $localAddresses) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         $plan = Get-PcaiReregisterPlan -Comparison $moved -UlaToPeer $RrUlaToPeer
         @($plan | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
         $ledger = Update-PcaiInstanceLedger -Comparison $moved
         # Native discovery found B and installed the replacement before withdrawing the route from A.
-        $onBoth = @{ 64001 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)) }
+        $onBoth = @{ 64001 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)) }
         $registered = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State $onBoth -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         $bound = [pscustomobject]@{ Peer = 'hostb'; Guid = $b; InterfaceIndex = 64002 }
         @(Get-PcaiReregisterWithdrawalPlan -Before $moved -After $registered -Bindings @($bound) -UlaToPeer $RrUlaToPeer).Guid | Should -Be @($a)
-        $repaired = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll); 64002 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $repaired = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001 -Status 'Disconnected'), (New-RrAdapter $b 64002)) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses); 64002 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         (Get-PcaiReregisterPlan -Comparison $repaired -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
         $ledger = Update-PcaiInstanceLedger -Comparison $repaired
         # The cable returns to A; B goes down still holding the route.
-        $back = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll); 64002 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $back = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses); 64002 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         $rowA = @($back.Adapters | Where-Object Guid -eq $a)[0]
         $rowA.RoutesMissing | Should -Be @($RrRoute)
         $steps = Get-PcaiReregisterPlan -Comparison $back -UlaToPeer $RrUlaToPeer
@@ -1219,7 +1220,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $register[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $a)
         @($steps | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
         # Positive control: once the route is back on A, nothing more is planned and A is not pending.
-        $healed = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $back) -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $ll) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $healed = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $back) -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $localAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $localAddresses) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
         @((Update-PcaiInstanceLedger -Comparison $healed) | Where-Object guid -eq $a)[0].pendingRepair | Should -BeFalse
     }
@@ -1236,7 +1237,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         )
         $connected = New-RrAdapter $healthy 64003
         $replacement = New-RrAdapter $RrNew 64002
-        $addressesOnly = New-RrV6 -Addresses $RrIdentity.LinkLocal
+        $addressesOnly = New-RrV6 -Addresses $RrLocalAddresses
         $context = @{ LocalIdentity = $RrIdentity; UlaToPeer = $RrUlaToPeer }
 
         $unplugged = Compare-PcaiUsb4Instance @context -Ledger $ledger -Adapter @($connected) -Ipv6State @{ 64003 = $addressesOnly }
@@ -1248,7 +1249,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $steps.Count | Should -Be 1
         $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
 
-        $newAdapterState[64002] = New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)
+        $newAdapterState[64002] = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
         $healed = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
         (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
         (Update-PcaiInstanceLedger -Comparison $healed -UlaToPeer $RrUlaToPeer).guid | Should -Not -Contain $RrOld
@@ -1268,8 +1269,8 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
             })
         $adapters = @((New-RrAdapter $RrOld 64001 -Status 'Disconnected'), (New-RrAdapter $RrNew 64002))
         $state = @{
-            64001 = New-RrV6 -Addresses $RrIdentity.LinkLocal
-            64002 = if ($HasAddresses) { New-RrV6 -Addresses $RrIdentity.LinkLocal } else { New-RrV6 }
+            64001 = New-RrV6 -Addresses $RrLocalAddresses
+            64002 = if ($HasAddresses) { New-RrV6 -Addresses $RrLocalAddresses } else { New-RrV6 }
         }
         $context = @{ Adapter = $adapters; Ipv6State = $state; LocalIdentity = $RrIdentity; UlaToPeer = $RrUlaToPeer }
         $comparison = Compare-PcaiUsb4Instance @context -Ledger $ledger
@@ -1283,12 +1284,12 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $stored = Update-PcaiInstanceLedger -Comparison $comparison -UlaToPeer $RrUlaToPeer
         ($stored | Where-Object guid -eq $RrOld).routes | Should -Be @($RrRoute)
         ($stored | Where-Object guid -eq $RrNew).routes | Should -Be @($RrRoute)
-        $state[64002] = New-RrV6 -Addresses $RrIdentity.LinkLocal
+        $state[64002] = New-RrV6 -Addresses $RrLocalAddresses
         $pending = Compare-PcaiUsb4Instance @context -Ledger $stored
         ($pending.Adapters | Where-Object Guid -eq $RrNew).RepairComplete | Should -BeFalse
         (Get-PcaiReregisterPlan -Comparison $pending -UlaToPeer $RrUlaToPeer).Count | Should -Be 1
 
-        $state[64002] = New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)
+        $state[64002] = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
         $healed = Compare-PcaiUsb4Instance @context -Ledger $stored
         ($healed.Adapters | Where-Object Guid -eq $RrNew).RepairComplete | Should -BeTrue
         (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
@@ -1300,7 +1301,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
     # every Apply pass. Needs: nothing (pure functions). Breadcrumb: Compare-PcaiUsb4Instance.
     It 'does not hold recovery open for a carried route that no registry peer owns' {
         $ledger = @([pscustomobject]@{ guid = $RrOld; mac = '02-00-00-00-00-0A'; ifIndex = 64001; routes = @($RrRoute, '2001:db8:7462::99/128') })
-        $v6 = @{ 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)) }
+        $v6 = @{ 64002 = (New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)) }
         $c = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $v6 -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         $c.Adapters[0].RepairComplete | Should -BeTrue
         $stored = Update-PcaiInstanceLedger -Comparison $c -UlaToPeer $RrUlaToPeer
@@ -1331,8 +1332,8 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         Mock Remove-NetRoute { throw 'no route may be removed in this test' }
         # Before: the old instance is down and still holds the peer route; the new one has nothing.
         Mock Get-PcaiUsb4Ipv6State {
-            if ($script:RrApplied) { @{ 64001 = (New-RrV6 -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal) } }
-            else { @{ 64001 = (New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)); 64002 = (New-RrV6) } }
+            if ($script:RrApplied) { @{ 64001 = (New-RrV6 -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $RrLocalAddresses) } }
+            else { @{ 64001 = (New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)); 64002 = (New-RrV6) } }
         }
         Mock Invoke-PcaiReregisterStep {
             $script:RrApplied = $true
@@ -1350,7 +1351,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $new.pendingRepair | Should -BeTrue
         @($new.routes) | Should -Contain $RrRoute
         # The next run plans the repair again from the stored ledger.
-        $next = Compare-PcaiUsb4Instance -Ledger @($stored.instances) -Adapter $adapters -Ipv6State @{ 64001 = (New-RrV6); 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
+        $next = Compare-PcaiUsb4Instance -Ledger @($stored.instances) -Adapter $adapters -Ipv6State @{ 64001 = (New-RrV6); 64002 = (New-RrV6 -Addresses $RrLocalAddresses) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
         $register = @((Get-PcaiReregisterPlan -Comparison $next -UlaToPeer $RrUlaToPeer) | Where-Object Kind -eq 'Register')
         $register.Count | Should -Be 1
         $register[0].CarriedPeers | Should -Be @('hostb')
@@ -1382,8 +1383,8 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         }
         Mock Get-PcaiUsb4Ipv6State {
             @{
-                64001 = New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)
-                64002 = if ($script:RrApplied) { New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute) } else { New-RrV6 }
+                64001 = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
+                64002 = if ($script:RrApplied) { New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute) } else { New-RrV6 }
             }
         }
         Mock Get-NetAdapter {

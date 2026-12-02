@@ -14,6 +14,7 @@ BeforeAll {
     $script:OldGuid = '11111111-0000-0000-0000-000000000001'
     $script:NewGuid = '22222222-0000-0000-0000-000000000002'
     $script:Identity = [pscustomobject]@{ ComputerName = 'dtm-carbon-two'; LinkLocal = @('fe80::d700:c2', 'fe80::d700:41ed:328b:b511'); Ula = @('fd00:7462:7032::c2') }
+    $script:RegisteredAddresses = $script:Identity.LinkLocal + $script:Identity.Ula
     $script:UlaToPeer = @{ 'fd00:7462:7032::9/128' = 'dtm-p1gen9'; 'fd00:7462:7032::7/128' = 'dtm-p1gen7' }
     function New-Adapter {
         param([string]$Guid, [int]$Index, [string]$Status = 'Up', [string]$Mac = '02-00-00-00-00-09')
@@ -37,7 +38,7 @@ Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
         $c = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses @('fe80::f21c:71ff:fe93:eb7b')) } -LocalIdentity $script:Identity
         $c.Adapters[0].Instance | Should -Be 'New'
         $c.Adapters[0].Registered | Should -BeFalse
-        $c.Adapters[0].Missing | Should -Be @('fe80::d700:c2', 'fe80::d700:41ed:328b:b511')
+        $c.Adapters[0].Missing | Should -Be $script:RegisteredAddresses
         $c.Replaced.guid | Should -Be $script:OldGuid
     }
 
@@ -45,7 +46,7 @@ Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
     # Detects: re-registering on every run, or acting before any baseline exists. Needs: nothing.
     # Breadcrumb: Compare-PcaiUsb4Instance.
     It 'reports Same for a registered adapter and Unknown without a ledger' {
-        $v6 = @{ 6 = (New-V6 -Addresses $script:Identity.LinkLocal) }
+        $v6 = @{ 6 = (New-V6 -Addresses $script:RegisteredAddresses) }
         $same = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:OldGuid 6) -Ipv6State $v6 -LocalIdentity $script:Identity
         $same.Adapters[0].Instance | Should -Be 'Same'
         $same.Adapters[0].Registered | Should -BeTrue
@@ -54,13 +55,41 @@ Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
 }
 
 Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
+    # Protects: a replugged adapter stays pending until its own ULA and the carried route exist.
+    # Detects: completed recovery with only the link-local addresses. Needs: in-memory USB4 data.
+    # Breadcrumb: Compare-PcaiUsb4Instance, Update-PcaiInstanceLedger, Get-PcaiReregisterPlan.
+    It 'keeps a repair pending until its local ULA is restored' {
+        $adapters = @(New-Adapter $script:NewGuid 23)
+        $routes = $script:Ledger[0].routes
+        $v6 = @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes $routes) }
+        $before = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer
+        $before.Adapters[0].Registered | Should -BeFalse
+        $before.Adapters[0].RepairComplete | Should -BeFalse
+        $before.Adapters[0].Missing | Should -Be $script:Identity.Ula
+        $before.Adapters[0].RoutesMissing.Count | Should -Be 0
+
+        $pending = Update-PcaiInstanceLedger -Comparison $before -UlaToPeer $script:UlaToPeer
+        $pending[0].pendingRepair | Should -BeTrue
+        $retry = Compare-PcaiUsb4Instance -Ledger $pending -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer
+        $retry.Adapters[0].Instance | Should -Be 'PendingRepair'
+        $steps = Get-PcaiReregisterPlan -Comparison $retry -UlaToPeer $script:UlaToPeer
+        $steps.Count | Should -Be 1
+        $steps[0].Guid | Should -Be $script:NewGuid
+
+        $v6[23] = New-V6 -Addresses ($script:Identity.LinkLocal + $script:Identity.Ula) -HostRoutes $routes
+        $done = Compare-PcaiUsb4Instance -Ledger $pending -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer
+        $done.Adapters[0].RepairComplete | Should -BeTrue
+        (Update-PcaiInstanceLedger -Comparison $done -UlaToPeer $script:UlaToPeer)[0].pendingRepair | Should -BeFalse
+        (Get-PcaiReregisterPlan -Comparison $done -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+    }
+
     # Protects: one native discovery round can repair two links without rewriting a healthy third.
     # Detects: an unrestricted apply or a historical peer hint. Needs: in-memory USB4 adapters.
     # Breadcrumb: Get-PcaiReregisterPlan.
     It 'passes only pending adapter GUIDs to one native repair' {
         $other = '33333333-0000-0000-0000-000000000003'
         $adapters = @((New-Adapter $script:OldGuid 6), (New-Adapter $script:NewGuid 23), (New-Adapter $other 24))
-        $v6 = @{ 6 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')) }
+        $v6 = @{ 6 = (New-V6 -Addresses $script:RegisteredAddresses -HostRoutes @('fd00:7462:7032::9/128')) }
         $comparison = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer
         $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $script:UlaToPeer
         $steps.Count | Should -Be 1
@@ -74,7 +103,7 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
     # Needs: mocked native report and route observations. Breadcrumb: Get-PcaiReregisterWithdrawalPlan.
     It 'withdraws the old route only after a unique live binding and replacement readback' {
         $adapters = @((New-Adapter $script:NewGuid 23), (New-Adapter $script:OldGuid 6 -Status 'Disconnected'))
-        $v6 = @{ 23 = (New-V6); 6 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128', 'fd00:7462:7032::99/128')) }
+        $v6 = @{ 23 = (New-V6); 6 = (New-V6 -Addresses $script:RegisteredAddresses -HostRoutes @('fd00:7462:7032::9/128', 'fd00:7462:7032::99/128')) }
         $ledger = @($script:Ledger[0], [pscustomobject]@{ guid = 'gone'; mac = 'x'; ifIndex = 9; routes = @() })
         $c = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity
         $steps = Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $script:UlaToPeer
@@ -92,7 +121,7 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
         }
         $bindings = @(Get-PcaiVerifiedUsb4Bindings -Report $report)
         @(Get-PcaiReregisterWithdrawalPlan -Before $c -After $c -Bindings $bindings -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
-        $v6[23] = New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')
+        $v6[23] = New-V6 -Addresses $script:RegisteredAddresses -HostRoutes @('fd00:7462:7032::9/128')
         $after = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity
         @(Get-PcaiReregisterWithdrawalPlan -Before $c -After $after -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
         $ambiguous = $bindings + [pscustomobject]@{ InterfaceIndex = 6; Guid = $script:OldGuid; Peer = 'dtm-p1gen9' }
@@ -145,7 +174,7 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
     # Detects: churn on healthy links and acting without a baseline. Needs: nothing.
     # Breadcrumb: Get-PcaiReregisterPlan.
     It 'plans nothing for registered, down or first-seen adapters' {
-        $registered = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
+        $registered = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:RegisteredAddresses -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
         (Get-PcaiReregisterPlan -Comparison $registered -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
         $down = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23 -Status 'Disconnected') -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
         (Get-PcaiReregisterPlan -Comparison $down -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
@@ -207,7 +236,7 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $steps[0].CarriedPeers | Should -Be @('dtm-p1gen9')
         # Once registration restored the addresses and the carried peer route, the pending flag
         # clears and nothing more is planned (addresses alone are not enough: codex review of #466).
-        $done = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
+        $done = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:RegisteredAddresses -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
         (Update-PcaiInstanceLedger -Comparison $done)[0].pendingRepair | Should -BeFalse
         (Get-PcaiReregisterPlan -Comparison $done -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
     }
@@ -355,7 +384,7 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         Mock Test-PcaiElevated { $script:OptionalMode -eq 'Apply' }
         Mock Test-PcaiAdminOwnedPath { $true }
         Mock Get-PcaiLocalUsb4Identity { $script:Identity }
-        Mock Get-PcaiUsb4Ipv6State { @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal) } }
+        Mock Get-PcaiUsb4Ipv6State { @{ 23 = (New-V6 -Addresses $script:RegisteredAddresses) } }
         Mock Invoke-PcaiBoundedCommand {
             $identity = @{ ComputerName = 'dtm-p1gen9'; IsKnownFleetPeer = $true; PrimaryUla = $script:OptionalUla }
             [pscustomobject]@{ ExitCode = $script:OptionalExit; Stdout = ($identity | ConvertTo-Json -Compress); Stderr = ''; TimedOut = $false }

@@ -294,6 +294,14 @@ pub(crate) struct CandidateWorkItem {
     pub winrm_port: u16,
 }
 
+fn repair_probe_has_interface_scope(target: &str, interface_index: u32) -> bool {
+    matches!(
+        parse_sockaddr_with_scope(target, 0),
+        Some(SocketAddr::V6(address))
+            if address.ip().is_unicast_link_local() && address.scope_id() == interface_index && interface_index != 0
+    )
+}
+
 fn gather_candidates_for_adapter(
     adapter: &ThunderboltAdapterState,
     local_canon: &str,
@@ -610,6 +618,37 @@ pub async fn discover_thunderbolt_peers(
     registry_path: Option<&Path>,
 ) -> Result<Vec<DiscoveredThunderboltPeer>> {
     let snapshot = collect_platform_snapshot(include_disconnected)?;
+    discover_peers_on_adapters(
+        &snapshot.adapters,
+        include_disconnected,
+        timeout_ms,
+        include_unreachable,
+        registry_path,
+        |_| true,
+    )
+    .await
+}
+
+/// Discovers repair peers through sockets scoped to the captured USB4 interfaces.
+pub(crate) async fn discover_repair_peers(
+    adapters: &[ThunderboltAdapterState],
+    timeout_ms: u64,
+    registry_path: Option<&Path>,
+) -> Result<Vec<DiscoveredThunderboltPeer>> {
+    discover_peers_on_adapters(adapters, false, timeout_ms, false, registry_path, |item| {
+        repair_probe_has_interface_scope(&item.connect_target, item.interface_index)
+    })
+    .await
+}
+
+async fn discover_peers_on_adapters(
+    adapters: &[ThunderboltAdapterState],
+    include_disconnected: bool,
+    timeout_ms: u64,
+    include_unreachable: bool,
+    registry_path: Option<&Path>,
+    accept_candidate: impl Fn(&CandidateWorkItem) -> bool,
+) -> Result<Vec<DiscoveredThunderboltPeer>> {
     let (reg_opt, _) = load_peer_registry_checked(registry_path)?;
     let known_entries = Arc::new(reg_opt.map(|r| r.fleet_peers).unwrap_or_default());
     let local_canon = canonicalize_peer_name(&local_hostname(), &known_entries);
@@ -617,9 +656,14 @@ pub async fn discover_thunderbolt_peers(
     let mut tier1_neighbor_items = Vec::new();
     let mut tier2_fleet_items = Vec::new();
 
-    for adapter in &snapshot.adapters {
+    for adapter in adapters {
         if adapter.operational_status == "Up" || include_disconnected {
             for item in gather_candidates_for_adapter(adapter, &local_canon, &known_entries, registry_path)? {
+                // Filter both tiers before any probe. An unscoped Tier 1 success must not
+                // suppress the scoped Tier 2 candidates for the same repair interface.
+                if !accept_candidate(&item) {
+                    continue;
+                }
                 if item.source == "NeighborTable" || item.source == "ActiveSlash30Peer" {
                     tier1_neighbor_items.push(item);
                 } else {
@@ -678,6 +722,29 @@ pub async fn discover_thunderbolt_peers(
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    // Protects scoped registration's peer-to-link evidence. Detects a successful probe on
+    // another route being attributed to the replacement link. Needs only socket addresses.
+    // Breadcrumb: repair_probe_has_interface_scope and discover_repair_peers.
+    #[test]
+    fn repair_discovery_requires_a_link_local_target_on_the_exact_adapter() {
+        for (target, interface_index, expected) in [
+            ("fd00:7462:7032::9", 40, false),
+            ("fd00:7462:7032::9%40", 40, false),
+            ("169.254.17.6", 40, false),
+            ("fe80::d700:9", 40, false),
+            ("fe80::d700:9%0", 40, false),
+            ("fe80::d700:9%22", 40, false),
+            ("fe80::d700:9%40", 40, true),
+            ("[fe80::d700:9%22]", 22, true),
+        ] {
+            assert_eq!(
+                repair_probe_has_interface_scope(target, interface_index),
+                expected,
+                "target={target} for ifIndex {interface_index}"
+            );
+        }
+    }
 
     fn encode_utf16le(s: &str) -> Vec<u8> {
         s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()

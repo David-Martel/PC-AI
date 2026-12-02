@@ -826,16 +826,16 @@
     },
     {
       "selector": "configure::tests::scoped_registration_limits_changes_to_exact_connected_guids",
-      "disposition": "keep",
-      "reviewer": "codex-p1gen9-backlog",
-      "reviewer_type": "agent",
-      "reviewed_utc": "2026-12-02T20:36:51Z",
-      "base_commit": "befbb0e47cdd85670a899ebf044a0e4636016bba",
-      "rationale": "Independent review verified exact GUID selection and the lint follow-up. The scoped function's eight arguments are within the repository Clippy limit of twelve.",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
       "source_files": [
         {
           "path": "src/configure.rs",
-          "sha256": "841eda64f1c763ad9e2c3b5139d57061ae364b061179cf6b31301a26ff06ed0f"
+          "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
         },
         {
           "path": "src/main.rs",
@@ -886,6 +886,25 @@
         {
           "path": "src/main.rs",
           "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+        }
+      ]
+    },
+    {
+      "selector": "handshake::tests::repair_discovery_requires_a_link_local_target_on_the_exact_adapter",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T22:07:09Z",
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Independent review verified exact link-local scope admission before both discovery tiers. A live read-only repair report also confirmed scoped observations on both connected USB4 links.",
+      "source_files": [
+        {
+          "path": "src/handshake.rs",
+          "sha256": "9ec259301b05d2e6a6e6825dfa736850a36ad6867b507e12a3a7f22ed08fc89e"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
         }
       ]
     }

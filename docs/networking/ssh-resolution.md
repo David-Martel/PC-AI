@@ -216,7 +216,7 @@ status root) and on each run
 ([`Invoke-PcaiReregisterCheck`](../../Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1)):
 
 1. classifies each USB4 adapter as Same, New, IndexChanged or PendingRepair against the ledger
-   and checks that it carries this host's link-local addresses (`pcai-tb identity`) and the
+   and checks that it carries this host's link-local and ULA addresses (`pcai-tb identity`) and the
    registry peers' `/128` routes the replaced instance carried. A new instance stays
    `pendingRepair` in the ledger, with its carried routes, until both are seen back on an Up
    adapter (a run that sees it down keeps it pending), so one that was
@@ -229,7 +229,10 @@ status root) and on each run
    peers' primary ULAs. If a peer omits `shortUla`, `pcai-tb identity --computer <peer>` resolves
    its primary ULA from the same registry. A failed lookup or a shared prefix leaves the ledger
    available for retry. One `pcai-tb register --apply` pass uses its own verified discovery
-   across all links. Repeat `--repair-adapter <GUID>` for each pending adapter. The native command
+   across all links. A repair probe uses an IPv6 link-local destination whose socket scope is the
+   same interface index in that registration snapshot. Without such a verified peer binding, the
+   repair can restore local addresses and retries any remaining peer routes on the next poll.
+   Repeat `--repair-adapter <GUID>` for each pending adapter. The native command
    permits changes on those connected adapters only and fails the batch if a GUID is stale or ambiguous.
    Deploy the script and binary from the same release so the installed command supports this option.
    Omit `--apply` to check that the report still shows all connected adapters and every planned

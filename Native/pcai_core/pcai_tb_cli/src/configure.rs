@@ -1,4 +1,4 @@
-use crate::handshake::{discover_thunderbolt_peers, DiscoveredThunderboltPeer};
+use crate::handshake::{discover_repair_peers, discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
     compute_commutative_pairwise_ipv4, default_registry_candidates, load_peer_registry_checked,
     repo_registry_candidates, resolve_peer_identity, ThunderboltPeerIdentity,
@@ -814,10 +814,12 @@ pub async fn register_local_thunderbolt_fabric_scoped(
         .transpose()?;
     let mut actions = registration_preflight_actions(&local_id, snapshot.adapters.len(), apply, os_identity.as_ref());
     let preflight_ok = actions.is_empty();
-    let discovered = if preflight_ok {
+    let discovered = if !preflight_ok {
+        Vec::new()
+    } else if repair_adapters.is_empty() {
         discover_thunderbolt_peers(false, 220, false, registry_path).await?
     } else {
-        Vec::new()
+        discover_repair_peers(&snapshot.adapters, 220, registry_path).await?
     };
 
     let mut peer_by_if: HashMap<u32, String> = HashMap::new();

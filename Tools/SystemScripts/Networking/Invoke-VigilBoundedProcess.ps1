@@ -136,13 +136,23 @@ namespace Vigil {
                 return Marshal.StringToHGlobalUni(result.ToString());
             } finally { Check(FreeEnvironmentStrings(inherited), "Release inherited environment snapshot"); }
         }
-        static Task<string> ReadPipe(IntPtr handle) {
+        static Task<string> ReadPipe(IntPtr handle, int maxCharacters, string streamName) {
             var owned = new SafeFileHandle(handle, true);
             return Task.Run(() => {
                 using (owned)
                 using (var stream = new FileStream(owned, FileAccess.Read))
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
-                    return reader.ReadToEnd();
+                using (var reader = new StreamReader(stream, Encoding.UTF8)) {
+                    var text = new StringBuilder();
+                    var buffer = new char[Math.Min(4096, maxCharacters + 1)];
+                    while (true) {
+                        int available = maxCharacters - text.Length;
+                        int count = reader.Read(buffer, 0, Math.Min(buffer.Length, available + 1));
+                        if (count == 0) return text.ToString();
+                        if (count > available)
+                            throw new InvalidDataException($"{streamName} exceeded the {maxCharacters} character capture limit.");
+                        text.Append(buffer, 0, count);
+                    }
+                }
             });
         }
         static void ConfirmExit(IntPtr handle) {
@@ -191,7 +201,9 @@ namespace Vigil {
                 PendingOtherHandles.Remove(custodyId);
             }
         }
-        public static BoundedProcessResult Run(string path, string[] arguments, int timeoutSeconds, string directory, string inputText) {
+        public static BoundedProcessResult Run(string path, string[] arguments, int timeoutSeconds, string directory, string inputText, int maxOutputCharacters) {
+            if (maxOutputCharacters < 1 || maxOutputCharacters > 16777216)
+                throw new ArgumentOutOfRangeException(nameof(maxOutputCharacters));
             lock (CustodyGate) {
                 if (PendingCleanup.Count != 0) throw new InvalidOperationException("Unconfirmed process closure blocks another launch. Retry the retained custody identity first.");
             }
@@ -227,8 +239,8 @@ namespace Vigil {
                 Check(AssignProcessToJobObject(job, process.Process), "AssignProcessToJobObject");
                 if (ResumeThread(process.Thread) == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread");
                 Close(ref outWrite); Close(ref errWrite); Close(ref input);
-                var output = ReadPipe(outRead); outRead = IntPtr.Zero;
-                var error = ReadPipe(errRead); errRead = IntPtr.Zero;
+                var output = ReadPipe(outRead, maxOutputCharacters, "stdout"); outRead = IntPtr.Zero;
+                var error = ReadPipe(errRead, maxOutputCharacters, "stderr"); errRead = IntPtr.Zero;
                 Task inputTask = Task.CompletedTask;
                 if (inputWrite != IntPtr.Zero) {
                     var ownedInput = new SafeFileHandle(inputWrite, true); inputWrite = IntPtr.Zero;
@@ -240,7 +252,14 @@ namespace Vigil {
                         }
                     });
                 }
-                uint wait = WaitForSingleObject(process.Process, (uint)Math.Max(0, deadline - clock.ElapsedMilliseconds));
+                uint wait;
+                do {
+                    // A reader can fault while the leader is still alive and the other pipe is blocked.
+                    if (output.IsFaulted) output.GetAwaiter().GetResult();
+                    if (error.IsFaulted) error.GetAwaiter().GetResult();
+                    long remaining = Math.Max(0, deadline - clock.ElapsedMilliseconds);
+                    wait = WaitForSingleObject(process.Process, (uint)Math.Min(50, remaining));
+                } while (wait == 0x102 && clock.ElapsedMilliseconds < deadline);
                 // Job closure kills orphaned descendants even after parent exit.
                 Close(ref job);
                 if (wait == 0x102) {
@@ -333,7 +352,11 @@ function Invoke-VigilBoundedProcess {
     metadata because this runner creates fresh synchronous handles. The parent
     environment, SSH configuration and any inherited chroot declaration remain.
     See docs/usb4/ssh-process-capture.md for detection and qualification.
-    Returns ExitCode, Stdout and Stderr; launch/capture/timeout errors throw.
+    Each capture stream has a separate limit on decoded UTF-16 code units.
+    Overflow throws and closes the job. Successful calls return exact ExitCode,
+    Stdout and Stderr.
+    .PARAMETER MaxOutputCharacters
+    Maximum decoded UTF-16 code units per stream. Defaults to 4,194,304.
     #>
     [CmdletBinding()]
     param(
@@ -341,14 +364,19 @@ function Invoke-VigilBoundedProcess {
         [string[]]$Arguments = @(),
         [ValidateRange(1, 3600)][int]$TimeoutSeconds = 30,
         [string]$WorkingDirectory,
-        [AllowNull()][string]$InputText
+        [AllowNull()][string]$InputText,
+        [ValidateRange(1, 16777216)][int]$MaxOutputCharacters = 4MB
     )
     if (-not $IsWindows) { throw 'The owned job process runner requires Windows.' }
     Initialize-VigilBoundedProcessRunner
+    $runnerSignature = [type[]]@([string], [string[]], [int], [string], [string], [int])
+    if ($null -eq [Vigil.BoundedProcess].GetMethod('Run', $runnerSignature)) {
+        throw 'The loaded Vigil process runner predates bounded output capture. Resolve any retained process custody and start a fresh PowerShell session before launching commands.'
+    }
     # Resolve PATH applications before CreateProcess, retaining its launch error for absent files.
     $application = Get-Command -Name $FilePath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $resolvedPath = if ($application) { $application.Source } else { $FilePath }
     $directory = if ($WorkingDirectory) { [IO.Path]::GetFullPath($WorkingDirectory) } else { $null }
     $inputValue = if ($PSBoundParameters.ContainsKey('InputText')) { $InputText } else { $null }
-    [Vigil.BoundedProcess]::Run($resolvedPath, $Arguments, $TimeoutSeconds, $directory, $inputValue)
+    [Vigil.BoundedProcess]::Run($resolvedPath, $Arguments, $TimeoutSeconds, $directory, $inputValue, $MaxOutputCharacters)
 }

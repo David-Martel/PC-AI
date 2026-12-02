@@ -1144,8 +1144,8 @@ function Invoke-PcaiReregisterStep {
 function Update-PcaiInstanceLedger {
     <#
     .SYNOPSIS
-    Returns the ledger to store: every present adapter with its /128 peer routes. A new
-    instance is marked pendingRepair until its repair is complete, meaning it carries this
+    Returns the ledger to store: every present adapter and unresolved peer routes from absent
+    adapters. A new instance is marked pendingRepair until its repair is complete, meaning it carries this
     host's addresses AND every required peer route (Compare-PcaiUsb4Instance RepairComplete). A
     run that saw it down, whose repair was refused or failed, or whose register installed the
     addresses but no peer route (codex review of #466 at 7c4fea99), must not turn it into a Same
@@ -1153,9 +1153,11 @@ function Update-PcaiInstanceLedger {
     carried route, so a partial restore does not discard the rest. Pure function.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Comparison)
+    param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{})
     $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
-    return , @(foreach ($a in $Comparison.Adapters) {
+    $upRoutes = @($Comparison.Adapters | Where-Object Status -eq 'Up' | ForEach-Object HostRoutes)
+    return , @(
+        foreach ($a in $Comparison.Adapters) {
             $routes = @($a.HostRoutes)
             # A down adapter's live routes are not authoritative: a repair elsewhere may have
             # withdrawn them, and its recorded routes are what it must get back on reconnect.
@@ -1163,7 +1165,16 @@ function Update-PcaiInstanceLedger {
             $pendingRepair = ($a.Instance -in @('New', 'IndexChanged', 'PendingRepair') -and -not $a.RepairComplete) -or $a.NeedsRepair
             if ($pendingRepair) { $routes = @(@($routes) + @($a.PreviousRoutes) + @($a.RequiredRoutes) + $inherited | Where-Object { $_ } | Sort-Object -Unique) }
             [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes); pendingRepair = [bool]$pendingRepair }
-        })
+        }
+        # Windows can remove an old adapter one poll before it exposes the replacement. Keep its
+        # registered peer routes until an Up adapter actually carries them.
+        foreach ($absent in $Comparison.Replaced) {
+            $routes = @($absent.routes | Where-Object { $_ -and $_ -notin $upRoutes -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) })
+            if ($routes.Count) {
+                [pscustomobject]@{ guid = $absent.guid; mac = $absent.mac; ifIndex = $absent.ifIndex; routes = $routes; pendingRepair = $true }
+            }
+        }
+    )
 }
 
 function Invoke-PcaiReregisterCheck {
@@ -1215,7 +1226,7 @@ function Invoke-PcaiReregisterCheck {
         $v6 = Get-PcaiUsb4Ipv6State -InterfaceIndex @($Adapter | ForEach-Object InterfaceIndex)
         # Recompare against the ledger as this run found it, so the routes the repair still needs
         # survive: a successful Withdraw just removed the only other copy from the old adapter.
-        $comparison = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $comparison) -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
+        $comparison = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $comparison -UlaToPeer $ulaToPeer) -Adapter $Adapter -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $ulaToPeer
         # Exit 0 is not a repair: the addresses and every required peer route must be back.
         $incomplete = @($comparison.Adapters | Where-Object { $_.NeedsRepair })
         $result.State = if ($failed.Count) { 'ReregistrationFailed' } elseif ($incomplete.Count) { 'ReregistrationIncomplete' } else { 'Reregistered' }
@@ -1230,7 +1241,7 @@ function Invoke-PcaiReregisterCheck {
         $result.Guidance = @("USB4 adapter(s) $(@($unregistered | ForEach-Object { "if$($_.InterfaceIndex)" }) -join ', ') lack this host's registration and are not a recorded instance change; register manually: & '$pcaiTb' register --apply")
     }
     if (-not $IsDryRun) {
-        $ledgerJson = [pscustomobject]@{ schema = $script:PcaiInstanceLedgerSchema; updatedAtUtc = [DateTime]::UtcNow.ToString('o'); instances = (Update-PcaiInstanceLedger -Comparison $comparison) } | ConvertTo-Json -Depth 5
+        $ledgerJson = [pscustomobject]@{ schema = $script:PcaiInstanceLedgerSchema; updatedAtUtc = [DateTime]::UtcNow.ToString('o'); instances = (Update-PcaiInstanceLedger -Comparison $comparison -UlaToPeer $ulaToPeer) } | ConvertTo-Json -Depth 5
         Write-PcaiAtomicFile -Path (Join-Path $Root 'usb4-instances.json') -Content $ledgerJson
     }
     return [pscustomobject]$result

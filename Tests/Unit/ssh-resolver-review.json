@@ -1,0 +1,600 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 bytes with CRLF converted to LF",
+  "author": "claude-carbon-two-ssh-resolver",
+  "guide": "docs/networking/ssh-resolution.md",
+  "reviews": [
+    {
+      "selector": "Compare-PcaiUsb4Instance::classifies a replugged adapter as a new unregistered instance and lists the replaced one",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Compare-PcaiUsb4Instance::reports Same for a registered adapter and Unknown without a ledger",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::withdraws the old route only after a unique live binding and replacement readback",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::passes the vetted registry to every register step",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::falls back to discovery when the replaced instances carried more than one peer",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::plans nothing for registered, down or first-seen adapters",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterDecision::refuses unless every gate passes",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::keeps the replaced routes on the unregistered new instance",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::still plans a repair on a later run after the new instance was down or its repair failed",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::never executes a non-admin-owned pcai-tb in a privileged run (<Case>)",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::runs a user pcai-tb for identity in an unprivileged Observe run",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::journals register output and failures by instance hash",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::reports the elevated command in Observe mode and applies nothing",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Register-ThunderboltPeer hotplug trigger::delegates to Install-PcaiLinkHealthTrigger -System -Component LinkHealth",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Register-ThunderboltPeer hotplug trigger::no longer registers a logon-only task",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
+          "sha256": "e54edb85dee5e1a14e735922b5680c4c86eff8a1e739bcc0912bf66c0f3f4bc9"
+        }
+      ]
+    },
+    {
+      "selector": "Invoke-PcaiLinkHealth side effects::writes nothing, restarts nothing and posts nothing with -IsDryRun (re-registration assertion)",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::keeps recovery pending until the carried peer route is back, not only the local addresses",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::keeps a pending recovery and its carried route while the adapter is down, then repairs on reconnect",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::repairs a reconnected instance whose peer route was withdrawn during an earlier repair",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::does not hold recovery open for a carried route that no registry peer owns",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::reports an incomplete repair and keeps the carried peer after an apply that restored no route",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Route withdrawal revalidates the recorded adapter before deleting::removes the route once when the index still names the recorded adapter and holds the exact route",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Route withdrawal revalidates the recorded adapter before deleting::skips and reports, deleting nothing, when <Case>",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::lets native discovery decide instead of binding one historical peer to two new adapters",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::revalidates and withdraws the old route after successful discovery-only registration",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "b0bfd3fa1f0f468182c02e5e43c404c89c761fa713a8f6e07dc74e560d5678e1"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::passes only pending adapter GUIDs to one native repair",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration ledger and journal::handles an omitted shortUla in recovery (<Case>)",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are recorded above the test. Awaiting an independent review of this exact source.",
+      "source_files": [
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        },
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::keeps a repair pending until its local ULA is restored",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T22:07:09Z",
+      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
+      "rationale": "Independent review verified that a missing local ULA keeps a recorded repair pending and that address and route readback clears it.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "7218f987f6e18a7c8b5c64c892668b732e5ddb3f43c7b8a26e35f1a4fdbd3944"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "efc4b80d19a968c3c822998f2c3e5007bf486259ec24bfe64e797cb0822c9fc2"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,303 @@
+# Fleet SSH resolution: names, host keys and observed paths
+
+`pcai-tb connect` is an ssh `ProxyCommand`. Given a fleet host name, it finds a working path by
+looking at the network now (USB4 link-local, LAN DNS, tailnet DNS), checks that the path presents
+the host key already pinned for that name, and relays ssh's stdio over it. `pcai-tb ssh-config`
+writes the ssh configuration that uses it, and no SSH configuration line holds an IP address.
+
+It implements the ProxyCommand relay that [dual-stack endpoints](dual-stack.md) left for later
+(PC-AI#402, "PR-C"), and the client side of two sentinel-spark decisions: #2962
+[fleet dynamic addressing](https://github.com/David-Martel/sentinel-spark/blob/main/docs/network/fleet-dynamic-addressing.md)
+(identity is the host name plus its SSH host keys; candidates come from observation; a candidate
+counts only once SSH presents the pinned key; the fastest working path wins) and #2846 (an ordered
+candidate list per target). For the Windows fleet it supersedes the hand-written IP aliases in
+`~/.ssh/config` and `vigil_fleet_access.py` from sentinel-utils.
+
+## Install, build, test, run
+
+```powershell
+# Build (Windows hosts use CargoTools; plain cargo works on Linux)
+Import-Module CargoTools
+Invoke-CargoWrapper -ArgumentList @('--raw', 'build', '-p', 'pcai-tb', '--release', '--bin', 'pcai-tb')   # from Native/pcai_core
+
+# Test
+Invoke-CargoWrapper -ArgumentList @('--raw', 'clippy', '-p', 'pcai-tb', '--all-targets', '--', '-D', 'warnings')
+Invoke-CargoWrapper -ArgumentList @('--raw', 'test', '-p', 'pcai-tb')
+Invoke-Pester -Path Tests/Unit/PcaiUsb4Reregister.Tests.ps1, Tests/Unit/PcaiLinkHealth.Tests.ps1
+
+# Install (per user; nothing here needs elevation)
+Copy-Item Native/pcai_core/target/release/pcai-tb.exe ~/bin/pcai-tb.exe
+pcai-tb ssh-known-hosts --seed                     # plan: which already-trusted keys to copy to host names
+pcai-tb ssh-known-hosts --seed --apply             # append them (backup: known_hosts.before-pcai-<sha8>)
+pcai-tb ssh-config                                 # print the fragment
+pcai-tb ssh-config --apply --install-include       # write ~/.ssh/config.d/pcai-fleet.conf and the Include
+
+# Run
+ssh dtm-p1gen9 hostname                            # any path
+ssh dtm-p1gen9-tb hostname                         # USB4 only (-lan: LAN only, -ts: tailnet only)
+pcai-tb connect dtm-p1gen9 --resolve-only -v       # which path would win, with timings, as JSON
+```
+
+On Linux the binary goes to `~/.local/bin/pcai-tb`; `ssh-config` uses that path by default.
+
+## Why not names, IPs or mDNS directly
+
+Measured on 2026-12-01 from dtm-carbon-two:
+
+| Source | What it returns | Problem |
+| --- | --- | --- |
+| Bare name (`dtm-p1gen9`) | Tailnet `100.64.x` from a Tailscale-written hosts-file section | A cache with a week-long lifetime: exactly what goes stale |
+| `<host>.lan.dtmventures.com` | UDM records, TTL 0. gen9 and super-nuc: A and AAAA; dtm-work: A only; gen7: A | No record for carbon-two, ms01 or the NAS. AAAA can be dead (below) |
+| `<host>.vpn.dtmventures.com` | MagicDNS, A only, TTL 5 | Fine, slower path |
+| mDNS `<host>.local` | Foreign-VLAN prefixes, zone-less `fe80::`, USB4 addresses | Polluted; not used |
+| Hand-written `HostName <ip>` | Whatever was true when written | gen9's USB4 MAC changed `08-93-C1-7B-39-51` → `F0-1C-71-93-EB-7B` on a cable-path change (PC-AI#459) and every pinned alias broke |
+
+Until 2026-12-01 14:06 local the LAN had a router-advertisement leak (dtm-work's Intel I219
+trunk port stripped VLAN tags), so hosts held foreign-VLAN prefixes and AAAA answers could name
+addresses that never answer. The hosts now hold only their own VLAN's prefixes, and LAN AAAA is
+tried first within the LAN class. UDM records can still lag an address change, so a dead AAAA
+remains possible; it only costs one 250 ms stagger step (see the race below), and a test keeps
+it that way.
+
+## Candidates, in order
+
+`connect` builds them on every run. Nothing is remembered except the hint described later.
+
+1. **USB4**, for each USB4/Thunderbolt interface that is Up now
+   ([`usb4_candidates`](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs)):
+   - the peer's registry short link-local `fe80::d700:<nodeIdHex>` and its SHA-256-derived
+     `fe80::d700:<h0>:<h1>:<h2>` ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)),
+     each scoped to the interface's **current** index. ssh would reject a zone by name
+     (`%Ethernet 5`), and a numeric zone written into a config goes stale on replug, which is why
+     no zone is ever written down;
+   - up to four link-local neighbours already resolved on that interface (for example the peer's
+     EUI-64 address). These are leads, not identities; the key check decides who they are. They
+     matter after a replug, before the peer has re-applied its deterministic addresses;
+   - the peer's ULAs (`fd00:7462:7032::<id>` and the hash form), **only with egress proof**: a
+     connected UDP socket (which sends nothing) shows the source address the OS picks, and it must
+     belong to a live USB4 interface. Windows uses the strong host model, so that source is on the
+     egress interface. Without the proof a network that routes the same prefix could answer.
+   - When no deterministic address is a known neighbour on an interface, `connect` fires
+     `ping ff02::1%<zone>` in the background and adds any new neighbours 600 ms later. It never
+     waits for this: the SYN to a deterministic address triggers neighbour discovery on its own.
+2. **LAN**: `<host>.lan.dtmventures.com.` AAAA and A, IPv6 first, families alternating (RFC 8305
+   section 4). Link-local and loopback answers are dropped.
+3. **Tailnet**: `<host>.vpn.dtmventures.com.`.
+
+Names are absolute (trailing dot), so neither a search suffix nor the bare-name hosts section is
+consulted. DNS runs concurrently with the USB4 attempts and its answers join the race when they
+arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%p` overrides it.
+
+## The race and the key check
+
+[`race`](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs):
+
+- TCP connects start in candidate order, one every 250 ms (RFC 8305 "connection attempt
+  delay"), or at once when the previous attempt fails. Each connect has its own 3 s timeout, so a
+  black-holed AAAA never holds up the next candidate.
+- The first connection that completes is **verified**: a second, separate connection to the same
+  address runs a keyscan-equivalent ([`ssh_wire`](../../Native/pcai_core/pcai_tb_cli/src/ssh_wire.rs)):
+  identification, a KEXINIT offering curve25519 and only the host-key algorithms pinned for the
+  alias, a KEX_ECDH_INIT, and the host key from the KEX_ECDH_REPLY. The raced connection is held
+  untouched meanwhile and becomes the relay, so the two sshd spawns overlap instead of running
+  one after the other.
+- During the first 2 s of verification, the selector pauses new connections. It then opens a
+  second verification slot. While untested paths remain, a hedge rotates out after 2 s.
+  A rotated hedge gets one retry with the full probe budget once those paths are exhausted,
+  even while a lookup is pending. The primary probe and last hedge also get the full probe
+  budget. `--verify-timeout-ms` sets its ceiling and defaults to `--deadline-ms`. The whole
+  selection still ends at `--deadline-ms`, which the
+  generated configuration sets to SSH `ConnectTimeout` minus 5 s. The longer primary budget
+  accommodates the 39 s banner observed on Gen9 on 2026-12-01.
+- **Match**: the held connection carries the session. stdout gets only SSH bytes, flushed after
+  each write. **Mismatch or revoked key**: always printed on stderr (`WARNING ... presented a key
+  that is not pinned for this host`), never only with `-v`, and the candidate is discarded. **No
+  shared key type**: "unverified", not a mismatch. **No key pinned at all**: `connect` exits 255
+  before opening any connection and points at `ssh-known-hosts --seed`. There is no trust on
+  first use.
+- `-v` adds one stderr line per step. `--resolve-only` prints the winner and every attempt as
+  JSON (`pcai.ssh-resolve/v1`) instead of relaying.
+
+### What the probe proves, and what it does not
+
+The probe reads the host key blob but does not verify the exchange signature, so a party that
+replays gen9's public key would pass it. That is acceptable only because ssh then runs its own full
+key exchange with `StrictHostKeyChecking yes` and `HostKeyAlias <host>` against the **same**
+`known_hosts` file (the generated ProxyCommand passes `--known-hosts` with the file named in
+`UserKnownHostsFile`). The probe is a path selector: it keeps ssh from being handed a wrong host
+on a reused address. ssh is the authenticator. sshd logs each probe as a pre-authentication
+disconnect.
+
+`known_hosts` matching follows OpenSSH: comma lists, `*`/`?`, `!` negation, `|1|` hashed names
+(HMAC-SHA1; `HashKnownHosts yes` is the fleet default), `@revoked` (rejects the key for every
+name) and `@cert-authority` (ignored as a host pin). An alias is looked up verbatim: OpenSSH does
+not wrap a `HostKeyAlias` in `[alias]:port` even on port 31415.
+
+## The last-good-path hint
+
+After a verified selection, `connect` records the winner in
+`%LOCALAPPDATA%\PC-AI\ssh-resolver\path-hints.json` (Linux: `$XDG_STATE_HOME/pcai/ssh-resolver/`)
+under `host|path classes`, so `<host>-ts` and `<host>` keep separate entries. Next time that
+candidate starts first; it is still verified like any other. It is dropped when it fails, when
+the port changes, or when its interface GUID **or** index is no longer live (a new adapter
+instance). A USB4 ULA hint counts only if this run's egress proof built that same ULA on the
+same interface instance; otherwise the OS could carry it over LAN or VPN, even under
+`--path usb4`, and the hint is dropped. A LAN or tailnet hint is not put first while a USB4
+interface is live, so a replugged link wins again instead of the last fallback sticking.
+`--no-hint` disables it.
+
+## ssh configuration
+
+`pcai-tb ssh-config` renders `~/.ssh/config.d/pcai-fleet.conf` from `fleetPeers` in
+`Config/thunderbolt-peers.json`. Per host (the local host is skipped unless `--include-self`):
+
+```text
+Host dtm-p1gen9-tb
+    ProxyCommand "C:/Users/<you>/bin/pcai-tb.exe" connect dtm-p1gen9 --port %p --path usb4 --registry "C:/codedev/PC-AI/Config/thunderbolt-peers.json" --known-hosts "C:/Users/<you>/.ssh/known_hosts" --deadline-ms 55000
+Host dtm-p1gen9-lan        (… --path lan)
+Host dtm-p1gen9-ts         (… --path tailnet)
+Host dtm-p1gen9            (… every path)
+Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
+    HostName dtm-p1gen9.lan.dtmventures.com      # shown by ssh; the ProxyCommand makes the connection
+    HostKeyAlias dtm-p1gen9
+    Port 22
+    User david
+    StrictHostKeyChecking yes
+    UserKnownHostsFile ~/.ssh/known_hosts
+    UpdateHostKeys no
+    CheckHostIP no
+    ConnectTimeout 60
+```
+
+Every generated alias passes the absolute path of the registry that `ssh-config` loaded.
+Regenerate the fragment after moving that registry. The generator supports spaces and literal
+percent signs in the path and refuses filenames with shell-expansion or control characters.
+Before installing a fragment, use `ssh -G -F <fragment> dtm-p1gen9-lan` to inspect its
+`proxycommand` line. To exercise the command locally, generate a fixture with a copied registry and
+an empty `--known-hosts` file. SSH should report the missing host key. Rename the copied registry
+and repeat the command. SSH should report that exact path as missing.
+
+**The `Include` must be at the top level, before any `Host *` or `Match` line.** ssh uses the
+first value it reads for each option, and an `Include` inside a `Host` block applies only to that
+block (the dtm-work failure of 2026-12-01). `--install-include` enforces this: it inserts
+`Include ~/.ssh/config.d/pcai-fleet.conf` above the first `Host`/`Match` line, moves a copy found
+inside a block out of it, and keeps a hash-named backup. Other files on the same `Include` line
+stay where they were; only the fleet operand moves. It uses a `~/` path because Git for
+Windows' ssh reads a `C:/...` Include relative to `~/.ssh` and skips it silently (found in the
+smoke test below). It also reports existing `Host` blocks for the same names: they only add
+options the fragment leaves unset (such as `IdentityFile`), and the owner should retire their
+`HostName`/`HostKeyAlias` lines. `ConnectTimeout` bounds the proxy plus the server banner, so it
+must exceed the selection deadline; the old aliases' `ConnectTimeout 8` would fail every session
+to a loaded gen9 (its banner took 39 s on 2026-12-01). Win32-OpenSSH refuses a config file other
+accounts can write; one under `~/.ssh` inherits the right ACL.
+
+## Seeding host keys under host names
+
+`pcai-tb ssh-known-hosts --seed` copies keys that are **already trusted** under an alias or an
+address (`dtm-p1gen9-usb4-pinned`, `100.64.0.9`, `[100.64.0.2]:31415`, registry `lanAddresses`,
+`~/.machine/fleet-paths.json` tailnet and LAN entries) to the canonical name. It never contacts a
+host. Network names (addresses, LAN and tailnet names) are read only for the host's configured
+port: bare for port 22, `[name]:port` otherwise, so a key trusted for port 22 never becomes the
+pin of a service on 31415. `HostKeyAlias` names are read bare, as OpenSSH stores them. It refuses and reports, instead of choosing, when one host's names carry two keys of a type,
+when one key is trusted for two hosts (including a key already pinned under another host's
+canonical name, as when a stale address now belongs to that host), or when the host name already
+pins a different key. On
+dtm-carbon-two it found gen9's ed25519, ECDSA and RSA keys and ms01's ed25519 key, and reported
+three conflicts for the owner: gen7 and super-nuc share `10.10.15.38` (registry `lanAddresses` for
+super-nuc lists gen7's address), and super-nuc and dtm-work each have two different ed25519 keys
+under their addresses.
+
+## Adapter instance changes (link health)
+
+Windows creates a new adapter instance (GUID, MAC, ifIndex) on every cable-path change, and the
+new instance has none of this host's deterministic addresses, MTU, metric or `/128` peer routes.
+[Link health](../usb4/link-health.md) now keeps an instance ledger (`usb4-instances.json` in its
+status root) and on each run
+([`Invoke-PcaiReregisterCheck`](../../Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1)):
+
+1. classifies each USB4 adapter as Same, New, IndexChanged or PendingRepair against the ledger
+   and checks that it carries this host's link-local and ULA addresses (`pcai-tb identity`) and the
+   registry peers' `/128` routes the replaced instance carried. A new instance stays
+   `pendingRepair` in the ledger, with its carried routes, until both are seen back on an Up
+   adapter (a run that sees it down keeps it pending), so one that was
+   down when first seen, whose repair was refused or failed, or whose `register` found no peer, is
+   planned again on a later run. A run whose steps exit 0 but leave a carried route missing
+   reports `ReregistrationIncomplete` (warn). A down adapter keeps its recorded peer routes in the
+   ledger even after a repair elsewhere withdrew them, so when the cable returns to it while the
+   other adapter is down, it is repaired like a new instance;
+2. retains the replaced instance's `/128` routes as repair obligations. The registry maps them to
+   peers' primary ULAs. If a peer omits `shortUla`, `pcai-tb identity --computer <peer>` resolves
+   its primary ULA from the same registry. A failed lookup or a shared prefix leaves the ledger
+   available for retry. One `pcai-tb register --apply` pass uses its own verified discovery
+   across all links. A repair probe uses an IPv6 link-local destination whose socket scope is the
+   same interface index in that registration snapshot. Without such a verified peer binding, the
+   repair can restore local addresses and retries any remaining peer routes on the next poll.
+   Repeat `--repair-adapter <GUID>` for each pending adapter. The native command
+   permits changes on those connected adapters only and fails the batch if a GUID is stale or ambiguous.
+   Deploy the script and binary from the same release so the installed command supports this option.
+   Omit `--apply` to check that the report still shows all connected adapters and every planned
+   action targets a selected GUID's interface index.
+3. plans withdrawal of an old down-link route only after the native registration report shows a
+   unique verified peer binding and route readback finds the replacement on that Up adapter.
+   Immediately before removing the exact on-link route, the script verifies both interface GUIDs,
+   states and route rows. If these checks fail, the journal records the reason.
+4. in Observe mode prints the registration command for an elevated review. Apply mode (the
+   `\PC-AI\LinkHealthSystem` SYSTEM task) runs them only under the existing gates (admin-owned
+   auto-apply policy, elevation, a protected status root) plus an admin-owned `pcai-tb`
+   (`%ProgramData%\pcai-usb4\bin\pcai-tb.exe` or `pcaiTbPath`) and an admin-owned registry
+   (`%ProgramData%\pcai-usb4\thunderbolt-peers.json` or `registryPath`), which is passed to
+   `pcai-tb` with `--registry` so it never falls back to a user checkout, and journals each step
+   to `<status root>/reregister/<sha16 of the GUID>.journal`. A privileged run (Apply mode or any
+   elevated process) checks the binary's custody before invoking it at all, `identity`
+   included, and skips the check rather than run a `pcai-tb` that is not admin-owned.
+
+The first run only records a baseline. This re-applies the local host's own registration; it does
+not regenerate or apply a multi-host route plan, which still refuses on InstanceChanged. Peer
+identity is never a MAC: register binds peers by discovery and refuses a hint that disagrees, and
+ssh paths are verified by host key.
+
+`Register-ThunderboltPeer -RegisterHotplugTask` used to register a logon-only
+`PC-AI-ThunderboltPeerAgent` task (documented as NetworkProfile 10000, never wired) with errors
+suppressed. It now runs `Install-PcaiLinkHealthTrigger.ps1 -System -Component LinkHealth`, whose
+task fires on boot, Kernel-PnP 400/410/1010, NetworkProfile 10000/10001 and resume.
+`Install-Usb4PeerNetwork.ps1` still retires an existing old task with preimages.
+
+## Smoke test, dtm-carbon-two → dtm-p1gen9 (2026-12-01)
+
+Temporary config and known_hosts only (`ssh -F`); nothing on either host was changed. gen9 was
+under heavy load (an unbounded tooling inventory held about 30 GiB; its banner took 39 s early in
+the session), so session times are mostly gen9's sshd.
+
+| Path class | Winner | TCP connect | Key probe | Selection total |
+| --- | --- | ---: | ---: | ---: |
+| usb4 | `[fe80::d700:9%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
+| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
+| tailnet | `100.64.0.9:22` | 8–40 ms | 159–765 ms | 199–786 ms |
+| all | USB4 short link-local | 2–11 ms | 138–664 ms | 178–679 ms |
+
+`ssh -F <temp> <alias> hostname` returned `dtm-p1gen9` for `dtm-p1gen9`, `-tb`, `-lan` and `-ts`
+with both Win32-OpenSSH 9.5 and Git for Windows' OpenSSH 10.6, in 1.5–17 s; the existing
+hand-written aliases took 5.4–15 s in the same minutes. With a deliberately wrong pin, all five
+USB4 candidates (short and hash link-local, the EUI-64 neighbour lead, both ULAs) were rejected
+with a warning each and `connect` exited 255 after 2.1 s.
+
+## Owner decisions this does not make
+
+sentinel-spark #2962 lists these as open, and they stay open:
+
+- **D4**: DNS, DHCP and RA replicas on a Spark.
+- **D5**: vigil1 changes are operator-applied.
+- **D7**: a `site` dimension in the registry.
+- **D8**: a lab-router reservation.
+- **D12**: QSFP rails (R1+R2 now, ULA rails later or never).
+- **D13**: an SSH CA (PIV ECCP384 or ed25519-sk, a backup CA key, certificate validity). Host
+  certificates would replace the per-key pins `connect` checks, but keep the name binding.
+
+## Limits
+
+- carbon-two, ms01 and the NAS have no `.lan` record, so their LAN class finds nothing until the
+  UDM publishes one; USB4 and tailnet still work.
+- Apply-mode re-registration is Windows-only, like the rest of link-health apply.
+- The ledger and hint are per account: the user task and the SYSTEM task keep separate ledgers.
+- Windows OpenSSH has no ControlMaster, so each ssh pays one selection (typically under 0.7 s
+  here, two sshd pre-auth connections).

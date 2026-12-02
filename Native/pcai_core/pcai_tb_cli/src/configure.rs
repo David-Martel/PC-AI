@@ -775,8 +775,41 @@ pub async fn register_local_thunderbolt_fabric(
     adapter_selector: Option<&str>,
     registry_path: Option<&Path>,
 ) -> Result<ThunderboltRegistrationReport> {
+    register_local_thunderbolt_fabric_scoped(
+        apply,
+        mtu_bytes,
+        interface_metric,
+        assign_pairwise_ipv4,
+        peer_hint,
+        adapter_selector,
+        &[],
+        registry_path,
+    )
+    .await
+}
+
+/// Registers this host, optionally limiting changes to exact connected adapter GUIDs.
+///
+/// # Errors
+/// Fails on ambiguous or absent scoped targets, conflicting modes, or discovery errors.
+#[allow(clippy::too_many_arguments)]
+pub async fn register_local_thunderbolt_fabric_scoped(
+    apply: bool,
+    mtu_bytes: u32,
+    interface_metric: u32,
+    assign_pairwise_ipv4: bool,
+    peer_hint: Option<&str>,
+    adapter_selector: Option<&str>,
+    repair_adapters: &[String],
+    registry_path: Option<&Path>,
+) -> Result<ThunderboltRegistrationReport> {
+    anyhow::ensure!(
+        repair_adapters.is_empty() || (peer_hint.is_none() && adapter_selector.is_none()),
+        "--repair-adapter uses discovery and cannot be combined with --peer or --adapter"
+    );
     let local_id = resolve_peer_identity(None, peer_hint, registry_path)?;
     let snapshot = collect_platform_snapshot(false)?;
+    let targets = select_registration_adapters(&snapshot.adapters, repair_adapters)?;
     let os_identity = crate::identity::operating_system_hostname()
         .map(|hostname| resolve_peer_identity(Some(&hostname), None, registry_path))
         .transpose()?;
@@ -823,7 +856,7 @@ pub async fn register_local_thunderbolt_fabric(
     let runner = StdCommandRunner;
     let mut rollback_actions = Vec::new();
 
-    for adapter in snapshot.adapters.iter().filter(|_| preflight_ok) {
+    for adapter in targets.into_iter().filter(|_| preflight_ok) {
         let peer_opt = peer_by_if.get(&adapter.interface_index).map(String::as_str);
         let (adapter_actions, adapter_rollback) = plan_and_apply_adapter_actions_with_rollback(
             &runner,
@@ -862,6 +895,38 @@ pub async fn register_local_thunderbolt_fabric(
         discovered_peers: discovered,
         actions,
     })
+}
+
+// Resolve all scoped targets before discovery and any mutation. A stale GUID leaves the
+// repair pending for the next poll instead of falling back to a different interface.
+fn select_registration_adapters<'a>(
+    adapters: &'a [ThunderboltAdapterState],
+    repair_adapters: &[String],
+) -> Result<Vec<&'a ThunderboltAdapterState>> {
+    if repair_adapters.is_empty() {
+        return Ok(adapters.iter().collect());
+    }
+    let mut targets: Vec<&ThunderboltAdapterState> = Vec::with_capacity(repair_adapters.len());
+    for guid in repair_adapters {
+        let key = guid.trim_matches(['{', '}']);
+        let mut matches = adapters.iter().filter(|adapter| {
+            adapter.operational_status == "Up"
+                && !key.is_empty()
+                && adapter.adapter_guid.trim_matches(['{', '}']).eq_ignore_ascii_case(key)
+        });
+        let adapter = matches
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("--repair-adapter '{guid}' matches no connected USB4 adapter GUID"))?;
+        anyhow::ensure!(
+            matches.next().is_none()
+                && !targets
+                    .iter()
+                    .any(|target| target.interface_index == adapter.interface_index),
+            "--repair-adapter '{guid}' duplicates or ambiguously identifies a connected USB4 adapter"
+        );
+        targets.push(adapter);
+    }
+    Ok(targets)
 }
 
 fn normalized_adapter_key(value: &str) -> String {
@@ -1935,6 +2000,46 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    // Protects exact target selection and the manual all-adapters default.
+    // Detects scope leakage or fallback on stale/ambiguous GUIDs. Needs in-memory adapters.
+    // Breadcrumb: select_registration_adapters, register_local_thunderbolt_fabric_scoped.
+    #[test]
+    fn scoped_registration_limits_changes_to_exact_connected_guids() {
+        let first = "a0000000-0000-4000-8000-000000000011";
+        let second = "a0000000-0000-4000-8000-000000000022";
+        let healthy = "a0000000-0000-4000-8000-000000000033";
+        let down = "a0000000-0000-4000-8000-000000000044";
+        let mut snapshot = [
+            hub_adapter(11, "02-00-00-0A-00-11", first, &[], &[]),
+            hub_adapter(22, "02-00-00-0A-00-22", second, &[], &[]),
+            hub_adapter(33, "02-00-00-0A-00-33", healthy, &[], &[]),
+            hub_adapter(44, "02-00-00-0A-00-44", down, &[], &[]),
+        ];
+        snapshot[2].ipv4_mtu_bytes = 9000;
+        snapshot[2].ipv6_mtu_bytes = 9000;
+        snapshot[3].operational_status = "Down".into();
+        let up = &snapshot[..3];
+        let select = |guids: &[String]| {
+            select_registration_adapters(up, guids).map(|targets| {
+                targets
+                    .iter()
+                    .map(|adapter| adapter.interface_index)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(select(&[]).unwrap(), [11, 22, 33]);
+        assert_eq!(
+            select(&[format!("{{{first}}}").to_uppercase(), second.into()]).unwrap(),
+            [11, 22]
+        );
+        assert!(select(&[first.into(), "stale".into()]).is_err());
+        assert!(select(&[first.into(), first.into()]).is_err());
+        assert!(select(&[snapshot[2].mac_address.clone()]).is_err());
+        assert!(select_registration_adapters(&snapshot, &[down.into()]).is_err());
+        snapshot[2].adapter_guid = first.into();
+        assert!(select_registration_adapters(&snapshot, &[first.into()]).is_err());
     }
 
     /// The NUC's Gen9-facing adapter as recorded on 2026-11-21 (MAC/GUID sanitized).

@@ -90,6 +90,56 @@ fn ssh_config_dry_run_for_the_registry_has_no_ip_literals() {
     }
 }
 
+// Protects: the registry selected at generation time is used by every alias from any cwd.
+// Detects: fallback to a stale default or expansion of a registry filename as an OpenSSH token.
+// Needs: the built binary and a copied registry. Breadcrumb: src/ssh_config.rs run_ssh_config.
+#[test]
+fn ssh_config_binds_every_alias_to_the_selected_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    let filename = "alternate %p registry.json";
+    let path = dir.path().join(filename);
+    std::fs::copy(registry(), &path).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pcai-tb"))
+        .current_dir(dir.path())
+        .args(["ssh-config", "--registry", filename, "--include-self"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let proxies: Vec<_> = text.lines().filter(|line| line.contains("ProxyCommand ")).collect();
+    assert!(proxies.len() >= 4, "{text}");
+    let path = path.to_str().unwrap().replace('\\', "/").replace('%', "%%");
+    assert!(
+        proxies
+            .iter()
+            .all(|line| line.contains(&format!(" --registry \"{path}\""))),
+        "{text}"
+    );
+}
+
+// Protects safe ProxyCommand rendering and installation. Detects newly interpreted shell
+// syntax in a registry filename. Needs a built binary and copied registry; no SSH process.
+// Breadcrumb: src/ssh_config.rs render_fragment.
+#[test]
+fn ssh_config_refuses_shell_expansion_in_the_registry_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alternate $HOME registry.json");
+    let output = dir.path().join("pcai-fleet.conf");
+    std::fs::copy(registry(), &path).unwrap();
+    let rendered = pcai_tb(&[
+        "ssh-config",
+        "--registry",
+        path.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+        "--apply",
+    ]);
+    assert!(!rendered.status.success());
+    assert!(rendered.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rendered.stderr).contains("unsupported by the portable ProxyCommand quoting"));
+    assert!(!output.exists());
+}
+
 // Protects: the seed helper copies a key trusted under an address to the canonical name and
 // appends only with --apply, keeping a hash-named backup. Detects: TOFU or an unbacked-up rewrite
 // of known_hosts. Needs: the built binary and registry; temp files.

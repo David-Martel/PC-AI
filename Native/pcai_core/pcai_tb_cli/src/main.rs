@@ -1,7 +1,8 @@
 use anyhow::Result;
 use pcai_tb::benchmark::run_architecture_benchmarks;
 use pcai_tb::configure::{
-    check_applied_actions, install_framework, register_local_thunderbolt_fabric, unregister_local_thunderbolt_fabric,
+    check_applied_actions, install_framework, register_local_thunderbolt_fabric_scoped,
+    unregister_local_thunderbolt_fabric,
 };
 use pcai_tb::fabric_plan::{build_plan, FabricObservation, FabricPlan};
 use pcai_tb::handshake::discover_thunderbolt_peers;
@@ -49,6 +50,7 @@ COMMON OPTIONS:
   --computer <name>          Target computer name (defaults to local hostname)
   --peer <name>              Peer computer name for commutative pairwise /30 IPv4 or route hint
   --adapter <GUID|MAC>       Select the USB4 adapter for --peer (register/unregister); needed on hub/multi-port hosts
+  --repair-adapter <GUID>    Limit register changes to this adapter; repeat for multiple repairs (discovery stays global)
   --registry <path>          Explicit path to thunderbolt-peers.json
   --output <path>            Output file path for V&V evidence artifact (used by vnv)
   --input <path>             Explicit observation JSON for topology-plan (maximum 1 MiB)
@@ -95,6 +97,7 @@ pub struct ParsedCliArgs {
     pub computer: Option<String>,
     pub peer: Option<String>,
     pub adapter: Option<String>,
+    pub repair_adapters: Vec<String>,
     pub registry: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub input: Option<PathBuf>,
@@ -122,6 +125,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
         computer: None,
         peer: None,
         adapter: None,
+        repair_adapters: Vec::new(),
         registry: None,
         output: None,
         input: None,
@@ -155,6 +159,12 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
             }
             "--adapter" => {
                 parsed.adapter = Some(require_arg_value(args, i, flag)?.to_string());
+                i += 1;
+            }
+            "--repair-adapter" => {
+                parsed
+                    .repair_adapters
+                    .push(require_arg_value(args, i, flag)?.to_string());
                 i += 1;
             }
             "--registry" | "-r" => {
@@ -292,6 +302,10 @@ async fn main() -> Result<()> {
     }
 
     let parsed = parse_cli_args(&args)?;
+    anyhow::ensure!(
+        parsed.repair_adapters.is_empty() || parsed.subcommand == "register",
+        "--repair-adapter is only supported by register"
+    );
 
     if parsed.subcommand == "stream-preflight" {
         if args[1..].iter().any(|arg| arg != "--compact") {
@@ -405,13 +419,14 @@ async fn main() -> Result<()> {
             if parsed.computer.is_some() {
                 anyhow::bail!("register targets this machine; --computer is only supported for identity inspection");
             }
-            let report = register_local_thunderbolt_fabric(
+            let report = register_local_thunderbolt_fabric_scoped(
                 parsed.apply,
                 parsed.mtu_bytes,
                 parsed.metric,
                 parsed.assign_pairwise_ipv4,
                 parsed.peer.as_deref(),
                 parsed.adapter.as_deref(),
+                &parsed.repair_adapters,
                 parsed.registry.as_deref(),
             )
             .await?;

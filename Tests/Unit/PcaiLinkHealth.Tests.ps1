@@ -1151,7 +1151,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $next = Compare-PcaiUsb4Instance -Ledger $stored -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $addressesOnly -LocalIdentity $RrIdentity
         $steps = Get-PcaiReregisterPlan -Comparison $next -UlaToPeer $RrUlaToPeer
         $steps.Count | Should -Be 1
-        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
         # Positive control: once the route is back the repair is complete and nothing more is planned.
         $restored = @{ 64002 = (New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)) }
         $done = Compare-PcaiUsb4Instance -Ledger $stored -Adapter @(New-RrAdapter $RrNew 64002) -Ipv6State $restored -LocalIdentity $RrIdentity
@@ -1182,7 +1182,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $up.Adapters[0].Instance | Should -Be 'PendingRepair'
         $steps = Get-PcaiReregisterPlan -Comparison $up -UlaToPeer $RrUlaToPeer
         $steps.Count | Should -Be 1
-        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
     }
 
     # Protects: the restoration obligation of an instance whose peer route was withdrawn. After an
@@ -1216,7 +1216,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $steps = Get-PcaiReregisterPlan -Comparison $back -UlaToPeer $RrUlaToPeer
         $register = @($steps | Where-Object Kind -eq 'Register')
         $register.Count | Should -Be 1
-        $register[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $register[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $a)
         @($steps | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
         # Positive control: once the route is back on A, nothing more is planned and A is not pending.
         $healed = Compare-PcaiUsb4Instance -Ledger (Update-PcaiInstanceLedger -Comparison $back) -Adapter @((New-RrAdapter $a 64001), (New-RrAdapter $b 64002 -Status 'Disconnected')) -Ipv6State @{ 64001 = (New-RrV6 -Addresses $ll -HostRoutes @($RrRoute)); 64002 = (New-RrV6 -Addresses $ll) } -LocalIdentity $RrIdentity -UlaToPeer $RrUlaToPeer
@@ -1246,7 +1246,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $appeared = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
         $steps = Get-PcaiReregisterPlan -Comparison $appeared -UlaToPeer $RrUlaToPeer
         $steps.Count | Should -Be 1
-        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
 
         $newAdapterState[64002] = New-RrV6 -Addresses $RrIdentity.LinkLocal -HostRoutes @($RrRoute)
         $healed = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
@@ -1276,7 +1276,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $RrUlaToPeer
         $steps.Count | Should -Be 1
         $steps[0].Kind | Should -Be 'Register'
-        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
         $steps[0].CarriedPeers | Should -Be @('hostb')
         ($comparison.Adapters | Where-Object Guid -eq $RrNew).RoutesMissing | Should -Be @($RrRoute)
 
@@ -1402,7 +1402,7 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $result = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter $adapters -RunMode 'Apply' -RootTrusted $true -Policy $policy
         $result.State | Should -Be 'Reregistered'
         $result.Outcomes.kind | Should -Be @('Register', 'Withdraw')
-        Should -Invoke Invoke-PcaiBoundedCommand -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -eq 'register --apply --compact --registry C:\fixture\thunderbolt-peers.json' }
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -eq "register --apply --compact --repair-adapter $RrNew --registry C:\fixture\thunderbolt-peers.json" }
         Should -Invoke Remove-NetRoute -Times 1 -Exactly -ParameterFilter { $InterfaceIndex -eq 64001 }
     }
 }

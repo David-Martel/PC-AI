@@ -153,7 +153,7 @@ interface is live, so a replugged link wins again instead of the last fallback s
 
 ```text
 Host dtm-p1gen9-tb
-    ProxyCommand "C:/Users/<you>/bin/pcai-tb.exe" connect dtm-p1gen9 --port %p --path usb4 --known-hosts "C:/Users/<you>/.ssh/known_hosts" --deadline-ms 55000
+    ProxyCommand "C:/Users/<you>/bin/pcai-tb.exe" connect dtm-p1gen9 --port %p --path usb4 --registry "C:/codedev/PC-AI/Config/thunderbolt-peers.json" --known-hosts "C:/Users/<you>/.ssh/known_hosts" --deadline-ms 55000
 Host dtm-p1gen9-lan        (… --path lan)
 Host dtm-p1gen9-ts         (… --path tailnet)
 Host dtm-p1gen9            (… every path)
@@ -168,6 +168,14 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
     CheckHostIP no
     ConnectTimeout 60
 ```
+
+Every generated alias passes the absolute path of the registry that `ssh-config` loaded.
+Regenerate the fragment after moving that registry. The generator supports spaces and literal
+percent signs in the path and refuses filenames with shell-expansion or control characters.
+Before installing a fragment, use `ssh -G -F <fragment> dtm-p1gen9-lan` to inspect its
+`proxycommand` line. To exercise the command locally, generate a fixture with a copied registry and
+an empty `--known-hosts` file. SSH should report the missing host key. Rename the copied registry
+and repeat the command. SSH should report that exact path as missing.
 
 **The `Include` must be at the top level, before any `Host *` or `Match` line.** ssh uses the
 first value it reads for each option, and an `Include` inside a `Host` block applies only to that
@@ -218,8 +226,12 @@ status root) and on each run
    ledger even after a repair elsewhere withdrew them, so when the cable returns to it while the
    other adapter is down, it is repaired like a new instance;
 2. retains the replaced instance's `/128` routes as repair obligations. The registry maps them to
-   peers for diagnostics. One `pcai-tb register --apply` pass uses its own verified discovery to
-   bind live peers to current interfaces.
+   peers for diagnostics. One `pcai-tb register --apply` pass uses its own verified discovery
+   across all links. Repeat `--repair-adapter <GUID>` for each pending adapter. The native command
+   permits changes on those connected adapters only and fails the batch if a GUID is stale or ambiguous.
+   Deploy the script and binary from the same release so the installed command supports this option.
+   Omit `--apply` to check that the report still shows all connected adapters and every planned
+   action targets a selected GUID's interface index.
 3. plans withdrawal of an old down-link route only after the native registration report shows a
    unique verified peer binding and route readback finds the replacement on that Up adapter.
    Immediately before removing the exact on-link route, the script verifies both interface GUIDs,

@@ -20,7 +20,7 @@ A replaced adapter instance (new GUID) is never applied: the plan must be regene
 fresh observation of every host, which `route-plan` itself requires. This host's OWN
 registration (deterministic link-local/ULA addresses, MTU, metric and /128 peer routes) is a
 separate, local-only step: under the same Apply gates it is re-applied to the new instance with
-`pcai-tb register --apply --adapter <GUID>`, routes to the moved peer are withdrawn from a
+`pcai-tb register --apply --repair-adapter <GUID>`, routes to the moved peer are withdrawn from a
 still-present old instance, and each step is journaled under <StatusRoot>/reregister/. See
 docs/networking/ssh-resolution.md.
 
@@ -770,7 +770,7 @@ function Enter-PcaiRunLock {
 # changes. The new instance has none of this host's deterministic link-local/ULA addresses, MTU,
 # metric or /128 peer routes, so every alias pinned to the old instance breaks (PC-AI#459). The
 # route-plan comparison above deliberately never re-applies a plan across an instance change.
-# This path re-applies only THIS host's own registration (`pcai-tb register --apply --adapter`),
+# This path re-applies only this host's selected adapters (`pcai-tb register --apply --repair-adapter`),
 # carries the peer forward from the replaced instance's /128 routes, withdraws those routes from
 # a still-present old instance, and journals every step. Peer identity is not taken from a MAC:
 # `pcai-tb register` binds peers by discovery, and ssh paths verify host keys (pcai-tb connect).
@@ -992,7 +992,7 @@ function Get-PcaiReregisterPlan {
     function.
     .DESCRIPTION
     RequiredRoutes describe repair obligations. Native registration discovers the live peer
-    bindings itself. One discovery pass covers all repair candidates.
+    bindings itself across all links. Only the selected repair adapters may be changed.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{}, [string]$RegistryPath)
@@ -1001,11 +1001,12 @@ function Get-PcaiReregisterPlan {
     # pcai-tb otherwise searches its own fallbacks (cwd ancestors, a user checkout); the registry
     # that was vetted here is the one it must use.
     $registryArgs = if ($RegistryPath) { @('--registry', $RegistryPath) } else { @() }
+    $repairArgs = @($candidates | ForEach-Object { '--repair-adapter'; $_.Guid })
     $peers = @($candidates | ForEach-Object RequiredRoutes | ForEach-Object { $UlaToPeer[$_] } | Where-Object { $_ } | Sort-Object -Unique)
     return , @([pscustomobject]@{
             Kind = 'Register'; Guid = $candidates[0].Guid; InterfaceIndex = $candidates[0].InterfaceIndex; Peer = $null
             CarriedPeers = $peers; Missing = @($candidates | ForEach-Object Missing | Sort-Object -Unique)
-            Arguments = @('register', '--apply', '--compact') + $registryArgs
+            Arguments = @('register', '--apply', '--compact') + $repairArgs + $registryArgs
         })
 }
 

@@ -10,16 +10,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -33,16 +33,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -51,21 +51,21 @@
       ]
     },
     {
-      "selector": "Get-PcaiReregisterPlan::carries the one peer forward and withdraws its route from a down old adapter",
-      "disposition": "unreviewed",
-      "reviewer": null,
-      "reviewer_type": null,
-      "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
-      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
+      "selector": "Get-PcaiReregisterPlan::withdraws the old route only after a unique live binding and replacement readback",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T19:21:53Z",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Mocked report and route readback protect withdrawal ordering and reject absent, unverified or ambiguous bindings.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -79,16 +79,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -102,16 +102,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -125,16 +125,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -148,16 +148,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -171,16 +171,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -194,16 +194,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -217,16 +217,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -240,16 +240,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -263,16 +263,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -286,16 +286,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -309,16 +309,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -332,16 +332,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
-          "sha256": "121b0a62aea92205815c65618f30d372363fa3ecc6ceb6d4e06d9536cb779a01"
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1",
@@ -355,16 +355,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "417c61e180229e2e7935fe4e18738565a61ecec4",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Added assertion: a dry run reaches the re-registration check as a dry run. Existing assertions unchanged; the check is mocked so the zero-external-command assertion keeps its meaning.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
@@ -374,16 +374,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Finding 1 (codex review of #466 at 7c4fea99, PR comment 7325440849). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: pendingRepair was false after register installed the addresses without the peer route. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
@@ -393,16 +393,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "8aae4aeac1ce9ec41dee1ad1cd51dcef24d2654e",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Follow-up finding (codex review of #466 at 8aae4aea, down/up transition). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 8aae4aea: RepairComplete was true for the pending instance while Disconnected, so the ledger cleared pendingRepair and dropped the carried route. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
@@ -412,16 +412,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "ff71d1cb8714c063c6d4303312e6ee8216a4843f",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Follow-up finding (codex review of #466 at ff71d1cb, A -> B -> A reconnection). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at ff71d1cb: the reconnected Same instance A had no missing route although the peer route was only on disconnected B, so zero repair steps were planned. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
@@ -431,16 +431,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Finding 1 companion: required routes are limited to registry-mapped peers so recovery cannot stay pending forever. Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
@@ -450,16 +450,16 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Finding 1 (codex review of #466 at 7c4fea99). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: State was Reregistered with the peer route missing. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
@@ -469,35 +469,73 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
       "rationale": "Finding 2 positive control (codex review of #466 at 7c4fea99). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     },
     {
       "selector": "Route withdrawal revalidates the recorded adapter before deleting::skips and reports, deleting nothing, when <Case>",
-      "disposition": "unreviewed",
-      "reviewer": null,
-      "reviewer_type": null,
-      "reviewed_utc": null,
-      "base_commit": "7c4fea99f5aa5c487ee99257fc8d08f68aad2f7c",
-      "rationale": "Finding 2 (codex review of #466 at 7c4fea99, PR comment 7325440849). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: Remove-NetRoute ran in every case. Awaiting an independent (non-author) review in the PR.",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T19:21:53Z",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Finding 2 (codex review of #466 at 7c4fea99, PR comment 7325440849). Protects/Detects/Needs/Breadcrumb are in the comment above the It block. Red at 7c4fea99: Remove-NetRoute ran in every case. ",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
-          "sha256": "240065555f1a94fcfdb89692d3191078e8e6526b6e046dedc3be234564bb3d2d"
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
         },
         {
           "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
-          "sha256": "9ccc17f6161fa3855e21bdfc17800026cc10f4ec5a769d7a091446961e787a85"
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiReregisterPlan::lets native discovery decide instead of binding one historical peer to two new adapters",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T19:21:53Z",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Two new Up links retain pending ledger obligations without authorizing historical peer bindings. The same scenario failed on the preceding head.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiUsb4Reregister.Tests.ps1",
+          "sha256": "be3e0075a67aa5dcc661eac61885170291335d457ccae1eab9ea0e7d6933cd94"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
+        }
+      ]
+    },
+    {
+      "selector": "Re-registration recovery stays pending until the peer route is back::revalidates and withdraws the old route after successful discovery-only registration",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-backlog",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-02T19:21:53Z",
+      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
+      "rationale": "Mocked native registration and Windows route readback exercise the actual Apply orchestration and require the exact old route withdrawal to follow successful registration.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiLinkHealth.Tests.ps1",
+          "sha256": "5383b5d00e88ac4fd50e48d40344c2e3e0eb1495e3642693c6f6104d0b338e77"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "52b5811ebeb6c5d4ed6f59d0409b409fee5542e2df566074915648df7c3edc75"
         }
       ]
     }

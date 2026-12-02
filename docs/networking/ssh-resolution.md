@@ -102,10 +102,11 @@ arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%
   untouched meanwhile and becomes the relay, so the two sshd spawns overlap instead of running
   one after the other.
 - During the first 2 s of verification, the selector pauses new connections. It then opens a
-  second verification slot so the next candidate can proceed. A hedge gets at most 2 s while
-  other candidates remain, which frees the slot if the hedge does not finish. The primary probe
-  and the last hedge use the full probe budget. `--verify-timeout-ms` sets its ceiling and
-  defaults to `--deadline-ms`. The whole selection still ends at `--deadline-ms`, which the
+  second verification slot. While untested paths remain, a hedge rotates out after 2 s.
+  A rotated hedge gets one retry with the full probe budget once those paths are exhausted,
+  even while a lookup is pending. The primary probe and last hedge also get the full probe
+  budget. `--verify-timeout-ms` sets its ceiling and defaults to `--deadline-ms`. The whole
+  selection still ends at `--deadline-ms`, which the
   generated configuration sets to SSH `ConnectTimeout` minus 5 s. The longer primary budget
   accommodates the 39 s banner observed on Gen9 on 2026-12-01.
 - **Match**: the held connection carries the session. stdout gets only SSH bytes, flushed after
@@ -216,16 +217,14 @@ status root) and on each run
    reports `ReregistrationIncomplete` (warn). A down adapter keeps its recorded peer routes in the
    ledger even after a repair elsewhere withdrew them, so when the cable returns to it while the
    other adapter is down, it is repaired like a new instance;
-2. for an Up, new or re-indexed instance without them, carries the peer forward from the `/128`
-   routes the replaced instance had (mapped through the registry's short ULAs; a present but
-   not-Up old adapter counts too), and plans `pcai-tb register --apply --adapter <GUID> --peer
-   <name>`, or `register --apply` with discovery when zero or several peers were carried;
-3. withdraws that peer's `/128` route from a still-present, not-Up old adapter (its addresses are
-   left alone). Just before removal it re-reads the adapter at that ifIndex and requires the
-   recorded interface GUID, a not-Up status and exactly one matching on-link route; otherwise it
-   skips, deletes nothing and journals the reason (hotplug recycled the index, adapter gone or Up
-   again, route already gone);
-4. in Observe mode prints those commands for an elevated review; in Apply mode (the
+2. retains the replaced instance's `/128` routes as repair obligations. The registry maps them to
+   peers for diagnostics. One `pcai-tb register --apply` pass uses its own verified discovery to
+   bind live peers to current interfaces.
+3. plans withdrawal of an old down-link route only after the native registration report shows a
+   unique verified peer binding and route readback finds the replacement on that Up adapter.
+   Immediately before removing the exact on-link route, the script verifies both interface GUIDs,
+   states and route rows. If these checks fail, the journal records the reason.
+4. in Observe mode prints the registration command for an elevated review. Apply mode (the
    `\PC-AI\LinkHealthSystem` SYSTEM task) runs them only under the existing gates (admin-owned
    auto-apply policy, elevation, a protected status root) plus an admin-owned `pcai-tb`
    (`%ProgramData%\pcai-usb4\bin\pcai-tb.exe` or `pcaiTbPath`) and an admin-owned registry

@@ -28,7 +28,7 @@ use crate::known_hosts::{
 };
 use crate::ssh_wire::{host_key_algorithms_for, probe_host_key, HostKeyProbe, ProbeError};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::future::Future;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::path::{Path, PathBuf};
@@ -582,6 +582,7 @@ fn insert_ranked<T>(list: &mut Vec<Ranked<T>>, item: Ranked<T>) {
 }
 
 type ConnectDone<S> = (Candidate, (u8, usize), std::io::Result<S>, Duration);
+type ConnectedPath<S> = (Candidate, S, Duration);
 type VerifyDone<S> = (
     Candidate,
     S,
@@ -589,6 +590,7 @@ type VerifyDone<S> = (
     Result<HostKeyProbe, ProbeError>,
     Duration,
     Instant,
+    bool,
 );
 
 /// Races candidates and returns the first one whose host key matches the pins.
@@ -636,7 +638,8 @@ pub async fn race<D: Dialer>(
         late_set.spawn(f);
     }
     let mut connecting: JoinSet<ConnectDone<D::Stream>> = JoinSet::new();
-    let mut connected: Vec<Ranked<(Candidate, D::Stream, Duration)>> = Vec::new();
+    let mut connected: Vec<Ranked<ConnectedPath<D::Stream>>> = Vec::new();
+    let mut retry_hedges = VecDeque::<ConnectedPath<D::Stream>>::new();
     let mut verifying: JoinSet<VerifyDone<D::Stream>> = JoinSet::new();
     let mut verify_starts: Vec<Instant> = Vec::new();
     let mut last_connect: Option<Instant> = None;
@@ -651,38 +654,48 @@ pub async fn race<D: Dialer>(
         }
         // Verify the best connected candidate; hedge with a second after `hedge_after`.
         let oldest_verify = verify_starts.iter().min().copied();
-        while verifying.len() < cfg.max_verifying.max(1) && !connected.is_empty() {
+        while verifying.len() < cfg.max_verifying.max(1) {
             let may_hedge = oldest_verify.is_none_or(|t| now.duration_since(t) >= cfg.hedge_after);
             if !verifying.is_empty() && !may_hedge {
                 break;
             }
-            let Ranked {
-                item: (cand, stream, connect_dur),
-                ..
-            } = connected.remove(0);
+            // Untested paths retain priority. A shortened hedge gets one full retry once
+            // no known untested candidate remains. An outstanding lookup might never finish.
+            let ((cand, stream, connect_dur), retry) = if !connected.is_empty() {
+                (connected.remove(0).item, false)
+            } else if pending.is_empty() && connecting.is_empty() {
+                let Some(path) = retry_hedges.pop_front() else { break };
+                (path, true)
+            } else {
+                break;
+            };
             diag.verbose(|| format!("verify {} (connected in {} ms)", cand.label(), ms(connect_dur)));
             let probe = dialer.probe(cand.addr, algorithms.clone());
             let more_candidates =
                 !connected.is_empty() || !pending.is_empty() || !connecting.is_empty() || !late_set.is_empty();
             // Let the first slot wait for a loaded sshd. Rotate a stalled hedge while another
             // path can still be tried so the primary and hedge cannot consume the deadline together.
-            let verify_timeout = if more_candidates && (!verifying.is_empty() || cfg.max_verifying <= 1) {
+            let verify_timeout = if !retry && more_candidates && (!verifying.is_empty() || cfg.max_verifying <= 1) {
                 cfg.verify_timeout.min(cfg.hedge_after.max(Duration::from_millis(1)))
             } else {
                 cfg.verify_timeout
             };
             let started = Instant::now();
+            let shortened = verify_timeout < cfg.verify_timeout;
             verify_starts.push(started);
             verifying.spawn(async move {
                 let t0 = started;
-                let result = match tokio::time::timeout(verify_timeout, probe).await {
-                    Ok(r) => r,
-                    Err(_) => Err(ProbeError::Io(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!("no host key within {} ms", ms(verify_timeout)),
-                    ))),
+                let (result, retryable) = match tokio::time::timeout(verify_timeout, probe).await {
+                    Ok(r) => (r, false),
+                    Err(_) => (
+                        Err(ProbeError::Io(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("no host key within {} ms", ms(verify_timeout)),
+                        ))),
+                        shortened,
+                    ),
                 };
-                (cand, stream, connect_dur, result, t0.elapsed(), started)
+                (cand, stream, connect_dur, result, t0.elapsed(), started, retryable)
             });
             if verifying.len() >= 2 {
                 break;
@@ -714,6 +727,7 @@ pub async fn race<D: Dialer>(
         if pending.is_empty()
             && connecting.is_empty()
             && connected.is_empty()
+            && retry_hedges.is_empty()
             && verifying.is_empty()
             && late_set.is_empty()
         {
@@ -747,7 +761,7 @@ pub async fn race<D: Dialer>(
             }
             Some(done) = verifying.join_next(), if !verifying.is_empty() => {
                 // A completed verification leaves the hedge clock to the one still running.
-                let Ok((cand, stream, connect_dur, result, verify_dur, started)) = done else {
+                let Ok((cand, stream, connect_dur, result, verify_dur, started, retryable)) = done else {
                     if !verify_starts.is_empty() {
                         verify_starts.remove(0);
                     }
@@ -755,6 +769,18 @@ pub async fn race<D: Dialer>(
                 };
                 if let Some(pos) = verify_starts.iter().position(|t| *t == started) {
                     verify_starts.remove(pos);
+                }
+                if retryable {
+                    diag.verbose(|| format!("defer {} after shortened verification timed out", cand.label()));
+                    attempts.push(AttemptRecord {
+                        candidate: cand.clone(),
+                        outcome: "shortened verification timed out; eligible for retry".to_string(),
+                        connect_ms: Some(ms(connect_dur)),
+                        verify_ms: Some(ms(verify_dur)),
+                        fingerprint: None,
+                    });
+                    retry_hedges.push_back((cand, stream, connect_dur));
+                    continue;
                 }
                 match result {
                     Ok(probe) => {
@@ -1904,6 +1930,56 @@ mod tests {
         assert_eq!(win.candidate.class, PathClass::Tailnet);
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         assert_eq!(dialer.probes.lock().unwrap().as_slice(), [primary, hedge, fallback]);
+    }
+
+    // Protects: a shortened hedge can still win after the remaining path refuses, even
+    // while a lookup is unresolved. Detects: losing the sole valid path to rotation or DNS.
+    // Needs: a fake dialer and paused Tokio clock. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn retries_shortened_hedge_when_untried_paths_fail() {
+        let primary = "[fe80::d700:9%6]:22";
+        let hedge = "192.0.2.9:22";
+        let fallback = "100.64.0.9:22";
+        let deadline = Duration::from_secs(10);
+        let cfg = RaceConfig {
+            verify_timeout: deadline,
+            deadline,
+            ..RaceConfig::default()
+        };
+        let unresolved: LateCandidates = Box::pin(std::future::pending());
+        for late in [Vec::new(), vec![unresolved]] {
+            let dialer = FakeDialer::new(&[
+                (primary, good(5, 60_000)),
+                (hedge, good(5, 3_000)),
+                (
+                    fallback,
+                    Behaviour {
+                        connect: Conn::Refused(20),
+                        probe_ms: 0,
+                        key: None,
+                    },
+                ),
+            ]);
+            let started = Instant::now();
+            let win = race(
+                dialer.clone(),
+                vec![
+                    cand(primary, PathClass::Usb4, CandidateSource::Usb4ShortLinkLocal),
+                    cand(hedge, PathClass::Lan, CandidateSource::LanDns),
+                    cand(fallback, PathClass::Tailnet, CandidateSource::TailnetDns),
+                ],
+                late,
+                &gen9_pins(),
+                &cfg,
+                &Diagnostics::default(),
+            )
+            .await
+            .map_err(|failure| failure.reason)
+            .expect("the sole pinned path wins after the refused alternative");
+            assert_eq!(win.candidate.class, PathClass::Lan);
+            assert_eq!(dialer.probes.lock().unwrap().as_slice(), [primary, hedge, hedge]);
+            assert!(started.elapsed() < deadline);
+        }
     }
 
     async fn loopback_sshd(key_seed: u8) -> (SocketAddr, tokio::task::JoinHandle<()>) {

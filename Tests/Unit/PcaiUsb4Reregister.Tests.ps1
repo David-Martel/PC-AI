@@ -54,12 +54,10 @@ Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
 }
 
 Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
-    # Protects: the replaced instance's single peer is carried to the new instance as
-    # `register --apply --adapter <new GUID> --peer <name>`, and a still-present, down old adapter
-    # loses only its route to that peer. Detects: peer routes left on a dead instance, routes
-    # never re-added on the new one, or addresses removed from an old adapter. Needs: nothing.
-    # Breadcrumb: Get-PcaiReregisterPlan.
-    It 'carries the one peer forward and withdraws its route from a down old adapter' {
+    # Protects: discovery-driven repair prunes the old route after verified readback.
+    # Detects: heuristic peer assignment or withdrawal before the working route is present.
+    # Needs: mocked native report and route observations. Breadcrumb: Get-PcaiReregisterWithdrawalPlan.
+    It 'withdraws the old route only after a unique live binding and replacement readback' {
         $adapters = @((New-Adapter $script:NewGuid 23), (New-Adapter $script:OldGuid 6 -Status 'Disconnected'))
         $v6 = @{ 23 = (New-V6); 6 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128', 'fd00:7462:7032::99/128')) }
         $ledger = @($script:Ledger[0], [pscustomobject]@{ guid = 'gone'; mac = 'x'; ifIndex = 9; routes = @() })
@@ -67,11 +65,28 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
         $steps = Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $script:UlaToPeer
         $register = @($steps | Where-Object Kind -eq 'Register')
         $register.Count | Should -Be 1
-        $register[0].Arguments | Should -Be @('register', '--apply', '--adapter', $script:NewGuid, '--peer', 'dtm-p1gen9', '--compact')
-        $withdraw = @($steps | Where-Object Kind -eq 'Withdraw')
+        $register[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        @($steps | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
+
+        $report = [pscustomobject]@{
+            Adapters = @([pscustomobject]@{ InterfaceIndex = 23; AdapterGuid = $script:NewGuid }, [pscustomobject]@{ InterfaceIndex = 6; AdapterGuid = $script:OldGuid })
+            DiscoveredPeers = @(
+                [pscustomobject]@{ InterfaceIndex = 23; PeerName = 'dtm-p1gen9'; VerifiedHandshake = $true; IsKnownFleetPeer = $true }
+                [pscustomobject]@{ InterfaceIndex = 6; PeerName = 'dtm-p1gen9'; VerifiedHandshake = $false; IsKnownFleetPeer = $true }
+            )
+        }
+        $bindings = @(Get-PcaiVerifiedUsb4Bindings -Report $report)
+        @(Get-PcaiReregisterWithdrawalPlan -Before $c -After $c -Bindings $bindings -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $v6[23] = New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')
+        $after = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity
+        @(Get-PcaiReregisterWithdrawalPlan -Before $c -After $after -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $ambiguous = $bindings + [pscustomobject]@{ InterfaceIndex = 6; Guid = $script:OldGuid; Peer = 'dtm-p1gen9' }
+        @(Get-PcaiReregisterWithdrawalPlan -Before $c -After $after -Bindings $ambiguous -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $withdraw = @(Get-PcaiReregisterWithdrawalPlan -Before $c -After $after -Bindings $bindings -UlaToPeer $script:UlaToPeer)
         $withdraw.Count | Should -Be 1
         $withdraw[0].Prefix | Should -Be 'fd00:7462:7032::9/128'
         $withdraw[0].InterfaceIndex | Should -Be 6
+        $withdraw[0].BoundGuid | Should -Be $script:NewGuid
     }
 
     # Protects: an ambiguous carry (two peers) never guesses: discovery binds peers instead.
@@ -84,6 +99,21 @@ Describe 'Get-PcaiReregisterPlan' -Tag 'Unit', 'Portable' {
         $c = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6) } -LocalIdentity $script:Identity
         $steps = Get-PcaiReregisterPlan -Comparison $c -UlaToPeer $script:UlaToPeer -RegistryPath 'C:\ProgramData\pcai-usb4\thunderbolt-peers.json'
         $steps[0].Arguments[-2..-1] | Should -Be @('--registry', 'C:\ProgramData\pcai-usb4\thunderbolt-peers.json')
+    }
+
+    # Protects: historical routes do not authorize a peer binding on either of two new links.
+    # Detects: one historical peer being explicitly assigned to both links with empty discovery.
+    # Needs: only in-memory adapters. Breadcrumb: Get-PcaiReregisterPlan.
+    It 'lets native discovery decide instead of binding one historical peer to two new adapters' {
+        $other = '33333333-0000-0000-0000-000000000003'
+        $adapters = @((New-Adapter $script:NewGuid 23), (New-Adapter $other 24))
+        $comparison = Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter $adapters -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer
+        $steps = Get-PcaiReregisterPlan -Comparison $comparison -UlaToPeer $script:UlaToPeer
+        @($steps | Where-Object Kind -eq 'Withdraw').Count | Should -Be 0
+        @($steps | Where-Object Kind -eq 'Register').Count | Should -Be 1
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].CarriedPeers | Should -Be @('dtm-p1gen9')
+        @((Update-PcaiInstanceLedger -Comparison $comparison -UlaToPeer $script:UlaToPeer) | Where-Object pendingRepair).Count | Should -Be 2
     }
 
     It 'falls back to discovery when the replaced instances carried more than one peer' {
@@ -158,7 +188,8 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $second.Adapters[0].Instance | Should -Be 'PendingRepair'
         $steps = Get-PcaiReregisterPlan -Comparison $second -UlaToPeer $script:UlaToPeer
         $steps.Count | Should -Be 1
-        $steps[0].Arguments | Should -Be @('register', '--apply', '--adapter', $script:NewGuid, '--peer', 'dtm-p1gen9', '--compact')
+        $steps[0].Arguments | Should -Be @('register', '--apply', '--compact')
+        $steps[0].CarriedPeers | Should -Be @('dtm-p1gen9')
         # Once registration restored the addresses and the carried peer route, the pending flag
         # clears and nothing more is planned (addresses alone are not enough: codex review of #466).
         $done = Compare-PcaiUsb4Instance -Ledger $ledger -Adapter @(New-Adapter $script:NewGuid 23) -Ipv6State @{ 23 = (New-V6 -Addresses $script:Identity.LinkLocal -HostRoutes @('fd00:7462:7032::9/128')) } -LocalIdentity $script:Identity
@@ -270,7 +301,8 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
         $r = Invoke-PcaiReregisterCheck -Root $root -Config ([pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }) -Adapter @(New-Adapter $script:NewGuid 23) -RunMode 'Observe' -Policy $policy
         $r.State | Should -Be 'NeedsReregistration'
-        $r.Guidance[0] | Should -Match "register --apply --adapter $script:NewGuid --peer dtm-p1gen9"
+        $r.Guidance[0] | Should -Match 'register --apply --compact'
+        $r.Guidance[0] | Should -Not -Match '--peer|--adapter'
         Should -Invoke Invoke-PcaiReregisterStep -Times 0
         $stored = Get-Content -LiteralPath (Join-Path $root 'usb4-instances.json') -Raw | ConvertFrom-Json
         $stored.instances[0].guid | Should -Be $script:NewGuid

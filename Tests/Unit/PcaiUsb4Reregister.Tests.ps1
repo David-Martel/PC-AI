@@ -190,6 +190,29 @@ Describe 'Re-registration ledger and journal' -Tag 'Unit', 'Portable' {
         $r.Guidance[0] | Should -Match 'not admin-owned'
     }
 
+    # Protects: privileged identity queries require custody of the executable and its directory.
+    # Detects: a trusted executable running from a writable directory. Needs: Windows and mocks.
+    # Breadcrumb: Invoke-PcaiReregisterCheck and Test-PcaiAdminOwnedPath.
+    It 'checks the binary directory before privileged identity (<Case>)' -Skip:(-not $IsWindows) -TestCases @(
+        @{ Case = 'unsafe directory in Apply'; Mode = 'Apply'; Elevated = $false; DirectoryTrusted = $false; ExpectedCalls = 0 }
+        @{ Case = 'unsafe directory in elevated Observe'; Mode = 'Observe'; Elevated = $true; DirectoryTrusted = $false; ExpectedCalls = 0 }
+        @{ Case = 'trusted directory in Apply'; Mode = 'Apply'; Elevated = $true; DirectoryTrusted = $true; ExpectedCalls = 1 }
+        @{ Case = 'trusted directory in elevated Observe'; Mode = 'Observe'; Elevated = $true; DirectoryTrusted = $true; ExpectedCalls = 1 }
+    ) {
+        Mock Resolve-PcaiTbPath { 'C:\fixture\bin\pcai-tb.exe' }
+        Mock Resolve-PcaiRegistryPath { $null }
+        Mock Test-PcaiAdminOwnedPath { $false }
+        Mock Test-PcaiAdminOwnedPath { $true } -ParameterFilter { $Path -eq 'C:\fixture\bin\pcai-tb.exe' }
+        Mock Test-PcaiAdminOwnedPath { $DirectoryTrusted } -ParameterFilter { $Path -eq 'C:\fixture\bin' }
+        Mock Test-PcaiElevated { $Elevated }
+        Mock Invoke-PcaiBoundedCommand { [pscustomobject]@{ ExitCode = 1; Stdout = ''; Stderr = 'fixture'; TimedOut = $false } }
+        $config = [pscustomobject]@{ pcaiTbPath = $null; registryPath = $null }
+        $policy = [pscustomobject]@{ Enabled = $true; Reason = 'fixture' }
+        $result = Invoke-PcaiReregisterCheck -Root $TestDrive -Config $config -Adapter @(New-Adapter $script:NewGuid 23) -RunMode $Mode -RootTrusted $true -Policy $policy
+        Should -Invoke Invoke-PcaiBoundedCommand -Times $ExpectedCalls -Exactly -ParameterFilter { $ArgumentList[0] -eq 'identity' }
+        $result.State | Should -Be 'Unavailable'
+    }
+
     # Protects: an unprivileged Observe run may still read identity from a user's pcai-tb.
     # Detects: the custody gate breaking the ordinary per-user check. Needs: Windows; mocks.
     # Breadcrumb: Invoke-PcaiReregisterCheck.

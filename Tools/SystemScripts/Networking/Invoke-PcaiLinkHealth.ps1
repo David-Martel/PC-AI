@@ -811,7 +811,11 @@ function Resolve-PcaiTbPath {
         $candidates.Add((Join-Path $HOME "bin/$exe"))
         $candidates.Add((Join-Path $HOME ".local/bin/$exe"))
     }
-    foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c } }
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
+            return (Get-Item -LiteralPath $c -Force).FullName
+        }
+    }
     return $null
 }
 
@@ -1156,7 +1160,7 @@ function Update-PcaiInstanceLedger {
     param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{})
     $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
     $upRoutes = @($Comparison.Adapters | Where-Object Status -eq 'Up' | ForEach-Object HostRoutes)
-    return , @(
+    $present = @(
         foreach ($a in $Comparison.Adapters) {
             $routes = @($a.HostRoutes)
             # A down adapter's live routes are not authoritative: a repair elsewhere may have
@@ -1166,10 +1170,14 @@ function Update-PcaiInstanceLedger {
             if ($pendingRepair) { $routes = @(@($routes) + @($a.PreviousRoutes) + @($a.RequiredRoutes) + $inherited | Where-Object { $_ } | Sort-Object -Unique) }
             [pscustomobject]@{ guid = $a.Guid; mac = $a.Mac; ifIndex = $a.InterfaceIndex; routes = @($routes); pendingRepair = [bool]$pendingRepair }
         }
-        # Windows can remove an old adapter one poll before it exposes the replacement. Keep its
-        # registered peer routes until an Up adapter actually carries them.
+    )
+    $coveredRoutes = $upRoutes + @($present | Where-Object pendingRepair | ForEach-Object routes)
+    return , @(
+        $present
+        # Windows can remove an adapter before it exposes the replacement. Keep any old peer route
+        # until an Up adapter carries it or a present pending record carries its repair obligation.
         foreach ($absent in $Comparison.Replaced) {
-            $routes = @($absent.routes | Where-Object { $_ -and $_ -notin $upRoutes -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) })
+            $routes = @($absent.routes | Where-Object { $_ -and $_ -notin $coveredRoutes -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) })
             if ($routes.Count) {
                 [pscustomobject]@{ guid = $absent.guid; mac = $absent.mac; ifIndex = $absent.ifIndex; routes = $routes; pendingRepair = $true }
             }
@@ -1193,13 +1201,14 @@ function Invoke-PcaiReregisterCheck {
     if (-not $IsWindows -or -not $Adapter.Count) { return [pscustomobject]$result }
     $pcaiTb = Resolve-PcaiTbPath -Configured $Config.pcaiTbPath -RunMode $RunMode
     if (-not $pcaiTb) { $result.State = 'Unavailable'; $result.Guidance = @('pcai-tb not found; re-registration check skipped'); return [pscustomobject]$result }
-    # Custody before ANY invocation: a privileged run (the SYSTEM Apply task, or any elevated
-    # process) executes only an admin-owned binary, even for the read-only `identity` call.
+    # Privileged identity and Apply both require an admin-owned executable and directory.
+    # Check the directory directly because an ancestor may otherwise allow users to add files.
     $privileged = $RunMode -eq 'Apply' -or (Test-PcaiElevated)
-    $binaryTrusted = [bool](Test-PcaiAdminOwnedPath -Path $pcaiTb)
+    $binaryDirectory = Split-Path -Parent $pcaiTb
+    $binaryTrusted = [bool]($binaryDirectory -and (Test-PcaiAdminOwnedPath -Path $pcaiTb) -and (Test-PcaiAdminOwnedPath -Path $binaryDirectory))
     if ($privileged -and -not $binaryTrusted) {
         $result.State = 'Unavailable'
-        $result.Guidance = @("pcai-tb at $pcaiTb is not admin-owned; a privileged run never executes it. Place an admin-owned copy at %ProgramData%\pcai-usb4\bin or set pcaiTbPath")
+        $result.Guidance = @("pcai-tb at $pcaiTb or its directory is not admin-owned or is writable by another account. Use a protected executable and directory at %ProgramData%\pcai-usb4\bin or set pcaiTbPath")
         return [pscustomobject]$result
     }
     $registry = Resolve-PcaiRegistryPath -Configured $Config.registryPath -RunMode $RunMode

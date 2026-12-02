@@ -61,6 +61,51 @@
       "receipt": "../../docs/native-process-validation.md",
       "reviewed_utc": "2026-10-17",
       "validation": "Independent actual process probe passes exact dual streams/nonzero/timeout-PID-exit; root full52PASS0skip with real core. Historical sequential-drain mutation hangs under external18s supervisor. Windows current-head execution pending."
+    },
+    {
+      "selector": "captures both streams exactly at the independent character limit",
+      "test_path": "Tests/Unit/VigilBoundedProcess.Tests.ps1",
+      "test_sha256": "43de31d0772a962a98335b7355e7faf43b74d7121c4b0d1a25e65b301b334ff9",
+      "source_path": "Tools/SystemScripts/Networking/Invoke-VigilBoundedProcess.ps1",
+      "source_sha256": "9e8541393704dfe09b224cd3bb663235b896ae0ae0d37e032a7205e3b74526a4",
+      "base_commit": "04365b48e3a174bfcba5fdc9a69b04edd1872818",
+      "disposition": "keep",
+      "reviewer": "Codex codex-p1gen9-integration",
+      "reviewer_type": "independent agent",
+      "scope": "Real Windows child emits 64 UTF-16 units of decoded non-ASCII text on each pipe and returns the original nonzero status.",
+      "receipt": "../../docs/usb4/ssh-process-capture.md",
+      "reviewed_utc": "2026-12-02",
+      "validation": "Independent review on signed source 97c0d8a149621d9c398d3cb1a1c873bbfd6887b2. Windows: 10 helper Pester cases passed."
+    },
+    {
+      "selector": "rejects <Stream> overflow and reaps both owned processes before the deadline",
+      "test_path": "Tests/Unit/VigilBoundedProcess.Tests.ps1",
+      "test_sha256": "43de31d0772a962a98335b7355e7faf43b74d7121c4b0d1a25e65b301b334ff9",
+      "source_path": "Tools/SystemScripts/Networking/Invoke-VigilBoundedProcess.ps1",
+      "source_sha256": "9e8541393704dfe09b224cd3bb663235b896ae0ae0d37e032a7205e3b74526a4",
+      "base_commit": "04365b48e3a174bfcba5fdc9a69b04edd1872818",
+      "disposition": "keep",
+      "reviewer": "Codex codex-p1gen9-integration",
+      "reviewer_type": "independent agent",
+      "scope": "The stdout and stderr cases each write 65 units. Both enforce the 64-unit cap and verify that the created leader and descendant exit. Restoring the old wait makes both controls time out.",
+      "receipt": "../../docs/usb4/ssh-process-capture.md",
+      "reviewed_utc": "2026-12-02",
+      "validation": "Independent review on signed source 97c0d8a149621d9c398d3cb1a1c873bbfd6887b2. Windows: 10 helper Pester cases passed."
+    },
+    {
+      "selector": "requires a fresh session for the previous runner while retaining its custody commands",
+      "test_path": "Tests/Unit/VigilBoundedProcess.Tests.ps1",
+      "test_sha256": "43de31d0772a962a98335b7355e7faf43b74d7121c4b0d1a25e65b301b334ff9",
+      "source_path": "Tools/SystemScripts/Networking/Invoke-VigilBoundedProcess.ps1",
+      "source_sha256": "9e8541393704dfe09b224cd3bb663235b896ae0ae0d37e032a7205e3b74526a4",
+      "base_commit": "04365b48e3a174bfcba5fdc9a69b04edd1872818",
+      "disposition": "keep",
+      "reviewer": "Codex codex-p1gen9-integration",
+      "reviewer_type": "independent agent",
+      "scope": "Inert five-argument v3 type refuses new launch and accepts custody retry. An independent run against the actual previous type confirmed the restart diagnostic and old custody queries.",
+      "receipt": "../../docs/usb4/ssh-process-capture.md",
+      "reviewed_utc": "2026-12-02",
+      "validation": "Independent review on signed source 97c0d8a149621d9c398d3cb1a1c873bbfd6887b2. Windows: 10 helper Pester cases passed."
     }
   ]
 }

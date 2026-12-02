@@ -792,7 +792,6 @@ pub async fn register_local_thunderbolt_fabric(
 ///
 /// # Errors
 /// Fails on ambiguous or absent scoped targets, conflicting modes, or discovery errors.
-#[allow(clippy::too_many_arguments)]
 pub async fn register_local_thunderbolt_fabric_scoped(
     apply: bool,
     mtu_bytes: u32,

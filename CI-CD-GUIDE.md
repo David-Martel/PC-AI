@@ -133,6 +133,12 @@ These files stay in the repository and run again if re-enabled; do not treat the
   assets.
 - **`changelog.yml`** (Changelog): regenerates `CHANGELOG.md` with git-cliff on pushes to `main`.
 
+The Rust advisory audits in `ci.yml` (`deploy-runtime`), `maintenance.yml` (`security-scan`), and `rust-guidelines.yml`
+(`guidelines-check`) fetch the official SHA-256 pinned `cargo-audit v0.23.0` release binary from `rustsec/rustsec` into
+job-scoped `RUNNER_TEMP` scratch and verify its digest and `--version` before running, replacing source builds.
+`Tests/Unit/PrebuiltCargoAudit.Tests.ps1` enforces this policy (with synthetic positive and negative controls) and runs
+in `linux-ci.yml` via `Tests/linux-ci-pester.txt`.
+
 Run the equivalent checks locally when a disabled workflow would have covered your change:
 
 ```powershell

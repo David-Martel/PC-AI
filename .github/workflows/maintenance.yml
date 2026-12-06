@@ -58,15 +58,45 @@ jobs:
       # $LASTEXITCODE deliberately on the paths that should not fail.
       - name: Cargo Audit (Rust Dependencies)
         shell: pwsh
+        timeout-minutes: 10
         run: |
-          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-              Write-Host "Rust not available, skipping cargo audit" -ForegroundColor Yellow
-              exit 0
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $expectedVersion = 'cargo-audit 0.23.0'
+          $expectedDigest = 'aafeb61206730029601a72e669a12231f8674427e6248d02f6cb382cb36d56b4'
+          $asset = 'cargo-audit-x86_64-pc-windows-msvc-v0.23.0'
+          $url = 'https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-pc-windows-msvc-v0.23.0.zip'
+          $scratch = Join-Path $env:RUNNER_TEMP ('cargo-audit-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          $auditExit = 1
+          try {
+              $archive = Join-Path $scratch "$asset.zip"
+              Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -RetryIntervalSec 5 -TimeoutSec 45
+              $actualDigest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actualDigest -ne $expectedDigest) {
+                  throw "cargo-audit SHA-256 mismatch: expected $expectedDigest, got $actualDigest"
+              }
+              $extractDir = Join-Path $scratch 'extract'
+              Expand-Archive -LiteralPath $archive -DestinationPath $extractDir -Force
+              $exe = Join-Path $extractDir "$asset/cargo-audit.exe"
+              if (-not (Test-Path -LiteralPath $exe)) {
+                  throw "Expected cargo-audit binary not found at $exe"
+              }
+              $version = (& $exe --version | Out-String).Trim()
+              if ($LASTEXITCODE -ne 0 -or $version -ne $expectedVersion) {
+                  throw "Unexpected cargo-audit version: $version"
+              }
+              Push-Location Native/pcai_core
+              try {
+                  & $exe audit
+                  $auditExit = $LASTEXITCODE
+              } finally {
+                  Pop-Location
+              }
+          } finally {
+              Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
           }
-          cargo install cargo-audit --quiet 2>$null
-          Set-Location Native/pcai_core
-          cargo audit
-          if ($LASTEXITCODE -ne 0) {
+          if ($auditExit -ne 0) {
               Write-Host "cargo audit reported vulnerabilities; fix or add an accepted exception to audit.toml." -ForegroundColor Red
               exit 1
           }

@@ -2,26 +2,231 @@
 
 BeforeDiscovery {
     $workflowDir = Join-Path $PSScriptRoot '../../.github/workflows'
-    $script:PullRequestWorkflows = foreach ($file in Get-ChildItem -LiteralPath $workflowDir -Filter '*.yml') {
-        $text = Get-Content -LiteralPath $file.FullName -Raw
-        $on = [regex]::Match($text, '(?ms)^on:\s*\r?\n(?<body>.*?)(?=^\S)').Groups['body'].Value
-        if ($on -match '(?m)^  pull_request(_target)?:') {
-            @{ Name = $file.Name; Text = $text }
+    $workflowFiles = @(
+        Get-ChildItem -LiteralPath $workflowDir -File |
+            Where-Object { $_.Extension -in '.yml', '.yaml' } |
+            Sort-Object Name
+    )
+    $script:PullRequestWorkflows = @(
+        foreach ($file in $workflowFiles) {
+            $text = Get-Content -LiteralPath $file.FullName -Raw
+            $on = [regex]::Match($text, '(?ms)^on:\s*\r?\n(?<body>.*?)(?=^\S|\z)').Groups['body'].Value
+            $isPr = ($on -match '(?m)^  pull_request(_target)?:') -or
+                ($text -match '(?m)^on:\s*(?:\[[^\]]*\bpull_request(?:_target)?\b[^\]]*\]|pull_request(?:_target)?\s*$)')
+            if ($isPr) {
+                @{ Name = $file.Name; Text = $text }
+            }
+        }
+    )
+}
+
+BeforeAll {
+    <#
+    .SYNOPSIS
+        Evaluates whether a GitHub Actions workflow enforces PR-safe concurrency cancellation.
+    #>
+    function Test-WorkflowConcurrencyPolicy {
+        param(
+            [Parameter(Mandatory)]
+            [string]$Name,
+            [Parameter(Mandatory)]
+            [string]$Text,
+            [string[]]$AllowUnconditionalCancelOnMixedPush = @('linux-ci.yml')
+        )
+
+        $reasons = [System.Collections.Generic.List[string]]::new()
+        $on = [regex]::Match($Text, '(?ms)^on:\s*\r?\n(?<body>.*?)(?=^\S|\z)').Groups['body'].Value
+        $hasPullRequest = ($on -match '(?m)^  pull_request(_target)?:') -or
+            ($Text -match '(?m)^on:\s*(?:\[[^\]]*\bpull_request(?:_target)?\b[^\]]*\]|pull_request(?:_target)?\s*$)')
+        $hasPush = ($on -match '(?m)^  push:') -or
+            ($Text -match '(?m)^on:\s*\[[^\]]*\bpush\b[^\]]*\]')
+
+        if (-not $hasPullRequest) {
+            return [PSCustomObject]@{
+                Compliant      = $true
+                Reasons        = @()
+                HasPullRequest = $false
+                HasPush        = $hasPush
+            }
+        }
+
+        $block = [regex]::Match($Text, '(?ms)^concurrency:\s*\r?\n(?<body>(?:^  .*\r?\n?)+)').Groups['body'].Value
+        if ([string]::IsNullOrWhiteSpace($block)) {
+            $reasons.Add("$Name runs on pull_request and needs a top-level concurrency group")
+        } else {
+            $groupMatch = [regex]::Match($block, '(?m)^  group:[ \t]+(?<val>[^\r\n]+)\r?$')
+            $groupVal = if ($groupMatch.Success) { $groupMatch.Groups['val'].Value.Trim() } else { '' }
+            if ([string]::IsNullOrWhiteSpace($groupVal) -or $groupVal -in @('""', "''")) {
+                $reasons.Add("$Name concurrency block needs a non-empty group")
+            }
+
+            $cancelMatch = [regex]::Match($block, '(?m)^  cancel-in-progress:[ \t]+(?<val>[^\r\n]+)\r?$')
+            if (-not $cancelMatch.Success) {
+                $reasons.Add("$Name concurrency block needs cancel-in-progress")
+            } else {
+                $val = $cancelMatch.Groups['val'].Value.Trim()
+                $isPrConditional = $val -match '^\$\{\{\s*github\.event_name\s*==\s*''pull_request(?:_target)?''(?:\s*\|\|\s*github\.event_name\s*==\s*''pull_request(?:_target)?'')?\s*\}\}$'
+                if ($isPrConditional) {
+                    # Cancels superseded PR runs without cancelling main push, schedule, or dispatch runs.
+                } elseif ($val -eq 'true') {
+                    if ($hasPush -and ($Name -notin $AllowUnconditionalCancelOnMixedPush)) {
+                        $reasons.Add("$Name triggers on both pull_request and push and must not unconditionally cancel push runs")
+                    }
+                } else {
+                    $reasons.Add("$Name concurrency block must cancel superseded pull_request runs (found cancel-in-progress: $val)")
+                }
+            }
+        }
+
+        return [PSCustomObject]@{
+            Compliant      = ($reasons.Count -eq 0)
+            Reasons        = @($reasons)
+            HasPullRequest = $hasPullRequest
+            HasPush        = $hasPush
         }
     }
 }
 
 Describe 'Pull-request workflows cancel superseded runs' -Tag 'Unit', 'Portable' {
     # Protects: A rebased or re-pushed pull request (Dependabot rebases its branches on every main change) cancels
-    # the run it superseded instead of letting both occupy the self-hosted pc-ai runners.
-    # Detects: A pull_request workflow with no top-level concurrency group, or one that never cancels. 37 Dependabot
-    # runs between 2026-11-10 and 2026-11-12 came from only 7 branches, and seven PR workflows had no group.
-    # Needs: PowerShell 7 and Pester 5; reads the workflow files only.
+    # the run it superseded instead of letting both occupy the self-hosted pc-ai runners, while mixed push+PR
+    # workflows avoid cancelling main push runs (except linux-ci.yml's documented single-runner serialization).
+    # Detects: A pull_request workflow with no top-level concurrency group, an empty group, cancel-in-progress: false,
+    # unconditional cancel-in-progress: true on a new mixed pull_request+push workflow, or this guard falling out of
+    # Tests/linux-ci-pester.txt.
+    # Needs: PowerShell 7 and Pester 5+; reads the workflow files and Tests/linux-ci-pester.txt only.
     # Breadcrumb: .github/workflows/*.yml (the ci.yml and rust-guidelines.yml groups are the convention).
+    It 'is registered in Tests/linux-ci-pester.txt so linux-ci.yml enforces it on every PR' {
+        $listPath = Join-Path $PSScriptRoot '../linux-ci-pester.txt'
+        $entries = @(
+            Get-Content -LiteralPath $listPath |
+                ForEach-Object { $_.Trim() } |
+                Where-Object { $_ -and -not $_.StartsWith('#') }
+        )
+        $entries | Should -Contain 'WorkflowConcurrency.Tests.ps1' -Because 'ci.yml is disabled, so linux-ci.yml pester-lint only runs files listed in Tests/linux-ci-pester.txt'
+    }
+
+    It 'discovers pull_request workflows so the check cannot pass vacuously' -ForEach @(@{ Count = $script:PullRequestWorkflows.Count }) {
+        $Count | Should -BeGreaterThan 0 -Because '.github/workflows must yield at least one pull_request workflow'
+    }
+
     It '<Name> has a concurrency group that cancels superseded pull-request runs' -ForEach $script:PullRequestWorkflows {
-        $block = [regex]::Match($Text, '(?ms)^concurrency:\s*\r?\n(?<body>(?:^  .*\r?\n?)+)').Groups['body'].Value
-        $block | Should -Not -BeNullOrEmpty -Because "$Name runs on pull_request and needs a top-level concurrency group"
-        $block | Should -Match '(?m)^  group: \S+'
-        $block | Should -Match '(?m)^  cancel-in-progress: (true|\$\{\{ github\.event_name == ''pull_request'' \}\})\s*$'
+        $result = Test-WorkflowConcurrencyPolicy -Name $Name -Text $Text
+        $result.Compliant | Should -BeTrue -Because ($result.Reasons -join '; ')
+    }
+
+    Context 'Positive controls for concurrency policy checks' {
+        It 'rejects a pull_request workflow missing a concurrency block' {
+            $yaml = @"
+name: Missing Concurrency
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-missing.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match 'needs a top-level concurrency group'
+        }
+
+        It 'rejects a pull_request workflow with an empty concurrency group' {
+            $yaml = @"
+name: Empty Group
+on:
+  pull_request:
+    branches: [main]
+concurrency:
+  group:
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-empty-group.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match 'non-empty group'
+        }
+
+        It 'rejects a pull_request workflow with cancel-in-progress: false' {
+            $yaml = @"
+name: Never Cancels
+on:
+  pull_request:
+    branches: [main]
+concurrency:
+  group: never-cancels-`${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-false.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match 'must cancel superseded pull_request runs'
+        }
+
+        It 'rejects a mixed pull_request and push workflow with unconditional cancel-in-progress: true' {
+            $yaml = @"
+name: Mixed Push Unconditional Cancel
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+concurrency:
+  group: mixed-`${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-mixed.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match 'must not unconditionally cancel push runs'
+        }
+
+        It 'accepts a mixed pull_request and push workflow with PR-scoped cancel-in-progress' {
+            $yaml = @"
+name: Mixed Push PR Scoped Cancel
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+concurrency:
+  group: mixed-`${{ github.ref }}
+  cancel-in-progress: `${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-mixed-ok.yml' -Text $yaml
+            $result.Compliant | Should -BeTrue -Because ($result.Reasons -join '; ')
+        }
+
+        It 'accepts a pull_request-only workflow with cancel-in-progress: true' {
+            $yaml = @"
+name: PR Only Cancel
+on:
+  pull_request:
+    branches: [main]
+concurrency:
+  group: pr-only-`${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-pr-only.yml' -Text $yaml
+            $result.Compliant | Should -BeTrue -Because ($result.Reasons -join '; ')
+        }
     }
 }

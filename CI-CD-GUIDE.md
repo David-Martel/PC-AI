@@ -64,6 +64,11 @@ are disabled.
 Contract workflows run Linux legs on the `pc-ai-local` self-hosted runner when `PCAI_LINUX_RUNNER_ENABLED` is `true`
 for trusted (non-fork) pull requests, and on `ubuntu-latest` otherwise; their Windows legs use `windows-latest`.
 
+Every `pull_request`-triggered workflow declares a top-level `concurrency:` group so rebased or re-pushed PR runs
+cancel superseded runs without cancelling `push` to `main` runs (`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`,
+with `linux-ci.yml` as the documented single-runner exception). `Tests/Unit/WorkflowConcurrency.Tests.ps1` enforces
+this policy (with synthetic positive controls) and runs in `linux-ci.yml` via `Tests/linux-ci-pester.txt`.
+
 ### Active workflows
 
 #### `linux-ci.yml` (CI (Linux self-hosted))

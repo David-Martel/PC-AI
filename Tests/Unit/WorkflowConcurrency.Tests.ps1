@@ -12,7 +12,7 @@ BeforeDiscovery {
             $text = Get-Content -LiteralPath $file.FullName -Raw
             $on = [regex]::Match($text, '(?ms)^on:\s*\r?\n(?<body>.*?)(?=^\S|\z)').Groups['body'].Value
             $isPr = ($on -match '(?m)^  pull_request(_target)?:') -or
-                ($text -match '(?m)^on:\s*(?:\[[^\]]*\bpull_request(?:_target)?\b[^\]]*\]|pull_request(?:_target)?\s*$)')
+                ($text -match '(?m)^on:[ \t]*(?:\[[^\]]*\bpull_request(?:_target)?\b[^\]]*\]|pull_request(?:_target)?[ \t]*(?:#[^\r\n]*)?)\r?$')
             if ($isPr) {
                 @{ Name = $file.Name; Text = $text }
             }
@@ -36,23 +36,32 @@ BeforeAll {
 
         $reasons = [System.Collections.Generic.List[string]]::new()
         $on = [regex]::Match($Text, '(?ms)^on:\s*\r?\n(?<body>.*?)(?=^\S|\z)').Groups['body'].Value
-        $hasPullRequest = ($on -match '(?m)^  pull_request(_target)?:') -or
-            ($Text -match '(?m)^on:\s*(?:\[[^\]]*\bpull_request(?:_target)?\b[^\]]*\]|pull_request(?:_target)?\s*$)')
+        $declaredPrEvents = [System.Collections.Generic.List[string]]::new()
+        foreach ($evt in @('pull_request', 'pull_request_target')) {
+            $escapedEvt = [regex]::Escape($evt)
+            $inBlock = $on -match "(?m)^  ${escapedEvt}:"
+            $inInline = $Text -match "(?m)^on:[ \t]*(?:\[[^\]]*\b${escapedEvt}\b[^\]]*\]|${escapedEvt}[ \t]*(?:#[^\r\n]*)?)\r?$"
+            if ($inBlock -or $inInline) {
+                $declaredPrEvents.Add($evt)
+            }
+        }
+        $hasPullRequest = $declaredPrEvents.Count -gt 0
         $hasPush = ($on -match '(?m)^  push:') -or
-            ($Text -match '(?m)^on:\s*\[[^\]]*\bpush\b[^\]]*\]')
+            ($Text -match '(?m)^on:[ \t]*(?:\[[^\]]*\bpush\b[^\]]*\]|push[ \t]*(?:#[^\r\n]*)?)\r?$')
 
         if (-not $hasPullRequest) {
             return [PSCustomObject]@{
-                Compliant      = $true
-                Reasons        = @()
-                HasPullRequest = $false
-                HasPush        = $hasPush
+                Compliant         = $true
+                Reasons           = @()
+                HasPullRequest    = $false
+                HasPush           = $hasPush
+                PullRequestEvents = @()
             }
         }
 
         $block = [regex]::Match($Text, '(?ms)^concurrency:\s*\r?\n(?<body>(?:^  .*\r?\n?)+)').Groups['body'].Value
         if ([string]::IsNullOrWhiteSpace($block)) {
-            $reasons.Add("$Name runs on pull_request and needs a top-level concurrency group")
+            $reasons.Add("$Name runs on $($declaredPrEvents -join '/') and needs a top-level concurrency group")
         } else {
             $groupMatch = [regex]::Match($block, '(?m)^  group:[ \t]+(?<val>[^\r\n]+)\r?$')
             $groupVal = if ($groupMatch.Success) { $groupMatch.Groups['val'].Value.Trim() } else { '' }
@@ -65,12 +74,23 @@ BeforeAll {
                 $reasons.Add("$Name concurrency block needs cancel-in-progress")
             } else {
                 $val = $cancelMatch.Groups['val'].Value.Trim()
-                $isPrConditional = $val -match '^\$\{\{\s*github\.event_name\s*==\s*''pull_request(?:_target)?''(?:\s*\|\|\s*github\.event_name\s*==\s*''pull_request(?:_target)?'')?\s*\}\}$'
-                if ($isPrConditional) {
-                    # Cancels superseded PR runs without cancelling main push, schedule, or dispatch runs.
+                $prConditionalMatch = [regex]::Match(
+                    $val,
+                    '^\$\{\{\s*(?<expr>github\.event_name\s*==\s*''pull_request(?:_target)?''(?:\s*\|\|\s*github\.event_name\s*==\s*''pull_request(?:_target)?'')*)\s*\}\}$'
+                )
+                if ($prConditionalMatch.Success) {
+                    $coveredPrEvents = @(
+                        [regex]::Matches($prConditionalMatch.Groups['expr'].Value, 'github\.event_name\s*==\s*''(?<evt>pull_request(?:_target)?)''') |
+                            ForEach-Object { $_.Groups['evt'].Value } |
+                            Select-Object -Unique
+                    )
+                    $missingPrEvents = @($declaredPrEvents | Where-Object { $_ -notin $coveredPrEvents })
+                    if ($missingPrEvents.Count -gt 0) {
+                        $reasons.Add("$Name concurrency cancel-in-progress ($val) does not cover declared PR trigger(s): $($missingPrEvents -join ', ')")
+                    }
                 } elseif ($val -eq 'true') {
                     if ($hasPush -and ($Name -notin $AllowUnconditionalCancelOnMixedPush)) {
-                        $reasons.Add("$Name triggers on both pull_request and push and must not unconditionally cancel push runs")
+                        $reasons.Add("$Name triggers on both $($declaredPrEvents -join '/') and push and must not unconditionally cancel push runs")
                     }
                 } else {
                     $reasons.Add("$Name concurrency block must cancel superseded pull_request runs (found cancel-in-progress: $val)")
@@ -79,10 +99,11 @@ BeforeAll {
         }
 
         return [PSCustomObject]@{
-            Compliant      = ($reasons.Count -eq 0)
-            Reasons        = @($reasons)
-            HasPullRequest = $hasPullRequest
-            HasPush        = $hasPush
+            Compliant         = ($reasons.Count -eq 0)
+            Reasons           = @($reasons)
+            HasPullRequest    = $hasPullRequest
+            HasPush           = $hasPush
+            PullRequestEvents = @($declaredPrEvents)
         }
     }
 }
@@ -91,8 +112,9 @@ Describe 'Pull-request workflows cancel superseded runs' -Tag 'Unit', 'Portable'
     # Protects: A rebased or re-pushed pull request (Dependabot rebases its branches on every main change) cancels
     # the run it superseded instead of letting both occupy the self-hosted pc-ai runners, while mixed push+PR
     # workflows avoid cancelling main push runs (except linux-ci.yml's documented single-runner serialization).
-    # Detects: A pull_request workflow with no top-level concurrency group, an empty group, cancel-in-progress: false,
-    # unconditional cancel-in-progress: true on a new mixed pull_request+push workflow, or this guard falling out of
+    # Detects: A pull_request/pull_request_target workflow with no top-level concurrency group, an empty group,
+    # cancel-in-progress: false, a cancel-in-progress expression that omits one of the workflow's declared PR triggers,
+    # unconditional cancel-in-progress: true on a new mixed PR+push workflow, or this guard falling out of
     # Tests/linux-ci-pester.txt.
     # Needs: PowerShell 7 and Pester 5+; reads the workflow files and Tests/linux-ci-pester.txt only.
     # Breadcrumb: .github/workflows/*.yml (the ci.yml and rust-guidelines.yml groups are the convention).
@@ -226,6 +248,107 @@ jobs:
     steps: []
 "@
             $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-pr-only.yml' -Text $yaml
+            $result.Compliant | Should -BeTrue -Because ($result.Reasons -join '; ')
+        }
+
+        It 'rejects a pull_request workflow when cancel-in-progress only checks pull_request_target' {
+            $yaml = @"
+name: Mismatched PR Target Condition
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+concurrency:
+  group: mismatch-pr-`${{ github.ref }}
+  cancel-in-progress: `${{ github.event_name == 'pull_request_target' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-mismatch-pr.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match 'does not cover declared PR trigger.*pull_request'
+        }
+
+        It 'rejects a pull_request_target workflow when cancel-in-progress only checks pull_request' {
+            $yaml = @"
+name: Mismatched PR Condition
+on:
+  pull_request_target:
+    branches: [main]
+concurrency:
+  group: mismatch-pr-target-`${{ github.ref }}
+  cancel-in-progress: `${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-mismatch-pr-target.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match 'does not cover declared PR trigger.*pull_request_target'
+        }
+
+        It 'rejects a workflow with both pull_request and pull_request_target when cancel-in-progress only covers one' -ForEach @(
+            @{ Expr = "`${{ github.event_name == 'pull_request' }}"; Missing = 'pull_request_target' }
+            @{ Expr = "`${{ github.event_name == 'pull_request_target' }}"; Missing = 'pull_request' }
+            @{ Expr = "`${{ github.event_name == 'pull_request' || github.event_name == 'pull_request' }}"; Missing = 'pull_request_target' }
+        ) {
+            $yaml = @"
+name: Both PR Events Partial Cancel
+on:
+  pull_request:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+concurrency:
+  group: both-pr-`${{ github.ref }}
+  cancel-in-progress: $Expr
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-both-partial.yml' -Text $yaml
+            $result.Compliant | Should -BeFalse
+            ($result.Reasons -join '; ') | Should -Match "does not cover declared PR trigger.*$Missing"
+        }
+
+        It 'accepts a pull_request_target-only workflow when cancel-in-progress checks pull_request_target' {
+            $yaml = @"
+name: PR Target Matched Cancel
+on:
+  pull_request_target:
+    branches: [main]
+  push:
+    branches: [main]
+concurrency:
+  group: pr-target-ok-`${{ github.ref }}
+  cancel-in-progress: `${{ github.event_name == 'pull_request_target' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-pr-target-ok.yml' -Text $yaml
+            $result.Compliant | Should -BeTrue -Because ($result.Reasons -join '; ')
+        }
+
+        It 'accepts a workflow with both pull_request and pull_request_target when cancel-in-progress checks both' {
+            $yaml = @"
+name: Both PR Events Matched Cancel
+on: [pull_request, pull_request_target, push]
+concurrency:
+  group: both-pr-ok-`${{ github.ref }}
+  cancel-in-progress: `${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+"@
+            $result = Test-WorkflowConcurrencyPolicy -Name 'synthetic-both-ok.yml' -Text $yaml
             $result.Compliant | Should -BeTrue -Because ($result.Reasons -join '; ')
         }
     }

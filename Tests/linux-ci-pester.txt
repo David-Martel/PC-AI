@@ -70,3 +70,6 @@ DocAccuracy.Tests.ps1
 # The shared module-isolation helper (Tests/Helpers/Import-PcaiTestModule.ps1) uses only Join-Path and Pester,
 # so its own proof runs here; it plants stale module copies in TestDrive and needs no host module.
 TestModuleIsolation.Tests.ps1
+# Every pull_request workflow must keep a top-level concurrency group cancelling superseded PR runs;
+# reads .github/workflows/*.{yml,yaml} and Tests/linux-ci-pester.txt only.
+WorkflowConcurrency.Tests.ps1

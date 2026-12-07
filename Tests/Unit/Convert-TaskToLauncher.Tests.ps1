@@ -56,6 +56,74 @@ Describe 'ConvertTo-LauncherArguments' {
     }
 }
 
+# Why: on Windows 11 the default terminal is Windows Terminal, so an interactive task that starts pwsh.exe,
+# powershell.exe or another console program directly opens a visible window (-WindowStyle Hidden only hides
+# it after it appears), and closing that window kills a daemon with 0xC000013A. -Direct wraps such actions
+# without a conhost step. Reviewed: dtm-p1gen9 window repair, docs/scheduled-tasks/LAUNCHER.md.
+Describe 'ConvertTo-LauncherArguments -Direct' {
+
+    It 'wraps an unquoted console program and its arguments character for character' {
+        $args0 = '-NoProfile -WindowStyle Hidden -File "C:\Users\me\x y\Start.ps1" -Target carbon'
+        $r = ConvertTo-LauncherArguments -Execute 'C:\tools\pwsh.exe' -Arguments $args0 -Name 'T' -Direct
+        $r | Should -Be "--name `"T`" -- C:\tools\pwsh.exe $args0"
+    }
+
+    It 'quotes a program path that contains spaces and keeps an already-quoted one as is' {
+        ConvertTo-LauncherArguments -Execute 'C:\Program Files\x\postgres.exe' -Arguments '-D C:\d' -Name 'T' -Direct |
+            Should -Be '--name "T" -- "C:\Program Files\x\postgres.exe" -D C:\d'
+        ConvertTo-LauncherArguments -Execute '"C:\Program Files\x\a.exe"' -Arguments '' -Name 'T' -Direct |
+            Should -Be '--name "T" -- "C:\Program Files\x\a.exe"'
+    }
+
+    It 'keeps the conhost conversion for a conhost wrapper even when -Direct is given' {
+        ConvertTo-LauncherArguments -Execute 'conhost.exe' -Arguments '--headless a.exe -x' -Name 'T' -Direct |
+            Should -Be '--name "T" -- a.exe -x'
+    }
+
+    It 'never wraps an action that already runs dtm-task-run' {
+        ConvertTo-LauncherArguments -Execute 'C:\x\dtm-task-run.exe' -Arguments '--name T -- a.exe' -Name 'T' -Direct |
+            Should -BeNullOrEmpty
+        ConvertTo-LauncherArguments -Execute '"C:\x y\DTM-TASK-RUN.EXE"' -Arguments '--name T -- a.exe' -Name 'T' -Direct |
+            Should -BeNullOrEmpty
+    }
+
+    It 'still refuses a non-conhost action without -Direct (positive control for the opt-in)' {
+        ConvertTo-LauncherArguments -Execute 'C:\tools\pwsh.exe' -Arguments '-File x.ps1' -Name 'T' | Should -BeNullOrEmpty
+    }
+}
+
+# Why: the documented default launcher path (deployed\bin) was never created on dtm-p1gen9; the qualified
+# copy lives in deployed\task-launcher\<cohort>. A wrong default made the tool throw "Launcher not found"
+# on the machine that already runs wrapped tasks.
+Describe 'Resolve-LauncherPath' {
+    BeforeAll {
+        $script:dir = Join-Path $TestDrive 'launchers'
+        New-Item -ItemType Directory -Path $script:dir -Force | Out-Null
+        $script:existing = Join-Path $script:dir 'dtm-task-run.exe'
+        Set-Content -LiteralPath $script:existing -Value 'x'
+    }
+
+    It 'returns the requested path when it exists' {
+        Resolve-LauncherPath -Requested $script:existing -InUse @() | Should -Be $script:existing
+    }
+
+    It 'falls back to the single launcher that wrapped tasks already use' {
+        $missing = Join-Path $TestDrive 'bin\dtm-task-run.exe'
+        Resolve-LauncherPath -Requested $missing -InUse @($script:existing, "`"$script:existing`"") | Should -Be $script:existing
+    }
+
+    It 'refuses to guess when wrapped tasks use different launchers' {
+        $other = Join-Path $TestDrive 'other.exe'; Set-Content -LiteralPath $other -Value 'y'
+        $missing = Join-Path $TestDrive 'bin\dtm-task-run.exe'
+        { Resolve-LauncherPath -Requested $missing -InUse @($script:existing, $other) } | Should -Throw '*more than one*'
+    }
+
+    It 'fails with the missing path when nothing is deployed' {
+        $missing = Join-Path $TestDrive 'bin\dtm-task-run.exe'
+        { Resolve-LauncherPath -Requested $missing -InUse @() } | Should -Throw '*Launcher not found*'
+    }
+}
+
 Describe 'Get-DefaultTimeoutSeconds' {
     It 'is the execution time limit minus ten seconds (<Limit>)' -ForEach @(
         @{ Limit = 'PT10M'; Expected = 590 }
@@ -195,6 +263,35 @@ Describe 'Invoke-Conversion against a mocked Task Scheduler' {
         # client-only MSFT_TaskExecAction (no scheduler access) carrying the fields the script passed.
         Mock New-ScheduledTaskAction { New-TestExecAction -Execute $Execute -Argument $Argument -WorkingDirectory $WorkingDirectory }
         Mock Set-ScheduledTask { }
+    }
+
+    It 'tolerates COM-handler actions in the inventory under the script''s strict mode' {
+        # Why: the inventory reads every task's actions; Windows ships tasks whose action is a ComHandler with
+        # no Execute property, and Set-StrictMode -Version Latest turned that read into a terminating error, so
+        # the tool could not run at all on dtm-p1gen9. Detects: an unguarded $action.Execute read.
+        Mock Get-ScheduledTask {
+            & $script:FakeTask
+            [pscustomobject]@{ TaskPath = '\Microsoft\'; TaskName = 'Com'; Actions = @([pscustomobject]@{ ClassId = '{0}' }) }
+        } -ParameterFilter { -not $PesterBoundParameters.ContainsKey('TaskName') }
+        Set-StrictMode -Version Latest
+        try { $rows = @(Invoke-Conversion -WhatIf) } finally { Set-StrictMode -Off }
+        $rows.Count | Should -Be 1
+        Should -Invoke Set-ScheduledTask -Times 0 -Exactly
+    }
+
+    It 'falls back to the in-use launcher under -WhatIf when the default path is missing' {
+        # Why: ForEach-Object -MemberName honours ShouldProcess, so under -WhatIf a member read is skipped and the
+        # fallback list came back empty; the dry run then threw "Launcher not found" on dtm-p1gen9.
+        $inUse = Join-Path $TestDrive 'cohort\dtm-task-run.exe'
+        New-Item -ItemType Directory -Path (Split-Path $inUse) -Force | Out-Null
+        Set-Content -LiteralPath $inUse -Value 'stub'
+        $LauncherPath = Join-Path $TestDrive 'missing-bin\dtm-task-run.exe'
+        Mock Get-ScheduledTask {
+            & $script:FakeTask
+            [pscustomobject]@{ TaskPath = '\'; TaskName = 'Wrapped'; Actions = @([pscustomobject]@{ Execute = $inUse; Arguments = '--name "Wrapped" -- a.exe' }) }
+        } -ParameterFilter { -not $PesterBoundParameters.ContainsKey('TaskName') }
+        $rows = @(Invoke-Conversion -WhatIf)
+        $rows.Count | Should -Be 1
     }
 
     It 'previews under -WhatIf without touching Task Scheduler or the file system' {

@@ -38,8 +38,18 @@ Subset of -TaskName whose failures should also be posted to the agent bus.
 .PARAMETER TimeoutSeconds
 Per-task override: @{ '\Name' = 120 }. 0 disables the launcher timeout for that task.
 
+.PARAMETER Direct
+Also convert a task whose action starts a console program directly, for example
+`pwsh.exe -NoProfile -WindowStyle Hidden -File x.ps1` or `postgres.exe -D <dir>`. Under Windows Terminal as the
+default terminal such a task opens a visible window at every run (-WindowStyle Hidden only hides it after it
+appears), and closing the window kills the child with 0xC000013A. The child command line becomes the program
+(quoted if it contains a space) followed by the task's argument text unchanged. Without -Direct those tasks are
+skipped, as before.
+
 .PARAMETER LauncherPath
-Path of dtm-task-run.exe. Defaults to the deployed copy.
+Path of dtm-task-run.exe. Defaults to the deployed copy. When that file does not exist, the single launcher
+already used by wrapped tasks on this machine is used instead (deployed\task-launcher\<cohort>); the tool
+refuses to choose when wrapped tasks use more than one.
 
 .PARAMETER BackupDir
 Where XML exports go.
@@ -59,6 +69,8 @@ Print this help and exit. The aliases `-h` and `--help` are also accepted.
 .EXAMPLE
 ./Convert-TaskToLauncher.ps1 -TaskName '\LspmuxServer','\Bitwarden-Archive-Refresh' -NotifyBus '\Bitwarden-Archive-Refresh' -DryRun
 .EXAMPLE
+./Convert-TaskToLauncher.ps1 -TaskName '\KDriveWatchdog','\Codex-Local-Memory-RAG' -Direct -DryRun
+.EXAMPLE
 ./Convert-TaskToLauncher.ps1 -TaskName '\Bitwarden-Archive-Refresh' -Revert -DryRun
 #>
 [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
@@ -69,6 +81,7 @@ param(
     [string]$LauncherPath = (Join-Path $env:USERPROFILE '.local\share\pc-ai\deployed\bin\dtm-task-run.exe'),
     [string]$BackupDir = (Join-Path $env:USERPROFILE '.local\state\task-backups'),
     [switch]$Revert,
+    [switch]$Direct,
     [switch]$DryRun,
     [Alias('h', '?')]
     [switch]$Help,
@@ -151,17 +164,45 @@ function ConvertTo-LauncherArguments {
         [AllowEmptyString()][string]$Arguments,
         [Parameter(Mandatory)][string]$Name,
         [int]$TimeoutSeconds = 0,
-        [switch]$NotifyBus
+        [switch]$NotifyBus,
+        # Also wrap a console program the task starts directly (pwsh.exe -File x.ps1, postgres.exe -D ...).
+        [switch]$Direct
     )
-    if ($Execute -notmatch '(?i)(^|[\\/])conhost\.exe"?$') { return $null }
-    if ($Arguments -notmatch '^\s*--headless\s+(?<child>\S.*)$') { return $null }
-    $child = $Matches['child']
+    if ($Execute -match '(?i)dtm-task-run(\.exe)?"?$') { return $null }
+    $child = $null
+    if ($Execute -match '(?i)(^|[\\/])conhost\.exe"?$') {
+        if ($Arguments -notmatch '^\s*--headless\s+(?<child>\S.*)$') { return $null }
+        $child = $Matches['child']
+    }
+    elseif ($Direct) {
+        # The child line is the program, quoted only if it has a space and is not quoted yet, then the task's
+        # own argument text unchanged.
+        $program = $Execute.Trim()
+        if ($program -match '\s' -and -not $program.StartsWith('"')) { $program = '"' + $program + '"' }
+        $child = if ([string]::IsNullOrWhiteSpace($Arguments)) { $program } else { $program + ' ' + $Arguments }
+    }
+    if ($null -eq $child) { return $null }
     $parts = [System.Collections.Generic.List[string]]::new()
     $parts.Add('--name'); $parts.Add('"' + ($Name -replace '"', '') + '"')
     if ($TimeoutSeconds -gt 0) { $parts.Add('--timeout'); $parts.Add([string]$TimeoutSeconds) }
     if ($NotifyBus) { $parts.Add('--notify-bus') }
     $parts.Add('--')
     ($parts -join ' ') + ' ' + $child
+}
+
+function Resolve-LauncherPath {
+    <#
+    The requested launcher when it exists; otherwise the single launcher the already-wrapped tasks use, so a
+    machine whose qualified copy lives under deployed\task-launcher\<cohort> converts onto that same copy.
+    Throws when nothing is deployed or when wrapped tasks disagree (no guessing between cohorts).
+    #>
+    param([Parameter(Mandatory)][string]$Requested, [AllowEmptyCollection()][string[]]$InUse = @())
+    if (Test-Path -LiteralPath $Requested -PathType Leaf) { return $Requested }
+    $paths = @($InUse | Where-Object { $_ } | ForEach-Object { $_.Trim().Trim('"') } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object -Unique)
+    if ($paths.Count -eq 1) { return $paths[0] }
+    if ($paths.Count -gt 1) { throw "Launcher not found: $Requested, and wrapped tasks use more than one launcher ($($paths -join '; ')); pass -LauncherPath" }
+    throw "Launcher not found: $Requested (deploy it first)"
 }
 
 function Get-DefaultTimeoutSeconds {
@@ -199,25 +240,31 @@ function Invoke-Conversion {
     [CmdletBinding(SupportsShouldProcess)]
     param()
     if (@($TaskName).Count -eq 0) { throw '-TaskName is required (see -h)' }
-    if (-not $Revert -and -not (Test-Path -LiteralPath $LauncherPath -PathType Leaf)) {
-        throw "Launcher not found: $LauncherPath (deploy it first)"
-    }
-    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
 
-    # Ids already in use by tasks behind dtm-task-run (read-only inventory), for the collision check.
+    # Ids already in use by tasks behind dtm-task-run (read-only inventory), for the collision check, and the
+    # launcher paths those tasks run, for Resolve-LauncherPath.
     $wrapped = @(
         foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
             foreach ($a in @($t.Actions)) {
+                # ComHandler actions have no Execute property; reading it under strict mode throws.
+                if (-not $a.PSObject.Properties['Execute']) { continue }
                 if ($a.Execute -match '(?i)dtm-task-run(\.exe)?"?$') {
                     $id = Get-LauncherIdFromArguments ([string]$a.Arguments)
                     if ($id) {
                         $tp = if ($t.TaskPath) { $t.TaskPath } else { '\' }
-                        [pscustomobject]@{ Full = ($tp.TrimEnd('\') + '\' + $t.TaskName); Stem = (ConvertTo-LauncherStem $id) }
+                        [pscustomobject]@{ Full = ($tp.TrimEnd('\') + '\' + $t.TaskName); Stem = (ConvertTo-LauncherStem $id); Launcher = [string]$a.Execute }
                     }
                 }
             }
         }
     )
+    if (-not $Revert) {
+        # A plain loop: ForEach-Object -MemberName honours -WhatIf and skips the read, and member enumeration
+        # on an empty array throws under strict mode.
+        $inUse = @(foreach ($w in $wrapped) { $w.Launcher })
+        $LauncherPath = Resolve-LauncherPath -Requested $LauncherPath -InUse $inUse
+    }
+    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
 
     foreach ($full in $TaskName) {
         $path = (Split-Path $full -Parent).Replace('/', '\')
@@ -254,8 +301,11 @@ function Invoke-Conversion {
         }
         $taskId = Get-LauncherTaskId -TaskPath $task.TaskPath -TaskName $task.TaskName
         $newArgs = ConvertTo-LauncherArguments -Execute $actions[0].Execute -Arguments $actions[0].Arguments -Name $taskId `
-            -TimeoutSeconds $timeout -NotifyBus:($NotifyBus -contains $full)
-        if ($null -eq $newArgs) { Write-Warning "$full is not a conhost --headless wrapper; skipped"; continue }
+            -TimeoutSeconds $timeout -NotifyBus:($NotifyBus -contains $full) -Direct:$Direct
+        if ($null -eq $newArgs) {
+            $why = if ($Direct) { 'already runs dtm-task-run' } else { 'is not a conhost --headless wrapper (use -Direct for a console program started directly)' }
+            Write-Warning "$full $why; skipped"; continue
+        }
 
         # Two tasks whose ids share a file stem would overwrite each other's status and log and share
         # notification suppression, so refuse the conversion rather than create that collision.

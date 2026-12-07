@@ -274,6 +274,48 @@ Migrated on 2026-10-20 (the reasons for each `--notify-bus` choice are in the re
 Still behind `conhost --headless`, deliberately not touched: `Codedev-*` (three tasks owned by the monorepo-index
 lane), `AgentHub Windows Runner` and `RmeRunner`. The health check names them in its summary.
 
+### Tasks that start a console program directly (`-Direct`)
+
+A task whose action is `pwsh.exe -WindowStyle Hidden -File x.ps1`, `powershell.exe ...` or another console program
+(for example `postgres.exe -D <dir>`) is skipped by default, as before. On Windows 11 with Windows Terminal as the
+default terminal, such an interactive task opens a visible terminal at every run, because `-WindowStyle Hidden` only
+hides the window after it has appeared. Closing that window kills the child with `0xC000013A`. That is how the Codex
+local-memory Postgres on dtm-p1gen9 went down twice, and the MeritBadge supervisors ended the same way. `-Direct`
+wraps these actions too. The child line is the program, quoted if its path has a space, followed by the task's
+argument text unchanged. A conhost wrapper still takes the conhost path, and an action that already runs
+dtm-task-run is never wrapped twice.
+
+The documented default `-LauncherPath` (`deployed\bin\dtm-task-run.exe`) does not exist on every host. dtm-p1gen9
+runs the qualified copy from `deployed\task-launcher\<cohort>\`. When the default is missing, the converter uses the
+single launcher the host's wrapped tasks already run, and refuses to choose if they use more than one. The task
+inventory also skips COM-handler actions, which have no `Execute` property. Under the script's strict mode that read
+was a terminating error, so the tool could not run on a stock Windows host.
+
+```powershell
+.\Tools\Convert-TaskToLauncher.ps1 -TaskName '\KDriveWatchdog','\Codex-Local-Memory-RAG' -Direct -DryRun
+```
+
+Migrated on dtm-p1gen9 on 2026-12-07 with `-Direct`, two canaries first. A window monitor recorded two Windows
+Terminal windows for the unconverted `KDriveWatchdog` (positive control) and none after conversion. Postgres accepted
+connections on 127.0.0.1:5530 under the launcher.
+
+| Task | `--timeout` | `--notify-bus` |
+|---|---|---|
+| KDriveWatchdog | 110 | no |
+| Codex-Local-Memory-RAG (postgres daemon) | none | no |
+| agent-hub-smoke-runner | none | no |
+| Machine-Context7-Service | none | no |
+| MeritBadgeDemoForwards, MeritBadgeCarbonPresentation | none | no |
+| STM32N6570 Agent Bus Review | 230 | no |
+| Fleet\FleetHygiene | 21590 | no |
+| headscale-db-offbox-pull-p1gen9 | 890 | yes (off-box backup, as on the 2026-10-20 host) |
+| Dtm-VsInstallerTempCleanup | 1790 | no |
+| storage-p1gen9\retire-rename-junctions | 1790 | no |
+| fleet-survey\rebrand-linkreap-report-supernuc | 590 | no |
+
+Children that a wrapped script starts itself, for example with `Start-Process`, get their own console unless the
+script uses `CreateNoWindow`. The launcher only covers the top-level process.
+
 ## Health check
 
 [`Tools/Test-ScheduledTaskHealth.ps1`](../../Tools/Test-ScheduledTaskHealth.ps1) now reads the status files of tasks

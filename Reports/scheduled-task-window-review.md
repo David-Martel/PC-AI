@@ -85,3 +85,18 @@ wrapped action and retained preimage. Keep triggers, principal and settings
 intact. Keep the qualified cohort while any task references it. Follow-up after
 the next real logon remains open in [the boot work list](../boot.TODO.md); no
 reboot or logoff was initiated during active work.
+
+## Follow-up on 2026-12-07: the remaining interactive console tasks
+
+Twelve more interactive tasks on dtm-p1gen9 started `pwsh.exe`, `powershell.exe` or `postgres.exe` directly. The
+[converter](../Tools/Convert-TaskToLauncher.ps1) gained a `-Direct` mode for them, documented in the
+[launcher contract](../docs/scheduled-tasks/LAUNCHER.md#tasks-that-start-a-console-program-directly--direct).
+
+- **Positive control.** A window monitor saw two `CASCADIA_HOSTING_WINDOW_CLASS` windows when the unconverted
+  `KDriveWatchdog` ran. It saw none after conversion, for `KDriveWatchdog`, `Codex-Local-Memory-RAG` and
+  `STM32N6570 Agent Bus Review`.
+- **Failures the windows caused.** `Codex-Local-Memory-RAG` and both MeritBadge supervisors had last results of
+  `0xC000013A`. The Postgres log records the window-close termination at 16:36 on 2026-12-07 and on 2026-12-01.
+  Under the launcher, Postgres accepted connections on 127.0.0.1:5530.
+- **Not verified yet.** Behaviour at a real logon will be confirmed at the next logon. `Machine-Context7-Service` and
+  the self-hosted runner were converted but not restarted, because both were serving.

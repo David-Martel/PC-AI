@@ -100,10 +100,11 @@
     patterns versus Config/quality-baseline.json; fails when any count rises).
 
 .PARAMETER DependencyStrategy
-    Rust dependency lock behavior:
-    - locked: pass --locked to cargo commands (default, cache-friendly)
-    - frozen: pass --frozen to cargo commands
+    Rust dependency lock behavior for Cargo commands that resolve dependencies:
+    - locked: pass --locked (default, cache-friendly)
+    - frozen: pass --frozen
     - update: allow dependency updates (no lock flag)
+    Cargo fmt does not accept these flags.
 
 .PARAMETER AutoFix
     Apply auto-fixes where supported (ast-grep update, formatters, dotnet format write mode).
@@ -836,6 +837,11 @@ function Add-CargoDependencyFlags {
     )
 
     if (-not $CargoArgs -or $CargoArgs.Count -eq 0) {
+        return $CargoArgs
+    }
+
+    # cargo fmt invokes rustfmt and does not accept Cargo's dependency lock flags.
+    if ($CargoArgs[0] -eq 'fmt') {
         return $CargoArgs
     }
 

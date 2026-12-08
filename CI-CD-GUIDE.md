@@ -51,7 +51,7 @@ are disabled.
 | `.github/workflows/usb4-peer-ssh-access.yml` | PR (path-filtered), manual | active |
 | `.github/workflows/usb4-route-verification.yml` | PR and push, path-filtered | active |
 | `.github/workflows/tooling-automation.yml` | Manual with toggles | active |
-| `.github/workflows/ci.yml` | PR and push to `main` | disabled_manually |
+| `.github/workflows/ci.yml` | Manual full Windows validation | disabled_manually |
 | `.github/workflows/rust-guidelines.yml` | PR and push touching Rust or Cargo files | disabled_manually |
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | disabled_manually |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |

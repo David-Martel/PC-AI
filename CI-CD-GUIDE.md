@@ -59,7 +59,7 @@ are disabled.
 | `.github/workflows/evaluation-smoke.yml` | Manual | disabled_manually |
 | `.github/workflows/release.yml` | Tags `v*` | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
-| `.github/workflows/changelog.yml` | Push to `main` (not `CHANGELOG.md`), manual | disabled_manually |
+| `.github/workflows/changelog.yml` | Manual preview at the selected ref | disabled_manually |
 
 Contract workflows run Linux legs on the `pc-ai-local` self-hosted runner when `PCAI_LINUX_RUNNER_ENABLED` is `true`
 for trusted (non-fork) pull requests, and on `ubuntu-latest` otherwise; their Windows legs use `windows-latest`.
@@ -136,7 +136,8 @@ These files stay in the repository and run again if re-enabled; do not treat the
 - **`release-cuda.yml`** (Release Native Binaries): on a `v*` tag or manual dispatch, builds and tests via `Build.ps1`,
   builds CPU and CUDA binaries for `llamacpp` and `mistralrs`, packages `.pcai/build/artifacts` and uploads release
   assets.
-- **`changelog.yml`** (Changelog): regenerates `CHANGELOG.md` with git-cliff on pushes to `main`.
+- **`changelog.yml`** (Changelog): manually generates `CHANGELOG.md` with git-cliff at the selected ref and
+  uploads a one-day preview artifact. The release pull request carries changes to the tracked changelog.
 
 The Rust advisory audits in `ci.yml` (`deploy-runtime`), `maintenance.yml` (`security-scan`), and `rust-guidelines.yml`
 (`guidelines-check`) fetch the official SHA-256 pinned `cargo-audit v0.23.0` release binary from `rustsec/rustsec` into

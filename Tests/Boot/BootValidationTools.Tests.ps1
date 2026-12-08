@@ -174,11 +174,17 @@ Describe 'Boot validation tooling scripts' -Tag 'Unit', 'Boot', 'Portable' {
         Test-Path -LiteralPath (Join-Path $tempRoot 'drive') | Should -BeFalse
     }
 
-    It 'dry-runs Process Lasso config updates without modifying the target INI' {
-        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('pcai-pl-dryrun-' + [guid]::NewGuid().ToString('N'))
-        New-Item -Path $tempRoot -ItemType Directory -Force | Out-Null
+    # Protects the Process Lasso preview from filesystem writes, including optional secondary outputs.
+    # Detects an INI update, backup, report directory or report file created by either preview form.
+    # Needs a TestDrive INI. Breadcrumb: Tools/Apply-ProcessLassoUiSyncTuning.ps1 preview handling.
+    It 'previews Process Lasso config via <Mode> without creating or modifying files' -ForEach @(
+        @{ Mode = 'DryRun' }, @{ Mode = 'WhatIf' }
+    ) {
+        $tempRoot = Join-Path $TestDrive $Mode
+        $null = New-Item -Path $tempRoot -ItemType Directory
         $configPath = Join-Path $tempRoot 'prolasso.ini'
-        $reportPath = Join-Path $tempRoot 'report.json'
+        $reportDirectory = Join-Path $tempRoot 'report'
+        $reportPath = Join-Path $reportDirectory 'report.json'
         $ini = @"
 [OutOfControlProcessRestraint]
 OocExclusions=explorer.exe
@@ -190,15 +196,34 @@ IncludeCommandLines=false
         Set-Content -LiteralPath $configPath -Value $ini -Encoding Unicode
         $before = Get-Content -LiteralPath $configPath -Raw -Encoding Unicode
 
-        & (Join-Path $script:RepoRoot 'Tools\Apply-ProcessLassoUiSyncTuning.ps1') -ConfigPath $configPath -ReportPath $reportPath -DryRun | Out-Null
+        $previewParameters = @{ $Mode = $true; ConfigPath = $configPath; ReportPath = $reportPath }
+        $report = & (Join-Path $script:RepoRoot 'Tools\Apply-ProcessLassoUiSyncTuning.ps1') @previewParameters |
+            Where-Object { $_.PSObject.Properties['VerificationChanges'] } | Select-Object -Last 1
 
         $after = Get-Content -LiteralPath $configPath -Raw -Encoding Unicode
         $after | Should -Be $before
-        $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
         $report.DryRun | Should -BeTrue
         $report.Changed | Should -BeTrue
+        $report.BackupPath | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $reportDirectory | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $tempRoot -File | Select-Object -ExpandProperty Name) | Should -Be @('prolasso.ini')
+    }
 
-        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    # Protects the normal apply route and proves the preview fixture can observe the intended outputs.
+    # Needs a TestDrive INI and a nested report path. See Tools/Apply-ProcessLassoUiSyncTuning.ps1.
+    It 'backs up the original Process Lasso INI and writes the report on apply' {
+        $tempRoot = Join-Path $TestDrive 'apply'
+        $null = New-Item -Path $tempRoot -ItemType Directory
+        $configPath = Join-Path $tempRoot 'prolasso.ini'
+        $reportPath = Join-Path $tempRoot 'report/report.json'
+        "[OutOfControlProcessRestraint]`nOocExclusions=explorer.exe" | Set-Content -LiteralPath $configPath -Encoding Unicode
+        $beforeHash = (Get-FileHash -LiteralPath $configPath).Hash
+        & (Join-Path $script:RepoRoot 'Tools\Apply-ProcessLassoUiSyncTuning.ps1') -ConfigPath $configPath -ReportPath $reportPath -Confirm:$false | Out-Null
+        $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+        $report.DryRun | Should -BeFalse
+        $report.Changed | Should -BeTrue
+        (Get-FileHash -LiteralPath $report.BackupPath).Hash | Should -Be $beforeHash
+        (Get-FileHash -LiteralPath $configPath).Hash | Should -Not -Be $beforeHash
     }
 
     It 'dry-runs report-writing health checks without writing OutputJson' {

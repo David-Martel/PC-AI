@@ -28,6 +28,10 @@ function Compare-ResponseSimilarity {
     # Normalize text
     $respNorm = $Response.ToLower() -replace '[^\w\s]', '' -replace '\s+', ' '
     $expNorm = $Expected.ToLower() -replace '[^\w\s]', '' -replace '\s+', ' '
+    $normalizedResponse = $respNorm.Trim()
+    if ($normalizedResponse.Length -gt 0 -and $normalizedResponse -ceq $expNorm.Trim()) {
+        return 1.0
+    }
 
     # Word overlap (Jaccard similarity)
     $respWords = $respNorm -split '\s+' | Where-Object { $_.Length -gt 2 }

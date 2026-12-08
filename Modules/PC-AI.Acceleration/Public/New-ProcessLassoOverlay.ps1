@@ -1,10 +1,22 @@
 #Requires -Version 7.0
 function New-ProcessLassoOverlay {
+    <#
+    .SYNOPSIS
+    Generate a Process Lasso INI overlay from a JSON profile.
+
+    .PARAMETER ProfilePath
+    The source JSON file. The default profile is under Config in the PC-AI
+    checkout or package. For a standalone module copy, set PCAI_ROOT to its
+    configuration root.
+
+    .LINK
+    ../../../Reports/process-lasso-overlay-validation.md
+    #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter()]
-        [string]$ProfilePath = (Join-Path ((Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..\..\..')).Path) 'Config\process-lasso.ai-dev-workstation.json'),
+        [string]$ProfilePath,
 
         [Parameter()]
         [string]$OutputPath,
@@ -13,7 +25,23 @@ function New-ProcessLassoOverlay {
         [switch]$PassThru
     )
 
-    $profile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json -Depth 10
+    if (-not $PSBoundParameters.ContainsKey('ProfilePath')) {
+        $profileRoot = if (Get-Command Resolve-PcaiRepoRoot -ErrorAction SilentlyContinue) {
+            Resolve-PcaiRepoRoot -StartPath $PSScriptRoot
+        } elseif ($env:PCAI_ROOT) {
+            $env:PCAI_ROOT
+        } else {
+            [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+        }
+        $ProfilePath = Join-Path $profileRoot 'Config/process-lasso.ai-dev-workstation.json'
+    }
+
+    $profile = Get-Content -LiteralPath $ProfilePath -Raw -ErrorAction Stop |
+        ConvertFrom-Json -Depth 10 -NoEnumerate -ErrorAction Stop
+    if ($profile -isnot [pscustomobject] -or -not $profile.PSObject.Properties['processClasses'] -or
+        $profile.processClasses -isnot [pscustomobject]) {
+        throw "Process Lasso profile '$ProfilePath' must contain a processClasses object."
+    }
     $classes = $profile.processClasses
 
     $oocExclusions = [System.Collections.Generic.List[string]]::new()

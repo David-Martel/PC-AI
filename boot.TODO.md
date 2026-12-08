@@ -64,6 +64,13 @@ Reviewed 2026-10-05; evidence and experiment gates are in
       at a time. Preserve active jobs; promote only with call-quality, throughput
       and memory/refault evidence. No optimization gain is established yet.
 
+## Process Lasso overlay generation
+
+- [x] Resolve the [default overlay profile](Config/process-lasso.ai-dev-workstation.json)
+      from the checkout or the copied module's configuration root. Reject missing
+      and malformed input before writing an override file. See the
+      [source and fixture results](Reports/process-lasso-overlay-validation.md).
+
 ## Bitwarden and connectivity closeout (2026-10-05)
 
 See [the qualified maintenance report](Reports/bitwarden-connectivity-20261005.md).

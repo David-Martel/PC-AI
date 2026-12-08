@@ -1,7 +1,10 @@
 #Requires -Version 7.0
 
 BeforeAll {
-    Import-Module (Join-Path $PSScriptRoot '../../Modules/PC-AI.Evaluation/PC-AI.Evaluation.psd1') -Force
+    . (Join-Path $PSScriptRoot '../Helpers/Import-PcaiTestModule.ps1')
+    Remove-PcaiTestModule
+    # The manifest also reports its dependency-check module through -PassThru.
+    Import-Module (Join-Path $PSScriptRoot '../../Modules/PC-AI.Evaluation/PC-AI.Evaluation.psd1') -Force -ErrorAction Stop
     function Invoke-StatisticsFixture {
         param([double[]]$A, [double[]]$B, [double]$Alpha=0.05)
         $test = New-ABTest -Name 'statistics-reference' -VariantAName 'first' -VariantBName 'second'
@@ -10,9 +13,12 @@ BeforeAll {
         Get-ABTestAnalysis -TestName $test.Name -Alpha $Alpha
     }
 }
-AfterAll { Remove-Module PC-AI.Evaluation -Force -ErrorAction SilentlyContinue }
+AfterAll { Remove-PcaiTestModule }
 
-Describe 'Welch inference uses the actual two-sided Student t probability' {
+# Protects A/B decisions from incorrect significance and unrepresentable results.
+# Uses sample vectors and the local PowerShell module without an inference server.
+# Implementation lives in Modules/PC-AI.Evaluation/Public/Get-ABTestAnalysis.ps1.
+Describe 'Welch inference uses the actual two-sided Student t probability' -Tag 'Unit', 'Portable' {
     It 'does not declare two tiny overlapping samples a significant improvement' {
         $result = Invoke-StatisticsFixture -A @(0.0,0.5) -B @(0.5,1.0)
         # df=2: P(|T|>=sqrt(2)) = 1 - 1/sqrt(2), independently analytic.
@@ -104,7 +110,10 @@ Describe 'Welch inference uses the actual two-sided Student t probability' {
     }
 }
 
-Describe 'Student t probabilities agree with independent references' {
+# Protects finite probabilities and tail accuracy against independent references.
+# Uses analytical values and published numerical examples without a SciPy dependency.
+# Implementation lives in Modules/PC-AI.Evaluation/Private/Get-StudentTProbability.ps1.
+Describe 'Student t probabilities agree with independent references' -Tag 'Unit', 'Portable' {
     It 'matches <Reference> within numerical precision' -ForEach @(
         @{Reference='Cauchy t=1'; Statistic=1.0; Df=1.0; Expected=0.5}
         @{Reference='Cauchy t=sqrt(3)'; Statistic=[Math]::Sqrt(3.0); Df=1.0; Expected=1.0/3.0}

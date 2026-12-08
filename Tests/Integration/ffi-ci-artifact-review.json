@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 with CRLF converted to LF before SHA-256. Whole-file hashes bind the reviewed selector and its context.",
+  "reviews": [
+    {
+      "selector": ".github/workflows/ci.yml::integration-tests::FFI Integration Tests",
+      "test_path": ".github/workflows/ci.yml",
+      "test_sha256": "0329adf375babd367d90125111b5a6eb7dd98286588c3d96493511a59f093e07",
+      "source_sha256": {
+        "Tests/Integration/FFI.Inference.Tests.ps1": "7b6c60c151a6485f172d30130a724159a0e9a6a223ba728dab137d6bb1a6a7b7",
+        "Tests/Helpers/Get-PesterRunVerdict.ps1": "136f354e151d5e55921ad54ee951c0a168059abd14c0a2d4fdb27bd3ff3bd43b",
+        "Tests/README.md": "64b815f0a0a3fe950c93b55bb826c856daa27d205105bc33efc149c5d41c7386"
+      },
+      "protects": "The Windows FFI integration job executes the downloaded inference DLL through its actual P/Invoke boundary.",
+      "detects": "Missing or unusable exact artifact, Pester run errors, and missing, skipped or failed tests in the model-free PInvoke context.",
+      "requires": "Fresh PowerShell 7 on Windows, Pester 5, and a compatible staged bin/pcai_inference.dll. These mandatory selectors do not need a model or GPU.",
+      "breadcrumb": "Tests/Integration/FFI.Inference.Tests.ps1::P/Invoke FFI Functions",
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent agent",
+      "reviewed_utc": "2026-12-08",
+      "base_commit": "e887b82fc1af862a770bd8a09d34746c21e19fdd",
+      "integration_base": "820284c22c283e834196b7162aef39fcefddb160",
+      "disposition": "keep",
+      "scope": "Exact artifact handoff and mandatory native cohort. The P/Invoke declaration uses the supplied absolute path in CI. Ordinary local discovery and the model and backend skips outside the mandatory context retain their existing behavior.",
+      "documentation_ref": "Tests/README.md#integration-tests",
+      "controls": [
+        {
+          "name": "baseline_missing_artifact",
+          "result": "Passed with 5 static passes and 17 skips after masking user and Cargo fallback paths. No P/Invoke assertion executed."
+        },
+        {
+          "name": "missing_exact_artifact_with_fallback_available",
+          "result": "The changed workflow step exited 1 and reported the missing absolute bin path even with an installed DLL available to ordinary discovery."
+        },
+        {
+          "name": "invalid_exact_artifact_with_fallback_available",
+          "result": "A 128 KiB invalid file passed presence and size checks, then the workflow step exited 1. All seven mandatory P/Invoke calls failed instead of binding to the available fallback."
+        },
+        {
+          "name": "static_only_selection",
+          "result": "With a valid staged DLL, changing only the extracted workflow step's filter selected five static passes. The mandatory PInvoke context gate exited 1."
+        },
+        {
+          "name": "existing_native_binary_at_exact_path",
+          "artifact_sha256": "792ad1c8dc4fffdc9627356447c0f076db70b60d88a4bf3c1a4b75fb7358c016",
+          "result": "The extracted workflow step passed with 19 passes including all seven mandatory P/Invoke tests, 3 existing model/backend skips, and 6 unselected module tests. The temporary staged artifact was removed."
+        },
+        {
+          "name": "ordinary_local_mode",
+          "result": "The updated suite kept 17 passes and 5 skips with an installed fallback, and 5 passes and 17 skips without an available artifact."
+        }
+      ],
+      "validation": "Windows dtm-p1gen9 with Pester 5.7.1. actionlint, repository workflow syntax for 19 workflows and 110 PowerShell steps, PSScriptAnalyzer and git diff --check passed.",
+      "limitations": "The staged binary came from an existing local installation and its source revision is unknown. This qualifies the local step and real FFI calls. GitHub reports the hosted Windows workflow disabled_manually. Artifact production, upload, download and an end-to-end hosted run remain unexecuted."
+    }
+  ]
+}

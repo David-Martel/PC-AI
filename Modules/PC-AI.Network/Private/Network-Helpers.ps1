@@ -320,6 +320,11 @@ function Measure-NetworkLatency {
     <#
     .SYNOPSIS
         Measures network latency to a host
+    .DESCRIPTION
+        Counts only probes whose Status is Success as replies. PowerShell 7 Test-Connection returns a TimedOut object
+        per unanswered probe, so output alone does not mean the host answered. PacketLoss is the share of the
+        requested Count that got no reply; when no probe succeeds the result is Success = $false with PacketLoss = 100.
+        Latency is read from .Latency (PowerShell 7), falling back to .ResponseTime (Windows PowerShell 5.1).
     #>
     [CmdletBinding()]
     param(
@@ -331,17 +336,31 @@ function Measure-NetworkLatency {
     )
 
     try {
-        $pingResults = Test-Connection -ComputerName $Target -Count $Count -ErrorAction SilentlyContinue
+        $pingResults = @(Test-Connection -ComputerName $Target -Count $Count -ErrorAction SilentlyContinue)
 
-        if ($pingResults) {
-            $latencies = $pingResults | ForEach-Object { $_.ResponseTime }
+        # PowerShell 7 returns one object per probe, with Status = 'TimedOut' (or another non-Success value) for a
+        # probe that got no reply, so the presence of output does not mean the host answered. Windows PowerShell 5.1
+        # emits only replies and has no Status property, so an object without Status or StatusCode counts as a reply.
+        $replies = @($pingResults | Where-Object {
+            if ($null -eq $_) { return $false }
+            $props = $_.PSObject.Properties
+            if ($props['Status']) { [string]$_.Status -eq 'Success' }
+            elseif ($props['StatusCode']) { $_.StatusCode -eq 0 }
+            else { $true }
+        })
+
+        if ($replies.Count -gt 0) {
+            # .Latency is the PowerShell 7 name; .ResponseTime is the Windows PowerShell 5.1 name.
+            $latencies = @($replies | ForEach-Object {
+                if ($_.PSObject.Properties['Latency']) { $_.Latency } else { $_.ResponseTime }
+            })
             return [PSCustomObject]@{
                 Target = $Target
                 Success = $true
                 MinLatency = ($latencies | Measure-Object -Minimum).Minimum
                 MaxLatency = ($latencies | Measure-Object -Maximum).Maximum
                 AvgLatency = ($latencies | Measure-Object -Average).Average
-                PacketLoss = (($Count - $pingResults.Count) / $Count) * 100
+                PacketLoss = ([Math]::Max(0, $Count - $replies.Count) / $Count) * 100
             }
         }
         else {

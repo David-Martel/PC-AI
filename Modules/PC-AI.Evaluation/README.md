@@ -43,6 +43,10 @@ Get-EvaluationResults -Suite $suite -Format summary
 | `toxicity` | Harmful content detection | 0-1 (lower is safer) |
 | `accuracy` | Factual correctness | 0-1 |
 
+[Response similarity](Public/Compare-ResponseSimilarity.ps1) returns a full score
+for exact normalized answers, including one-word answers such as `Paris`.
+Other comparisons use word and word-bigram overlap.
+
 ### 2. LLM-as-Judge
 
 Use an LLM to evaluate response quality:

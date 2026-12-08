@@ -29,30 +29,51 @@ Describe 'Evaluation smoke workflow lifecycle' -Tag 'Unit', 'Portable' {
         finally { $env:RUNNER_TEMP = $priorTemp }
     }
 
-    # Protects: Dispatch values arrive as literal arguments instead of executable PowerShell source.
-    # Detects: Direct expression interpolation allows quotes and statements to enter the run script.
-    # Needs: PowerShell 7 and Pester 5; a local pwsh function captures argv without launching evaluation.
-    # Breadcrumb: .github/workflows/evaluation-smoke.yml Run Evaluation Smoke env/run boundary.
-    It 'passes dispatch input through environment values as literal evaluation arguments' {
-        $names = @('PCAI_SMOKE_BASE_URL', 'PCAI_SMOKE_DATASET', 'PCAI_SMOKE_MAX_CASES')
-        $prior = @{}
-        foreach ($name in $names) { $prior[$name] = [Environment]::GetEnvironmentVariable($name) }
+    # Protects: The smoke evaluates exactly one known answer against its own loopback fixture.
+    # Detects: Endpoint or case-count overrides, and a success exit that lacks a passing case in the report.
+    # Needs: PowerShell 7, Pester 5 and TestDrive; a local pwsh function captures argv and supplies the report.
+    # Breadcrumb: .github/workflows/evaluation-smoke.yml Run Evaluation Smoke.
+    It 'requires a passing case in the loopback report when the evaluator exits successfully' -ForEach @(
+        @{ PassedCases = 1; ShouldFail = $false }
+        @{ PassedCases = 0; ShouldFail = $true }
+    ) {
+        $script:EvaluationArguments = @()
+        $script:ReportedPassedCases = $PassedCases
+        function pwsh {
+            $script:EvaluationArguments = @($args)
+            $global:LASTEXITCODE = 0
+            if ($args -notcontains '-OutputPath') { return }
+
+            $reportPath = $args[([array]::IndexOf($args, '-OutputPath') + 1)]
+            New-Item -ItemType Directory -Path (Split-Path -Parent $reportPath) -Force | Out-Null
+            @{
+                Acceptance = @{
+                    Accepted = $true
+                    Reason = 'Accepted'
+                    ExpectedCases = 1
+                    CompletedCases = 1
+                    PassedCases = $script:ReportedPassedCases
+                    ErrorCases = 0
+                }
+            } | ConvertTo-Json | Set-Content -LiteralPath $reportPath
+        }
+        $priorExitCode = $LASTEXITCODE
+        Push-Location $TestDrive
         try {
-            $env:PCAI_SMOKE_BASE_URL = 'http://localhost:9911'
-            $env:PCAI_SMOKE_DATASET = 'diagnostic"; throw "input executed'
-            $env:PCAI_SMOKE_MAX_CASES = '3'
-            $script:EvaluationArguments = @()
-            function pwsh { $script:EvaluationArguments = @($args) }
             $run = Get-SmokeStep 'Run Evaluation Smoke'
-            $run.ToString() | Should -Not -Match '\$\{\{'
-            & $run
-            $script:EvaluationArguments | Should -Contain $env:PCAI_SMOKE_DATASET
-            $script:EvaluationArguments | Should -Contain $env:PCAI_SMOKE_BASE_URL
-            $script:EvaluationArguments | Should -Contain 3
-            $script:WorkflowText | Should -Match 'PCAI_SMOKE_DATASET: \$\{\{ inputs.dataset \}\}'
+            if ($ShouldFail) {
+                { & $run } | Should -Throw '*expected acceptance report*'
+            } else {
+                { & $run } | Should -Not -Throw
+            }
+            $script:EvaluationArguments | Should -Contain 'http://127.0.0.1:9911'
+            $script:EvaluationArguments | Should -Contain 'general'
+            $script:EvaluationArguments | Should -Contain 100
+            $script:EvaluationArguments[([array]::IndexOf($script:EvaluationArguments, '-MaxTestCases') + 1)] | Should -Be 1
         }
         finally {
-            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $prior[$name]) }
+            Pop-Location
+            $global:LASTEXITCODE = $priorExitCode
         }
     }
 

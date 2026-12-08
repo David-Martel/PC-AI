@@ -127,10 +127,10 @@
   {
     "path": "\\",
     "name": "BW-Auto-Unlock",
-    "purpose": "At logon establishes a validated Bitwarden CLI session via the machine backend (Credential Manager) and persists BW_SESSION as a User environment variable (-PersistSession); no sync or export.",
+    "purpose": "At startup (+3m) and at logon (+1m), as S4U so no sign-in is needed, establishes a validated Bitwarden CLI session from the protected ~/.bwdata bootstrap files and persists BW_SESSION (session file and User environment variable, -PersistSession); no sync or export. Registered by Tools/SystemScripts/Machine/Register-BwAutoUnlockTask.ps1.",
     "owner": "PC_AI",
     "script": "C:\\codedev\\PC_AI\\Tools\\SystemScripts\\Machine\\Unlock-BwVault.ps1",
-    "expectedRuntimeHint": "seconds (log shows ~24 s manual run; task limit PT5M), one-shot at logon",
+    "expectedRuntimeHint": "seconds (log shows ~24 s manual run; task limit PT5M), one-shot at startup and at logon",
     "failureSignal": "%LOCALAPPDATA%\\dtm-tasks\\logs\\bw-auto-unlock.log (fixed strings: start/done exit=N). Script exits 0 or a computed exitCode. Last scheduled run returned 1 at logon with no log line from that run.",
     "needsOnDp1gen9": "unknown - generic, but depends on per-host Credential Manager entries and ~/.machine backend",
     "confidence": "read",

@@ -343,6 +343,47 @@ Describe 'Registry and latency helper contracts' -Tag 'Unit', 'Network', 'Window
         $result.AvgLatency | Should -BeNullOrEmpty
         $result.Error | Should -Be 'synthetic transport refusal'
     }
+    # Why: PowerShell 7 Test-Connection does not return nothing for an unreachable host; it returns one object per probe
+    # with Status = 'TimedOut'. The old `if ($pingResults)` treated those as replies, so a powered-off host (100.64.0.6)
+    # and an unused address (10.10.15.250) both reported Success = True with 0% loss, and Get-NetworkDiagnostics always
+    # showed connectivity as passing.
+    It 'reports an unreachable host (all probes TimedOut) as failed with 100 percent loss' {
+        Mock Test-Connection {
+            @([pscustomobject]@{ Status = 'TimedOut'; Latency = 0; Address = $null },
+              [pscustomobject]@{ Status = 'TimedOut'; Latency = 0; Address = $null })
+        }
+        $result = Measure-NetworkLatency -Target 'unreachable.fixture' -Count 2
+        $result.Success | Should -BeFalse
+        $result.PacketLoss | Should -Be 100
+        $result.AvgLatency | Should -BeNullOrEmpty
+        $result.MinLatency | Should -BeNullOrEmpty
+        $result.MaxLatency | Should -BeNullOrEmpty
+    }
+    # Why: PowerShell 7 renamed the latency property from ResponseTime to Latency. Reading the old name returned blank
+    # latency for every reachable host as well.
+    It 'reads the PowerShell 7 Latency property from successful probes' {
+        Mock Test-Connection {
+            @([pscustomobject]@{ Status = 'Success'; Latency = 15 },
+              [pscustomobject]@{ Status = 'Success'; Latency = 15 })
+        }
+        $result = Measure-NetworkLatency -Target 'reachable.fixture' -Count 2
+        $result.Success | Should -BeTrue
+        $result.AvgLatency | Should -Be 15
+        $result.PacketLoss | Should -Be 0
+    }
+    # Why: positive control against vacuous passing. The two tests above would also pass for a function that only ever
+    # returns all-failed or all-successful; a mixed result must yield partial loss and average only the replies.
+    It 'counts only Success probes when the result mixes TimedOut and Success' {
+        Mock Test-Connection {
+            @([pscustomobject]@{ Status = 'TimedOut'; Latency = 0 },
+              [pscustomobject]@{ Status = 'Success'; Latency = 40 })
+        }
+        $result = Measure-NetworkLatency -Target 'flaky.fixture' -Count 2
+        $result.Success | Should -BeTrue
+        $result.PacketLoss | Should -Be 50
+        $result.MinLatency | Should -Be 40
+        $result.AvgLatency | Should -Be 40
+    }
 }
 
 Describe 'TCP connection endpoint and completion contracts' -Tag 'Unit', 'Network', 'Windows' {

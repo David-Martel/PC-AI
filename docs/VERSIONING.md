@@ -166,7 +166,9 @@ Once the tag exists, the same command files those commits under the tag's versio
 committing, because the repository is public. Search it for IP addresses, tokens, e-mail addresses and host names. If
 a commit subject leaks one, add a `commit_preprocessors` pattern to `cliff.toml` and regenerate; do not edit
 `CHANGELOG.md` by hand, because the next regeneration would restore the leak.
-[changelog.yml](../.github/workflows/changelog.yml), which regenerated the file on every push to `main`, is disabled.
+The [Changelog workflow](../.github/workflows/changelog.yml) can generate a one-day
+preview artifact for a selected ref. Download `changelog-<commit-sha>` from the run
+and review `CHANGELOG.md` in the release pull request.
 The release PR is where the changelog is updated.
 
 ## Enforcement

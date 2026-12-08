@@ -6,6 +6,9 @@
 .DESCRIPTION
   Standardizes Rust builds with CargoTools env setup, sccache, and optional
   lld-link configuration. Intended for repeatable, LLM-friendly builds.
+  On Windows, CargoTools discovers MSVC for profile-free builds. On other
+  platforms this script uses native Cargo. See Tests/README.md for the routing
+  and installed-toolchain tests.
 
 .PARAMETER EncodedCargoArgs
   UTF-8 JSON string array encoded in Base64 for callers using pwsh -File.
@@ -97,18 +100,18 @@ if (Test-Path -LiteralPath $pcaiModuleBootstrap) {
     . $pcaiModuleBootstrap
 }
 
-$script:UseCargoTools = $true
-$cargoToolsManifest = if (Get-Command Resolve-PcaiModuleManifestPath -ErrorAction SilentlyContinue) {
+$script:UseCargoTools = $false
+$cargoToolsManifest = if ($IsWindows -and (Get-Command Resolve-PcaiModuleManifestPath -ErrorAction SilentlyContinue)) {
     Resolve-PcaiModuleManifestPath -ModuleName 'CargoTools' -RepoRoot (Split-Path -Parent $PSScriptRoot)
-} else {
-    $null
 }
 
-if (-not $cargoToolsManifest) {
+if ($cargoToolsManifest) {
+    if (-not (Get-Module CargoTools)) {
+        Import-Module -Name $cargoToolsManifest -ErrorAction Stop | Out-Null
+    }
+    $script:UseCargoTools = $true
+} elseif ($IsWindows) {
     Write-Warning 'CargoTools module not found. Falling back to direct cargo invocation.'
-    $script:UseCargoTools = $false
-} elseif (-not (Get-Module CargoTools)) {
-    Import-Module -Name $cargoToolsManifest -ErrorAction Stop | Out-Null
 }
 
 $versionScript = Join-Path $PSScriptRoot 'Get-BuildVersion.ps1'
@@ -118,11 +121,6 @@ if (Test-Path -LiteralPath $versionScript) {
     } catch {
         Write-Verbose "Build version initialization failed: $($_.Exception.Message)"
     }
-}
-
-if ($script:UseCargoTools -and -not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-    Write-Verbose 'MSVC cl.exe not detected in this shell; bypassing CargoTools route and using cargo.exe directly.'
-    $script:UseCargoTools = $false
 }
 
 # The optional LLVM/MSVC discovery uses Windows drive paths.

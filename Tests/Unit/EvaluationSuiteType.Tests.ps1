@@ -151,6 +151,25 @@ Write-Output ('PCAI_EVAL_PROBE_JSON=' + ($report | ConvertTo-Json -Compress -Dep
     }
 }
 
+Describe 'Evaluation response similarity' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        Import-Module $script:EvaluationManifest -Force -WarningAction SilentlyContinue
+    }
+
+    # Protects: Exact normalized answers, including single words, score full similarity.
+    # Detects: Missing word bigrams depressing identical answers or granting full similarity to mismatches.
+    # Needs: PowerShell 7, Pester 5 and the installed-in-place module manifest. No endpoint is needed.
+    # Breadcrumb: Modules/PC-AI.Evaluation/Public/Compare-ResponseSimilarity.ps1.
+    It 'returns <Score> for <Case>' -ForEach @(
+        @{ Case = 'a single word'; Response = 'Paris'; Expected = 'Paris'; Score = 1.0 }
+        @{ Case = 'a normalized short word'; Response = ' No. '; Expected = 'no'; Score = 1.0 }
+        @{ Case = 'different answers'; Response = 'Berlin'; Expected = 'Paris'; Score = 0.0 }
+        @{ Case = 'different punctuation-only replies'; Response = '?'; Expected = '!'; Score = 0.0 }
+    ) {
+        Compare-ResponseSimilarity -Response $Response -Expected $Expected | Should -Be $Score
+    }
+}
+
 Describe 'Evaluation suite consumer type binding' -Tag 'Unit', 'Portable' {
     # Protects: Public suite construction and typed dataset/result calls work in a fresh consumer process.
     # Detects: OutputType metadata cannot resolve a class defined inside the importing script module.

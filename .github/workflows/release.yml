@@ -4,29 +4,67 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  create-release:
+  package:
     runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
+        id: checkout
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - name: Extract Version
         id: version
         shell: pwsh
+        env:
+          PCAI_CHECKOUT_SHA: ${{ steps.checkout.outputs.commit }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          $version = $tag -replace '^v', ''
-          "VERSION=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($env:GITHUB_SHA -cnotmatch '\A[0-9a-f]{40}\z' -or $env:PCAI_CHECKOUT_SHA -cne $env:GITHUB_SHA) {
+            throw 'The checkout does not match the event source commit.'
+          }
+
+          $versionPattern = '\A[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?\z'
+          $tag = $env:GITHUB_REF_NAME
+          $tagVersion = if ($env:GITHUB_REF_TYPE -eq 'tag' -and $tag -cmatch '\Av' -and
+                            $env:GITHUB_REF -ceq "refs/tags/$tag" -and $tag.Substring(1) -cmatch $versionPattern) {
+            $tag.Substring(1)
+          }
+
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $version = if ($tagVersion) { $tagVersion } else {
+              (& (Join-Path $env:GITHUB_WORKSPACE 'Tools/Get-BuildVersion.ps1') -Quiet).SemVer
+            }
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'push' -and $tagVersion) {
+            $version = $tagVersion
+            "release_tag=$tag" >> $env:GITHUB_OUTPUT
+          } else {
+            throw 'Publication requires a pushed numeric version tag.'
+          }
+
+          if ($version -cnotmatch $versionPattern) { throw 'A numeric PowerShell module version is required.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
           Write-Host "Version: $version"
 
-      - name: Run Tests
+      - name: Install Pester
+        shell: pwsh
+        run: Install-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99 -Force -Scope CurrentUser
+
+      - name: Run Tag Release Tests
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
-          Install-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99 -Force -Scope CurrentUser
           if (Test-Path ".\Tests\.pester.ps1") {
               .\Tests\.pester.ps1 -CI
           }
@@ -34,7 +72,7 @@ jobs:
       - name: Build Release Package
         shell: pwsh
         env:
-          PCAI_RELEASE_VERSION: ${{ steps.version.outputs.VERSION }}
+          PCAI_RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:PCAI_RELEASE_VERSION
@@ -62,7 +100,7 @@ jobs:
       - name: Test Release Package Install and Upgrade
         shell: pwsh
         env:
-          PCAI_RELEASE_VERSION: ${{ steps.version.outputs.VERSION }}
+          PCAI_RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           Import-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99
@@ -78,13 +116,50 @@ jobs:
               throw "Release installation contract failed or did not run: $($verdict.Violations -join ', ')"
           }
 
-      - name: Generate Release Notes
-        id: notes
+      - name: Upload Verified Package
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: PC-AI-${{ steps.version.outputs.version }}-attempt-${{ github.run_attempt }}
+          path: PC-AI-${{ steps.version.outputs.version }}.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.package.outputs.release_tag != '' && needs.package.outputs.artifact_id != ''
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download Verified Package
+        id: download-package
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: ${{ runner.temp }}/pcai-release-package
+          merge-multiple: true
+
+      - name: Resolve Verified Package
+        id: release-zip
         shell: pwsh
+        env:
+          PCAI_PACKAGE_DIR: ${{ steps.download-package.outputs.download-path }}
+          PCAI_RELEASE_VERSION: ${{ needs.package.outputs.version }}
         run: |
-          $version = "${{ steps.version.outputs.VERSION }}"
-          $notes = @"
-          ## PC_AI v$version
+          if ([string]::IsNullOrWhiteSpace($env:PCAI_PACKAGE_DIR)) { throw 'The artifact download directory was not reported.' }
+          $zip = Join-Path $env:PCAI_PACKAGE_DIR "PC-AI-$env:PCAI_RELEASE_VERSION.zip"
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'The verified ZIP is missing from the download directory.' }
+          "path=$((Get-Item -LiteralPath $zip).FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Generate Release Notes
+        shell: pwsh
+        env:
+          PCAI_RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          $notes = @'
+          ## PC_AI v@VERSION@
 
           ### Components
           - PowerShell umbrella module: `PC-AI/PC-AI.psd1`
@@ -94,9 +169,9 @@ jobs:
 
           ### Installation
           ```powershell
-          Expand-Archive PC-AI-$version.zip -DestinationPath C:\PC-AI
+          Expand-Archive PC-AI-@VERSION@.zip -DestinationPath C:\PC-AI
 
-          Set-Location C:\PC-AI\PC-AI-$version
+          Set-Location C:\PC-AI\PC-AI-@VERSION@
           .\Install.ps1 -Target Documents
           Import-Module "$env:USERPROFILE\Documents\PowerShell\Modules\PC-AI\PC-AI.psd1" -Force
           ```
@@ -116,31 +191,33 @@ jobs:
 
           ### Documentation
           See `PC-AI/README.md` and `PC-AI/RELEASE_INFO.json` for the packaged module layout and build metadata.
-          "@
+          '@
 
-          # Save to file for GitHub release
-          $notes | Out-File -FilePath "RELEASE_NOTES.md" -Encoding UTF8
+          $notes.Replace('@VERSION@', $env:PCAI_RELEASE_VERSION) | Set-Content -LiteralPath 'RELEASE_NOTES.md'
 
-          # Export for GitHub Actions (handle multiline)
-          "RELEASE_NOTES<<EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $notes | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Check Current Tag
+        uses: actions/checkout@v7
+        id: current-tag
+        with:
+          ref: ${{ github.ref }}
+          path: release-source
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Reject a Moved Tag
+        if: steps.current-tag.outputs.commit != github.sha
+        shell: pwsh
+        run: throw 'The release tag no longer points to the verified source commit.'
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.package.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
           body_path: RELEASE_NOTES.md
-          files: |
-            PC-AI-${{ steps.version.outputs.VERSION }}.zip
+          files: ${{ steps.release-zip.outputs.path }}
+          fail_on_unmatched_files: true
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Release Artifact
-        uses: actions/upload-artifact@v7
-        continue-on-error: true
-        with:
-          name: PC-AI-${{ steps.version.outputs.VERSION }}
-          path: PC-AI-${{ steps.version.outputs.VERSION }}.zip
-          retention-days: 1

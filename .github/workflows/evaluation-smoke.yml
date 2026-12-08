@@ -2,25 +2,18 @@ name: Evaluation Smoke
 
 on:
   workflow_dispatch:
-    inputs:
-      dataset:
-        description: "Dataset name"
-        required: false
-        default: "diagnostic"
-      max_test_cases:
-        description: "Max test cases"
-        required: false
-        default: "3"
-      base_url:
-        description: "Mock server base URL"
-        required: false
-        default: "http://127.0.0.1:9911"
+
+permissions:
+  contents: read
 
 jobs:
   eval-smoke:
     runs-on: windows-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Start Mock LLM Server
         shell: pwsh
@@ -54,7 +47,7 @@ jobs:
                       length = int(self.headers.get("Content-Length", "0") or 0)
                       if length:
                           self.rfile.read(length)
-                      return self._send(200, {"choices": [{"text": "ok"}]})
+                      return self._send(200, {"choices": [{"text": "Paris"}]})
                   return self._send(404, {"error": "not found"})
 
           if __name__ == "__main__":
@@ -71,23 +64,24 @@ jobs:
 
       - name: Run Evaluation Smoke
         shell: pwsh
-        env:
-          PCAI_SMOKE_BASE_URL: ${{ inputs.base_url }}
-          PCAI_SMOKE_DATASET: ${{ inputs.dataset }}
-          PCAI_SMOKE_MAX_CASES: ${{ inputs.max_test_cases }}
+        # Protects: A complete HTTP evaluation with a known correct result.
+        # Detects: A silent pass with an empty, unscored or failed result.
+        # Needs: The loopback mock, PowerShell 7 and the general dataset's Paris case.
+        # Breadcrumb: Tests/Evaluation/Invoke-InferenceEvaluation.ps1 Get-EvaluationAcceptance.
         run: |
-          $baseUrl = $env:PCAI_SMOKE_BASE_URL
-          $dataset = $env:PCAI_SMOKE_DATASET
-          $max = [int]$env:PCAI_SMOKE_MAX_CASES
-          pwsh .\Tests\Evaluation\Invoke-InferenceEvaluation.ps1 `
-            -Backend http `
-            -BaseUrl $baseUrl `
-            -Dataset $dataset `
-            -MaxTestCases $max `
-            -MinimumPassRate 0 `
-            -RunLabel ci-smoke `
-            -ProgressMode stream `
-            -OutputRoot .\.pcai\evaluation\runs
+          $root = Join-Path $PWD '.pcai/evaluation/runs'
+          $summary = Join-Path $root 'positive-control.json'
+          pwsh -NoProfile -File ./Tests/Evaluation/Invoke-InferenceEvaluation.ps1 `
+            -Backend http -BaseUrl 'http://127.0.0.1:9911' -Dataset general `
+            -MaxTestCases 1 -MinimumPassRate 100 -RequestTimeoutSec 10 `
+            -OutputRoot $root -OutputPath $summary -ProgressMode stream
+          if ($LASTEXITCODE -ne 0) { throw 'The known-answer evaluation returned a failure.' }
+          $acceptance = (Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json).Acceptance
+          if ($acceptance.Accepted -ne $true -or $acceptance.Reason -ne 'Accepted' -or
+              $acceptance.ExpectedCases -ne 1 -or $acceptance.CompletedCases -ne 1 -or
+              $acceptance.PassedCases -ne 1 -or $acceptance.ErrorCases -ne 0) {
+            throw 'The known-answer evaluation did not produce the expected acceptance report.'
+          }
 
       - name: Verify failed evaluation leaves its report
         shell: pwsh
@@ -97,7 +91,7 @@ jobs:
           $summary = Join-Path $root 'negative-control.json'
           pwsh -NoProfile -File ./Tests/Evaluation/Invoke-InferenceEvaluation.ps1 `
             -Backend http -BaseUrl 'http://127.0.0.1:9911/negative' -Dataset general `
-            -MaxTestCases 1 -MinimumPassRate 0 -OutputRoot $root -OutputPath $summary `
+            -MaxTestCases 1 -MinimumPassRate 0 -RequestTimeoutSec 10 -OutputRoot $root -OutputPath $summary `
             -ProgressMode silent
           if ($LASTEXITCODE -eq 0) { throw 'Failed completion returned success.' }
           $acceptance = (Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json).Acceptance

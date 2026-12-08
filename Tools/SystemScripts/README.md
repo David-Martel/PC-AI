@@ -79,8 +79,28 @@ secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.js
 `Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
 S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The delays let `\GPG-Preset-Passphrase`
 (startup +1 min, logon +0) run first: its S4U fallback also runs `bw unlock`, and each unlock invalidates the previous
-session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task and its
-`%APPDATA%\gnupg\Preset-GpgPassphrase.ps1` are not registered by this repo.
+session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task is registered by [Register-GpgPresetTask.ps1](Machine/Register-GpgPresetTask.ps1); see the next section.
+
+## GPG preset task
+
+`Machine/Preset-GpgPassphrase.ps1` and `Machine/Register-GpgPresetTask.ps1` are the repo source of `\GPG-Preset-Passphrase`,
+which used to exist only on dtm-work (`%APPDATA%\gnupg\Preset-GpgPassphrase.ps1`, registered by hand). The script caches the
+passphrase of the git signing key in gpg-agent so a signing commit needs no pinentry after a headless reboot. It is imported
+from dtm-work's copy (no secrets in it) with three changes: the keygrip and the verification key come from
+`git config user.signingkey` instead of a hard-coded key; it reuses an unlocked Bitwarden session (`$env:BW_SESSION`, the User
+variable, then `~\.bwdata\session.txt`, each checked with `bw status`) before it runs `bw unlock`, because every unlock issues a
+new session key and kills the one `\BW-Auto-Unlock` persisted; and it looks for the master password in `~\.bwdata\bw_pass.txt`
+first. Under S4U it cannot read Credential Manager, so it always takes the Bitwarden path.
+
+The task is S4U with a startup trigger at +1 min and a logon trigger with no delay, at normal priority. `\BW-Auto-Unlock` is
+delayed to +3 min and +1 min, so it always runs after this task; `Tests/Unit/Register-GpgPresetTask.Tests.ps1` asserts that the
+BW delay is greater on both triggers. The registration script registers the task only where it does something: git signs with
+OpenPGP (`gpg.format` unset or `openpgp`, `commit.gpgsign` true), the secret key for `user.signingkey` is in the keyring, and its
+passphrase is stored (gpg-agent KEYINFO protection `P`). Otherwise it prints the reason and exits; `-Force` overrides. On
+2026-12-08 that meant dtm-work only: dtm-p1gen9 and dtm-p1gen7 keep the key unprotected (nothing to preset), dtm-super-nuc has no
+secret key for its configured key (owner decision pending), and dtm-carbon has no signing configured. dtm-work still runs its
+unversioned copy; switch it by running `Register-GpgPresetTask.ps1` there, which exports the old definition to
+`~\.local\state\task-backups\pre-register__GPG-Preset-Passphrase.xml` first.
 
 ## Credential backend code and custody
 

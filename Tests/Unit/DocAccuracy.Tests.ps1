@@ -18,6 +18,18 @@ BeforeAll {
     $script:Pipeline = Join-Path $script:RepoRoot 'Tools/Invoke-DocPipeline.ps1'
     $script:Utf8 = [System.Text.UTF8Encoding]::new($false)
 
+    function Restore-FixtureGitIdentity {
+        param([hashtable]$SavedIdentity)
+        foreach ($name in $SavedIdentity.Keys) {
+            # Git treats a defined empty identity as an override of repository config.
+            if ($null -eq $SavedIdentity[$name]) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            } else {
+                Set-Item -LiteralPath "Env:$name" -Value $SavedIdentity[$name]
+            }
+        }
+    }
+
     # Resolve fixture-helper destinations immediately before writing. Pester can
     # change caller variables, and .NET can resolve relative paths against a
     # different directory than PowerShell's current location.
@@ -637,7 +649,7 @@ Describe 'versioning check against real tags' -Tag 'Unit', 'Portable' {
         }
     }
     AfterAll {
-        foreach ($name in $script:SavedGitIdentity.Keys) { [Environment]::SetEnvironmentVariable($name, $script:SavedGitIdentity[$name]) }
+        Restore-FixtureGitIdentity $script:SavedGitIdentity
     }
 
     It 'passes at the latest tag and at the next PATCH, MINOR or MAJOR version (<Workspace>)' -ForEach @(
@@ -758,7 +770,7 @@ $info = & $Script -Quiet
         }
     }
     AfterAll {
-        foreach ($name in $script:SavedGitIdentity.Keys) { [Environment]::SetEnvironmentVariable($name, $script:SavedGitIdentity[$name]) }
+        Restore-FixtureGitIdentity $script:SavedGitIdentity
     }
 
     It 'has one pattern that accepts every documented shape and rejects the ones the script cannot emit' {

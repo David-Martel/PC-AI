@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 with CRLF converted to LF before SHA-256. Whole-file hashes bind the reviewed selector and its fixture helpers.",
+  "reviews": [
+    {
+      "selector": "Git fixture process isolation::restores the caller environment before later fixture commits",
+      "test_path": "Tests/Unit/TestAssessment.Tests.ps1",
+      "test_sha256": "0af4fc32490ffc979b5d4443e05de7e197a8bba8ec3fe0a1258a4f59852972e6",
+      "source_sha256": {
+        "Tests/Unit/DocAccuracy.Tests.ps1": "112dc70851e3e580a2ad595e8ddf569ba3a70f64d554a441be4ac97ad0798e36",
+        "Tests/Unit/TestAssessment.Tests.ps1": "0af4fc32490ffc979b5d4443e05de7e197a8bba8ec3fe0a1258a4f59852972e6"
+      },
+      "protects": "Later Pester fixtures that commit using repository-configured Git identity in the same process.",
+      "detects": "Restoration that changes absence to an empty override or loses a nonempty or explicitly empty caller value.",
+      "requires": "Pester 5, PowerShell 7, git and a TestDrive repository. PowerShell 7.5 and later exercise a caller's explicitly empty value.",
+      "breadcrumb": "Tests/Unit/TestAssessment.Tests.ps1::Invoke-FixtureGit and Tests/Unit/DocAccuracy.Tests.ps1::Restore-FixtureGitIdentity",
+      "documentation_ref": "Tests/README.md",
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent agent",
+      "reviewed_utc": "2026-12-08",
+      "base_commit": "820284c22c283e834196b7162aef39fcefddb160",
+      "disposition": "keep",
+      "scope": "Restore fixture-overridden process entries, remove only entries that were absent, and check later git author and committer identities. No repository or user Git configuration is changed outside TestDrive.",
+      "controls": {
+        "assessment_before": "The new selector ran with the old helper and the real later git commit-tree exited 128: fatal: empty ident name (for <>) not allowed.",
+        "assessment_after": "The same selector passed. Git committed using the configured identity and the test verified absent, nonempty and explicitly empty caller entries.",
+        "documentation_before": "One selector per DocAccuracy Git Describe passed, but a later git var GIT_AUTHOR_IDENT with explicit repository-style config failed with the same empty identity error.",
+        "documentation_after": "The same two selectors passed. All four initially absent Git identity variables remained absent, and the later git var GIT_AUTHOR_IDENT returned the configured identity and exit 0."
+      },
+      "validation": "On Windows PowerShell 7.6.7, .NET 10.0.13 and Pester 5.7.1, five focused tests passed in one process across DocAccuracy, PcaiToolingHealth, Test-ChangedPowerShellLint and TestAssessment. A broader run had 143 passes and one failure when the review and documentation files were edited during the working-tree idempotence test. That selector passed on retry with a stable checkout. PSScriptAnalyzer with repository settings and git diff --check passed."
+    }
+  ]
+}

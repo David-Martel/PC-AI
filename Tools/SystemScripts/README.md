@@ -79,7 +79,7 @@ secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.js
 `Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
 S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The delays let `\GPG-Preset-Passphrase`
 (startup +1 min, logon +0) run first: its S4U fallback also runs `bw unlock`, and each unlock invalidates the previous
-session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task and its
+session key. The task runs at normal priority (4, not the scheduler default 7): on a CPU-saturated host the default starved the unlock past its 290 s launcher timeout (dtm-p1gen9, 2026-12-08). The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task and its
 `%APPDATA%\gnupg\Preset-GpgPassphrase.ps1` are not registered by this repo.
 
 ## Credential backend code and custody

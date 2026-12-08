@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Leverages Ollama-hosted models for fast, local code analysis tasks that
-    complement remote LLM agents (Claude, Codex, Jules). The local model handles
+    complement remote LLM agents (Claude and Codex). The local model handles
     quick triage (seconds) while expensive analysis goes to cloud agents.
 
 .PARAMETER Task

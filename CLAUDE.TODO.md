@@ -1,13 +1,27 @@
 # PC_AI Development TODO
 
 > **Updated:** 2026-04-30 | **Status:** Historical Claude planning plus active LLM/media notes
-> **Coordinating agents:** Claude, Codex, Jules (53 sessions complete, API wrapper + orchestrator active)
+> **Coordinating agents:** Claude and Codex
 
 This file preserves the detailed Claude-originated LLM/media optimization plan.
 For the current reconciled high-level backlog, use [TODO.md](TODO.md). For
 remaining LLM/runtime work, use [llm.TODO.md](llm.TODO.md). For boot, OneDrive,
 Process Lasso, VHD, registry, and touchpad/UI responsiveness work, use
 [boot.TODO.md](boot.TODO.md).
+
+When this plan was recorded, Jules had completed 53 review sessions and its
+API wrapper and orchestrator were active. Both tools are now retired.
+
+The retirement sweep on `74b486f8` used `git grep -n -i -F` across `Tools/`,
+`Modules/`, `Tests/`, `.github/`, `Config/`, and tracked root entry points. It
+returned zero matches (exit `1`) for `Get-JulesPRStatus`, `Invoke-JulesBatchReview`,
+`Invoke-JulesOrchestrator`, `Invoke-JulesSession`, `jules_api.cmd`,
+`jules-review-prompts`, `jules-review.yml`, and `jules.googleapis.com`.
+The same search on `001673d8` returned 52 matching lines (exit `0`), including
+the [former batch caller's session-script reference](https://github.com/David-Martel/PC-AI/blob/001673d84ba414969a578216762b547d910db4b0/Tools/Invoke-JulesBatchReview.ps1#L45).
+Adding the credential name to the search returned three lines. One is the
+retained [environment-sync denylist](Tools/SystemScripts/Machine/Sync-MachineEnvironment.ps1)
+entry, and two are [credential-scanner fixture references](Tools/Test-CredentialScan.ps1).
 
 ---
 

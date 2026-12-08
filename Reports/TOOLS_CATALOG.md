@@ -22,7 +22,6 @@ Generated: 2026-09-07 13:10:09
 | generate-tools-catalog.ps1 |  |
 | Get-BuildVersion.ps1 |  |
 | Get-JanusProModel.ps1 |  |
-| Get-JulesPRStatus.ps1 |  |
 | Get-PcaiDataServicesStatus.ps1 |  |
 | Get-PcaiModuleStatus.ps1 |  |
 | Get-RustAnalyzerStatus.ps1 | Checks rust-analyzer and lspmux status, configuration, and all LSP clients. |
@@ -39,9 +38,6 @@ Generated: 2026-09-07 13:10:09
 | Invoke-FunctionGemmaEval.ps1 | Router eval harness for FunctionGemma against a running runtime instance. |
 | Invoke-FunctionGemmaTrain.ps1 |  |
 | Invoke-JanusGpuSmoke.ps1 |  |
-| Invoke-JulesBatchReview.ps1 |  |
-| Invoke-JulesOrchestrator.ps1 |  |
-| Invoke-JulesSession.ps1 |  |
 | Invoke-LlmPerfBenchmark.ps1 |  |
 | Invoke-LocalLLMReview.ps1 |  |
 | Invoke-ModelDiscovery.ps1 |  |
@@ -162,9 +158,6 @@ Path: `C:\codedev\PC_AI\Tools\Get-BuildVersion.ps1`
 ### Get-JanusProModel.ps1
 Path: `C:\codedev\PC_AI\Tools\Get-JanusProModel.ps1`
 
-### Get-JulesPRStatus.ps1
-Path: `C:\codedev\PC_AI\Tools\Get-JulesPRStatus.ps1`
-
 ### Get-PcaiDataServicesStatus.ps1
 Path: `C:\codedev\PC_AI\Tools\Get-PcaiDataServicesStatus.ps1`
 
@@ -227,15 +220,6 @@ Path: `C:\codedev\PC_AI\Tools\Invoke-FunctionGemmaTrain.ps1`
 
 ### Invoke-JanusGpuSmoke.ps1
 Path: `C:\codedev\PC_AI\Tools\Invoke-JanusGpuSmoke.ps1`
-
-### Invoke-JulesBatchReview.ps1
-Path: `C:\codedev\PC_AI\Tools\Invoke-JulesBatchReview.ps1`
-
-### Invoke-JulesOrchestrator.ps1
-Path: `C:\codedev\PC_AI\Tools\Invoke-JulesOrchestrator.ps1`
-
-### Invoke-JulesSession.ps1
-Path: `C:\codedev\PC_AI\Tools\Invoke-JulesSession.ps1`
 
 ### Invoke-LlmPerfBenchmark.ps1
 Path: `C:\codedev\PC_AI\Tools\Invoke-LlmPerfBenchmark.ps1`

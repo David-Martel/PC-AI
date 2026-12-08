@@ -32,8 +32,8 @@ Tests/
 ### Prerequisites
 
 ```powershell
-# Install Pester 5.x or later
-Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -Scope CurrentUser
+# Install the Pester version range used by CI and coverage assessment
+Install-Module -Name Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99 -Force -Scope CurrentUser
 
 # Verify installation
 Get-Module Pester -ListAvailable
@@ -241,6 +241,9 @@ Get-MockDiskSpace -Status Critical  # <5% free
 (about 7 minutes: it runs `Tests/Unit` with the `Portable` tag and measures coverage over every `Modules/**/*.ps1|psm1` file) or with
 `-NoRun` for the static part only (seconds). It writes `.pcai/assessment/test-assessment.json` (gitignored) and nothing else in the
 repository. `-Tier Full` runs the path list `ci.yml` uses and needs its own baseline entry.
+
+Coverage assessment uses Pester 5.6.1 through 5.99.99, the range installed by CI. If your session already loaded a version outside that range,
+start the assessment with `pwsh -NoProfile -File Tests/coverage-report.ps1 -Tier Portable`.
 
 The JSON holds the test inventory (Pester `It` blocks per directory, Rust and C# test attributes), which runners and workflows reach each
 `*.Tests.ps1` file (files nothing reaches are orphans), measured Pester coverage overall and per module, and quality counts found through

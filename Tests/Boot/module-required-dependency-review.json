@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "CRLF converted to LF before SHA256",
+  "reviews": [
+    {
+      "selector": "imports a deployed <Layout> dependency in a fresh shell and rejects a broken upgrade (manifest and versioned directory)",
+      "test_path": "Tests/Boot/DevModuleDeployment.Tests.ps1",
+      "test_sha256": "b4f78b53d8ed8d61a1439fa0ca369b7add09b1590f6fd6ab211f2443ff73bfb2",
+      "selector_sha256": "71a5228891ae8ea2776871f41dddb48d5cc125c7fff99025617c19290ff89cdb",
+      "source_sha256": {
+        "Tools/Install-PcaiDevModules.ps1": "18f9c57a8fbd07f8632407e404d68fe41f7056f526ff74ab4946dad595e5ec06"
+      },
+      "reviewer": "codex-integration-audit",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T00:49:00Z",
+      "base_commit": "e887b82fc1af862a770bd8a09d34746c21e19fdd",
+      "disposition": "keep",
+      "scope": "Both named layouts imported from the installed path in fresh PowerShell processes. Removing each referenced path caused the baseline installer to accept a broken upgrade. The updated installer refused both upgrades and the installed module remained importable. The directory's module selection and requested version remain PowerShell import checks."
+    }
+  ]
+}

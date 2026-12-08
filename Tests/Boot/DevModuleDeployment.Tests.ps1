@@ -105,6 +105,52 @@ Describe 'Scoped module publication with recovery' {
         [IO.Directory]::Exists((Join-Path $install 'Alpha')) | Should -BeFalse
     }
 
+    # Protects the installed version when a module's private dependency is missing.
+    # Detects publication of a manifest that a fresh PowerShell cannot import.
+    # Needs Windows PowerShell 7 and a TestDrive fixture. Breadcrumb: Tools/Install-PcaiDevModules.ps1, Test-StagedModulePayload.
+    It 'imports a deployed <Layout> dependency in a fresh shell and rejects a broken upgrade' -ForEach @(
+        @{ Layout = 'manifest'; ModuleReference = './Dependency/Dependency.psd1'; VersionFolder = '' }
+        @{ Layout = 'versioned directory'; ModuleReference = './Dependency'; VersionFolder = '1.0.0' }
+    ) {
+        $source = New-TestDevModule $modules Alpha 'new'
+        New-TestDevModule $install Alpha 'old' | Out-Null
+        $dependency = New-TestDevModule $source Dependency 'local dependency'
+        if ($VersionFolder) {
+            $versionPath = [IO.Directory]::CreateDirectory((Join-Path $dependency $VersionFolder))
+            foreach ($file in Get-ChildItem -LiteralPath $dependency -File) {
+                [IO.File]::Move($file.FullName, (Join-Path $versionPath.FullName $file.Name))
+            }
+        }
+        [IO.File]::WriteAllText((Join-Path $source 'Alpha.psd1'), @"
+@{
+    RootModule = 'Alpha.psm1'
+    ModuleVersion = '1.0.0'
+    RequiredModules = @(@{ ModuleName = '$ModuleReference'; ModuleVersion = '1.0.0' })
+}
+"@)
+        [IO.File]::WriteAllText((Join-Path $source 'Alpha.psm1'), 'function Invoke-AlphaFixture { Get-FixtureValue }')
+        $published = & $installer -RepoRoot $repo -InstallRoot $install -ModuleNames Alpha -UpdatePSModulePath:$false
+        $probe = Join-Path $caseRoot 'ImportFixture.ps1'
+        [IO.File]::WriteAllText($probe, @'
+param([string]$Manifest)
+$ErrorActionPreference = 'Stop'
+Import-Module -Name $Manifest
+Invoke-AlphaFixture
+'@)
+        $manifest = Join-Path $published.InstalledPath 'Alpha.psd1'
+        $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File $probe -Manifest $manifest
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Be 'local dependency'
+
+        $missing = Join-Path $source $ModuleReference
+        Move-Item -LiteralPath $missing -Destination "$missing.removed"
+        { & $installer -RepoRoot $repo -InstallRoot $install -ModuleNames Alpha -UpdatePSModulePath:$false } |
+            Should -Throw "*RequiredModules*$ModuleReference*"
+        $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -NonInteractive -File $probe -Manifest $manifest
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Be 'local dependency'
+    }
+
     It 'rejects unsafe deployment paths before creating any files' -ForEach @(
         @{ Leaf = 'NUL.txt' }, @{ Leaf = 'AUX. ' }, @{ Leaf = '$null' },
         @{ Leaf = 'COM1.log' }, @{ Leaf = 'LPT9' }

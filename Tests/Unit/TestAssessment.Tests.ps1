@@ -816,6 +816,73 @@ Remove-Item $scratch -Recurse -Force
     }
 }
 
+Describe 'Coverage assessment selects the CI Pester version range' -Tag 'Unit', 'Portable' {
+    # Protects comparable command coverage when several Pester versions are installed.
+    # Detects choosing an unsupported major or importing it over a loaded runner.
+    # Needs a fresh pwsh, Pester 5.6.1 or later in major version 5, and TestDrive.
+    # Tests the version gate at Tests/coverage-report.ps1 and the real coverage payload.
+    BeforeAll {
+        $script:VersionRepo = Join-Path $TestDrive 'version-repo'
+        Write-Utf8 (Join-Path $script:VersionRepo 'Modules/Fixture/Get-FixtureValue.ps1') @'
+function Get-FixtureValue { Write-Output 'production value' }
+'@
+        Write-Utf8 (Join-Path $script:VersionRepo 'Tests/Unit/Value.Tests.ps1') @'
+BeforeAll { . (Join-Path $PSScriptRoot '../../Modules/Fixture/Get-FixtureValue.ps1') }
+Describe 'Fixture production value' -Tag 'Portable' {
+    It 'returns the production result' { Get-FixtureValue | Should -BeExactly 'production value' }
+}
+'@
+        $script:FutureModules = Join-Path $TestDrive 'future-modules'
+        $fake = Join-Path $script:FutureModules 'Pester/6.99.0'
+        Write-Utf8 (Join-Path $fake 'Pester.psd1') "@{ RootModule = 'Pester.psm1'; ModuleVersion = '6.99.0'; FunctionsToExport = @('New-PesterConfiguration') }`n"
+        Write-Utf8 (Join-Path $fake 'Pester.psm1') "function New-PesterConfiguration { throw 'Unsupported fixture Pester was invoked' }`n"
+        $script:VersionDriver = Join-Path $TestDrive 'version-driver.ps1'
+        Write-Utf8 $script:VersionDriver @'
+param($Tool, $Root, $ModuleRoot, $OutputPath, $BaselinePath, $Case)
+$fallback = if ($Case -eq 'only-newer') { Join-Path $PSHOME 'Modules' } else { $env:PSModulePath }
+$env:PSModulePath = $ModuleRoot + [IO.Path]::PathSeparator + $fallback
+if ($Case -eq 'already-loaded') { Import-Module Pester -RequiredVersion 6.99.0 -ErrorAction Stop }
+& $Tool -RepoRoot $Root -OutputPath $OutputPath -BaselinePath $BaselinePath -UpdateBaseline
+exit $LASTEXITCODE
+'@
+
+        function Invoke-AssessmentVersionCase([string]$Case) {
+            $out = Join-Path $TestDrive "$Case-report.json"
+            $baseline = Join-Path $TestDrive "$Case-baseline.json"
+            & pwsh -NoProfile -NonInteractive -File $script:VersionDriver $script:Tool $script:VersionRepo $script:FutureModules $out $baseline $Case *> $null
+            [pscustomobject]@{ Exit = $LASTEXITCODE; Report = Get-Content $out -Raw | ConvertFrom-Json }
+        }
+    }
+
+    It 'runs real production coverage with supported Pester even with a newer module available' {
+        $result = Invoke-AssessmentVersionCase 'coinstalled'
+
+        $result.Exit | Should -Be 0
+        $result.Report.verdict | Should -BeExactly 'pass'
+        $result.Report.run_summary.passed | Should -Be 1
+        $result.Report.coverage.pester.module_files_total | Should -Be 1
+        $result.Report.coverage.pester.commands_analyzed | Should -BeGreaterThan 0
+        $result.Report.coverage.pester.commands_executed | Should -BeGreaterThan 0
+    }
+
+    It 'reports missing compatible Pester when only an unsupported version exists' {
+        $result = Invoke-AssessmentVersionCase 'only-newer'
+
+        $result.Exit | Should -Be 1
+        $result.Report.violations.code | Should -Contain 'pester_missing'
+        $result.Report.run_summary | Should -BeNullOrEmpty
+    }
+
+    It 'requests a fresh PowerShell process before measuring when newer Pester is loaded' {
+        $result = Invoke-AssessmentVersionCase 'already-loaded'
+
+        $result.Exit | Should -Be 1
+        $result.Report.violations.code | Should -Contain 'pester_run'
+        ($result.Report.violations | Where-Object code -eq 'pester_run').message | Should -Match 'fresh PowerShell process'
+        $result.Report.run_summary | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Invoke-QualityGate runs end to end in a fixture repo' -Tag 'Unit', 'Portable' -Skip:(-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
     # Protects: the gate body, not just its helpers. Detects: head and base being measured from the same tree, a
     # measurement that cannot run reading as "unchanged", and the base worktree or a branch switch surviving the run.

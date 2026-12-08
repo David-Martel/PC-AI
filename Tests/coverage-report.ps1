@@ -85,6 +85,8 @@ param(
 
 $script:AssessmentSchemaVersion = 1
 $script:AstNs = 'System.Management.Automation.Language'
+$script:AssessmentPesterMinimumVersion = [version]'5.6.1'
+$script:AssessmentPesterMaximumVersion = [version]'5.99.99'
 
 #region file discovery
 
@@ -881,6 +883,11 @@ function Update-AssessmentBaseline {
 
 #region runner
 
+function Test-AssessmentPesterVersion {
+    param([version]$Version)
+    $Version -ge $script:AssessmentPesterMinimumVersion -and $Version -le $script:AssessmentPesterMaximumVersion
+}
+
 function Invoke-AssessmentPester {
     <#
     .SYNOPSIS
@@ -902,7 +909,15 @@ function Invoke-AssessmentPester {
     # PcaiNativeInitializationContracts.Tests.ps1, a bare Invoke-Pester gives 1 failed test and Stop gives 3 failed
     # tests plus a failed block, so the tool would report numbers a developer's own Invoke-Pester never sees.
     $ErrorActionPreference = 'Continue'
-    Import-Module Pester -MinimumVersion 5.0.0 -ErrorAction Stop
+    # Pester majors load incompatible assemblies into the same process.
+    $loadedPester = @(Get-Module -Name Pester)
+    if ($loadedPester.Count -eq 0) {
+        Import-Module Pester -MinimumVersion $script:AssessmentPesterMinimumVersion `
+            -MaximumVersion $script:AssessmentPesterMaximumVersion -ErrorAction Stop
+    } elseif ($loadedPester.Count -gt 1 -or -not (Test-AssessmentPesterVersion $loadedPester[0].Version)) {
+        $versions = ($loadedPester.Version | ForEach-Object ToString) -join ', '
+        throw "Pester $versions already loaded. Run the coverage assessment in a fresh PowerShell process."
+    }
     $config = New-PesterConfiguration
     $config.Run.PassThru = $true
     $config.Run.Exit = $false
@@ -1037,8 +1052,9 @@ function Invoke-TestAssessment {
         $scratch = Join-Path ([IO.Path]::GetTempPath()) ("pcai-assess-" + [guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($scratch) | Out-Null
         try {
-            if (-not (Get-Module -ListAvailable -Name Pester | Where-Object Version -ge '5.0.0')) {
-                $earlyViolations.Add((Get-GateViolation 'pester_missing' 'Pester 5+ is not installed, so nothing was measured'))
+            $pesterModules = @(Get-Module -Name Pester) + @(Get-Module -ListAvailable -Name Pester)
+            if (-not ($pesterModules | Where-Object { Test-AssessmentPesterVersion $_.Version })) {
+                $earlyViolations.Add((Get-GateViolation 'pester_missing' "Install Pester $script:AssessmentPesterMinimumVersion through $script:AssessmentPesterMaximumVersion to measure coverage."))
             } else {
                 $pester = Invoke-AssessmentPester -Root $Root -Tier $Tier -ScratchDir $scratch -CoverageFile @(Get-ModuleSourceFile -Files $files)
             }

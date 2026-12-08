@@ -57,7 +57,7 @@ are disabled.
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
 | `.github/workflows/jules-review.yml` | Monday 06:00 UTC, issue label, manual | disabled_manually |
 | `.github/workflows/evaluation-smoke.yml` | Manual | disabled_manually |
-| `.github/workflows/release.yml` | Tags `v*` | disabled_manually |
+| `.github/workflows/release.yml` | Tags `v*`, manual verification | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
 | `.github/workflows/changelog.yml` | Push to `main` (not `CHANGELOG.md`), manual | disabled_manually |
 
@@ -130,9 +130,12 @@ These files stay in the repository and run again if re-enabled; do not treat the
 - **`jules-review.yml`** (Jules Review): weekly, issue-label and manual Jules review jobs.
 - **`evaluation-smoke.yml`** (Evaluation Smoke): manual run of `Tests/Evaluation/Invoke-InferenceEvaluation.ps1` against
   a local mock OpenAI-compatible server (`-Backend http`), uploading `.pcai/evaluation/runs/**`.
-- **`release.yml`** (Release): on a `v*` tag, extracts the version, runs tests, builds the module release ZIP and its
-  generated `Install.ps1`, writes release notes and creates the GitHub release. The
-  [module smoke check](Tools/Test-PcaiReleaseModule.ps1) verifies that the staged module itself exports the required functions.
+- **[PowerShell release](.github/workflows/release.yml)** runs the
+  [module export smoke check](Tools/Test-PcaiReleaseModule.ps1) and the
+  [installation and upgrade contract](Tests/Integration/PowerShellReleaseInstall.Tests.ps1) on the staged ZIP.
+  When the workflow is enabled, `gh workflow run release.yml --ref main` verifies the package and uploads a one-day
+  artifact using read-only repository access. A pushed version tag runs the broad test suite and publishes the verified ZIP
+  after the workflow checks the tag's current commit.
 - **`release-cuda.yml`** (Release Native Binaries): on a `v*` tag or manual dispatch, builds and tests via `Build.ps1`,
   builds CPU and CUDA binaries for `llamacpp` and `mistralrs`, packages `.pcai/build/artifacts` and uploads release
   assets.

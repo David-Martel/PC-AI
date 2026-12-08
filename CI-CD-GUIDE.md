@@ -52,7 +52,7 @@ are disabled.
 | `.github/workflows/usb4-route-verification.yml` | PR and push, path-filtered | active |
 | `.github/workflows/tooling-automation.yml` | Manual with toggles | active |
 | `.github/workflows/ci.yml` | PR and push to `main` | disabled_manually |
-| `.github/workflows/rust-guidelines.yml` | PR and push touching Rust or Cargo files | disabled_manually |
+| `.github/workflows/rust-guidelines.yml` | Manual Windows Rust verification | disabled_manually |
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | disabled_manually |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
 | `.github/workflows/jules-review.yml` | Monday 06:00 UTC, issue label, manual | disabled_manually |
@@ -121,8 +121,10 @@ These files stay in the repository and run again if re-enabled; do not treat the
 - **`ci.yml`** (CI): jobs `security-scan`, `rust-fmt`, `powershell-lint`, `rust-check`, `rust-test`, `powershell-test`,
   `build-llamacpp`, `integration-tests`, `dotnet-build`, `deploy-runtime` and `gate`, all on `windows-latest`. Stays
   disabled until a Windows runner for this repository exists.
-- **`rust-guidelines.yml`** (Rust Guidelines): format check, clippy with the guideline lints, unit tests, `cargo audit`
-  and a compliance scan for Rust and Cargo changes. Clippy now runs in `linux-ci.yml`.
+- **[Rust Guidelines](.github/workflows/rust-guidelines.yml)** runs the Windows format check, locked clippy and unit tests,
+  pinned Cargo advisory audit and production-source policy scan. After enabling the workflow, dispatch it with
+  `gh workflow run rust-guidelines.yml --ref main`. One verification runs at a time with a 45-minute job limit.
+  [`linux-ci.yml`](.github/workflows/linux-ci.yml) supplies the regular pull-request clippy check.
 - **`nvidia-validation.yml`** (NVIDIA Stack Validation): jobs `powershell-tests`, `rust-nvml-check` and
   `registry-validation` for the `PC-AI.Gpu` module and the NVIDIA and driver registries.
 - **`maintenance.yml`** (Weekly Maintenance): jobs `security-scan` (credential scan, manifest validation, `cargo audit`),

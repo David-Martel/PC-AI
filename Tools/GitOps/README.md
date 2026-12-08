@@ -134,7 +134,7 @@ This report-schema correction does not qualify live billing availability or incl
 - [ ] Reconcile legacy *classic* branch protection on any repo that still has it (PC-AI done; it conflicted with the ruleset's 0-approval self-merge).
 
 ## Coordination
-Multiple agents (Claude, Codex, Jules) work these repos. Claim files via the agent-bus `topic=ownership`
+Multiple agents (Claude and Codex) work these repos. Claim files via the agent-bus `topic=ownership`
 before editing shared config; post pushed SHAs so peers rebase, not clobber.
 
 The reusable [GitOps contract workflow](../../.github/workflows/gitops-contracts.yml)

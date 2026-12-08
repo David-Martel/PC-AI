@@ -9,8 +9,8 @@ the source of truth: this guide is rebuilt from `.github/workflows/*.yml`, and `
 `workflows`) fails when a workflow file is missing from this guide or when the guide names a workflow that does not exist.
 
 **Which workflows run.** Workflow state is a repository setting on GitHub, not something the files record. As of
-2026-11-22 (`gh workflow list --all`) these nine are `disabled_manually`: `changelog`, `ci`, `evaluation-smoke`,
-`jules-review`, `maintenance`, `nvidia-validation`, `release-cuda`, `release` and `rust-guidelines`. The other ten are
+2026-11-22 (`gh workflow list --all`) these eight were `disabled_manually`: `changelog`, `ci`, `evaluation-smoke`,
+`maintenance`, `nvidia-validation`, `release-cuda`, `release` and `rust-guidelines`. The other ten are
 active. The disabled `ci.yml` was the broad gate; every job in it runs on `windows-latest` and the repository has no
 Windows runner. `linux-ci.yml` is the gate that runs today, on the default branch `main` (there is no `develop` branch).
 The validator cannot see enabled state offline, so re-check with `gh workflow list --all` before relying on the table.
@@ -32,7 +32,7 @@ The validator cannot see enabled state offline, so re-check with `gh workflow li
 ```
 
 Manual and scheduled workflows sit outside this path: `tooling-automation` is active; `evaluation-smoke`,
-`maintenance`, `jules-review`, `release`, `release-cuda`, `changelog`, `nvidia-validation`, `rust-guidelines` and `ci`
+`maintenance`, `release`, `release-cuda`, `changelog`, `nvidia-validation`, `rust-guidelines` and `ci`
 are disabled.
 
 ## Workflows
@@ -55,7 +55,6 @@ are disabled.
 | `.github/workflows/rust-guidelines.yml` | PR and push touching Rust or Cargo files | disabled_manually |
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | disabled_manually |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
-| `.github/workflows/jules-review.yml` | Monday 06:00 UTC, issue label, manual | disabled_manually |
 | `.github/workflows/evaluation-smoke.yml` | Manual | disabled_manually |
 | `.github/workflows/release.yml` | Tags `v*` | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
@@ -127,7 +126,6 @@ These files stay in the repository and run again if re-enabled; do not treat the
   `registry-validation` for the `PC-AI.Gpu` module and the NVIDIA and driver registries.
 - **`maintenance.yml`** (Weekly Maintenance): jobs `security-scan` (credential scan, manifest validation, `cargo audit`),
   `dependency-health`, `compatibility` (PowerShell 5.1 tests, Rust MSRV), `documentation` and `health-report`.
-- **`jules-review.yml`** (Jules Review): weekly, issue-label and manual Jules review jobs.
 - **`evaluation-smoke.yml`** (Evaluation Smoke): manual run of `Tests/Evaluation/Invoke-InferenceEvaluation.ps1` against
   a local mock OpenAI-compatible server (`-Backend http`), uploading `.pcai/evaluation/runs/**`.
 - **`release.yml`** (Release): on a `v*` tag, extracts the version, runs tests, builds the module release ZIP and its

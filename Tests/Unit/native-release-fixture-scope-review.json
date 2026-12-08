@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "SHA-256 of UTF-8 LF file text and the exact Pester It command AST extent.",
+  "reviews": [
+    {
+      "selector": "Native release workflow artifact staging::rejects the staged executable when <Case>",
+      "test_path": "Tests/Unit/NativeReleaseWorkflow.Tests.ps1",
+      "test_sha256": "04a81790f603b0eadb2f5b8a8dce3db81f6322a067dfb7972c48988c08d9dd59",
+      "selector_sha256": "cf3de7151c6360fa9070a4608d7bf14a3acc5a207e4aef0b29b20f757717690f",
+      "source_sha256": {
+        ".github/workflows/release-cuda.yml": "8d5ee5adebc003875c7544d5bb266484551dd0c95aba7cae36f9ffcef9d982a2"
+      },
+      "protects": "Each negative artifact-staging case exercises its designated build identity validation.",
+      "detects": "Missing Pester case fields resolving to inherited PowerShell variables and causing an unrelated source, feature, target, profile or framing error.",
+      "requires": "PowerShell 7, Pester 5, workflow text and synthetic file bytes in TestDrive. No hosted build, real executable or GPU is needed.",
+      "breadcrumb": ".github/workflows/release-cuda.yml::build::Prepare Artifact",
+      "documentation_ref": "docs/ai-build-qualification.md#native-archive-and-model-format-qualification",
+      "previous_review": "Tests/Unit/native-release-workflow-review.json",
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent agent",
+      "reviewed_utc": "2026-12-08",
+      "base_commit": "3eb0f53bb2280f2a1dd333e0d66e932667c0c3e6",
+      "disposition": "keep",
+      "scope": "All optional fixture inputs come from the active case row. Existing stale-source and array-shape cases, message checks and publication-output checks retain their behavior. The release workflow is byte-identical.",
+      "controls": {
+        "baseline_clean": "30 passed when the caller supplied no SHA variable.",
+        "baseline_with_caller_sha": "24 passed and six failed. Feature, target and profile cases each reached source commit mismatch before their intended checks.",
+        "canary_without_fix": "24 passed and the same six failed in an otherwise clean process after adding the permanent competing SHA to the enclosing Pester context.",
+        "candidate_with_canary": "All 30 passed. The same specific validation and no-output assertions ran.",
+        "candidate_with_inherited_values": "All 30 passed again with global SHA, Features, Malformed, MetadataTarget, MetadataProfile and IdentityMode values in the disposable test process."
+      },
+      "validation": "Windows PowerShell 7.6.7 and Pester 5.7.1. PSScriptAnalyzer with repository settings and git diff --check passed. These runs exercise extracted workflow script logic with fixtures and do not qualify a hosted release or real binaries."
+    }
+  ]
+}

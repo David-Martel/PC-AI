@@ -183,6 +183,10 @@ every job in it runs on `windows-latest` and PC-AI has no Windows runner, so it 
 | `rust-linux` | `cargo fmt --check`, clippy (`-D warnings`), `cargo nextest run` and `cargo test --doc` for `Native/pcai_core` with `--no-default-features --features server,ffi` | `Tests/Invoke-PortableTests.ps1` sections RustFmt, RustClippy, Rust |
 | `ci-gate` | fails unless every job above succeeded; runs on a hosted runner because it checks out nothing, and on `pc-ai-local` it queued a median of 8 minutes behind other jobs | single check name for this workflow |
 
+The `pester-lint` job requires an executed test and rejects test, fixture and discovery failures even when Pester
+returns a successful process exit for an empty selection. The
+[execution contract](Tests/Unit/LinuxPesterExecution.Tests.ps1) exercises the actual workflow step with pinned Pester.
+
 **What it does not cover.** The Windows-only PowerShell modules (CIM/WMI, registry, drivers, network adapters,
 Hyper-V and WSL), the `PcaiNative` C# bridge (the runner image has no .NET SDK), CUDA builds and the NVIDIA stack.
 This is a bounded Linux subset, not the PowerShell suite: the repository stays Windows-first (see CLAUDE.md, "Platform

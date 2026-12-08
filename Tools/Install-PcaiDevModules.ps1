@@ -18,6 +18,9 @@ without installed Config overrides. Run deployments from a fresh profile-free sh
 already loaded modules continue to use their existing code.
 .PARAMETER ModuleNames
 Names to publish. Omit to publish all eligible repo modules.
+.PARAMETER ModuleSourceRoot
+Directory containing the named module folders. Defaults to RepoRoot\Modules.
+The extracted release uses the directory containing Install.ps1.
 .PARAMETER CargoToolsSourcePath
 Explicit CargoTools source directory or manifest path. CargoTools is included when
 selected by ModuleNames or IncludeCargoTools. The legacy OneDrive source is a fallback.
@@ -34,6 +37,7 @@ Validate the deployment plan and return it without file or environment writes.
 [CmdletBinding(SupportsShouldProcess, PositionalBinding = $false)]
 param(
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$ModuleSourceRoot,
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'PowerShell\Modules'),
     [ValidateSet('Auto', 'Junction', 'Copy')][string]$Mode = 'Auto',
     [bool]$UpdatePSModulePath = $true,
@@ -296,7 +300,11 @@ foreach ($name in $ModuleNames) {
     [void]$selected.Add($name)
 }
 $plans = [Collections.Generic.List[object]]::new()
-$modulesRoot = [IO.Path]::Combine($RepoRoot, 'Modules')
+$modulesRoot = if ($PSBoundParameters.ContainsKey('ModuleSourceRoot')) {
+    Resolve-ModuleDeploymentPath -Path $ModuleSourceRoot -Destination
+} else {
+    [IO.Path]::Combine($RepoRoot, 'Modules')
+}
 if ([IO.Directory]::Exists($modulesRoot)) {
     foreach ($directory in Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $modulesRoot -Directory |
         Microsoft.PowerShell.Utility\Sort-Object Name) {

@@ -33,72 +33,50 @@ jobs:
 
       - name: Build Release Package
         shell: pwsh
+        env:
+          PCAI_RELEASE_VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          $version = "${{ steps.version.outputs.VERSION }}"
-          $releasePath = "PC-AI-$version"
-          $releaseModuleRoot = Join-Path $PWD "Release\PowerShell\PC-AI"
-          $packageModuleRoot = Join-Path $releasePath "PC-AI"
+          $ErrorActionPreference = 'Stop'
+          $version = $env:PCAI_RELEASE_VERSION
+          $stage = Join-Path $env:RUNNER_TEMP ('pcai-release-' + [guid]::NewGuid().ToString('N'))
+          $releasePath = Join-Path $stage "PC-AI-$version"
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'Tools'
 
-          .\Tools\New-PcaiPowerShellRelease.ps1 -ModuleVersion $version -Clean | Out-Null
-          $validation = .\Tools\Test-PcaiReleaseModule.ps1 -ReleaseModulePath (Join-Path $releaseModuleRoot 'PC-AI.psd1')
+          $built = & (Join-Path $tools 'New-PcaiPowerShellRelease.ps1') -ModuleVersion $version -OutputRoot (Join-Path $stage 'module')
+          $validation = & (Join-Path $tools 'Test-PcaiReleaseModule.ps1') -ReleaseModulePath $built.ModuleManifest
           if (-not $validation.Passed) {
               throw "Release validation failed: $($validation.MissingCommands -join ', ')"
           }
 
-          if (Test-Path $releasePath) {
-              Remove-Item -LiteralPath $releasePath -Recurse -Force
-          }
-
           New-Item -ItemType Directory -Path $releasePath -Force | Out-Null
-          Copy-Item -Path $releaseModuleRoot -Destination $releasePath -Recurse -Force
+          Copy-Item -LiteralPath $built.ModuleRoot -Destination $releasePath -Recurse
+          Copy-Item -LiteralPath (Join-Path $tools 'Install-PcaiReleaseModule.ps1') -Destination (Join-Path $releasePath 'Install.ps1')
+          Copy-Item -LiteralPath (Join-Path $tools 'Install-PcaiDevModules.ps1') -Destination $releasePath
+          Compress-Archive -LiteralPath $releasePath -DestinationPath "PC-AI-$version.zip" -Force
+          Write-Host "Created PC-AI-$version.zip"
 
-          @'
-          # PC-AI PowerShell module installer
-          param(
-              [ValidateSet('Documents', 'LocalAppData', 'OneDrive')]
-              [string]$Target = 'Documents'
-          )
-
-          $SourceRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-          $ModuleSource = Join-Path $SourceRoot 'PC-AI'
-          if (-not (Test-Path -LiteralPath $ModuleSource)) {
-              throw "Module source not found: $ModuleSource"
+      # Protects installed configuration and backups during release upgrades.
+      # Detects a ZIP that loses installed settings, cannot import, or fails to run the contract.
+      # Needs the published ZIP contents, Windows pwsh and Pester; uses an isolated profile.
+      # Breadcrumb: Tests/Integration/PowerShellReleaseInstall.Tests.ps1.
+      - name: Test Release Package Install and Upgrade
+        shell: pwsh
+        env:
+          PCAI_RELEASE_VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99
+          $env:PCAI_RELEASE_ZIP = Join-Path $PWD "PC-AI-$env:PCAI_RELEASE_VERSION.zip"
+          if (-not (Test-Path -LiteralPath $env:PCAI_RELEASE_ZIP -PathType Leaf)) { throw 'Build Release Package did not produce the release ZIP.' }
+          . ./Tests/Helpers/Get-PesterRunVerdict.ps1
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'Tests/Integration/PowerShellReleaseInstall.Tests.ps1'
+          $config.Run.PassThru = $true
+          $result = Invoke-Pester -Configuration $config
+          $verdict = Get-PesterRunVerdict -Result $result
+          if (-not $verdict.Passed -or $result.TotalCount -ne 1 -or $result.PassedCount -ne 1) {
+              throw "Release installation contract failed or did not run: $($verdict.Violations -join ', ')"
           }
-
-          $modulesRoot = switch ($Target) {
-              'Documents' { Join-Path $env:USERPROFILE 'Documents\PowerShell\Modules' }
-              'LocalAppData' { Join-Path $env:LOCALAPPDATA 'PowerShell\Modules' }
-              'OneDrive' { Join-Path $env:USERPROFILE 'OneDrive\Documents\PowerShell\Modules' }
-          }
-          $moduleDestination = Join-Path $modulesRoot 'PC-AI'
-
-          New-Item -ItemType Directory -Path $modulesRoot -Force | Out-Null
-
-          $arguments = @(
-              $ModuleSource,
-              $moduleDestination,
-              '/MIR',
-              '/R:1',
-              '/W:1',
-              '/NFL',
-              '/NDL',
-              '/NJH',
-              '/NJS',
-              '/NP',
-              '/XJ'
-          )
-          & robocopy @arguments | Out-Null
-          if ($LASTEXITCODE -gt 7) {
-              throw "robocopy failed with exit code $LASTEXITCODE"
-          }
-
-          $manifestPath = Join-Path $moduleDestination 'PC-AI.psd1'
-          Write-Host "PC-AI installed to $moduleDestination" -ForegroundColor Green
-          Write-Host "Import with: Import-Module `"$manifestPath`" -Force" -ForegroundColor Cyan
-          '@ | Out-File -FilePath "$releasePath\Install.ps1" -Encoding UTF8
-
-          Compress-Archive -Path $releasePath -DestinationPath "PC-AI-$version.zip" -Force
-          Write-Host "✓ Created PC-AI-$version.zip"
 
       - name: Generate Release Notes
         id: notes
@@ -122,6 +100,8 @@ jobs:
           .\Install.ps1 -Target Documents
           Import-Module "$env:USERPROFILE\Documents\PowerShell\Modules\PC-AI\PC-AI.psd1" -Force
           ```
+
+          Upgrades preserve existing configuration and retain the previous module directory under the selected module root in .pcai-module-backups.
 
           ### Quick Start
           ```powershell

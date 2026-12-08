@@ -80,6 +80,26 @@ module's existing component tree so exports reflect those components; copying a
 new repository umbrella does not upgrade installed components. This helper
 installs nothing; `-DryRun`, `-WhatIf`, `-h` and `--help` are available.
 
+For a published Windows PowerShell release, extract the ZIP and run `./Install.ps1`
+from the extracted directory. The [installer](../Tools/Install-PcaiReleaseModule.ps1)
+supports `-Target Documents`, `-Target LocalAppData`, and `-Target OneDrive`,
+with `Documents` as the default. Use `-DryRun` to see the installation plan.
+The [publisher](../Tools/Install-PcaiDevModules.ps1) stages and validates the
+bundle, preserves installed `Config` settings, and retains the previous module
+under `.pcai-module-backups` in the selected module directory's parent.
+The publisher rejects an aliased destination or malformed installed JSON settings
+before replacing the active module.
+
+Before publishing, the [PowerShell release workflow](../.github/workflows/release.yml)
+runs the [installation contract](../Tests/Integration/PowerShellReleaseInstall.Tests.ps1)
+on the ZIP it will publish. The test extracts the archive, installs and upgrades
+it under a temporary Windows profile path, checks retained settings and backups,
+imports the module in a profile-free process, and checks that invalid installed
+settings prevent an upgrade. To run the same
+test locally, set `PCAI_RELEASE_ZIP` to the absolute ZIP path and run
+`Invoke-Pester -Path Tests/Integration/PowerShellReleaseInstall.Tests.ps1 -CI`
+with PowerShell 7 and Pester 5. See the [hash-bound contract review](../Tests/Integration/powershell-release-installer-review.json).
+
 ## Native release source
 
 The [native Windows release workflow](../.github/workflows/release-cuda.yml)

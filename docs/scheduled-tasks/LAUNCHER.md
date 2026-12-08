@@ -25,7 +25,7 @@ dotnet test Native\DtmTaskRun.Tests\DtmTaskRun.Tests.csproj -c Release
 # `dotnet publish -p:PublishAot=true` needs on a fresh checkout and in a normal shell: vswhere.exe on PATH
 # (otherwise the linker step fails with "exited with code 123") and a prior build (otherwise MSB3030 on the
 # XML documentation file). It checks the result is a GUI-subsystem exe and prints its SHA256 for the manifest.
-.\Tools\Build-DtmTaskRun.ps1 -OutputDirectory out        # add -RunTests to run the xUnit suite first
+.\Tools\Build-DtmTaskRun.ps1 -OutputDirectory out        # out must be new or empty; add -RunTests for the xUnit suite first
 
 # Deploy to the stable path the migrated tasks use, then register the event-log source once (elevated)
 Copy-Item out\dtm-task-run.exe $env:USERPROFILE\.local\share\pc-ai\deployed\bin\dtm-task-run.exe

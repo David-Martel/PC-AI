@@ -30,7 +30,15 @@ function global:Invoke-VigilBoundedProcess {
         pid = $PID; operation = $operation; file = $FilePath; arguments = $Arguments
         candidate_config_preserved = ($env:AGENT_BUS_SERVER_CANDIDATES -match 'fixture.example')
     } | ConvertTo-Json -Depth 5 -Compress) + [Environment]::NewLine))
-    if ($operation -eq 'runs' -and $global:fixtureScenario.ContainsKey('hold_seconds')) { Start-Sleep -Seconds $global:fixtureScenario.hold_seconds }
+    if ($operation -eq 'runs' -and $global:fixtureScenario.hold_owner) {
+        $null = New-Item -ItemType File -Path (Join-Path $OutputDirectory 'owner.ready')
+        $release = Join-Path $OutputDirectory 'owner.release'
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath $release)) {
+            if ($watch.Elapsed.TotalSeconds -ge 30) { throw 'Fixture owner was not released.' }
+            Start-Sleep -Milliseconds 50
+        }
+    }
     $defaults = @{ repository = '{"nameWithOwner":"fixture/repo"}'; runs = '[]'; workflows = '{"workflows":[]}'; billing = '{"total_minutes_used":0,"included_minutes":100}'; dependabot = '[[]]'; 'code-scanning' = '[]'; pulls = '[]'; reviews = '[]'; send = '{"ok":true}' }
     $selected = if ($global:fixtureScenario.ContainsKey($operation)) { $global:fixtureScenario[$operation] } elseif ($operation -ne 'send' -and $global:fixtureScenario.ContainsKey('all_gh')) { $global:fixtureScenario.all_gh } else { @{ ExitCode = 0; Stdout = $defaults[$operation]; Stderr = '' } }
     if ($selected.Throw) { throw 'fixture-secret-DO-NOT-LOG C:/private/credential-file' }
@@ -97,7 +105,13 @@ exit $LASTEXITCODE
     function Get-Combined($Result) { ($Result.Reports | Where-Object Name -Like 'monitors-latest-*').Value }
     function Wait-Owner($Fixture) {
         $watch = [Diagnostics.Stopwatch]::StartNew()
-        while (-not (Test-Path $Fixture.CallsPath)) { if ($watch.Elapsed.TotalSeconds -gt 8) { throw 'Owner did not enter actual worker.' }; Start-Sleep -Milliseconds 50 }
+        $ready = Join-Path $Fixture.Directory 'owner.ready'
+        while (-not (Test-Path -LiteralPath $ready)) {
+            if ($Fixture.Process.HasExited -or $watch.Elapsed.TotalSeconds -ge 8) {
+                throw 'Owner did not reach the request while holding the worker lease.'
+            }
+            Start-Sleep -Milliseconds 50
+        }
     }
     $script:findings = @{ runs = @{ ExitCode = 0; Stdout = '[{"databaseId":42,"status":"completed","conclusion":"failure","workflowName":"fixture-ci"}]'; Stderr = '' }; dependabot = @{ ExitCode = 0; Stdout = '[[{"security_advisory":{"severity":"high","summary":"fixture advisory"},"html_url":"https://fixture.example/advisory"}]]'; Stderr = '' } }
 }
@@ -221,16 +235,30 @@ Describe 'Actual GitOps scripts with external requests stubbed' {
         $r.Calls[0].arguments.CommandLine | Should -Be ('"{0}" -NoProfile -WindowStyle Hidden -File "{1}" -RepoRoot "{2}"' -f (Join-Path $PSHOME 'pwsh.exe'), (Join-Path $root 'Tools/GitOps/Invoke-GitOpsMonitors.ps1'), $root)
     }
     It 'coalesces overlapping actual workers for the same canonical checkout' {
-        $owner = Start-Fixture -Scenario @{hold_seconds = 3 }; Wait-Owner $owner
-        $duplicate = Complete-Fixture (Start-Fixture -Root $owner.Root -Calls $owner.CallsPath)
+        # Keep the lease held until the competing worker exits, even if it starts slowly.
+        $owner = Start-Fixture -Scenario @{ hold_owner = $true }
+        try {
+            Wait-Owner $owner
+            $duplicate = Complete-Fixture (Start-Fixture -Root $owner.Root -Calls $owner.CallsPath)
+        } finally {
+            $null = New-Item -ItemType File -Path (Join-Path $owner.Directory 'owner.release')
+            $r = Complete-Fixture $owner
+        }
         $duplicate.ExitCode | Should -Be 0; $duplicate.Stdout | Should -Match 'existing worker owns this checkout'
-        $r = Complete-Fixture $owner; $r.ExitCode | Should -Be 0; $r.Calls.Count | Should -Be 6
+        $r.ExitCode | Should -Be 0; $r.Calls.Count | Should -Be 6
         @($r.Calls.pid | Select-Object -Unique).Count | Should -Be 1
     }
     It 'keeps independently scoped worktrees concurrent without suppressing their requests' {
-        $scenario = $script:findings.Clone(); $scenario.hold_seconds = 3
-        $owner = Start-Fixture -Scenario $scenario; Wait-Owner $owner
-        $other = Complete-Fixture (Start-Fixture -Scenario $script:findings); $r = Complete-Fixture $owner
+        $scenario = $script:findings.Clone()
+        $scenario.hold_owner = $true
+        $owner = Start-Fixture -Scenario $scenario
+        try {
+            Wait-Owner $owner
+            $other = Complete-Fixture (Start-Fixture -Scenario $script:findings)
+        } finally {
+            $null = New-Item -ItemType File -Path (Join-Path $owner.Directory 'owner.release')
+            $r = Complete-Fixture $owner
+        }
         $r.ExitCode | Should -Be 1; $other.ExitCode | Should -Be 1; $r.Calls.Count | Should -Be 7; $other.Calls.Count | Should -Be 7
         ($r.Calls | Where-Object operation -EQ send).arguments[2] | Should -Not -Be ($other.Calls | Where-Object operation -EQ send).arguments[2]
     }

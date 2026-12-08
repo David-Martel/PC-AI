@@ -38,6 +38,25 @@
       "base_commit": "1fe2a4690acdcb8302c7ca43f03b36aaf93f7970",
       "disposition": "keep",
       "scope": "The injected warning caused the previous archive test to fail when it parsed the successful child import's stdout as JSON. The updated test retains diagnostic output and requires a separate receipt with exact field names, types, schema version, installed manifest, and module and configuration roots. It verifies exports and keeps the install, upgrade, and recovery assertions."
+    },
+    {
+      "selector": "installs and upgrades the extracted module while preserving configuration and the prior payload",
+      "test_path": "Tests/Integration/PowerShellReleaseInstall.Tests.ps1",
+      "test_sha256": "3f5600b80b71dea6f48210a5b69eabc210e1070262452299a28bcc452ed0a898",
+      "selector_sha256": "0a7b63943b3f392c2ac77ddbc0795655279407d6dd9dc55fed2f91575384ee59",
+      "supersedes_selector_sha256": "a53f7eb04b45234198ad8f254fb8206a5437f1cc948f6488d8fc87947cd9c540",
+      "source_sha256": {
+        ".github/workflows/release.yml": "a1439acb9b83c75c74c68fd63be36754911b38614dcaafe05c3cd0107eb87cef",
+        "Tools/Install-PcaiDevModules.ps1": "c9e8ea33f8fce00fee9f7eef4ff649e156701e78c82a447efaf01a9e5f5952f6",
+        "Tools/Install-PcaiReleaseModule.ps1": "7bf4687ab85490eb215ecea3ba1e1a39ad13ceaf830b435066d5c6828ef1031a",
+        "Tools/Test-PcaiReleaseModule.ps1": "6acc494ef463b3e87f159686e3e326846eeed746ae5db6c133f8e3325df64c26"
+      },
+      "reviewer": "codex-integration-audit",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T01:54:19Z",
+      "base_commit": "e9a961e4c95a159c8bec81694b2017cc2d9bb8d3",
+      "disposition": "keep",
+      "scope": "An ANSI reset before a genuine Windows dry-run status caused the former word-boundary check to fail. The test applies that styling to the child output, strips SGR sequences, and requires the complete Status line. It also requires a successful child exit and verifies that the destination tree was not created."
     }
   ]
 }

@@ -65,7 +65,10 @@ Describe 'Published PowerShell release ZIP' -Tag 'Integration', 'Windows' {
 
         $plan = Invoke-ReleaseTestChild -Argument ($installArguments + '-DryRun') -ProfileRoot $testProfileRoot
         $plan.ExitCode | Should -Be 0 -Because $plan.Error
-        $plan.Output | Should -Match '\bDryRun\b'
+        # Exercise the status check with an ANSI reset immediately before the observed value.
+        $coloredPlan = $plan.Output.Replace('DryRun', "`e[0mDryRun`e[0m")
+        $plainPlan = $coloredPlan -replace '\x1b\[[0-9;:]*m', ''
+        $plainPlan | Should -Match '(?m)^[ \t]*Status[ \t]*:[ \t]*DryRun[ \t]*\r?$'
         Test-Path -LiteralPath $moduleRoot | Should -BeFalse
 
         $fresh = Invoke-ReleaseTestChild -Argument $installArguments -ProfileRoot $testProfileRoot

@@ -1,0 +1,25 @@
+{
+  "SchemaVersion": 1,
+  "SourceBaseline": "b0949d9756d6c2258cb5f40cd8b588f643898303",
+  "ReviewedAtUtc": "2026-12-08T06:55:12.333Z",
+  "HashConvention": "SHA-256 of UTF-8 LF sources and the complete Pester It command AST extent",
+  "SourceBindings": {
+    "Tests/Unit/GitOpsMonitors.Tests.ps1": "fd1cd8d2a7fbca03282186e68b59058bc5ee982af5bcac1a939503f6e3623ed7",
+    "Tools/GitOps/Get-UpstreamReviews.ps1": "13a28cd38451a284c20245d02c0739f1ae8177acb73465a6e33eec6eda1a10da"
+  },
+  "Selectors": [
+    {
+      "Selector": "collects supported upstream reviews without a retired reviewer alias",
+      "Source": "Tests/Unit/GitOpsMonitors.Tests.ps1",
+      "Sha256": "e911775139960e8d0591864a72662a2a89b518c47b88cc8f98f45599382516d0",
+      "Protects": "Supported upstream review and generic bot collection",
+      "Detects": "An explicitly retired reviewer alias admitted by name",
+      "Needs": "PowerShell 7, Pester 5, and synthetic GitHub pull and review responses through the existing bounded child fixture",
+      "Breadcrumb": "Tools/GitOps/Get-UpstreamReviews.ps1",
+      "Reviewer": "codex",
+      "ReviewerType": "author self-review",
+      "Disposition": "unreviewed",
+      "ReviewScope": "The child report included the three supported sources plus the retired alias before the implementation change. Afterward it contained exactly the three supported sources with available inspection status and findings exit code 1."
+    }
+  ]
+}

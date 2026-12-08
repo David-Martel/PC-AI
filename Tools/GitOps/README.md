@@ -40,7 +40,7 @@ git -c commit.gpgsign=true -c gpg.format=ssh `
 | Script | Purpose |
 |---|---|
 | `Watch-WorkflowHealth.ps1` | Detect silent CI failures: `startup_failure` (billing/permissions), failures, disabled workflows, Actions-minutes exhaustion → `Reports/gitops/workflow-health-*.json` |
-| `Get-UpstreamReviews.ps1` | Harvest Dependabot + code-scanning alerts + Copilot/Gemini/Jules PR reviews → `Reports/gitops/upstream-reviews-*.json` |
+| `Get-UpstreamReviews.ps1` | Collect Dependabot and code-scanning alerts plus Copilot, Gemini, and other bot reviews in `Reports/gitops/upstream-reviews-*.json` |
 | `Invoke-GitOpsMonitors.ps1` | Runs both, writes a combined snapshot, best-effort posts to the agent-bus (`localhost:8400`). Launched **detached** from the hook so it never blocks. |
 | `Install-GitOpsHooks.ps1` | Installs a non-blocking `pre-push` hook for non-lefthook repos; prints the lefthook snippet otherwise. |
 

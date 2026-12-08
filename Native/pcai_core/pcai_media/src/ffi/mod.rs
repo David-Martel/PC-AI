@@ -4274,21 +4274,79 @@ mod tests {
     #[cfg(windows)]
     fn inherited_acl_fixture() -> tempfile::TempDir {
         let directory = tempfile::tempdir().expect("create Windows ACL fixture");
-        // Owner and SYSTEM retain full control. Builtin Users gets a distinct read
-        // ACE only on fixture files. The numeric SIDs avoid localized account names.
-        let output = std::process::Command::new("icacls")
+        // An explicit inheritable ACE must be removed along with inherited ones.
+        let seed = std::process::Command::new("icacls")
             .arg(directory.path())
-            .args([
-                "/inheritance:r",
-                "/grant:r",
-                "*S-1-3-4:(OI)(CI)(F)",
-                "*S-1-5-18:(OI)(CI)(F)",
-                "*S-1-5-32-545:(OI)(IO)(R)",
-            ])
+            .args(["/grant:r", "*S-1-5-11:(OI)(IO)(RX)"])
             .output()
-            .expect("configure Windows ACL fixture");
-        assert!(output.status.success(), "could not set the fixture ACL: {output:?}");
+            .expect("seed an extra explicit ACE in the Windows ACL fixture");
+        assert!(seed.status.success(), "could not seed the fixture ACL: {seed:?}");
+        replace_fixture_dacl(directory.path());
         directory
+    }
+
+    #[cfg(windows)]
+    fn replace_fixture_dacl(directory: &Path) {
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW, SDDL_REVISION_1,
+            SE_FILE_OBJECT,
+        };
+        use windows_sys::Win32::Security::{
+            GetSecurityDescriptorDacl, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        };
+
+        // Owner and SYSTEM retain full control. Builtin Users gets a distinct read
+        // ACE only on fixture files. Install the entire protected DACL because
+        // icacls /grant:r preserves explicit entries for other principals.
+        let sddl: Vec<u16> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OIIO;FR;;;BU)"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated and `descriptor` receives a LocalAlloc buffer on success.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(converted, 0, "convert fixture DACL: {}", io::Error::last_os_error());
+
+        let mut name = wide_path(directory);
+        // SAFETY: `descriptor` remains valid through the call that uses its DACL, and `name`
+        // is NUL-terminated. The descriptor is freed exactly once before handling the result.
+        let result = unsafe {
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut acl = std::ptr::null_mut();
+            let read = GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted);
+            let result = if read == 0 {
+                Err(io::Error::last_os_error())
+            } else if present == 0 || acl.is_null() {
+                Err(io::Error::other("missing fixture DACL"))
+            } else {
+                let status = SetNamedSecurityInfoW(
+                    name.as_mut_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    acl,
+                    std::ptr::null_mut(),
+                );
+                if status == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::from_raw_os_error(status as i32))
+                }
+            };
+            LocalFree(descriptor);
+            result
+        };
+        result.expect("replace the Windows ACL fixture's complete DACL");
     }
 
     #[cfg(windows)]

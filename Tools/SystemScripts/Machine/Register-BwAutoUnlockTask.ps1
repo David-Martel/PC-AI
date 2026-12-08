@@ -64,6 +64,9 @@ function Get-BwAutoUnlockTaskDefinition {
         triggers: at logon (+1 min) and at startup (+3 min). GPG-Preset-Passphrase can start in either order
         and waits for the published session when it needs Bitwarden.
 
+        The task runs at priority 4 (normal), not Task Scheduler's default 7 (BelowNormal): on a CPU-saturated
+        host (Defender plus builds) the default starved the unlock past its 290 s launcher timeout.
+
         S4U has no DPAPI user secrets and no Credential Manager, which is fine here: the bootstrap is the
         private file pair ~\.bwdata\bw_pass.txt and secrets.json. -LogonType Interactive is the fallback for a
         host that refuses S4U; it has only the logon trigger because a startup trigger cannot start an
@@ -85,7 +88,7 @@ function Get-BwAutoUnlockTaskDefinition {
         $triggers += $boot
     }
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-        -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+        -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew -Priority 4
     $principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType $LogonType -RunLevel Limited
     [pscustomobject]@{ Action = $action; Triggers = $triggers; Settings = $settings; Principal = $principal }
 }

@@ -29,6 +29,7 @@ Compare-ProcessListPerformance.Tests.ps1
 FunctionGemmaPreparation.Tests.ps1
 FunctionGemmaConfig.Tests.ps1
 Get-JulesPRStatus.Tests.ps1
+GitOpsPesterBootstrap.Tests.ps1
 Initialize-CudaEnvironment.Tests.ps1
 Install-PcaiLlamaRuntime.Tests.ps1
 Invoke-JulesOrchestrator.Tests.ps1
@@ -37,6 +38,7 @@ Invoke-LLMChatRouted.Tests.ps1
 Invoke-RustBuild.Tests.ps1
 EvaluationSmokeWorkflow.Tests.ps1
 NativeReleaseWorkflow.Tests.ps1
+PowerShellReleaseWorkflow.Tests.ps1
 LlamaDeviceBenchmark.Tests.ps1
 LLM-ErrorHandling.Tests.ps1
 LLM-Fallback.Tests.ps1
@@ -79,3 +81,6 @@ TestModuleIsolation.Tests.ps1
 # Every pull_request workflow must keep a top-level concurrency group cancelling superseded PR runs;
 # reads .github/workflows/*.{yml,yaml} and Tests/linux-ci-pester.txt only.
 WorkflowConcurrency.Tests.ps1
+
+# Run the actual maintenance snapshot step with an inert provider and the Actions shell exit trailer.
+NvidiaMaintenanceSnapshot.Tests.ps1

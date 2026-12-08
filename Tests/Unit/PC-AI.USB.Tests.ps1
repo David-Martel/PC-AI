@@ -223,42 +223,90 @@ Describe "Dismount-UsbFromWSL" -Tag 'Unit', 'USB', 'Slow', 'Portable' {
 }
 
 Describe "Get-UsbWSLStatus" -Tag 'Unit', 'USB', 'Fast', 'Portable' {
-    Context "When checking USB/WSL status" {
-        BeforeAll {
-            Mock Get-Command {
-                [PSCustomObject]@{
-                    Name = "usbipd.exe"
-                    CommandType = "Application"
-                }
-            } -ModuleName PC-AI.USB
-
-            Mock Get-Service {
-                [PSCustomObject]@{
-                    Name = "usbipd"
-                    Status = "Running"
-                    StartType = "Automatic"
-                }
-            } -ModuleName PC-AI.USB
+    BeforeAll {
+        $script:wslListProcess = & (Get-Module PC-AI.USB) {
+            function script:wsl { throw 'Unhandled WSL fixture call' }
+            # Get-Service is absent on Linux and Pester needs a command to mock.
+            function script:Get-Service {
+                [CmdletBinding()]
+                param([string]$Name)
+                throw "Unhandled service fixture call for $Name"
+            }
+            ${function:Invoke-UsbWslListProcess}
         }
+        $script:wslFixtureHost = (Get-Process -Id $PID).Path
 
-        It "Should return status object" {
-            $result = Get-UsbWSLStatus
-            $result | Should -BeOfType [PSCustomObject]
+        function Invoke-WslStatusFixture([string]$Source) {
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Source))
+            & $script:wslListProcess -ExecutablePath $script:wslFixtureHost -Arguments "-NoProfile -NonInteractive -EncodedCommand $encoded"
         }
+    }
 
-        It "Should have WSLDistributions property" {
-            $result = Get-UsbWSLStatus
-            $result.PSObject.Properties.Name | Should -Contain 'WSLDistributions'
+    BeforeEach {
+        $script:priorWslExitCode = $global:LASTEXITCODE
+        Mock Get-UsbDeviceList { [PSCustomObject]@{ BusId = '2-1' } } -ModuleName PC-AI.USB
+        Mock Get-Service { [PSCustomObject]@{ Status = 'Running'; StartType = 'Automatic' } } -ModuleName PC-AI.USB
+        Mock wsl {
+            $global:LASTEXITCODE = 0
+            'usbip (usbip-utils 2.0)'
+        } -ModuleName PC-AI.USB -ParameterFilter { $args[0] -eq '-d' }
+    }
+
+    AfterEach {
+        $global:LASTEXITCODE = $script:priorWslExitCode
+    }
+
+    # Protects the distro inventory and default-client probe in Get-UsbWSLStatus.ps1.
+    # Runs the real process reader against the BOM-less UTF-16LE bytes emitted by
+    # wsl --list --verbose, including a name affected by a lossy decoder.
+    It 'reports the rows from redirected UTF-16 WSL output and probes the default client' {
+        Mock Invoke-UsbWslListProcess {
+            Invoke-WslStatusFixture @'
+$listing = "  NAME               STATE           VERSION`r`n* Ubuntu             Running         2`r`n  lab-$([char]0x00E9)              Stopped         1`r`n"
+$bytes = [Text.Encoding]::Unicode.GetBytes($listing)
+[Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
+'@
+        } -ModuleName PC-AI.USB
+
+        $result = Get-UsbWSLStatus
+
+        $result | Should -BeOfType [PSCustomObject]
+        $result.WSLDistributions.Count | Should -Be 2
+        $result.WSLDistributions[0].Name | Should -BeExactly 'Ubuntu'
+        $result.WSLDistributions[0].State | Should -BeExactly 'Running'
+        $result.WSLDistributions[0].Version | Should -Be 2
+        $result.WSLDistributions[0].IsDefault | Should -BeTrue
+        $result.WSLDistributions[1].Name | Should -BeExactly "lab-$([char]0x00E9)"
+        $result.WSLDistributions[1].State | Should -BeExactly 'Stopped'
+        $result.WSLDistributions[1].Version | Should -Be 1
+        $result.WSLDistributions[1].IsDefault | Should -BeFalse
+        $result.UsbDevices.BusId | Should -BeExactly '2-1'
+        $result.UsbIpdService.Status | Should -BeExactly 'Running'
+        $result.UsbIpClient | Should -BeExactly 'usbip (usbip-utils 2.0)'
+        $result.Severity | Should -BeExactly 'OK'
+        Should -Invoke wsl -ModuleName PC-AI.USB -Times 1 -Exactly -ParameterFilter {
+            $args[0] -eq '-d' -and $args[1] -eq 'Ubuntu'
         }
+    }
 
-        It "Should have UsbDevices property" {
-            $result = Get-UsbWSLStatus
-            $result.PSObject.Properties.Name | Should -Contain 'UsbDevices'
-        }
+    # Protects diagnostic severity and avoids probing a default from a failed WSL listing.
+    It 'warns when WSL returns a nonzero listing exit code' {
+        Mock Invoke-UsbWslListProcess {
+            Invoke-WslStatusFixture @'
+$bytes = [Text.Encoding]::Unicode.GetBytes('Access is denied.')
+[Console]::OpenStandardError().Write($bytes, 0, $bytes.Length)
+exit 1
+'@
+        } -ModuleName PC-AI.USB
 
-        It "Should have Severity property" {
-            $result = Get-UsbWSLStatus
-            $result.Severity | Should -BeIn @('OK', 'Warning', 'Error')
+        $result = Get-UsbWSLStatus -WarningVariable providerWarning -WarningAction SilentlyContinue
+
+        $result.Severity | Should -BeExactly 'Warning'
+        [string]$providerWarning | Should -Match 'exited with code 1\. Access is denied\.'
+        $result.WSLDistributions.Count | Should -Be 0
+        $result.UsbIpClient | Should -BeNullOrEmpty
+        Should -Invoke wsl -ModuleName PC-AI.USB -Times 0 -Exactly -ParameterFilter {
+            $args[0] -eq '-d'
         }
     }
 }

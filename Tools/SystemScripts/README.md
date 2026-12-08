@@ -79,8 +79,10 @@ secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.js
 `Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
 S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The
 [task definition tests](../../Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1) pin the existing
-startup and logon delays. BW-Auto-Unlock owns Bitwarden authentication, vault
-unlock and publication for these tasks.
+startup and logon delays and normal priority (4). At the scheduler's default
+priority of 7, CPU saturation on dtm-p1gen9 delayed unlock past its 290-second
+launcher timeout on 2026-12-08. BW-Auto-Unlock owns Bitwarden authentication,
+vault unlock and publication for these tasks.
 
 ## GPG preset task
 

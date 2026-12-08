@@ -94,6 +94,11 @@ Reviewed 2026-10-05; evidence and experiment gates are in
 
 ## Process Lasso overlay generation
 
+- [x] Verify that both `-DryRun` and `-WhatIf` return a Process Lasso config preview without creating
+      an INI backup, a report file or its parent directory. The
+      [boot fixture](Tests/Boot/BootValidationTools.Tests.ps1) checks those paths and verifies the original
+      backup and JSON report during an actual apply to its temporary INI.
+
 - [x] Resolve the [default overlay profile](Config/process-lasso.ai-dev-workstation.json)
       from the checkout or the copied module's configuration root. Reject missing
       and malformed input before writing an override file. See the

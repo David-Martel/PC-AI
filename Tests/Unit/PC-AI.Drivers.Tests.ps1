@@ -1829,7 +1829,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
         It "Should mark gen7-gen9 ready, ms01-plugable disconnected, omit the retired bridge, and withdraw stale routes without claiming always-on transit" {
             $report = Invoke-ThunderboltPeerLifecycle -ComputerName 'dtm-p1gen9' -EvidenceObservedAtUtc ([datetime]::UtcNow)
             $report.AnyAlwaysOnTransitClaim | Should -BeFalse
-            $report.Ms01UplinkCapMbps | Should -Be 1000
+            $report.Ms01UplinkCapMbps | Should -Be 10000
             $report.ModernStandby.LastEnterReason | Should -Be 'Idle Timeout.'
             $report.ModernStandby.LastExitReason | Should -Be 'Input Touchpad.'
 

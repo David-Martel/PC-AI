@@ -17,6 +17,12 @@
 .PARAMETER Force
     Force re-login even if already logged in.
 
+.PARAMETER ReuseOnly
+    Read-only readiness check for scheduled consumers: succeed only if an unlocked session already exists, and never
+    log out, log in or unlock. When none exists it logs the reason and exits 1; start the BW-Auto-Unlock task instead
+    (schtasks /Run /TN BW-Auto-Unlock). Scheduled callers such as Start-WSLDockerServices.ps1 use this so they cannot
+    overlap or invalidate the session that task produces. Cannot be combined with -Force.
+
 .PARAMETER ExportSession
     Export BW_SESSION to User environment variable for persistence.
 
@@ -33,8 +39,8 @@
 
 .NOTES
     Author: Claude Code Framework
-    Version: 1.1 - reuses an unlocked session before logging in or unlocking (each `bw unlock` kills the previous
-    session key), unless -Force is given.
+    Version: 1.2 - reuses an unlocked session before logging in or unlocking (each `bw unlock` kills the previous
+    session key), unless -Force is given; -ReuseOnly never logs in or unlocks (scheduled consumers).
     Requires: Bitwarden CLI, Windows Credential Manager entries for:
       - bitwarden/client_id
       - bitwarden/client_secret
@@ -51,6 +57,9 @@ param(
 
     [Parameter()]
     [switch]$Force,
+
+    [Parameter()]
+    [switch]$ReuseOnly,
 
     [Parameter()]
     [switch]$ExportSession,
@@ -538,23 +547,105 @@ function Test-BitwardenSession {
 #endregion
 
 #region Main Execution
+function Invoke-BwStatusProcess {
+    <#
+    .SYNOPSIS
+        Runs `bw status` for a session key with a hard timeout; returns ExitCode, StdOut and TimedOut.
+    .DESCRIPTION
+        A thin seam so tests can replace the native call. The key goes in the child's environment only; it is never
+        printed, logged or placed on a command line. A hung CLI is killed after the timeout.
+    #>
+    [CmdletBinding()]
+    param([string]$Session, [int]$TimeoutSeconds = 15)
+    $cmd = Get-Command bw -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $false } }
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    # Windows PowerShell 5.1 compatible: a single Arguments string, no ArgumentList.
+    if ($cmd.Source -match '\.ps1$') {
+        $psi.FileName = (Get-Process -Id $PID).Path
+        $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -File "' + $cmd.Source + '" status'
+    } else {
+        $psi.FileName = $cmd.Source
+        $psi.Arguments = 'status'
+    }
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.Environment['BW_SESSION'] = $Session
+    $proc = [Diagnostics.Process]::Start($psi)
+    try {
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $proc.Kill() } catch { Write-Verbose 'Timed-out bw status process was already gone.' }
+            return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $true }
+        }
+        return [pscustomobject]@{ ExitCode = $proc.ExitCode; StdOut = $outTask.GetAwaiter().GetResult(); TimedOut = $false }
+    }
+    finally { $proc.Dispose() }
+}
+
 function Get-BwStatusForSession {
     <#
     .SYNOPSIS
         Returns `bw status` (locked, unlocked, unauthenticated or error) as seen with the given session key.
+    .DESCRIPTION
+        Anything other than a completed run with exit code 0 and well-formed JSON is `error`, so a failed or timed-out
+        CLI that still printed an unlocked-looking document is never accepted.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([string]$Session)
-    $previous = $env:BW_SESSION
     try {
-        $env:BW_SESSION = $Session
-        $json = & bw status 2>$null
-        if (-not $json) { return 'error' }
-        return [string]($json | ConvertFrom-Json).status
+        $r = Invoke-BwStatusProcess -Session $Session
+        if ($r.TimedOut -or $r.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($r.StdOut)) { return 'error' }
+        $status = [string]($r.StdOut | ConvertFrom-Json -ErrorAction Stop).status
+        if ($status -notin 'locked', 'unlocked', 'unauthenticated') { return 'error' }
+        return $status
     }
     catch { return 'error' }
-    finally { $env:BW_SESSION = $previous }
+}
+
+function Assert-SessionFileTrusted {
+    <#
+    .SYNOPSIS
+        Throws unless the persisted session file passes the repository's private-input checks.
+    .DESCRIPTION
+        Uses Assert-BitwardenPrivateInput from SecretBackendUtilities.ps1 (leaf file, real ancestry with no links,
+        ACL limited to the current user, SYSTEM and Administrators), loading it from ~\.machine when this standalone
+        startup script runs without it. If the check cannot be had, the file is not trusted.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Get-Command Assert-BitwardenPrivateInput -CommandType Function -ErrorAction SilentlyContinue)) {
+        $backend = Join-Path $env:USERPROFILE '.machine\SecretBackendUtilities.ps1'
+        if (Test-Path -LiteralPath $backend -PathType Leaf) { . $backend *> $null }
+    }
+    if (-not (Get-Command Assert-BitwardenPrivateInput -CommandType Function -ErrorAction SilentlyContinue)) {
+        throw 'The private-input check is unavailable, so the session file is not trusted.'
+    }
+    Assert-BitwardenPrivateInput -Path $Path
+}
+
+function Read-TrustedSessionFile {
+    <#
+    .SYNOPSIS
+        Returns the persisted session key, or $null when the file is absent, not a plain file, untrusted or unreadable.
+    .DESCRIPTION
+        Never throws: a bad session file must not stop the remaining candidates (User and process variables) from
+        being validated. The key and the underlying error text are never logged.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    try {
+        Assert-SessionFileTrusted -Path $Path
+        $text = ([IO.File]::ReadAllText($Path)).Trim()
+        if ($text) { return $text }
+        return $null
+    }
+    catch {
+        Write-Log 'The persisted Bitwarden session file was skipped (untrusted or unreadable); other sources are still checked' -Level WARNING
+        return $null
+    }
 }
 
 function Get-ReusableBwSession {
@@ -563,9 +654,10 @@ function Get-ReusableBwSession {
         Returns an existing session key that `bw status` reports as unlocked, or $null.
     .DESCRIPTION
         Every `bw unlock` mints a new session key and invalidates the previous one, so unlocking while a valid
-        session exists kills the key the BW-Auto-Unlock task persisted. Order: the persisted session file, the User
-        variable, the process variable. Only BW-Auto-Unlock should mint sessions; this script mints one only when
-        none of these is unlocked, or when -Force asks for it.
+        session exists kills the key the BW-Auto-Unlock task persisted. Order: the persisted session file (only if it
+        passes the private-input checks), the User variable, the process variable. Only BW-Auto-Unlock should mint
+        sessions; this script mints one only when none of these is unlocked and neither -ReuseOnly nor an existing
+        session says otherwise.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -575,10 +667,8 @@ function Get-ReusableBwSession {
         [string]$ProcessSession = $env:BW_SESSION
     )
     $candidates = [Collections.Generic.List[string]]::new()
-    if (Test-Path -LiteralPath $SessionFile) {
-        $fromFile = ([IO.File]::ReadAllText($SessionFile)).Trim()
-        if ($fromFile) { $candidates.Add($fromFile) }
-    }
+    $fromFile = Read-TrustedSessionFile -Path $SessionFile
+    if ($fromFile) { $candidates.Add($fromFile) }
     if ($UserSession) { $candidates.Add($UserSession) }
     if ($ProcessSession) { $candidates.Add($ProcessSession) }
     foreach ($c in ($candidates | Select-Object -Unique)) {
@@ -586,7 +676,6 @@ function Get-ReusableBwSession {
     }
     return $null
 }
-
 function Invoke-BitwardenSessionInit {
     <#
     .SYNOPSIS
@@ -606,6 +695,11 @@ function Invoke-BitwardenSessionInit {
         return $false
     }
 
+    if ($ReuseOnly -and $Force) {
+        Write-Log '-ReuseOnly and -Force contradict each other: -ReuseOnly never logs in or unlocks' -Level ERROR
+        return $false
+    }
+
     # Reuse first. Unlocking while a valid session exists mints a new key and kills the one BW-Auto-Unlock persisted
     # (dtm-p1gen9 and dtm-work, 2026-12-07/08). -Force is an explicit request to log in and unlock again.
     if (-not $Force) {
@@ -615,6 +709,13 @@ function Invoke-BitwardenSessionInit {
             Export-BitwardenSession -Session $reusable -Persistent:$ExportSession
             return $true
         }
+    }
+
+    if ($ReuseOnly) {
+        # Scheduled consumers must not mint: the BW-Auto-Unlock task is the producer, and a second unlock would
+        # invalidate its session. Report and stop without logout, login or unlock.
+        Write-Log 'No unlocked Bitwarden session exists and -ReuseOnly forbids creating one; start the BW-Auto-Unlock task (schtasks /Run /TN BW-Auto-Unlock)' -Level ERROR
+        return $false
     }
 
     # Check current status

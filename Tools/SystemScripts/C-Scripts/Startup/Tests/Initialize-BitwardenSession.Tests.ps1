@@ -527,6 +527,7 @@ Describe 'Session reuse: no login or unlock while a valid session exists' {
     }
 
     It 'Get-ReusableBwSession prefers the session file, then the User variable, then the process variable' {
+        Mock Assert-SessionFileTrusted { }   # trust is covered by its own cases; this one pins the order
         $file = Join-Path $TestDrive 'session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         Mock Get-BwStatusForSession { 'unlocked' }
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -Be 'file-key'
@@ -537,6 +538,7 @@ Describe 'Session reuse: no login or unlock while a valid session exists' {
     }
 
     It 'Get-ReusableBwSession returns nothing when every candidate is locked (positive control)' {
+        Mock Assert-SessionFileTrusted { }
         $file = Join-Path $TestDrive 'session2.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         Mock Get-BwStatusForSession { 'locked' }
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -BeNullOrEmpty
@@ -565,5 +567,158 @@ Describe 'Session reuse: no login or unlock while a valid session exists' {
         Invoke-BitwardenSessionInit | Should -BeTrue
         Should -Invoke Get-ReusableBwSession -Times 0 -Exactly
         Should -Invoke Invoke-BitwardenUnlock -Times 1 -Exactly
+    }
+}
+
+Describe 'Session reuse: defensive candidate handling (review of PC-AI #505)' {
+    # Why: codex review findings on #505. A session-file problem must not abort initialization before the other
+    # candidates are checked; the persisted bearer token must pass the repository's private-input checks; `bw status`
+    # output counts only from a completed run with exit code 0; and scheduled consumers must be able to ask for a
+    # read-only readiness check (-ReuseOnly) so they never overlap the BW-Auto-Unlock producer. bw is mocked.
+    BeforeAll {
+        $script:ScriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'Initialize-BitwardenSession.ps1'
+        Mock bw { throw 'the real bw must never run in this test' }
+        . $script:ScriptPath
+    }
+
+    BeforeEach {
+        Mock Write-Log { }
+        Mock Test-BitwardenCli { $true }
+        Mock Get-BitwardenStatus { [pscustomobject]@{ status = 'locked' } }
+        Mock Get-BitwardenCredentials { [pscustomobject]@{ ClientId = 'id'; ClientSecret = 'secret'; MasterPassword = 'pw' } }
+        Mock Invoke-BitwardenLogin { $true }
+        Mock Invoke-BitwardenUnlock { 'freshly-minted-session' }
+        Mock Export-BitwardenSession { }
+        Mock Test-BitwardenSession { $true }
+        Mock Get-BwStatusForSession { if ($Session -in 'user-key', 'file-key') { 'unlocked' } else { 'locked' } }
+    }
+
+    It 'a directory in place of the session file is skipped and the next candidate is still validated' {
+        Mock Assert-SessionFileTrusted { }
+        Get-ReusableBwSession -SessionFile $TestDrive -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
+    }
+
+    It 'an unreadable (locked) session file is skipped and the next candidate is still validated' {
+        Mock Assert-SessionFileTrusted { }
+        $file = Join-Path $TestDrive 'locked-session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
+        $fs = [IO.File]::Open($file, 'Open', 'Read', 'None')
+        try { Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key' }
+        finally { $fs.Dispose() }
+    }
+
+    It 'a session file that fails the private-input check is never probed or returned' {
+        Mock Assert-SessionFileTrusted { throw 'untrusted ACL' }
+        $file = Join-Path $TestDrive 'untrusted-session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
+        Should -Invoke Get-BwStatusForSession -Times 0 -Exactly -ParameterFilter { $Session -eq 'file-key' }
+    }
+
+    It 'a trusted session file is used first (positive control for the two cases above)' {
+        Mock Assert-SessionFileTrusted { }
+        $file = Join-Path $TestDrive 'trusted-session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'file-key'
+    }
+
+    It 'Assert-SessionFileTrusted fails closed when the private-input check cannot be loaded' {
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Assert-BitwardenPrivateInput' }
+        Mock Test-Path { $false }
+        { Assert-SessionFileTrusted -Path 'C:\nowhere\session.txt' } | Should -Throw '*not trusted*'
+    }
+}
+
+Describe 'Get-BwStatusForSession (bounded, exit-code checked)' {
+    # Why: the first version trusted any JSON that said "unlocked", even when the native command had failed or hung.
+    BeforeAll {
+        Mock bw { throw 'the real bw must never run in this test' }
+        . (Join-Path (Split-Path $PSScriptRoot -Parent) 'Initialize-BitwardenSession.ps1')
+    }
+
+    It 'accepts a completed exit-0 run with a known status' {
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = 0; StdOut = '{"status":"unlocked"}'; TimedOut = $false } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'unlocked'
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = 0; StdOut = '{"status":"locked"}'; TimedOut = $false } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'locked'
+    }
+
+    It 'rejects valid unlocked JSON when the native command exited non-zero' {
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = 1; StdOut = '{"status":"unlocked"}'; TimedOut = $false } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'error'
+    }
+
+    It 'rejects a timed-out run, an unknown status, malformed JSON and a missing CLI' {
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $true } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'error'
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = 0; StdOut = '{"status":"weird"}'; TimedOut = $false } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'error'
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = 0; StdOut = 'not json'; TimedOut = $false } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'error'
+        Mock Invoke-BwStatusProcess { [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $false } }
+        Get-BwStatusForSession -Session 'k' | Should -Be 'error'
+    }
+}
+
+Describe '-ReuseOnly: scheduled consumers never log in, log out or unlock' {
+    # Why: a scheduled caller (Start-WSLDockerServices.ps1) that falls through to login or unlock overlaps the
+    # BW-Auto-Unlock producer and invalidates its session. -ReuseOnly is the read-only readiness path.
+    BeforeAll {
+        $script:StartupDir = Split-Path $PSScriptRoot -Parent
+        Mock bw { throw 'the real bw must never run in this test' }
+        . (Join-Path $script:StartupDir 'Initialize-BitwardenSession.ps1')
+    }
+
+    BeforeEach {
+        Mock Write-Log { }
+        Mock Test-BitwardenCli { $true }
+        Mock Get-BitwardenStatus { [pscustomobject]@{ status = 'locked' } }
+        Mock Get-BitwardenCredentials { [pscustomobject]@{ ClientId = 'id'; ClientSecret = 'secret'; MasterPassword = 'pw' } }
+        Mock Invoke-BitwardenLogin { $true }
+        Mock Invoke-BitwardenUnlock { 'freshly-minted-session' }
+        Mock Export-BitwardenSession { }
+        Mock Test-BitwardenSession { $true }
+    }
+
+    It 'with nothing reusable it returns false and touches no credential, login, unlock or bw call' {
+        Mock Get-ReusableBwSession { $null }
+        $ReuseOnly = [switch]$true
+        Invoke-BitwardenSessionInit | Should -BeFalse
+        Should -Invoke Invoke-BitwardenUnlock -Times 0 -Exactly
+        Should -Invoke Invoke-BitwardenLogin -Times 0 -Exactly
+        Should -Invoke Get-BitwardenCredentials -Times 0 -Exactly
+        Should -Invoke bw -Times 0 -Exactly
+    }
+
+    It 'with a reusable session it succeeds without minting' {
+        Mock Get-ReusableBwSession { 'persisted-session' }
+        $ReuseOnly = [switch]$true
+        Invoke-BitwardenSessionInit | Should -BeTrue
+        Should -Invoke Invoke-BitwardenUnlock -Times 0 -Exactly
+    }
+
+    It 'without -ReuseOnly the same locked host still mints (positive control: the switch is what stops it)' {
+        Mock Get-ReusableBwSession { $null }
+        Mock bw { $global:LASTEXITCODE = 0 }
+        Invoke-BitwardenSessionInit | Should -BeTrue
+        Should -Invoke Invoke-BitwardenUnlock -Times 1 -Exactly
+    }
+
+    It 'refuses -ReuseOnly together with -Force' {
+        $ReuseOnly = [switch]$true; $Force = [switch]$true
+        Invoke-BitwardenSessionInit | Should -BeFalse
+        Should -Invoke Invoke-BitwardenUnlock -Times 0 -Exactly
+    }
+
+    It 'the scheduled caller Start-WSLDockerServices.ps1 runs the init script with -ReuseOnly' {
+        function Get-InitInvocations([string]$Source) {
+            $ast = [Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$null)
+            $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Ampersand' -and $n.CommandElements[0].Extent.Text -match 'InitBitwardenScript' }, $true)
+        }
+        $calls = Get-InitInvocations (Get-Content -Raw -LiteralPath (Join-Path $script:StartupDir 'Start-WSLDockerServices.ps1'))
+        @($calls).Count | Should -BeGreaterThan 0
+        foreach ($c in @($calls)) {
+            @($c.CommandElements | Where-Object { $_ -is [Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'ReuseOnly' }).Count | Should -Be 1
+        }
+        # positive control: the detector flags a call that lacks the switch
+        $bad = Get-InitInvocations '& $script:Config.InitBitwardenScript 2>&1'
+        @($bad | Where-Object { @($_.CommandElements | Where-Object { $_ -is [Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'ReuseOnly' }).Count -eq 0 }).Count | Should -BeGreaterThan 0
     }
 }

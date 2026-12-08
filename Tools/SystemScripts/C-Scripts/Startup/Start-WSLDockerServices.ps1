@@ -521,8 +521,9 @@ function Initialize-Bitwarden {
     }
 
     try {
-        # Run the initialization script
-        $result = & $script:Config.InitBitwardenScript 2>&1
+        # Scheduled consumer: -ReuseOnly never logs in or unlocks, so it cannot overlap or invalidate the session
+        # that BW-Auto-Unlock (the producer) persists.
+        $result = & $script:Config.InitBitwardenScript -ReuseOnly 2>&1
         $exitCode = $LASTEXITCODE
 
         if ($exitCode -eq 0) {

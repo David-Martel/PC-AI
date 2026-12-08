@@ -55,8 +55,11 @@ post-repair sync-health window.
 Every `bw unlock` mints a new session key and invalidates the previous one, so only the `\BW-Auto-Unlock` task should mint
 sessions; everything else reuses an unlocked one (the persisted `~\.bwdata\session.txt`, then the User `BW_SESSION`, then the
 process variable, each confirmed with `bw status`). `C-Scripts/Startup/Initialize-BitwardenSession.ps1` used to log in and
-unlock on every run; it now reuses first (`Get-ReusableBwSession`) and mints only when nothing is unlocked or `-Force` is given,
-and dot-sourcing it no longer runs the initialization against the live vault. Its Pester cases are in
+unlock on every run; it now reuses first (`Get-ReusableBwSession`) and mints only when nothing is unlocked or `-Force` is given. The persisted session file is used only if it passes
+`Assert-BitwardenPrivateInput` (a bad file is skipped and the other candidates are still checked), and `bw status` counts only from a
+completed exit-0 run within a timeout. Scheduled consumers pass `-ReuseOnly` (`Start-WSLDockerServices.ps1` does): it never logs in,
+logs out or unlocks, and exits 1 when nothing is unlocked, so the consumer cannot overlap or invalidate the `\BW-Auto-Unlock`
+session. Dot-sourcing the script no longer runs the initialization against the live vault. Its Pester cases are in
 `C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1`. The shell and Python callers in dtm-claude
 (`scripts/ssh-fleet/bw-session.sh`) follow the same rule. `SecretBackendUtilities.ps1` (`Initialize-BitwardenSessionFromBackends`)
 already reuses the process session and the session file before it unlocks.

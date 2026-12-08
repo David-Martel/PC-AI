@@ -842,7 +842,7 @@ param($Tool, $Root, $ModuleRoot, $OutputPath, $BaselinePath, $Case)
 $fallback = if ($Case -eq 'only-newer') { Join-Path $PSHOME 'Modules' } else { $env:PSModulePath }
 $env:PSModulePath = $ModuleRoot + [IO.Path]::PathSeparator + $fallback
 if ($Case -eq 'already-loaded') { Import-Module Pester -RequiredVersion 6.99.0 -ErrorAction Stop }
-& $Tool -RepoRoot $Root -OutputPath $OutputPath -BaselinePath $BaselinePath -UpdateBaseline
+& $Tool -RepoRoot $Root -OutputPath $OutputPath -BaselinePath $BaselinePath -UpdateBaseline -NoRun:($Case -eq 'static')
 exit $LASTEXITCODE
 '@
 
@@ -863,6 +863,15 @@ exit $LASTEXITCODE
         $result.Report.coverage.pester.module_files_total | Should -Be 1
         $result.Report.coverage.pester.commands_analyzed | Should -BeGreaterThan 0
         $result.Report.coverage.pester.commands_executed | Should -BeGreaterThan 0
+    }
+
+    # A fixture outside a Git checkout leaves Git's native exit status in the caller.
+    It 'returns zero to its PowerShell caller when static assessment passes outside Git' {
+        $result = Invoke-AssessmentVersionCase 'static'
+
+        $result.Report.verdict | Should -BeExactly 'pass'
+        $result.Report.run_summary | Should -BeNullOrEmpty
+        $result.Exit | Should -Be 0
     }
 
     It 'reports missing compatible Pester when only an unsupported version exists' {

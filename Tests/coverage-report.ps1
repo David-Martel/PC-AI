@@ -1163,3 +1163,5 @@ if ($result.Contains('baseline_updated')) { Write-Host "  Baseline ratcheted: $B
 if ($result.Contains('baseline_update_refused')) { Write-Host "  Baseline NOT written (violations: $($result.baseline_update_refused -join ', ')); fix them first" -ForegroundColor Yellow }
 Write-Host "Verdict: $($result.verdict.ToUpperInvariant())  Report: $OutputPath" -ForegroundColor $(if ($result.verdict -eq 'pass') { 'Green' } else { 'Red' })
 if ($result.verdict -ne 'pass') { exit 1 }
+# Return the verdict to PowerShell callers even when native discovery probes failed.
+exit 0

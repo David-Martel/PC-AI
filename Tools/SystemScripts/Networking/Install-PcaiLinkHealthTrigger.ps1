@@ -316,7 +316,10 @@ function New-PcaiTaskXml {
         [string]$EventQuery,
         [string]$EventDelay = 'PT15S',
         [string]$RepeatInterval,
-        [string]$ExecutionTimeLimit = 'PT5M'
+        [string]$ExecutionTimeLimit = 'PT5M',
+        # Task Scheduler priority: 0 realtime, 1 high, 2-3 above normal, 4-6 normal, 7-8 below normal, 9-10 idle. 7 is its default.
+        # Health checks that must finish while the host is busy use 6 (Normal); see docs/scheduled-tasks/PRIORITY.md.
+        [ValidateRange(0, 10)][int]$Priority = 7
     )
     $t = [Collections.Generic.List[string]]::new()
     if ($BootDelay) { $t.Add("<BootTrigger><Enabled>true</Enabled><Delay>$BootDelay</Delay></BootTrigger>") }
@@ -348,7 +351,7 @@ function New-PcaiTaskXml {
     <Enabled>true</Enabled>
     <Hidden>true</Hidden>
     <ExecutionTimeLimit>$ExecutionTimeLimit</ExecutionTimeLimit>
-    <Priority>7</Priority>
+    <Priority>$Priority</Priority>
   </Settings>
   <Actions Context="Author"><Exec><Command>$(ConvertTo-PcaiXmlText $Command)</Command><Arguments>$(ConvertTo-PcaiXmlText $Arguments)</Arguments></Exec></Actions>
 </Task>
@@ -373,7 +376,7 @@ function Get-PcaiTaskSpec {
             $specs.Add([pscustomobject]@{ Name = 'LinkHealthSystem'; Xml = New-PcaiTaskXml -Principal System -Command $Pwsh `
                         -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiLinkHealth.ps1')`" -Mode Apply -Trigger Event -NoBus" `
                         -Description 'PC-AI USB4 link health, boot and reconnect, SYSTEM. Applies the recorded route plan only when the admin-owned auto-apply policy enables it.' `
-                        -BootDelay 'PT1M' -EventQuery $script:PcaiLinkEventQuery -RepeatInterval 'PT30M' })
+                        -BootDelay 'PT1M' -EventQuery $script:PcaiLinkEventQuery -RepeatInterval 'PT30M' -Priority 6 })
         }
         return $specs.ToArray()
     }
@@ -381,13 +384,13 @@ function Get-PcaiTaskSpec {
         $specs.Add([pscustomobject]@{ Name = 'LinkHealth'; Xml = New-PcaiTaskXml -Principal User -UserId $UserId -LogonType $LogonType -Command $Pwsh `
                     -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiLinkHealth.ps1')`" -Trigger Event" `
                     -Description 'PC-AI USB4 link health (read-only): logon, USB4 arrival/removal, network change, resume, every 30 minutes.' `
-                    -LogonDelay 'PT45S' -EventQuery $script:PcaiLinkEventQuery -RepeatInterval 'PT30M' })
+                    -LogonDelay 'PT45S' -EventQuery $script:PcaiLinkEventQuery -RepeatInterval 'PT30M' -Priority 6 })
     }
     if ('ToolingHealth' -in $Components) {
         $specs.Add([pscustomobject]@{ Name = 'ToolingHealth'; Xml = New-PcaiTaskXml -Principal User -UserId $UserId -LogonType $LogonType -Command $Pwsh `
                     -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiToolingHealth.ps1')`" -Trigger Event" `
                     -Description 'PC-AI profile and tooling health: profile chain, tool shims, fast-forward of clean default-branch checkouts, stale worktree and PR report.' `
-                    -LogonDelay 'PT2M' -EventQuery $script:PcaiToolingEventQuery -EventDelay 'PT1M' -RepeatInterval 'PT4H' -ExecutionTimeLimit 'PT15M' })
+                    -LogonDelay 'PT2M' -EventQuery $script:PcaiToolingEventQuery -EventDelay 'PT1M' -RepeatInterval 'PT4H' -ExecutionTimeLimit 'PT15M' -Priority 6 })
     }
     return $specs.ToArray()
 }

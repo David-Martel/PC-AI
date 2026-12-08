@@ -14,6 +14,7 @@ a success cannot do that.
 
 Related: [TASK_REGISTRY.md](TASK_REGISTRY.md) (what every task is for and how it signals failure),
 [task-registry.json](task-registry.json), [benchmark-results.json](benchmark-results.json).
+[PRIORITY.md](PRIORITY.md) covers how starved BelowNormal tasks are and which watchdogs run at Normal.
 
 ## Install, build, test, run
 

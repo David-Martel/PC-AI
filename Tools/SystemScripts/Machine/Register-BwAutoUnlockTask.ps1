@@ -8,9 +8,8 @@
     that reboots has nobody to sign in, and a logon-only task would never fire (owner decision 2026-12-08: keep the
     startup auto-unlock on every host). S4U has no Credential Manager or DPAPI user secrets, so the task relies on the
     file bootstrap. Where Task Scheduler refuses S4U (no "Log on as a batch job" right) it registers an Interactive,
-    logon-only task and warns. The delays leave GPG-Preset-Passphrase (startup +1 min, logon +0) running first,
-    because every `bw unlock` issues a new session key and a later unlock would kill the session persisted
-    earlier. Rollback: an existing definition is exported to ~\.local\state\task-backups\pre-register__BW-Auto-Unlock.xml
+    logon-only task and warns. GPG-Preset-Passphrase waits for this task's protected session publication.
+    Rollback: an existing definition is exported to ~\.local\state\task-backups\pre-register__BW-Auto-Unlock.xml
     before it is replaced; restore it with Register-ScheduledTask -TaskName BW-Auto-Unlock -Xml (Get-Content -Raw <file>) -Force.
 
     Unlock-BwVault.ps1 uses the protected machine bootstrap (Resolve-BwBootstrapState in
@@ -62,10 +61,8 @@ function Get-BwAutoUnlockTaskDefinition {
     .DESCRIPTION
         The default S4U shape runs with no desktop and no signed-in session, so the unlock survives a reboot
         of a headless host (the owner's Microsoft account is passwordless and autologon is off). It has two
-        triggers: at logon (+1 min) and at startup (+3 min). The delays leave room for GPG-Preset-Passphrase
-        (startup +1 min, logon +0) to run first: that task's S4U fallback also unlocks the vault, every
-        `bw unlock` issues a new session key, and an unlock that finishes before it would leave the
-        persisted BW_SESSION dead.
+        triggers: at logon (+1 min) and at startup (+3 min). GPG-Preset-Passphrase can start in either order
+        and waits for the published session when it needs Bitwarden.
 
         The task runs at priority 4 (normal), not Task Scheduler's default 7 (BelowNormal): on a CPU-saturated
         host (Defender plus builds) the default starved the unlock past its 290 s launcher timeout.

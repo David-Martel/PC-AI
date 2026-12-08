@@ -68,10 +68,8 @@ Describe 'Get-BwAutoUnlockTaskDefinition' {
         $script:TriggerKinds.Count | Should -Be 2
     }
 
-    It 'delays the triggers so GPG-Preset-Passphrase (boot +1 min, logon +0) always runs first' {
-        # Why: each `bw unlock` issues a new session key. If the BW unlock ran before the GPG preset's own
-        # fallback unlock, the persisted BW_SESSION would be dead and every later session would see `locked`
-        # (seen on dtm-work 2026-12-07 23:36 -> 23:38).
+    # Preserves the configured startup/logon schedule. The GPG consumer's readiness is tested separately.
+    It 'keeps the configured startup and logon delays' {
         $boot = $script:Def.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }
         $logon = $script:Def.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }
         $boot.Delay | Should -Be 'PT3M'

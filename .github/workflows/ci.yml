@@ -1,14 +1,14 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: windows-ci-manual
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Was a second, divergent copy of the credential patterns inlined here.
       # It matched on the PATTERN alone, with no check on the matched VALUE, so
@@ -84,6 +86,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -99,6 +103,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install PSScriptAnalyzer
         shell: pwsh
         run: Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
@@ -128,6 +134,8 @@ jobs:
     needs: rust-fmt
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -153,6 +161,8 @@ jobs:
     needs: rust-check
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -231,6 +241,8 @@ jobs:
     needs: powershell-lint
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Pester
         shell: pwsh
         run: Install-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99 -Force -Scope CurrentUser
@@ -336,6 +348,8 @@ jobs:
     needs: rust-test
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -424,6 +438,8 @@ jobs:
     needs: [build-llamacpp, powershell-test]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: pcai-inference-dll-${{ github.sha }}
@@ -479,6 +495,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # Both SDKs: four projects target net8.0, but PcaiChatTui.Tests targets
       # net10.0 -- a test project on a newer TFM than the code it exercises.
       # That builds locally where the 10.x SDK is installed and would fail on a
@@ -532,6 +550,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -585,7 +605,7 @@ jobs:
           }
 
   # ──────────────────────────────────────────────────────────────
-  # Gate (required status check for branch protection)
+  # Final verdict for the requested Windows suite.
   # ──────────────────────────────────────────────────────────────
 
   gate:

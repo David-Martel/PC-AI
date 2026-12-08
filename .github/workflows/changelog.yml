@@ -1,42 +1,38 @@
 name: Changelog
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'CHANGELOG.md'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   changelog:
     name: Generate Changelog
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Generate Changelog
+        id: changelog
         uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
           args: --verbose
         env:
-          OUTPUT: CHANGELOG.md
+          OUTPUT: ${{ runner.temp }}/CHANGELOG.md
           GITHUB_REPO: ${{ github.repository }}
 
-      - name: Commit Changelog
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet CHANGELOG.md; then
-            echo "No changelog changes"
-          else
-            git add CHANGELOG.md
-            git commit -m "docs: update changelog [skip ci]"
-            git push
-          fi
+      # Protects protected main and makes a missing generated preview a visible failure.
+      # Needs the selected commit's full history and cliff.toml. See docs/VERSIONING.md.
+      - name: Upload Changelog Preview
+        uses: actions/upload-artifact@v7
+        with:
+          name: changelog-${{ github.sha }}
+          path: ${{ runner.temp }}/CHANGELOG.md
+          retention-days: 1
+          if-no-files-found: error

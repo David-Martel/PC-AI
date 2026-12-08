@@ -34,16 +34,35 @@ jobs:
         if: runner.os == 'Linux' && runner.environment == 'self-hosted'
         shell: bash
         run: actionlint .github/workflows/gitops-contracts.yml
+      - name: Stage pinned Pester
+        id: pester
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is required for job-local Pester.' }
+          $scratch = Join-Path $env:RUNNER_TEMP ('gitops-pester-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $archive = Join-Path $scratch 'Pester.5.7.1.zip'
+          # Fetch the exact Gallery asset directly so PowerShellGet's repository state cannot block the job.
+          $uri = 'https://www.powershellgallery.com/api/v2/package/Pester/5.7.1'
+          $expectedDigest = '4A27904C6814A5FBE4758F8E49861F6A1994AEE77B71165A5C43C0371BA6C580'
+          Invoke-WebRequest -Uri $uri -OutFile $archive -TimeoutSec 30 -MaximumRedirection 5 -MaximumRetryCount 2 -RetryIntervalSec 2
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($digest -cne $expectedDigest) { throw 'Pester 5.7.1 package SHA-256 mismatch.' }
+          $moduleRoot = Join-Path $scratch 'Pester/5.7.1'
+          Expand-Archive -LiteralPath $archive -DestinationPath $moduleRoot
+          $manifest = Join-Path $moduleRoot 'Pester.psd1'
+          if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw 'The verified package did not contain the Pester manifest.' }
+          "manifest=$manifest" >> $env:GITHUB_OUTPUT
       - name: Pinned job-local Pester and exact-head contracts
         timeout-minutes: 8
+        env:
+          GITOPS_PESTER_MANIFEST: ${{ steps.pester.outputs.manifest }}
         run: |
           $ErrorActionPreference = 'Stop'
           $actualHead = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actualHead -cne $env:GITOPS_HEAD_SHA) { throw 'Checkout is not the requested immutable head.' }
-          $moduleRoot = Join-Path $env:RUNNER_TEMP 'gitops-pester'
-          Save-Module -Name Pester -RequiredVersion 5.7.1 -Repository PSGallery -Path $moduleRoot -Force -ErrorAction Stop
-          $manifest = Join-Path $moduleRoot 'Pester/5.7.1/Pester.psd1'
-          Import-Module -Name $manifest -Force -ErrorAction Stop
+          Import-Module -Name $env:GITOPS_PESTER_MANIFEST -Force -ErrorAction Stop
           if ((Get-Module Pester).Version -ne [version]'5.7.1') { throw 'Unexpected Pester version.' }
 
           $windowsOnly = @(

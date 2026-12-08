@@ -28,6 +28,7 @@ CargoTools.Tests.ps1
 Compare-ProcessListPerformance.Tests.ps1
 FunctionGemmaPreparation.Tests.ps1
 FunctionGemmaConfig.Tests.ps1
+GitOpsPesterBootstrap.Tests.ps1
 Initialize-CudaEnvironment.Tests.ps1
 Install-PcaiLlamaRuntime.Tests.ps1
 Invoke-LLMChatRouted.Tests.ps1

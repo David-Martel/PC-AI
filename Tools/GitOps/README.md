@@ -141,5 +141,8 @@ The reusable [GitOps contract workflow](../../.github/workflows/gitops-contracts
 is a dependency of the existing required ci-gate in [Linux CI](../../.github/workflows/linux-ci.yml)
 under its unchanged trusted-event/runner-enabled condition. It pins this fixture inventory at 66 cases. Intentional case additions or removals require
 a reviewed count update and refreshed [gate bindings](../../Tests/Unit/gitops-ci-review.json).
+The workflow downloads the [Pester 5.7.1 package](https://www.powershellgallery.com/packages/Pester/5.7.1)
+directly into runner scratch, checks its SHA-256 before extraction, and imports its manifest from that scratch directory.
+The contract job can start on a clean runner without a registered PowerShellGet repository.
 The gate requires an actual Linux 64-pass/two-skip result; synthetic Linux
 controls do not qualify Linux execution.

@@ -39,7 +39,7 @@ BeforeAll {
 
 Describe 'Published PowerShell release ZIP' -Tag 'Integration', 'Windows' {
     # Protects an operator's configuration and recovery path during a normal upgrade.
-    # Detects lost settings, missing defaults, stale files, and publication with invalid configuration.
+    # Detects lost settings, missing defaults, stale files, unusable imports, and publication with invalid configuration.
     # Needs Windows, pwsh, and the ZIP produced by the release workflow. Uses a TestDrive profile.
     # Breadcrumb: .github/workflows/release.yml (Build Release Package), Tools/Install-PcaiReleaseModule.ps1.
     It 'installs and upgrades the extracted module while preserving configuration and the prior payload' {
@@ -99,20 +99,42 @@ Describe 'Published PowerShell release ZIP' -Tag 'Integration', 'Windows' {
         [IO.File]::ReadAllText($priorPayload[0]) | Should -BeExactly 'prior payload'
 
         $probe = Join-Path $testProfileRoot 'Test-InstalledRelease.ps1'
+        $receipt = Join-Path $testProfileRoot 'installed-release.json'
         [IO.File]::WriteAllText($probe, @'
-param([string]$Manifest, [string]$Validator)
+param([string]$Manifest, [string]$Validator, [string]$Receipt)
 $ErrorActionPreference = 'Stop'
+Write-Warning 'Import probe diagnostic control.'
 $validation = . $Validator -ReleaseModulePath $Manifest
 if (-not $validation.Passed) { throw "Missing installed exports: $($validation.MissingCommands -join ', ')" }
 $release = Get-PcaiReleaseInfo
-[pscustomobject]@{ Root = $release.ModuleRoot; Config = $release.ConfigPath; Exports = $validation.RequiredCommands } | ConvertTo-Json -Compress
+$record = [ordered]@{
+    SchemaVersion = 1
+    Manifest = $validation.ReleaseModulePath
+    Root = $release.ModuleRoot
+    Config = $release.ConfigPath
+    Exports = $validation.RequiredCommands
+}
+[IO.File]::WriteAllText($Receipt, ($record | ConvertTo-Json -Compress))
 '@)
-        $validator = Join-Path $PSScriptRoot '../../Tools/Test-PcaiReleaseModule.ps1'
-        $loaded = Invoke-ReleaseTestChild -Argument @('-File', $probe, '-Manifest', $manifest, '-Validator', [IO.Path]::GetFullPath($validator)) -ProfileRoot $testProfileRoot
+        $validator = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../Tools/Test-PcaiReleaseModule.ps1'))
+        $probeArguments = @('-File', $probe, '-Manifest', $manifest, '-Validator', $validator, '-Receipt', $receipt)
+        $loaded = Invoke-ReleaseTestChild -Argument $probeArguments -ProfileRoot $testProfileRoot
+        foreach ($diagnostics in @($loaded.Output, $loaded.Error)) {
+            if ($diagnostics) { Write-Host $diagnostics.TrimEnd() }
+        }
         $loaded.ExitCode | Should -Be 0 -Because $loaded.Error
-        $observed = $loaded.Output.Trim() | ConvertFrom-Json
-        $observed.Root | Should -BeExactly $installed
-        $observed.Config | Should -BeExactly $config
+        ($loaded.Output + $loaded.Error) | Should -Match 'Import probe diagnostic control\.'
+        $observed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate
+        $observed | Should -BeOfType ([Collections.IDictionary])
+        ($observed.Keys | Sort-Object -CaseSensitive) -join '|' | Should -BeExactly 'Config|Exports|Manifest|Root|SchemaVersion'
+        $observed.SchemaVersion | Should -BeOfType ([long])
+        $observed.SchemaVersion | Should -Be 1
+        $expectedPaths = @{ Manifest = $manifest; Root = $installed; Config = $config }
+        foreach ($field in $expectedPaths.Keys) {
+            $observed[$field] | Should -BeOfType ([string])
+            $observed[$field] | Should -BeExactly $expectedPaths[$field]
+        }
+        $observed.Exports | Should -BeOfType ([long])
         $observed.Exports | Should -BeGreaterThan 0
 
         $manifestHash = (Get-FileHash -LiteralPath $manifest).Hash

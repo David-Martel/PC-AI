@@ -19,6 +19,25 @@
       "base_commit": "820284c22c283e834196b7162aef39fcefddb160",
       "disposition": "keep",
       "scope": "The release archive keeps the established layout and target arguments. The legacy installer removed operator-local.json after a successful fresh install. The replacement test checks actual archive installation, merged settings, backup bytes, and import paths from a fresh process. It also checks the dry-run path and verifies that an invalid installed configuration leaves the prior installation available. Both help aliases were checked separately. The workflow was replayed locally with a temporary Windows profile path."
+    },
+    {
+      "selector": "installs and upgrades the extracted module while preserving configuration and the prior payload",
+      "test_path": "Tests/Integration/PowerShellReleaseInstall.Tests.ps1",
+      "test_sha256": "6195814ec7c41ab37fa835b6ef5c81c08106ab50c6bf1b70d49082cbf00471f5",
+      "selector_sha256": "a53f7eb04b45234198ad8f254fb8206a5437f1cc948f6488d8fc87947cd9c540",
+      "supersedes_selector_sha256": "a0e9e31410d5692d3d7c66687de0382928368abebe9de9a907124a7880d2f031",
+      "source_sha256": {
+        ".github/workflows/release.yml": "a1439acb9b83c75c74c68fd63be36754911b38614dcaafe05c3cd0107eb87cef",
+        "Tools/Install-PcaiDevModules.ps1": "c9e8ea33f8fce00fee9f7eef4ff649e156701e78c82a447efaf01a9e5f5952f6",
+        "Tools/Install-PcaiReleaseModule.ps1": "7bf4687ab85490eb215ecea3ba1e1a39ad13ceaf830b435066d5c6828ef1031a",
+        "Tools/Test-PcaiReleaseModule.ps1": "6acc494ef463b3e87f159686e3e326846eeed746ae5db6c133f8e3325df64c26"
+      },
+      "reviewer": "codex-integration-audit",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T01:46:36Z",
+      "base_commit": "1fe2a4690acdcb8302c7ca43f03b36aaf93f7970",
+      "disposition": "keep",
+      "scope": "The injected warning caused the previous archive test to fail when it parsed the successful child import's stdout as JSON. The updated test retains diagnostic output and requires a separate receipt with exact field names, types, schema version, installed manifest, and module and configuration roots. It verifies exports and keeps the install, upgrade, and recovery assertions."
     }
   ]
 }

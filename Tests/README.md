@@ -67,6 +67,21 @@ cd C:\codedev\PC_AI\Tests
 .\Invoke-AllTests.ps1 -Suite Benchmarks
 ```
 
+### CargoTools and native Cargo routing
+
+Run `Invoke-Pester -Path Tests/Unit/CargoTools.Tests.ps1` from the repository
+root. The [routing tests](Unit/CargoTools.Tests.ps1) stage the
+[Rust build entry point](../Tools/Invoke-RustBuild.ps1) and
+[module resolver](../Tools/PcaiModuleBootstrap.ps1) with fixture commands.
+They check the selected command, its arguments, the project directory and
+exit status. Windows routes through CargoTools even in a session that starts
+without MSVC on its path. Linux uses native Cargo.
+
+On a Windows build host, set `$env:PCAI_TEST_CARGOTOOLS = '1'` before running
+the same test file. The installed-toolchain test opens a profile-free PowerShell
+process and requires a real Cargo version through the wrapper. Without this
+opt-in, Pester lists the live probe as skipped.
+
 ### Running Tooling Benchmarks
 
 ```powershell

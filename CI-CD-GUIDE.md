@@ -9,8 +9,8 @@ the source of truth: this guide is rebuilt from `.github/workflows/*.yml`, and `
 `workflows`) fails when a workflow file is missing from this guide or when the guide names a workflow that does not exist.
 
 **Which workflows run.** Workflow state is a repository setting on GitHub, not something the files record. As of
-2026-11-22 (`gh workflow list --all`) these eight were `disabled_manually`: `changelog`, `ci`, `evaluation-smoke`,
-`maintenance`, `nvidia-validation`, `release-cuda`, `release` and `rust-guidelines`. The other ten are
+2026-11-22 (`gh workflow list --all`) these nine are `disabled_manually`: `changelog`, `ci`, `evaluation-smoke`,
+`jules-review`, `maintenance`, `nvidia-validation`, `release-cuda`, `release` and `rust-guidelines`. The other ten are
 active. The disabled `ci.yml` was the broad gate; every job in it runs on `windows-latest` and the repository has no
 Windows runner. `linux-ci.yml` is the gate that runs today, on the default branch `main` (there is no `develop` branch).
 The validator cannot see enabled state offline, so re-check with `gh workflow list --all` before relying on the table.
@@ -31,15 +31,14 @@ The validator cannot see enabled state offline, so re-check with `gh workflow li
    ci-gate           (hosted runner, needs the four above)
 ```
 
-Manual and scheduled workflows sit outside this path: `tooling-automation` is active; `evaluation-smoke`,
-`maintenance`, `release`, `release-cuda`, `changelog`, `nvidia-validation`, `rust-guidelines` and `ci`
-are disabled.
+`tooling-automation` and [Evaluation Smoke](#evaluation-smoke-manual) run on demand.
+NVIDIA Stack Validation also runs for GPU changes and accepts manual dispatch.
 
 ## Workflows
 
 ### Workflow Inventory
 
-| Workflow file | Trigger | State (2026-11-22) |
+| Workflow file | Trigger | State snapshot |
 |---|---|---|
 | `.github/workflows/linux-ci.yml` | PR and push to `main`, manual | active |
 | `.github/workflows/gitops-contracts.yml` | `workflow_call` (from `linux-ci.yml`), manual | active |
@@ -53,9 +52,9 @@ are disabled.
 | `.github/workflows/tooling-automation.yml` | Manual with toggles | active |
 | `.github/workflows/ci.yml` | PR and push to `main` | disabled_manually |
 | `.github/workflows/rust-guidelines.yml` | PR and push touching Rust or Cargo files | disabled_manually |
-| `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | disabled_manually |
+| `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | active (2026-12-07) |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
-| `.github/workflows/evaluation-smoke.yml` | Manual | disabled_manually |
+| `.github/workflows/evaluation-smoke.yml` | Manual | active (2026-12-07) |
 | `.github/workflows/release.yml` | Tags `v*` | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
 | `.github/workflows/changelog.yml` | Push to `main` (not `CHANGELOG.md`), manual | disabled_manually |
@@ -113,9 +112,18 @@ Details: [native override admission](docs/native-override-admission.md).
 Manual dispatch with toggles on `windows-latest`. Runs helper tooling in `Tools/` on demand: documentation generation
 and `validate-doc-accuracy.ps1`, help and tool-coverage scripts, FunctionGemma preparation and LLM validation helpers.
 
-### Disabled workflows
+### Evaluation Smoke (manual)
 
-These files stay in the repository and run again if re-enabled; do not treat them as current gates.
+[Evaluation Smoke](.github/workflows/evaluation-smoke.yml) runs with read-only repository access.
+Dispatch it with `gh workflow run evaluation-smoke.yml --ref main`. The
+[evaluation runner](Tests/Evaluation/Invoke-InferenceEvaluation.ps1) sends the
+[first general case](Modules/PC-AI.Evaluation/Private/Get-GeneralTestCases.ps1) to the loopback fixture.
+This fixture returns `Paris` for the positive control and HTTP 500 for the negative control. The job requires
+one passing case in the first report and one recorded case error in the second. Evaluation artifacts use one-day retention.
+
+### Previously disabled workflows
+
+The workflow inventory records which jobs are active. Check GitHub for the current state.
 
 - **`ci.yml`** (CI): jobs `security-scan`, `rust-fmt`, `powershell-lint`, `rust-check`, `rust-test`, `powershell-test`,
   `build-llamacpp`, `integration-tests`, `dotnet-build`, `deploy-runtime` and `gate`, all on `windows-latest`. Stays
@@ -126,8 +134,6 @@ These files stay in the repository and run again if re-enabled; do not treat the
   `registry-validation` for the `PC-AI.Gpu` module and the NVIDIA and driver registries.
 - **`maintenance.yml`** (Weekly Maintenance): jobs `security-scan` (credential scan, manifest validation, `cargo audit`),
   `dependency-health`, `compatibility` (PowerShell 5.1 tests, Rust MSRV), `documentation` and `health-report`.
-- **`evaluation-smoke.yml`** (Evaluation Smoke): manual run of `Tests/Evaluation/Invoke-InferenceEvaluation.ps1` against
-  a local mock OpenAI-compatible server (`-Backend http`), uploading `.pcai/evaluation/runs/**`.
 - **`release.yml`** (Release): on a `v*` tag, extracts the version, runs tests, builds the module release ZIP and its
   generated `Install.ps1`, writes release notes and creates the GitHub release. The
   [module smoke check](Tools/Test-PcaiReleaseModule.ps1) verifies that the staged module itself exports the required functions.

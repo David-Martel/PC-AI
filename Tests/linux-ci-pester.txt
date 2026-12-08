@@ -73,3 +73,6 @@ TestModuleIsolation.Tests.ps1
 # Every pull_request workflow must keep a top-level concurrency group cancelling superseded PR runs;
 # reads .github/workflows/*.{yml,yaml} and Tests/linux-ci-pester.txt only.
 WorkflowConcurrency.Tests.ps1
+
+# Run the actual maintenance snapshot step with an inert provider and the Actions shell exit trailer.
+NvidiaMaintenanceSnapshot.Tests.ps1

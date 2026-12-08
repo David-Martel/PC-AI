@@ -50,6 +50,11 @@ and explicit `.` / `..` navigation remain supported. The fake-only
 [deployment controls](Tests/Boot/DevModuleDeployment.Tests.ps1) exercise refusal
 before file/environment changes and preserve the existing rollback checks; their
 [review record](Tests/Boot/module-install-path-review.json) binds the source and tests.
+Staging verifies local paths in `RequiredModules` before replacing an installation.
+The [deployment tests](Tests/Boot/DevModuleDeployment.Tests.ps1) import a published
+module in a fresh PowerShell process and verify that a missing local dependency
+leaves the previous installation importable. Verify named external dependencies
+and dependency version constraints in the target shell after deployment.
 
 - **Hardware Diagnostics** -- Device errors, SMART disk health, USB controllers, network adapters
 - **Boot And Sync Reliability** -- VHD startup, Task Scheduler, Filter Manager, Process Lasso, and cloud-sync health tooling

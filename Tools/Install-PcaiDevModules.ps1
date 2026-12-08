@@ -9,7 +9,7 @@ directory; they are never deleted. Existing Config values override source defaul
 The Config/Reports subtree retains captured bytes; other JSON configuration
 requires object roots and merges installed values with new defaults.
 All selected payloads are staged and validated without importing modules before
-publication. Root and referenced nested manifests receive file-reference checks;
+publication. Root, nested, and local required manifests receive file-reference checks;
 other data manifests are parsed and preserved, with stale FileList diagnostics.
 Named external dependencies require verification when importing in a fresh shell.
 PSModulePath entries are preserved in both the selected scope and
@@ -177,7 +177,7 @@ function Test-ModuleManifestFileReference {
     <# .SYNOPSIS Check local manifest references while allowing named modules and assemblies. #>
     param([object]$Reference, [string]$Field, [string]$Root, [string]$PayloadRoot)
     if ($Reference -is [Collections.IDictionary]) {
-        if ($Field -ne 'NestedModules' -or -not $Reference.Contains('ModuleName')) {
+        if ($Field -notin @('NestedModules', 'RequiredModules') -or -not $Reference.Contains('ModuleName')) {
             throw "Unsupported manifest reference in '$Field'."
         }
         $Reference = $Reference['ModuleName']
@@ -185,12 +185,14 @@ function Test-ModuleManifestFileReference {
     if ([string]::IsNullOrWhiteSpace([string]$Reference)) { throw "Empty manifest reference in '$Field'." }
     $name = [string]$Reference
     $isFile = $name -match '[\\/:]' -or [IO.Path]::GetExtension($name) -in @('.ps1', '.psm1', '.psd1', '.dll', '.ps1xml', '.exe')
-    if ($Field -in @('NestedModules', 'RequiredAssemblies') -and -not $isFile) { return }
+    if ($Field -in @('NestedModules', 'RequiredModules', 'RequiredAssemblies') -and -not $isFile) { return }
     $candidate = [IO.Path]::GetFullPath([IO.Path]::Combine($Root, $name))
-    if (-not (Test-ModulePathContained -Path $candidate -Root $PayloadRoot) -or -not [IO.File]::Exists($candidate)) {
-        throw "Manifest payload missing or outside the staged module: '$Field' reference '$name'."
+    if (Test-ModulePathContained -Path $candidate -Root $PayloadRoot) {
+        if ([IO.File]::Exists($candidate)) { return $candidate }
+        # PowerShell selects the module and its version when given a directory.
+        if ($Field -eq 'RequiredModules' -and [IO.Directory]::Exists($candidate)) { return }
     }
-    return $candidate
+    throw "Manifest payload missing or outside the staged module: '$Field' reference '$name'."
 }
 
 function Test-StagedModulePayload {
@@ -238,11 +240,11 @@ function Test-StagedModulePayload {
             -not [Version]::TryParse([string]$metadata.ModuleVersion, [ref]([Version]$null))) {
             throw "Invalid ModuleVersion in '$activePath'."
         }
-        foreach ($field in @('RootModule', 'FileList', 'ScriptsToProcess', 'TypesToProcess', 'FormatsToProcess', 'RequiredAssemblies', 'NestedModules')) {
+        foreach ($field in @('RootModule', 'FileList', 'ScriptsToProcess', 'TypesToProcess', 'FormatsToProcess', 'RequiredAssemblies', 'NestedModules', 'RequiredModules')) {
             if (-not $metadata.Contains($field) -or -not $metadata[$field]) { continue }
             foreach ($reference in @($metadata[$field])) {
                 $localFile = Test-ModuleManifestFileReference -Reference $reference -Field $field -Root ([IO.Path]::GetDirectoryName($activePath)) -PayloadRoot $Path
-                if ($localFile -and $field -in @('RootModule', 'NestedModules') -and [IO.Path]::GetExtension($localFile) -eq '.psd1') {
+                if ($localFile -and $field -in @('RootModule', 'NestedModules', 'RequiredModules') -and [IO.Path]::GetExtension($localFile) -eq '.psd1') {
                     $pending.Push($localFile)
                 }
             }

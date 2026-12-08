@@ -18,6 +18,8 @@
     .\Native\pcai_core\pcai_inference\Invoke-PcaiBuild.ps1 -Configuration Release
 #>
 
+param([string]$RequiredDllPath)
+
 BeforeAll {
     # Import shared test helpers
     Import-Module (Join-Path $PSScriptRoot "..\Helpers\TestHelpers.psm1") -Force
@@ -29,9 +31,19 @@ BeforeAll {
     $script:DeployDir = $paths.DeployDir
     $script:DllName = $paths.DllName
     $script:DllPath = $paths.DllPath
+    $script:RequireExactDll = -not [string]::IsNullOrEmpty($RequiredDllPath)
+    if ($script:RequireExactDll) {
+        $script:DllPath = [IO.Path]::GetFullPath($RequiredDllPath)
+        if (-not (Test-Path -LiteralPath $script:DllPath -PathType Leaf)) {
+            throw "Required inference DLL artifact is missing: '$script:DllPath'."
+        }
+    }
 
     # Helper: Check if DLL exists (wrapper for compatibility)
     function Test-InferenceDllExists {
+        if ($script:RequireExactDll) {
+            return Test-Path -LiteralPath $script:DllPath -PathType Leaf
+        }
         Test-InferenceDllAvailable -ProjectRoot $script:ProjectRoot
     }
 }
@@ -92,8 +104,20 @@ Describe "PCAI Inference Native Library - FFI Boundary Tests" -Tag "FFI", "Infer
             $script:DllAvailable = Test-InferenceDllExists
 
             if ($DllAvailable) {
-                # Add DLL directory to PATH
-                $env:PATH = "$BinDir;$env:PATH"
+                $dllImportName = $DllName
+                $compileErrorAction = 'SilentlyContinue'
+                if ($script:RequireExactDll) {
+                    if ('PcaiInferenceTest' -as [type]) {
+                        throw 'The inference bindings already exist. Run exact-artifact FFI tests in a fresh PowerShell process.'
+                    }
+                    $dllImportName = $script:DllPath
+                    $compileErrorAction = 'Stop'
+                } else {
+                    $env:PATH = "$BinDir;$env:PATH"
+                }
+
+                # JSON string quoting also escapes the path for a C# string literal.
+                $dllImportLiteral = ConvertTo-Json -InputObject $dllImportName -Compress
 
                 # Define P/Invoke signatures for pcai-inference
                 Add-Type -TypeDefinition @"
@@ -102,7 +126,7 @@ using System.Runtime.InteropServices;
 
 public static class PcaiInferenceTest
 {
-    private const string DllName = "pcai_inference.dll";
+    private const string DllName = $dllImportLiteral;
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern int pcai_init([MarshalAs(UnmanagedType.LPUTF8Str)] string backendName);
@@ -122,7 +146,7 @@ public static class PcaiInferenceTest
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern void pcai_free_string(IntPtr s);
 }
-"@ -ErrorAction SilentlyContinue
+"@ -ErrorAction $compileErrorAction
             }
         }
 

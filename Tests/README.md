@@ -132,6 +132,12 @@ End-to-end workflows with multiple modules:
 - **ReportGeneration.Tests.ps1** - Complete diagnostic report generation and LLM analysis
 - **ModuleLoading.Tests.ps1** - Module loading, exports, dependencies, interoperability
 
+The [Windows CI integration job](../.github/workflows/ci.yml) supplies the downloaded `bin/pcai_inference.dll` to
+[FFI.Inference.Tests.ps1](Integration/FFI.Inference.Tests.ps1) by absolute path. The `PInvoke` context must execute and
+pass all of its model-free native calls. In a fresh local PowerShell process, pass `RequiredDllPath` with
+`New-PesterContainer -Data` to test an exact staged DLL. Without that parameter the suite uses local artifact discovery.
+The [CI/CD guide](../CI-CD-GUIDE.md) records the hosted Windows workflow's disabled status.
+
 ### Test Tags
 
 | Tag | Purpose |

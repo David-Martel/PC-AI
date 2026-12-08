@@ -139,7 +139,7 @@ before editing shared config; post pushed SHAs so peers rebase, not clobber.
 
 The reusable [GitOps contract workflow](../../.github/workflows/gitops-contracts.yml)
 is a dependency of the existing required ci-gate in [Linux CI](../../.github/workflows/linux-ci.yml)
-under its unchanged trusted-event/runner-enabled condition. It pins this fixture inventory at 66 cases. Intentional case additions or removals require
+under its trusted-event/runner-enabled condition. It pins this fixture inventory at 67 cases. Intentional case additions or removals require
 a reviewed count update and refreshed [gate bindings](../../Tests/Unit/gitops-ci-review.json).
 The workflow downloads the [Pester 5.7.1 package](https://www.powershellgallery.com/packages/Pester/5.7.1)
 directly into runner scratch, checks its SHA-256 before extraction, and imports its manifest from that scratch directory.

@@ -2,10 +2,11 @@
   "SchemaVersion": 1,
   "SourceBaseline": "b0949d9756d6c2258cb5f40cd8b588f643898303",
   "ReviewedAtUtc": "2026-12-08T06:55:12.333Z",
-  "HashConvention": "SHA-256 of UTF-8 LF sources and the complete Pester It command AST extent",
+  "HashConvention": "SHA-256 of UTF-8 LF sources, the complete Pester It AST extent and the complete Assert-GitOpsResult function with YAML indentation",
   "SourceBindings": {
     "Tests/Unit/GitOpsMonitors.Tests.ps1": "fd1cd8d2a7fbca03282186e68b59058bc5ee982af5bcac1a939503f6e3623ed7",
-    "Tools/GitOps/Get-UpstreamReviews.ps1": "13a28cd38451a284c20245d02c0739f1ae8177acb73465a6e33eec6eda1a10da"
+    "Tools/GitOps/Get-UpstreamReviews.ps1": "13a28cd38451a284c20245d02c0739f1ae8177acb73465a6e33eec6eda1a10da",
+    ".github/workflows/gitops-contracts.yml": "9c34a756cfca0f9129f0575e9abe018cda1f475c1931717c64fe88bb28348a47"
   },
   "Selectors": [
     {
@@ -20,6 +21,19 @@
       "ReviewerType": "author self-review",
       "Disposition": "unreviewed",
       "ReviewScope": "The child report included the three supported sources plus the retired alias before the implementation change. Afterward it contained exactly the three supported sources with available inspection status and findings exit code 1."
+    },
+    {
+      "Selector": "Assert-GitOpsResult",
+      "Source": ".github/workflows/gitops-contracts.yml",
+      "Sha256": "cf486efe172f185fd5cc7f821bb3beb63521caf63b7fff096481f13de3acc0cf",
+      "Protects": "Exact admission of the 67-case GitOps suite on Windows and Linux",
+      "Detects": "Absent or incomplete results, duplicates, failed tests, setup or discovery failures and unexpected skips",
+      "Needs": "The workflow result controls and Pester 5.7.1",
+      "Breadcrumb": "Tests/Unit/GitOpsMonitors.Tests.ps1",
+      "Reviewer": "codex",
+      "ReviewerType": "author self-review",
+      "Disposition": "unreviewed",
+      "ReviewScope": "Keeps the exact result gate and its existing controls. The two hosted jobs completed all 67 cases before the previous 66-case gate rejected the count. The updated rule accepts 67 and rejects the old inventory."
     }
   ]
 }

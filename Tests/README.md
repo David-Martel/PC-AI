@@ -67,6 +67,21 @@ cd C:\codedev\PC_AI\Tests
 .\Invoke-AllTests.ps1 -Suite Benchmarks
 ```
 
+### CargoTools and native Cargo routing
+
+Run `Invoke-Pester -Path Tests/Unit/CargoTools.Tests.ps1` from the repository
+root. The [routing tests](Unit/CargoTools.Tests.ps1) stage the
+[Rust build entry point](../Tools/Invoke-RustBuild.ps1) and
+[module resolver](../Tools/PcaiModuleBootstrap.ps1) with fixture commands.
+They check the selected command, its arguments, the project directory and
+exit status. Windows routes through CargoTools even in a session that starts
+without MSVC on its path. Linux uses native Cargo.
+
+On a Windows build host, set `$env:PCAI_TEST_CARGOTOOLS = '1'` before running
+the same test file. The installed-toolchain test opens a profile-free PowerShell
+process and requires a real Cargo version through the wrapper. Without this
+opt-in, Pester lists the live probe as skipped.
+
 ### Running Tooling Benchmarks
 
 ```powershell
@@ -230,6 +245,14 @@ repository. `-Tier Full` runs the path list `ci.yml` uses and needs its own base
 The JSON holds the test inventory (Pester `It` blocks per directory, Rust and C# test attributes), which runners and workflows reach each
 `*.Tests.ps1` file (files nothing reaches are orphans), measured Pester coverage overall and per module, and quality counts found through
 the PowerShell AST: `It` blocks with no assertion, with only `Should -Not -Throw`, or with a constant input (`$true | Should -BeTrue`).
+
+The [evaluation statistics tests](Unit/PcaiEvaluationStatistics.Tests.ps1) exercise
+[A/B analysis](../Modules/PC-AI.Evaluation/Public/Get-ABTestAnalysis.ps1) and
+[Student t probabilities](../Modules/PC-AI.Evaluation/Private/Get-StudentTProbability.ps1)
+against independent references in the Pester process. Portable assessment and Linux CI run them without a model or inference service.
+The [evaluation consumer tests](Unit/EvaluationSuiteType.Tests.ps1) still launch fresh PowerShell processes to check first import,
+type binding, and endpoint behavior. Pester records their pass/fail results. Its command coverage measures the parent process,
+so it cannot measure the Evaluation commands those children execute.
 
 The thresholds live in `Config/test-baseline.json` and only ratchet. They start at what was measured, not at the 85% target
 (`target_coverage_pct`), and `-UpdateBaseline` can raise the coverage minimums and lower the violation counts, the orphan allowlist and

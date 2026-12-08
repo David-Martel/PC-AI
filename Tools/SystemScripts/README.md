@@ -69,6 +69,19 @@ or installed machine credential modules. It does not access the real vault.
 Plain JSON remains the compatibility default. Do not change scheduled jobs to
 encrypted exports until their recovery procedure has been validated separately.
 
+## Bitwarden auto-unlock task shape
+
+`Machine/Register-BwAutoUnlockTask.ps1` registers `\BW-Auto-Unlock` as an S4U task with two triggers: at startup (+3 min)
+and at logon (+1 min). S4U needs no desktop and no signed-in session, which matters because the owner's Microsoft
+account is passwordless and autologon is off; an Interactive, logon-only task never fires after a headless reboot
+(owner decision 2026-12-08: keep the startup auto-unlock on every host). S4U has no Credential Manager or DPAPI user
+secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.json` pair (see
+`Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
+S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The delays let `\GPG-Preset-Passphrase`
+(startup +1 min, logon +0) run first: its S4U fallback also runs `bw unlock`, and each unlock invalidates the previous
+session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task and its
+`%APPDATA%\gnupg\Preset-GpgPassphrase.ps1` are not registered by this repo.
+
 ## Credential backend code and custody
 
 The [backend helper](Machine/SecretBackendUtilities.ps1) and

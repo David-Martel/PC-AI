@@ -1,221 +1,115 @@
-<#
-.SYNOPSIS
-    Unit tests for CargoTools module integration
-
-.DESCRIPTION
-    Tests CargoTools module loading, environment initialization, and Cargo command availability.
-    Tests skip gracefully if CargoTools module is not installed.
-#>
-
-BeforeAll {
-    # Check if CargoTools is available
-    $script:cargoToolsAvailable = Get-Module -ListAvailable CargoTools
-
-    if ($script:cargoToolsAvailable) {
-        Import-Module CargoTools -Force -ErrorAction SilentlyContinue
-    }
-
-    # Check if cargo command is available
-    $script:cargoAvailable = $null -ne (Get-Command cargo -ErrorAction SilentlyContinue)
+BeforeDiscovery {
+    $cargoToolsHostRequested = $IsWindows -and $env:PCAI_TEST_CARGOTOOLS -eq '1'
 }
 
-# Initialize for discovery-time Skip checks
-if (-not (Get-Variable -Name cargoToolsAvailable -Scope Script -ErrorAction SilentlyContinue)) {
-    $script:cargoToolsAvailable = $false
+Describe 'PC-AI CargoTools routing' -Tag 'Unit', 'CargoTools', 'Fast', 'Portable' {
+    BeforeAll {
+        $tools = Join-Path $PSScriptRoot '../../Tools'
+        $stage = Join-Path $TestDrive 'staged build'
+        $script:fixtureProject = Join-Path $stage 'project directory'
+        $moduleDir = Join-Path $stage 'module/CargoTools'
+        $null = New-Item -ItemType Directory -Path $script:fixtureProject, $moduleDir -Force
+        Copy-Item -LiteralPath @((Join-Path $tools 'Invoke-RustBuild.ps1'), (Join-Path $tools 'PcaiModuleBootstrap.ps1')) -Destination $stage
+        New-ModuleManifest -Path (Join-Path $moduleDir 'CargoTools.psd1') -RootModule 'CargoTools.psm1' -ModuleVersion '1.0.0' -FunctionsToExport 'Invoke-CargoWrapper'
+        @'
+function Invoke-CargoWrapper {
+    [Console]::WriteLine('WRAPPER=' + (ConvertTo-Json -InputObject @($args) -Compress))
+    [Console]::WriteLine('WORKDIR=' + (Get-Location).Path)
+    if ($args -contains 'fail') { return 37 }
+    return 0
 }
-if (-not (Get-Variable -Name cargoAvailable -Scope Script -ErrorAction SilentlyContinue)) {
-    $script:cargoAvailable = $false
+'@ | Set-Content -LiteralPath (Join-Path $moduleDir 'CargoTools.psm1')
+
+        $script:fixtureRunner = Join-Path $stage 'Run-Fixture.ps1'
+        @'
+param([switch]$SelectModule, [switch]$FailWrapper)
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
+$env:PCAI_MODULE_INSTALL_ROOT = Join-Path $PSScriptRoot 'empty install root'
+$env:USERPROFILE = $PSScriptRoot
+foreach ($name in 'CARGOTOOLS_MANIFEST', 'CARGOTOOLS_MODULE_MANIFEST', 'CARGOTOOLS_SOURCE_ROOT', 'CARGOTOOLS_MODULE_ROOT') {
+    [Environment]::SetEnvironmentVariable($name, $null, 'Process')
 }
-if (-not (Get-Variable -Name hasInit -Scope Script -ErrorAction SilentlyContinue)) {
-    $script:hasInit = $false
+if ($SelectModule) {
+    $env:CARGOTOOLS_MANIFEST = Join-Path $PSScriptRoot 'module/CargoTools/CargoTools.psd1'
 }
-
-Describe 'CargoTools Module' -Tag 'Unit', 'CargoTools', 'Fast', 'Portable' {
-    Context 'Module Availability' {
-        It 'Should be discoverable in module path' -Skip:(-not $script:cargoToolsAvailable) {
-            $script:cargoToolsAvailable | Should -Not -BeNullOrEmpty
-        }
-
-        It 'Should import without errors' -Skip:(-not $script:cargoToolsAvailable) {
-            { Import-Module CargoTools -Force -ErrorAction Stop } | Should -Not -Throw
-        }
-
-        It 'Should be loaded after import' -Skip:(-not $script:cargoToolsAvailable) {
-            Import-Module CargoTools -Force -ErrorAction SilentlyContinue
-            Get-Module CargoTools | Should -Not -BeNullOrEmpty
-        }
-    }
-
-    Context 'Module Exports' -Skip:(-not (Get-Module CargoTools)) {
-        BeforeAll {
-            $script:exportedFunctions = (Get-Module CargoTools).ExportedFunctions.Keys
-            $script:exportedCmdlets = (Get-Module CargoTools).ExportedCmdlets.Keys
-            if ($script:exportedFunctions -is [string]) {
-                $script:exportedFunctions = @($script:exportedFunctions)
-            }
-        }
-
-        It 'Should export at least one function or cmdlet' {
-            ($script:exportedFunctions.Count + $script:exportedCmdlets.Count) | Should -BeGreaterThan 0
-        }
-
-        It 'Should have exported functions as array' {
-            ($script:exportedFunctions -is [System.Collections.IEnumerable]) | Should -BeTrue
-        }
-    }
-
-    Context 'Environment Functions' -Skip:(-not (Get-Module CargoTools)) {
-        BeforeAll {
-            $script:hasInit = $null -ne (Get-Command Initialize-CargoEnv -ErrorAction SilentlyContinue)
-        }
-
-        It 'Should have Initialize-CargoEnv function' -Skip:(-not $script:hasInit) {
-            $command = Get-Command Initialize-CargoEnv -ErrorAction SilentlyContinue
-            $command | Should -Not -BeNullOrEmpty
-        }
-
-        It 'Initialize-CargoEnv should accept common parameters' -Skip:(-not $script:hasInit) {
-            $command = Get-Command Initialize-CargoEnv -ErrorAction SilentlyContinue
-            if ($command) {
-                $command.Parameters.Keys | Should -Contain 'ErrorAction'
-            }
-        }
-    }
-
-    Context 'Cargo Integration Functions' -Skip:(-not (Get-Module CargoTools)) {
-        It 'Should expose cargo-related commands' {
-            $exported = (Get-Module CargoTools).ExportedFunctions.Keys
-            $cargoCommands = $exported | Where-Object { $_ -match 'Cargo|Rust' }
-
-            $cargoCommands | Should -Not -BeNullOrEmpty
-            $exported | Should -Contain 'Invoke-CargoWrapper'
-            $exported | Should -Contain 'Format-CargoOutput'
-            $exported | Should -Contain 'Format-CargoError'
-        }
+function Get-Command {
+    param($Name, $ErrorAction)
+    switch ($Name) {
+        'cl.exe' { return }
+        'cargo' { return [pscustomobject]@{ Path = 'Invoke-FixtureCargo' } }
+        default { Microsoft.PowerShell.Core\Get-Command @PSBoundParameters }
     }
 }
+function Invoke-FixtureCargo {
+    [Console]::WriteLine('NATIVE=' + (ConvertTo-Json -InputObject @($args) -Compress))
+    $global:LASTEXITCODE = 0
+}
+$arguments = if ($FailWrapper) { @('check', 'fail') } else { @('check', '--locked') }
+& (Join-Path $PSScriptRoot 'Invoke-RustBuild.ps1') -Path (Join-Path $PSScriptRoot 'project directory') -CargoArgs $arguments
+exit $LASTEXITCODE
+'@ | Set-Content -LiteralPath $script:fixtureRunner
+        $script:fixturePwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+    }
 
-Describe 'Cargo Command Availability' -Tag 'Unit', 'Cargo', 'Fast', 'Portable' {
-    Context 'Cargo Installation' {
-        It 'Should have cargo command in PATH' -Skip:(-not $script:cargoAvailable) {
-            Get-Command cargo -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
-        }
-
-        It 'Should return version information' -Skip:(-not $script:cargoAvailable) {
-            $result = cargo version 2>&1
+    Context 'Windows build without preloaded MSVC' -Skip:(-not $IsWindows) {
+        # Protects: the selected CargoTools module owns Windows toolchain initialization.
+        # Detects: a profile-free shell bypassing CargoTools and invoking native Cargo instead.
+        # Needs: PowerShell 7 on Windows and an isolated staged module, with cl.exe hidden by the fixture.
+        # Breadcrumb: Tools/Invoke-RustBuild.ps1 and Tools/PcaiModuleBootstrap.ps1.
+        It 'invokes the selected wrapper in the requested project when cl.exe is absent' {
+            $output = @(& $script:fixturePwsh -NoProfile -NonInteractive -File $script:fixtureRunner -SelectModule)
             $LASTEXITCODE | Should -Be 0
-            $result | Should -Match 'cargo \d+\.\d+\.\d+'
+            $output | Should -Contain 'WRAPPER=["check","--locked"]'
+            $output | Should -Contain "WORKDIR=$script:fixtureProject"
+            ($output -join [Environment]::NewLine) | Should -Not -Match '(?m)^NATIVE='
         }
 
-        It 'Should have rustc available' -Skip:(-not $script:cargoAvailable) {
-            $rustcAvailable = $null -ne (Get-Command rustc -ErrorAction SilentlyContinue)
-            if ($script:cargoAvailable) {
-                $rustcAvailable | Should -Be $true
-            }
-        }
-    }
-
-    Context 'Cargo Environment' -Skip:(-not $script:cargoAvailable) {
-        It 'Should have CARGO_HOME environment variable' {
-            $cargoHome = $env:CARGO_HOME
-            if ($null -eq $cargoHome) {
-                # Cargo home defaults to ~/.cargo if not set
-                $defaultCargoHome = Join-Path $env:USERPROFILE '.cargo'
-                Test-Path $defaultCargoHome | Should -Be $true
-            } else {
-                $cargoHome | Should -Not -BeNullOrEmpty
-            }
-        }
-
-        It 'Should have cargo bin directory in PATH' {
-            $cargoBin = if ($env:CARGO_HOME) {
-                Join-Path $env:CARGO_HOME 'bin'
-            } else {
-                Join-Path $env:USERPROFILE '.cargo\bin'
-            }
-
-            $env:PATH -split ';' | Where-Object { $_ -like "*cargo*bin*" } | Should -Not -BeNullOrEmpty
+        # Protects: wrapper integer failures reach a caller even when a native process did not set LASTEXITCODE.
+        # Detects: reporting a fixture build as successful after its selected wrapper returned 37.
+        # Needs: PowerShell 7 on Windows and a staged module with a known failing argument.
+        # Breadcrumb: Tools/Invoke-RustBuild.ps1.
+        It 'propagates a wrapper failure and runs the selected wrapper exactly once' {
+            $output = @(& $script:fixturePwsh -NoProfile -NonInteractive -File $script:fixtureRunner -SelectModule -FailWrapper)
+            $LASTEXITCODE | Should -Be 37
+            @($output | Where-Object { $_ -eq 'WRAPPER=["check","fail"]' }).Count | Should -Be 1
         }
     }
 
-    Context 'Cargo Help Commands' -Skip:(-not $script:cargoAvailable) {
-        It 'Should display help without errors' {
-            $result = cargo --help 2>&1
-            $LASTEXITCODE | Should -Be 0
-            $result | Should -Match 'Rust.*package manager'
-        }
+    # Protects: machines without a CargoTools install can still invoke native Cargo.
+    # Detects: broken fallback or a fixture reporting wrapper success regardless of the observed route.
+    # Needs: PowerShell 7 and an isolated module path with an inert native Cargo recorder.
+    # Breadcrumb: Tools/Invoke-RustBuild.ps1 and Tools/PcaiModuleBootstrap.ps1.
+    It 'uses native Cargo when no usable module is present' {
+        $output = @(& $script:fixturePwsh -NoProfile -NonInteractive -File $script:fixtureRunner)
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Contain 'NATIVE=["check","--locked"]'
+        ($output -join [Environment]::NewLine) | Should -Not -Match '(?m)^WRAPPER='
+    }
 
-        It 'Should list available commands' {
-            $result = cargo --list 2>&1
-            $LASTEXITCODE | Should -Be 0
-            $result | Should -Match 'build|test|run|check'
-        }
+    # Protects: non-Windows hosts run native Cargo even with staged Windows module configuration.
+    # Detects: loading a Windows toolchain wrapper when the configured manifest is visible from Linux.
+    # Needs: PowerShell 7 on a non-Windows host and the staged module.
+    # Breadcrumb: Tools/Invoke-RustBuild.ps1.
+    It 'uses native Cargo on a non-Windows host with a configured CargoTools manifest' -Skip:$IsWindows {
+        $output = @(& $script:fixturePwsh -NoProfile -NonInteractive -File $script:fixtureRunner -SelectModule)
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Contain 'NATIVE=["check","--locked"]'
+        ($output -join [Environment]::NewLine) | Should -Not -Match '(?m)^WRAPPER='
     }
 }
 
-Describe 'CargoTools Integration with PC_AI' -Tag 'Unit', 'Integration', 'Fast', 'Portable' {
-    Context 'Module Compatibility' -Skip:(-not $script:cargoToolsAvailable) {
-        It 'Should not conflict with other PC_AI modules' {
-            $pcaiModules = Get-Module -Name 'PC-AI.*'
-
-            # CargoTools should coexist with PC_AI modules
-            { Import-Module CargoTools -Force -ErrorAction Stop } | Should -Not -Throw
-
-            # PC_AI modules should still be loaded
-            if ($pcaiModules) {
-                Get-Module -Name 'PC-AI.*' | Should -Not -BeNullOrEmpty
-            }
-        }
+Describe 'Installed CargoTools smoke' -Tag 'Integration', 'CargoTools', 'HostToolchain' -Skip:(-not $cargoToolsHostRequested) {
+    # Protects: an explicitly requested Windows host probe exercises its real CargoTools and Rust installations.
+    # Detects: missing module, MSVC initialization failure or wrapper arguments going to native Cargo.
+    # Needs: PowerShell 7 on Windows, CargoTools, Rust, installed MSVC and PCAI_TEST_CARGOTOOLS=1.
+    # Breadcrumb: Tools/Invoke-RustBuild.ps1 and Tools/PcaiModuleBootstrap.ps1.
+    It 'reports a real Cargo version through PC-AI from a profile-free shell' {
+        $repoRoot = Join-Path $PSScriptRoot '../..'
+        $file = Join-Path $repoRoot 'Tools/Invoke-RustBuild.ps1'
+        $project = Join-Path $repoRoot 'Native/pcai_core'
+        $pwsh = Join-Path $PSHOME 'pwsh.exe'
+        $output = @(& $pwsh -NoProfile -NonInteractive -File $file -Path $project --raw --version)
+        $LASTEXITCODE | Should -Be 0
+        ($output -join [Environment]::NewLine) | Should -Match '(?m)^cargo \d+\.\d+\.\d+\b'
     }
-
-    Context 'Error Handling' -Skip:(-not $script:cargoToolsAvailable) {
-        It 'Should handle missing cargo gracefully' {
-            if (Get-Command Initialize-CargoEnv -ErrorAction SilentlyContinue) {
-                # Should not throw even if cargo is not installed
-                { Initialize-CargoEnv -ErrorAction SilentlyContinue } | Should -Not -Throw
-            }
-        }
-    }
-}
-
-Describe 'CargoTools Test Prerequisites' -Tag 'Meta', 'Fast', 'Portable' {
-    Context 'Test Environment Checks' {
-        It 'Should detect if CargoTools is installed' {
-            # This test always runs to show module availability status
-            $available = Get-Module -ListAvailable CargoTools
-            Write-Host "CargoTools module available: $($null -ne $available)" -ForegroundColor Cyan
-
-            # This test should not fail, just report status
-            $true | Should -Be $true
-        }
-
-        It 'Should detect if cargo is available' {
-            # This test always runs to show cargo availability status
-            $available = Get-Command cargo -ErrorAction SilentlyContinue
-            Write-Host "Cargo command available: $($null -ne $available)" -ForegroundColor Cyan
-
-            # This test should not fail, just report status
-            $true | Should -Be $true
-        }
-
-        It 'Should provide installation instructions if missing' {
-            if (-not $script:cargoToolsAvailable) {
-                Write-Host "`nCargoTools module not found." -ForegroundColor Yellow
-                Write-Host "Install from PowerShell Gallery: Install-Module -Name CargoTools -Scope CurrentUser" -ForegroundColor Yellow
-            }
-
-            if (-not $script:cargoAvailable) {
-                Write-Host "`nCargo not found in PATH." -ForegroundColor Yellow
-                Write-Host "Install Rust toolchain: https://rustup.rs/" -ForegroundColor Yellow
-            }
-
-            # This test should not fail
-            $true | Should -Be $true
-        }
-    }
-}
-
-AfterAll {
-    # Clean up imported modules
-    Remove-Module CargoTools -Force -ErrorAction SilentlyContinue
 }

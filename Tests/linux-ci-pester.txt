@@ -1,6 +1,9 @@
 # Fresh real evaluation consumers and endpoint contracts; see Unit/evaluation-runtime-review.md.
 EvaluationSuiteType.Tests.ps1
 
+# In-process A/B inference against independent Student t references.
+PcaiEvaluationStatistics.Tests.ps1
+
 # Syntax-only staged source must never execute; see Unit/powershell-syntax-review.md.
 PowerShellSyntaxHook.Tests.ps1
 
@@ -59,6 +62,9 @@ Validate-ToolParameters.Tests.ps1
 
 # The required ci-gate runs on a hosted runner; it must stay free of repository code and need every other job.
 LinuxCiGate.Tests.ps1
+
+# Manual Windows runner policy; reads ci.yml without requiring a hosted Windows runner.
+WindowsCiDispatch.Tests.ps1
 
 # Fleet failure ledger, sweeper and playbooks; Portable-tagged blocks verified on Linux pwsh 7.6.7 + Pester 5.7.1
 # (WSL Ubuntu, 2026-11-21). DPAPI, Task Scheduler priority and Windows-path cases are not tagged Portable.

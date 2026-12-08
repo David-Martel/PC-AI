@@ -243,47 +243,24 @@ jobs:
           Write-Host "All relative documentation links resolve" -ForegroundColor Green
           exit 0
 
-      # Run a weekly software-status snapshot so drift between the registry and
-      # the installed versions is surfaced in the maintenance report.
-      # Guarded by module existence so the step is a no-op on forks / clean
-      # checkouts that haven't installed the module yet.
+      # Protects the software snapshot on hosted runners without NVIDIA hardware.
+      # Detects real provider errors or an empty registry independently of a native probe exit.
+      # Needs a checkout with PC-AI.Gpu. See Tests/Unit/NvidiaMaintenanceSnapshot.Tests.ps1.
       - name: NVIDIA Software Status Snapshot
         shell: pwsh
         run: |
-          # Absolute, for the same reason as nvidia-validation.yml: Import-Module
-          # treats a bare relative path as a module NAME. Here the failure was
-          # invisible -- the import sits in a try/catch that tolerates a GPU-less
-          # runner, so this reported "not available" instead of a broken path.
           $manifestPath = Join-Path $PWD 'Modules\PC-AI.Gpu\PC-AI.Gpu.psd1'
-          if (-not (Test-Path $manifestPath)) {
-              Write-Host "PC-AI.Gpu module not found at $manifestPath — skipping NVIDIA status snapshot" -ForegroundColor Yellow
-              exit 0
+          Import-Module $manifestPath -Force -ErrorAction Stop
+          $status = @(Get-NvidiaSoftwareStatus -ErrorAction Stop)
+          if ($status.Count -eq 0) {
+              throw 'Get-NvidiaSoftwareStatus returned no components.'
           }
-
-          Write-Host "=== NVIDIA Software Status (weekly snapshot) ===" -ForegroundColor Cyan
-
-          try {
-              # Import must be INSIDE the try. It was outside, so a module that
-              # cannot load on a GPU-less runner failed the job outright --
-              # exactly the case the catch below was written to tolerate.
-              Import-Module $manifestPath -Force -ErrorAction Stop
-              # Get-NvidiaSoftwareStatus returns a structured object; emit it as
-              # formatted text for the step log and as JSON for the artifact.
-              $status = Get-NvidiaSoftwareStatus -ErrorAction Stop
-              $status | Format-List | Out-String | Write-Host
-
-              # Persist to a file so it can be included in the maintenance artifact.
-              New-Item -ItemType Directory -Path Reports -Force | Out-Null
-              $status | ConvertTo-Json -Depth 10 |
-                  Out-File 'Reports\nvidia-status-snapshot.json' -Encoding UTF8
-              Write-Host "Snapshot written to Reports\nvidia-status-snapshot.json" -ForegroundColor Green
-          } catch {
-              # nvidia-smi is not available on GitHub-hosted runners; treat as a
-              # warning rather than a job failure so maintenance still completes.
-              Write-Host "WARNING: Get-NvidiaSoftwareStatus failed (expected on runners without NVIDIA hardware): $_" -ForegroundColor Yellow
-              @{ Timestamp = (Get-Date -Format 'o'); Error = $_.ToString(); Note = 'No NVIDIA hardware on runner' } |
-                  ConvertTo-Json | Out-File 'Reports\nvidia-status-snapshot.json' -Encoding UTF8
-          }
+          $status | Format-Table ComponentId, InstalledVersion, LatestVersion, Status | Out-String | Write-Host
+          New-Item -ItemType Directory -Path Reports -Force | Out-Null
+          ConvertTo-Json -InputObject $status -Depth 10 |
+              Set-Content -LiteralPath 'Reports/nvidia-status-snapshot.json' -Encoding UTF8 -ErrorAction Stop
+          # A NotInstalled result can leave a nonzero native probe exit in the shell.
+          exit 0
 
       - name: Upload NVIDIA Status Snapshot
         if: always()

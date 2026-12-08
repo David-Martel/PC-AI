@@ -4,6 +4,7 @@
 # The task-definition constructors are inert. Registration, native commands, vault and agent calls are mocked.
 BeforeAll {
     $machine = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Tools\SystemScripts\Machine'
+    . (Join-Path $machine 'Register-BwAutoUnlockTask.ps1')
     . (Join-Path $machine 'Preset-GpgPassphrase.ps1')
     . (Join-Path $machine 'Register-GpgPresetTask.ps1')
     function git { 'fixture-signing-key' }
@@ -47,7 +48,7 @@ Describe 'Get-GpgPresetTaskDefinition' {
     It 'runs at normal priority and passes the launcher action through' {
         $script:Def.Settings.Priority | Should -Be 4
         $script:Def.Action.Execute | Should -Be 'C:\l\dtm-task-run.exe'
-        $script:Def.Action.Arguments | Should -Be '--name "GPG-Preset-Passphrase" --timeout 290 -- "C:\p\pwsh.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "C:\r\Preset-GpgPassphrase.ps1"'
+        $script:Def.Action.Arguments | Should -Be '--name "GPG-Preset-Passphrase" --timeout 585 -- "C:\p\pwsh.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "C:\r\Preset-GpgPassphrase.ps1"'
     }
 
     # Protects an operator-disabled task during an upgrade. Detects silently reenabling it.
@@ -60,6 +61,52 @@ Describe 'Get-GpgPresetTaskDefinition' {
     It 'falls back to pwsh directly when no launcher is deployed (positive control)' {
         $a = Get-GpgPresetAction -LauncherPath $null -PwshPath 'C:\p\pwsh.exe' -ScriptPath 'C:\r\Preset-GpgPassphrase.ps1'
         $a.Execute | Should -Be 'C:\p\pwsh.exe'
+    }
+
+    # Protects the canonical scheduler executable. Detects a PATH fallback if the intended file is missing.
+    # Needs an inert pwsh filename in TestDrive. Breadcrumb: Resolve-GpgPresetPowerShellPath.
+    It 'uses pwsh from the running PowerShell home and rejects a missing executable' {
+        $fixtureHome = Join-Path $TestDrive 'qualified pwsh'
+        $null = New-Item -ItemType Directory -Path $fixtureHome
+        { Resolve-GpgPresetPowerShellPath -PowerShellHome $fixtureHome } | Should -Throw '*executable is missing*'
+        $fixtureExecutable = Join-Path $fixtureHome 'pwsh.exe'
+        Set-Content -LiteralPath $fixtureExecutable -Value 'not an executable'
+        Resolve-GpgPresetPowerShellPath -PowerShellHome $fixtureHome | Should -BeExactly $fixtureExecutable
+        Resolve-GpgPresetPowerShellPath | Should -BeExactly (Join-Path $PSHOME 'pwsh.exe')
+    }
+}
+
+Describe 'GPG preset timing contract' {
+    # Protects a full BW producer run and reserves time for bounded native probes and signing.
+    # Detects a short consumer wait or launcher/task timeout on startup or logon.
+    # Needs inert task constructors and mocked GPG/BW operations. Breadcrumb: both task definitions and Invoke-GpgPassphrasePreset.
+    It 'covers the producer window on <TriggerClass> without relying on scheduler retries' -ForEach @(
+        @{ TriggerClass = 'MSFT_TaskBootTrigger' }, @{ TriggerClass = 'MSFT_TaskLogonTrigger' }
+    ) {
+        $gpgAction = Get-GpgPresetAction -LauncherPath 'C:\fixture\launcher.exe' -PwshPath 'C:\fixture\pwsh.exe' -ScriptPath 'C:\fixture\Preset.ps1'
+        $bwAction = Get-BwAutoUnlockAction -LauncherPath 'C:\fixture\launcher.exe' -PwshPath 'C:\fixture\pwsh.exe' -ScriptPath 'C:\fixture\Unlock.ps1'
+        $consumer = Get-GpgPresetTaskDefinition -UserId 'FIXTURE\owner' -Spec $gpgAction -WorkingDirectory 'C:\fixture'
+        $producer = Get-BwAutoUnlockTaskDefinition -UserId 'FIXTURE\owner' -Spec $bwAction -WorkingDirectory 'C:\fixture'
+        $consumerTrigger = $consumer.Triggers | Where-Object { $_.CimClass.CimClassName -eq $TriggerClass }
+        $producerTrigger = $producer.Triggers | Where-Object { $_.CimClass.CimClassName -eq $TriggerClass }
+        $producerLimit = ConvertTo-Delay $producer.Settings.ExecutionTimeLimit
+        $producerLimit.TotalSeconds | Should -Be 300
+        $bwAction.Argument | Should -Match '--timeout 290 --'
+
+        Mock Get-GpgPresetSigningKey { [pscustomobject]@{ Keygrip = ('D' * 40); Fingerprint = ('C' * 40) } }
+        Mock Test-GpgPresetSignature { $false }
+        Mock Wait-GpgPublishedPassphrase { $script:ConfiguredWait = $WaitSeconds }
+        Invoke-GpgPassphrasePreset -Keygrip ('D' * 40) -FromBitwarden -WarningAction SilentlyContinue | Should -Be 1
+        Should -Invoke Wait-GpgPublishedPassphrase -Times 1 -Exactly
+        $consumerDeadline = (ConvertTo-Delay $consumerTrigger.Delay).TotalSeconds + $script:ConfiguredWait
+        $producerDeadline = (ConvertTo-Delay $producerTrigger.Delay).TotalSeconds + $producerLimit.TotalSeconds
+        $consumerDeadline | Should -BeGreaterOrEqual $producerDeadline
+
+        $launcher = [regex]::Match($gpgAction.Argument, '--timeout (\d+) --')
+        $launcher.Success | Should -BeTrue
+        $launcherSeconds = [int]$launcher.Groups[1].Value
+        $launcherSeconds | Should -BeGreaterOrEqual ($script:ConfiguredWait + 120)
+        (ConvertTo-Delay $consumer.Settings.ExecutionTimeLimit).TotalSeconds | Should -BeGreaterThan $launcherSeconds
     }
 }
 
@@ -116,6 +163,33 @@ Describe 'Register-GpgPresetTaskDefinition' {
 }
 
 Describe 'GnuPG applicability and signing proof' {
+    # Protects hosts with unset optional Git configuration. Detects treating expected native exit 1 as a failure.
+    # Needs native Git and an isolated global config in TestDrive. Breadcrumb: Get-GpgPresetGitConfig.
+    It 'handles an absent key without relaxing caller preferences or swallowing malformed settings' {
+        $isolated = Join-Path $TestDrive 'fixture-git-config'
+        $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        $priorGlobal = $env:GIT_CONFIG_GLOBAL
+        $priorOverride = $env:GIT_CONFIG
+        $priorNoSystem = $env:GIT_CONFIG_NOSYSTEM
+        try {
+            $env:GIT_CONFIG_GLOBAL = $isolated
+            $env:GIT_CONFIG = $null
+            $env:GIT_CONFIG_NOSYSTEM = '1'
+            $PSNativeCommandUseErrorActionPreference = $true
+            $ErrorActionPreference = 'Stop'
+            Set-Content -LiteralPath $isolated -Value @('[commit]', '    gpgsign = yes')
+            Get-GpgPresetGitConfig -Name 'gpg.format' -GitExecutable $gitExe | Should -BeNullOrEmpty
+            $PSNativeCommandUseErrorActionPreference | Should -BeTrue
+            Get-GpgPresetGitConfig -Name 'commit.gpgsign' -GitExecutable $gitExe | Should -BeExactly 'true'
+            Set-Content -LiteralPath $isolated -Value @('[commit]', '    gpgsign = malformed')
+            { Get-GpgPresetGitConfig -Name 'commit.gpgsign' -GitExecutable $gitExe } | Should -Throw '*could not be read*'
+        } finally {
+            $env:GIT_CONFIG_GLOBAL = $priorGlobal
+            $env:GIT_CONFIG = $priorOverride
+            $env:GIT_CONFIG_NOSYSTEM = $priorNoSystem
+        }
+    }
+
     # Protects the actual local signing key. Detects aggregate uppercase S mislabeling the primary.
     # Needs synthetic colon listings. Breadcrumb: Preset-GpgPassphrase.ps1 Select-GpgSigningKey.
     It 'chooses the sign-capable local subkey over its certification-only primary' {
@@ -261,6 +335,31 @@ Describe 'Preset and credential cache ordering' {
         Should -Invoke Wait-GpgPublishedPassphrase -Exactly -Times 0
         Should -Invoke Invoke-GpgPresetTool -Exactly -Times 0
         Should -Invoke Save-GpgVerifiedPassphrase -Exactly -Times 0
+    }
+
+    # Protects the input delimiter and byte budget. Detects sending a truncated secret to GnuPG.
+    # Needs synthetic passphrases and a mocked native runner. Breadcrumb: Invoke-GpgPassphrasePreset.
+    It 'rejects <Case> before sending a passphrase to GnuPG' -ForEach @(
+        @{ Case = 'embedded NUL'; Payload = ('first' + [char]0 + 'rest') },
+        @{ Case = 'overlong UTF-8 input'; Payload = ([string][char]0x20ac * 166) }
+    ) {
+        Mock Test-GpgPresetSignature { $false }
+        Mock Wait-GpgPublishedPassphrase { $Payload }
+        Invoke-GpgPassphrasePreset -Keygrip ('D' * 40) -FromBitwarden -WarningAction SilentlyContinue | Should -Be 1
+        Should -Invoke Invoke-GpgPresetTool -Exactly -Times 0
+        Should -Invoke Save-GpgVerifiedPassphrase -Exactly -Times 0
+    }
+
+    # Protects the valid upper boundary. Detects rejecting or shortening 497 bytes plus CRLF.
+    # Needs a mocked signer and exact native argument recorder. Breadcrumb: Invoke-GpgPassphrasePreset.
+    It 'passes exactly 499 bytes to GnuPG at the accepted boundary' {
+        Mock Wait-GpgPublishedPassphrase { 'a' * 497 }
+        Mock Test-GpgPresetSignature { ++$script:signatureCalls -eq 2 }
+        Invoke-GpgPassphrasePreset -Keygrip ('D' * 40) -FromBitwarden | Should -Be 0
+        Should -Invoke Invoke-GpgPresetTool -Exactly -Times 1 -ParameterFilter {
+            $Arguments -contains '--preset' -and [Text.Encoding]::UTF8.GetByteCount($StandardInput) -eq 499 -and
+                $StandardInput.EndsWith([string][char]13 + [char]10)
+        }
     }
 
     # Protects preview from credential access or native processes. Detects side effects before CLI preview.

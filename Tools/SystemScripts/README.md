@@ -91,17 +91,25 @@ key must be passphrase-protected. `-DryRun` previews the operation and `-NoStart
 registers it for its scheduled triggers.
 
 The S4U task runs at normal priority, one minute after startup and at logon.
-When it needs Bitwarden, it waits up to 210 seconds for the protected session
-file published by BW-Auto-Unlock. Its existing scheduler retries handle a late
-producer. The preset uses the [backend's protected read](Machine/SecretBackendUtilities.ps1)
+When it needs Bitwarden, it waits up to 450 seconds for the protected session
+file published by BW-Auto-Unlock. At startup this covers the 120-second trigger
+gap and the producer's full 300-second budget, with 30 seconds to observe
+publication. At logon the gap is 60 seconds. The GPG launcher runs for up to
+585 seconds, within the scheduler's 600-second limit. The extra time covers
+bounded key discovery, the final vault status and item lookup, and signing.
+The preset uses the [backend's protected read](Machine/SecretBackendUtilities.ps1)
 and a process-scoped `BW_SESSION` to select one exact `GPG Ed25519 Signing Key`
 item. It verifies signing with the expected fingerprint before updating the
 key-specific Credential Manager cache. A signing failure returns nonzero.
 
-Both tasks must use the same Windows user profile. An Interactive fallback runs
-at logon and requires a signed-in session. Confirm the producer configuration
-and the agent's `allow-preset-passphrase` setting before deployment. This change
-does not enroll or change any host task.
+Both tasks must use the same Windows user profile. Git must use the same GnuPG
+installation and agent as the preset. If the configured selector identifies
+multiple eligible signing keys, pin the intended signing fingerprint with
+GnuPG's `!` suffix. An Interactive fallback runs at logon and requires a signed-in
+session. Confirm the producer configuration and the agent's
+`allow-preset-passphrase` setting before deployment. If an interactive Credential
+Manager entry is stale, run the preset with `-FromBitwarden` to verify the vault
+value before refreshing the key-specific cache.
 
 Before replacing or removing a task, the registrar saves and reads back a unique
 XML file under `%USERPROFILE%\.local\state\task-backups`. It preserves the

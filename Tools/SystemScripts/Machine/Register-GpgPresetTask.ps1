@@ -51,9 +51,18 @@ function Get-GpgPresetAction {
     param([AllowNull()][string]$LauncherPath, [Parameter(Mandatory)][string]$PwshPath, [Parameter(Mandatory)][string]$ScriptPath)
     $child = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File `"$ScriptPath`""
     if ($LauncherPath) {
-        return [pscustomobject]@{ Execute = $LauncherPath; Argument = "--name `"GPG-Preset-Passphrase`" --timeout 290 -- `"$PwshPath`" $child" }
+        # The 450 s wait leaves 135 s for the active probe, lookup, signing and process cleanup.
+        return [pscustomobject]@{ Execute = $LauncherPath; Argument = "--name `"GPG-Preset-Passphrase`" --timeout 585 -- `"$PwshPath`" $child" }
     }
     return [pscustomobject]@{ Execute = $PwshPath; Argument = $child }
+}
+
+function Resolve-GpgPresetPowerShellPath {
+    param([string]$PowerShellHome = $PSHOME)
+    if (-not [IO.Path]::IsPathFullyQualified($PowerShellHome)) { throw 'PowerShell home must be absolute.' }
+    $path = Join-Path $PowerShellHome 'pwsh.exe'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'The current PowerShell executable is missing.' }
+    return $path
 }
 
 function Test-GpgPresetApplicable {
@@ -98,7 +107,7 @@ function Get-GpgPresetTaskDefinition {
         $triggers += $boot
     }
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-        -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew -Priority 4
+        -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew -Priority 4
     if ($Disabled) { $settings.Enabled = $false }
     $principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType $LogonType -RunLevel Limited
     [pscustomobject]@{ Action = $action; Triggers = $triggers; Settings = $settings; Principal = $principal }
@@ -135,7 +144,7 @@ function Register-GpgPresetTaskDefinition {
 function Get-GpgHostFacts {
     . (Join-Path $PSScriptRoot 'Preset-GpgPassphrase.ps1')
     . (Join-Path $PSScriptRoot 'SecretBackendUtilities.ps1')
-    $key = (& git config --global --get user.signingkey 2>$null)
+    $key = Get-GpgPresetGitConfig -Name 'user.signingkey'
     $selected = $null
     $protection = $null
     if ($key -and (Test-Path -LiteralPath "$script:GpgBin\gpg.exe" -PathType Leaf)) {
@@ -143,8 +152,8 @@ function Get-GpgHostFacts {
         if ($selected) { $protection = Get-GpgKeyProtection -Keygrip $selected.Keygrip }
     }
     [pscustomobject]@{
-        GpgFormat = (& git config --global --get gpg.format 2>$null)
-        CommitGpgSign = (& git config --global --bool --get commit.gpgsign 2>$null)
+        GpgFormat = Get-GpgPresetGitConfig -Name 'gpg.format'
+        CommitGpgSign = Get-GpgPresetGitConfig -Name 'commit.gpgsign'
         SigningKey = $key
         SecretKeyPresent = [bool]$selected
         Protection = $protection
@@ -219,7 +228,7 @@ function Invoke-GpgPresetRegistration {
         return
     }
 
-    $pwshPath = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $pwshPath = Resolve-GpgPresetPowerShellPath
     $launcher = Resolve-GpgTaskLauncher
     if (-not $launcher) { Write-Warning 'The windowless launcher is unavailable. The action uses pwsh directly.' }
 

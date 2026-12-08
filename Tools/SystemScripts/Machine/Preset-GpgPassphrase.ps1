@@ -24,6 +24,23 @@ param(
 )
 
 $script:GpgBin = 'C:\Program Files\GnuPG\bin'
+# Startup gap (120 s), full producer task budget (300 s), and 30 s to observe publication.
+$script:GpgPublishedSessionWaitSeconds = 450
+
+function Get-GpgPresetGitConfig {
+    param(
+        [ValidateSet('user.signingkey', 'gpg.format', 'commit.gpgsign')][string]$Name,
+        [string]$GitExecutable = 'git'
+    )
+    # Git returns 1 for an unset key. Keep native error handling scoped to this optional lookup.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $arguments = @('config', '--global')
+    if ($Name -eq 'commit.gpgsign') { $arguments += '--bool' }
+    $value = & $GitExecutable @arguments --get $Name 2>$null
+    if ($LASTEXITCODE -eq 1) { return $null }
+    if ($LASTEXITCODE -ne 0) { throw 'Git signing configuration could not be read.' }
+    return $value
+}
 
 function Select-GpgSigningKey {
     param([string[]]$Lines, [string]$RequestedKeygrip)
@@ -134,7 +151,7 @@ function Read-GpgPublishedPassphrase {
 }
 
 function Wait-GpgPublishedPassphrase {
-    param([ValidateRange(0, 210)][int]$WaitSeconds = 210)
+    param([ValidateRange(0, 450)][int]$WaitSeconds = $script:GpgPublishedSessionWaitSeconds)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $passphrase = Read-GpgPublishedPassphrase
@@ -209,7 +226,7 @@ function Invoke-GpgPassphrasePreset {
         [string]$Keygrip,
         [switch]$FromBitwarden,
         [switch]$DryRun,
-        [ValidateRange(0, 210)][int]$WaitSeconds = 210
+        [ValidateRange(0, 450)][int]$WaitSeconds = $script:GpgPublishedSessionWaitSeconds
     )
     if ($DryRun) {
         Write-Host 'Would verify and preset the selected GPG signing key.'
@@ -221,7 +238,7 @@ function Invoke-GpgPassphrasePreset {
         if (-not (Get-Command Invoke-SecretBackendProcess -CommandType Function -ErrorAction SilentlyContinue)) {
             . (Join-Path $PSScriptRoot 'SecretBackendUtilities.ps1')
         }
-        $signingKey = (& git config --global --get user.signingkey 2>$null)
+        $signingKey = if (-not $Keygrip) { Get-GpgPresetGitConfig -Name 'user.signingkey' }
         if (-not $Keygrip -and -not $signingKey) { throw 'No signing key is configured.' }
         $selector = if (-not $Keygrip) { $signingKey }
         $selection = Get-GpgPresetSigningKey -SigningKey $selector -RequestedKeygrip $Keygrip
@@ -235,9 +252,12 @@ function Invoke-GpgPassphrasePreset {
         if (-not $FromBitwarden) { $passphrase = Get-GpgCachedPassphrase -Keygrip $selection.Keygrip }
         $fromVault = -not $passphrase
         if ($fromVault) { $passphrase = Wait-GpgPublishedPassphrase -WaitSeconds $WaitSeconds }
-        if (-not $passphrase -or $passphrase -match '[\r\n]') { throw 'A usable passphrase was not available.' }
+        if (-not $passphrase -or $passphrase -match '[\x00\r\n]') { throw 'A usable passphrase was not available.' }
+        $presetInput = $passphrase + [string][char]13 + [char]10
+        # gpg-preset-passphrase reads at most 499 bytes and treats a NUL as end of string.
+        if ([Text.UTF8Encoding]::new($false, $true).GetByteCount($presetInput) -gt 499) { throw 'The passphrase exceeds the GnuPG input limit.' }
 
-        $preset = Invoke-GpgPresetTool -Name 'gpg-preset-passphrase.exe' -Arguments @('--preset', $selection.Keygrip) -StandardInput ($passphrase + [Environment]::NewLine)
+        $preset = Invoke-GpgPresetTool -Name 'gpg-preset-passphrase.exe' -Arguments @('--preset', $selection.Keygrip) -StandardInput $presetInput
         if (-not $preset.Success) { throw 'The agent refused the preset.' }
         if (-not (Test-GpgPresetSignature -SigningKey $signingKey -Fingerprint $selection.Fingerprint)) {
             $null = Invoke-GpgPresetTool -Name 'gpg-preset-passphrase.exe' -Arguments @('--forget', $selection.Keygrip)
@@ -261,7 +281,10 @@ function Invoke-GpgPassphrasePreset {
     } catch {
         Write-Warning 'GPG signing could not be verified. Verify the signing key, agent settings, and BW-Auto-Unlock status.'
         return 1
-    } finally { $passphrase = $null }
+    } finally {
+        $passphrase = $null
+        $presetInput = $null
+    }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

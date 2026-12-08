@@ -15,7 +15,7 @@
     "withdrawOwnedStaleRoutesOnExpireOrDisconnect": true,
     "requireIdentityBoundCanary": true,
     "allowAlwaysOnTransitClaimWhenSelectiveSuspend": false,
-    "ms01UplinkCapMbps": 1000
+    "ms01UplinkCapMbps": 10000
   },
   "lifecycle_policy": {
     "states": ["asleep", "disconnected", "probing", "ready"],
@@ -27,7 +27,7 @@
     "withdraw_owned_stale_routes_on_expire_or_disconnect": true,
     "require_identity_bound_canary": true,
     "allow_always_on_transit_claim_when_selective_suspend": false,
-    "ms01_uplink_cap_mbps": 1000
+    "ms01_uplink_cap_mbps": 10000
   },
   "ipamAllocations": {
     "p2pThunderboltUlaPrefix": "fd00:7462:7032::/48",

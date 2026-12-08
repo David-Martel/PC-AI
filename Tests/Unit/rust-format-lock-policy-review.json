@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "4c3de608c3fc8b218c7166500c65debae21e9349",
+  "recordedAtUtc": "2026-12-08T05:58:57.7760418+00:00",
+  "previousRecord": "Tests/Unit/rust-build-arguments-review.json",
+  "hashConvention": "SHA-256 of UTF-8 LF source files and the exact Pester It command AST extent.",
+  "sourceBindings": {
+    "Build.ps1": "93c7ffef43042763c730ffb493a94301b95c885f761c5d869f510978cff23e79",
+    "Tools/Invoke-RustBuild.ps1": "491c4e16ab636b21721b9dd68aa28b95ae206ef4224499aca85d9bf714fbef16",
+    "Tests/Unit/Invoke-RustBuild.Tests.ps1": "38add31f2735adb866f22f8d25e930539cfcd9edea59f1cf0811e78c5b255f34"
+  },
+  "validation": "Windows, Pester 5.7.1. Both formatter cases failed on the base with an extra --locked or --frozen argument. With the fix, Invoke-RustBuild.Tests.ps1 passed 49 tests with 2 existing skips. The exact Build.ps1 -Component format -LintProfile rust-inference-fmt -DependencyStrategy locked command using installed CargoTools went from exit 1 (cargo fmt rejected --locked) to exit 0 with the format check passing. The two changed PowerShell files passed scoped PSScriptAnalyzer.",
+  "selectors": [
+    {
+      "selector": "keeps <Policy> dependency flags on checks and out of Cargo fmt",
+      "source": "Tests/Unit/Invoke-RustBuild.Tests.ps1",
+      "sha256": "69cfcf1205bcbbd8c6872b19fef2e4658ecec4f8269c61ee418a9afaa0269641",
+      "reviewer": "codex-p1gen9-pcai-maintenance",
+      "reviewerType": "independent technical agent",
+      "disposition": "keep",
+      "reviewScope": "Reviewed formatter and dependency argv on exact source. The real Build wrapper forwards one unchanged formatter argv capture; ordinary checks still require the requested flag. The base fails both cases if lock flags leak into rustfmt, and the check control fails if policy is suppressed for dependency commands. The fix changes automatic lock flag handling for fmt only and keeps the fixture environment scoped."
+    }
+  ]
+}

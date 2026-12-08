@@ -8,7 +8,7 @@ concurrency:
   group: gitops-contracts-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  # Protects: all 66 GitOps fixture contracts and refusal of uninspected or incompletely executed results on each OS.
+  # Protects: all 67 GitOps fixture contracts and refusal of uninspected or incompletely executed results on each OS.
   # Detects: missing tests, test/setup/discovery errors, not-run cases, unexpected skips and unstubbed process-boundary calls.
   # Needs: PowerShell 7, job-local Pester 5.7.1, hosted Windows or trusted Linux runner; no secrets, live provider or hardware.
   # Breadcrumb: Tests/Unit/GitOpsMonitors.Tests.ps1
@@ -69,24 +69,26 @@ jobs:
             'checks WMI result and keeps launch rejection visible without blocking the hook'
             'anchors a launcher under a checkout with spaces regardless of caller cwd'
           )
+          $contractCount = 67
+          $lastControl = $contractCount - 1
           function Assert-GitOpsResult {
             param($Run, [string[]]$ExpectedSkipped = @())
-            if ($null -eq $Run -or [string]$Run.Result -cne 'Passed' -or $Run.TotalCount -ne 66) { throw 'Missing, failed or incomplete GitOps test run.' }
+            if ($null -eq $Run -or [string]$Run.Result -cne 'Passed' -or $Run.TotalCount -ne $contractCount) { throw 'Missing, failed or incomplete GitOps test run.' }
             if ($Run.FailedCount -ne 0 -or $Run.FailedBlocksCount -ne 0 -or $Run.FailedContainersCount -ne 0 -or $Run.NotRunCount -ne 0) { throw 'GitOps test/setup/discovery/not-run errors.' }
             $rows = @($Run.Tests)
-            if ($rows.Count -ne 66 -or @($rows.ExpandedName | Sort-Object -Unique).Count -ne 66) { throw 'Incomplete or duplicate case inventory.' }
+            if ($rows.Count -ne $contractCount -or @($rows.ExpandedName | Sort-Object -Unique).Count -ne $contractCount) { throw 'Incomplete or duplicate case inventory.' }
             if (@($rows | Where-Object Result -NotIn @('Passed', 'Skipped')).Count -ne 0) { throw 'Unexpected test terminal state.' }
             $skipped = @($rows | Where-Object Result -EQ Skipped | ForEach-Object ExpandedName | Sort-Object)
             if (($skipped -join '|') -cne (@($ExpectedSkipped | Sort-Object) -join '|') -or $Run.SkippedCount -ne $ExpectedSkipped.Count) { throw 'Unexpected skipped contract.' }
-            if ($Run.PassedCount + $Run.SkippedCount -ne 66) { throw 'Incomplete inspected result count.' }
+            if ($Run.PassedCount + $Run.SkippedCount -ne $contractCount) { throw 'Incomplete inspected result count.' }
           }
 
           # Exercise this exact gate with passing controls and detecting counter/skip mutations.
-          $passing = [pscustomobject]@{ Result = 'Passed'; TotalCount = 66; PassedCount = 66; FailedCount = 0; FailedBlocksCount = 0; FailedContainersCount = 0; NotRunCount = 0; SkippedCount = 0; Tests = @(1..66 | ForEach-Object { [pscustomobject]@{ ExpandedName = "control $_"; Result = 'Passed' } }) }
+          $passing = [pscustomobject]@{ Result = 'Passed'; TotalCount = $contractCount; PassedCount = $contractCount; FailedCount = 0; FailedBlocksCount = 0; FailedContainersCount = 0; NotRunCount = 0; SkippedCount = 0; Tests = @(1..$contractCount | ForEach-Object { [pscustomobject]@{ ExpandedName = "control $_"; Result = 'Passed' } }) }
           Assert-GitOpsResult $passing
           $linuxPassing = $passing.PSObject.Copy()
-          $linuxPassing.PassedCount = 64; $linuxPassing.SkippedCount = 2
-          $linuxPassing.Tests = @($windowsOnly | ForEach-Object { [pscustomobject]@{ ExpandedName = $_; Result = 'Skipped' } }) + @($passing.Tests[2..65])
+          $linuxPassing.PassedCount = $contractCount - $windowsOnly.Count; $linuxPassing.SkippedCount = $windowsOnly.Count
+          $linuxPassing.Tests = @($windowsOnly | ForEach-Object { [pscustomobject]@{ ExpandedName = $_; Result = 'Skipped' } }) + @($passing.Tests[($windowsOnly.Count)..$lastControl])
           Assert-GitOpsResult $linuxPassing -ExpectedSkipped $windowsOnly
           foreach ($field in @('TotalCount', 'FailedCount', 'FailedBlocksCount', 'FailedContainersCount', 'NotRunCount')) {
             $bad = $passing.PSObject.Copy()
@@ -96,8 +98,8 @@ jobs:
             if (-not $rejected) { throw "Result gate accepted bad $field." }
           }
           $bad = $passing.PSObject.Copy()
-          $bad.PassedCount = 65; $bad.SkippedCount = 1
-          $bad.Tests = @([pscustomobject]@{ ExpandedName = 'unexpected skip'; Result = 'Skipped' }) + @($passing.Tests[1..65])
+          $bad.PassedCount = $contractCount - 1; $bad.SkippedCount = 1
+          $bad.Tests = @([pscustomobject]@{ ExpandedName = 'unexpected skip'; Result = 'Skipped' }) + @($passing.Tests[1..$lastControl])
           $rejected = $false
           try { Assert-GitOpsResult $bad } catch { $rejected = $true }
           if (-not $rejected) { throw 'Result gate accepted unexpected skip.' }

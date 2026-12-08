@@ -54,7 +54,6 @@ NVIDIA Stack Validation also runs for GPU changes and accepts manual dispatch.
 | `.github/workflows/rust-guidelines.yml` | Manual Windows Rust verification | disabled_manually |
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | active (2026-12-07) |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
-| `.github/workflows/jules-review.yml` | Monday 06:00 UTC, issue label, manual | disabled_manually |
 | `.github/workflows/evaluation-smoke.yml` | Manual | active (2026-12-07) |
 | `.github/workflows/release.yml` | Tags `v*`, manual verification | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
@@ -139,7 +138,6 @@ The workflow inventory records which jobs are active. Check GitHub for the curre
   `dependency-health`, `compatibility` (PowerShell 5.1 tests, Rust MSRV), `documentation` and `health-report`.
   The NVIDIA snapshot records absent components as `NotInstalled` and fails on provider errors or an empty registry.
   The [snapshot workflow test](Tests/Unit/NvidiaMaintenanceSnapshot.Tests.ps1) runs its three result paths in fresh shells.
-- **`jules-review.yml`** (Jules Review): weekly, issue-label and manual Jules review jobs.
 - **[PowerShell release](.github/workflows/release.yml)** runs the
   [module export smoke check](Tools/Test-PcaiReleaseModule.ps1) and the
   [installation and upgrade contract](Tests/Integration/PowerShellReleaseInstall.Tests.ps1) on the staged ZIP.

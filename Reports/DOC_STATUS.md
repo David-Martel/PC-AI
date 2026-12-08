@@ -7,7 +7,7 @@ Generated: 2026-09-07 13:39:33
 - DEPRECATED: 81
 - FIXME: 3
 - INCOMPLETE: 2
-- TODO: 318
+- TODO: 314
 
 ## Matches
 - AGENTS.md:53 `TODO.md` and `optimization.TODO.md`:
@@ -114,10 +114,6 @@ Generated: 2026-09-07 13:39:33
 - Native\pcai_core\third_party\ggml-sys\llama-cpp\spm-headers\ggml.h:1155 // TODO: avoid creating a new tensor every time
 - TODO.md:1 # TODO
 - TODO.md:21 [boot.TODO.md](boot.TODO.md).
-- Tools\Invoke-JulesOrchestrator.ps1:8 AnalyzeAndDispatch  Gather repo signals (clippy, git diff, TODOs, issues), build an
-- Tools\Invoke-JulesOrchestrator.ps1:306 # 3. TODO/FIXME/HACK markers
-- Tools\Invoke-JulesOrchestrator.ps1:307 Write-Verbose 'Counting TODO markers…'
-- Tools\Invoke-JulesOrchestrator.ps1:308 $todoOut   = git -C $script:RepoRoot grep -c 'TODO\|FIXME\|HACK' -- 'Native/' 'Modules/' 2>$null
 - Tools\Invoke-DocPipeline.ps1:149 # Step 1: Generate DOC_STATUS report (TODO/FIXME/DEPRECATED markers)
 - Native\pcai_core\third_party\ggml-sys\llama-cpp\Makefile:71 # TODO: support Windows
 - Native\pcai_core\third_party\ggml-sys\llama-cpp\Makefile:129 # TODO: probably these flags need to be tweaked on some architectures

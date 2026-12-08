@@ -57,6 +57,7 @@ PcaiLinkHealth.Tests.ps1
 PcaiRuntimeDiscoveryIsolation.Tests.ps1
 PcaiUsb4RdmaReadiness.Tests.ps1
 PrebuiltCargoAudit.Tests.ps1
+RustGuidelinesWorkflow.Tests.ps1
 ProviderHealthCache.Tests.ps1
 Resolve-PcaiPath.Tests.ps1
 RustGuidelines.Compliance.Tests.ps1

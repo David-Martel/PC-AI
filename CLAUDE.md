@@ -479,7 +479,7 @@ the repo has no Windows runner, so `linux-ci.yml` is the gate that runs.
 | `nvidia-validation.yml` | PR/push touching the GPU stack, or manual — NVIDIA stack validation | disabled_manually |
 | `release-cuda.yml` | Tag push (`v*`) or manual — builds 4 CUDA/CPU release ZIPs | disabled_manually |
 | `release.yml` | Tag push (`v*`) — PowerShell module release package | disabled_manually |
-| `rust-guidelines.yml` | PR/push touching `.rs` or Cargo files — format, clippy, test, audit | disabled_manually |
+| `rust-guidelines.yml` | Manual Windows format, locked clippy and tests, pinned audit, policy scan | disabled_manually |
 | `functiongemma-runtime.yml` | PR/push touching `Deploy/rust-functiongemma-runtime` or the Deploy Cargo files — runtime build and HTTP contract tests | active |
 | `gitops-contracts.yml` | Reusable (`workflow_call`) or manual — GitOps monitor fixture contracts; called by `linux-ci.yml` | active |
 | `linux-ci.yml` | PR/push to main or manual — Linux self-hosted gate: portable contracts, Pester subset, Rust fmt/clippy/test, GitOps contracts | active |

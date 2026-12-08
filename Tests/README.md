@@ -243,6 +243,12 @@ measured chain). [`Tests/Unit/TestModuleIsolation.Tests.ps1`](Unit/TestModuleIso
 its [review register](Unit/test-module-isolation-review.json) binds each selector and the six adopting files by hash, and the
 [whole-suite before/after evidence](Unit/test-module-isolation-evidence.json) records the `known_failures` entries this change removed.
 
+Git fixtures restore the caller's process environment, including the distinction between absent and empty values.
+An empty author or committer identity overrides repository config and can block later commits. The
+[assessment regression](Unit/TestAssessment.Tests.ps1) makes a real follow-up commit after the fixture returns.
+The [review record](Unit/git-fixture-identity-review.json) also binds the run that checks Git identity after
+the [documentation fixtures](Unit/DocAccuracy.Tests.ps1).
+
 The [media unit tests](Unit/PC-AI.Media.Tests.ps1) place analysis and upscale
 fixtures in each Pester session's TestDrive. The [fixture review](Unit/media-test-fixtures-review.json)
 records the shared-scratch regression and the concurrent validation.

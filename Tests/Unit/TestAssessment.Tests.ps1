@@ -54,7 +54,13 @@ BeforeAll {
         }
         foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
         try { & git -C $Root @Arguments 2>&1 } finally {
-            foreach ($k in $vars.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+            foreach ($k in $vars.Keys) {
+                if ($null -eq $saved[$k]) {
+                    Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue
+                } else {
+                    Set-Item -LiteralPath "Env:$k" -Value $saved[$k]
+                }
+            }
         }
     }
 
@@ -87,6 +93,66 @@ foreach ($case in ($CasesJson | ConvertFrom-Json)) {
 # Pester prints discovery errors to the host; the result goes to a file so stray output cannot corrupt it.
 [IO.File]::WriteAllText($OutPath, ($out | ConvertTo-Json -Depth 6))
 '@
+}
+
+Describe 'Git fixture process isolation' -Tag 'Unit', 'Portable' {
+    # Protects later Git fixtures that use repository-configured identity.
+    # Detects absent identity variables restored as empty values and overrides
+    # that overwrite a caller's nonempty or explicitly empty values.
+    # Needs git and a TestDrive repository. Breadcrumb: Invoke-FixtureGit above.
+    It 'restores the caller environment before later fixture commits' {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            Set-ItResult -Skipped -Because 'git is not available'
+            return
+        }
+        $callerEnvironment = @{
+            GIT_AUTHOR_NAME = $null
+            GIT_AUTHOR_EMAIL = $null
+            GIT_COMMITTER_NAME = 'later fixture'
+            GIT_COMMITTER_EMAIL = 'later@example.invalid'
+            GIT_CONFIG_GLOBAL = $null
+            GIT_CONFIG_NOSYSTEM = if ($PSVersionTable.PSVersion -ge [version]'7.5') { '' } else { '1' }
+        }
+        $original = @{}
+        try {
+            foreach ($name in $callerEnvironment.Keys) {
+                $original[$name] = [Environment]::GetEnvironmentVariable($name)
+                if ($null -eq $callerEnvironment[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                } else {
+                    Set-Item -LiteralPath "Env:$name" -Value $callerEnvironment[$name]
+                }
+            }
+
+            $repo = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'git-identity')).FullName
+            Invoke-FixtureGit $repo @('init', '-q') | Out-Null
+            $LASTEXITCODE | Should -Be 0 -Because 'the overridden identity helper initialized the fixture'
+
+            $tree = & git -C $repo write-tree 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($tree -join ' ')
+            $commit = & git -C $repo -c user.name='later fixture' -c user.email='later@example.invalid' `
+                -c commit.gpgsign=false commit-tree $tree -m 'later fixture' 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because ($commit -join ' ')
+            ((& git -C $repo show -s --format='%an <%ae>%n%cn <%ce>' $commit) -join "`n") |
+                Should -BeExactly "later fixture <later@example.invalid>`nlater fixture <later@example.invalid>"
+
+            foreach ($name in $callerEnvironment.Keys) {
+                $expected = $callerEnvironment[$name]
+                (Test-Path -LiteralPath "Env:$name") | Should -Be ($null -ne $expected) -Because $name
+                if ($null -ne $expected) {
+                    [Environment]::GetEnvironmentVariable($name) | Should -BeExactly $expected -Because $name
+                }
+            }
+        } finally {
+            foreach ($name in $original.Keys) {
+                if ($null -eq $original[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                } else {
+                    Set-Item -LiteralPath "Env:$name" -Value $original[$name]
+                }
+            }
+        }
+    }
 }
 
 Describe 'Get-PesterRunVerdict plants the failures the old runners missed' -Tag 'Unit', 'Portable' {

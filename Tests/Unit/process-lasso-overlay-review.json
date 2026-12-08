@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "CRLF converted to LF before SHA256",
+  "reviews": [
+    {
+      "selector": "generates the source profile overlay from an unrelated working directory",
+      "test_path": "Tests/Unit/ProcessLassoOverlay.Tests.ps1",
+      "test_sha256": "48fc739d6d4fe5fa0615193d5f30f3a3d4f80eedb4c6d74134a7136a2179cd26",
+      "selector_sha256": "70557b932be40de5a7a0b43d4b665795918ffb9895947ba116e7a393241b73e5",
+      "source_sha256": {
+        "Modules/PC-AI.Acceleration/Public/New-ProcessLassoOverlay.ps1": "030d287fb76dd69e7dd6b5086372264816a5dd2ade69eb2aef4d8cdb7546d36e"
+      },
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T01:03:16Z",
+      "base_commit": "820284c22c283e834196b7162aef39fcefddb160",
+      "disposition": "keep",
+      "scope": "Verified through a real source module import from an unrelated directory. The predecessor searched above the checkout. The selector checks specific exclusion and efficiency-mode rules from the tracked profile."
+    },
+    {
+      "selector": "uses the selected machine profile when the copied module runs <Layout> (standalone and with PC-AI.Common)",
+      "test_path": "Tests/Unit/ProcessLassoOverlay.Tests.ps1",
+      "test_sha256": "48fc739d6d4fe5fa0615193d5f30f3a3d4f80eedb4c6d74134a7136a2179cd26",
+      "selector_sha256": "bb9bbf348cd74ac28f975c3b3abef6a07730b765332cff61127df65a7404f952",
+      "source_sha256": {
+        "Modules/PC-AI.Acceleration/Public/New-ProcessLassoOverlay.ps1": "030d287fb76dd69e7dd6b5086372264816a5dd2ade69eb2aef4d8cdb7546d36e"
+      },
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T01:03:16Z",
+      "base_commit": "820284c22c283e834196b7162aef39fcefddb160",
+      "disposition": "keep",
+      "scope": "Both copied layouts failed before the resolver fix. Each now renders the machine fixture's distinctive exclusion, efficiency and priority rules without importing a profile or applying policy."
+    },
+    {
+      "selector": "uses the explicit literal profile and writes the same overlay to the requested file",
+      "test_path": "Tests/Unit/ProcessLassoOverlay.Tests.ps1",
+      "test_sha256": "48fc739d6d4fe5fa0615193d5f30f3a3d4f80eedb4c6d74134a7136a2179cd26",
+      "selector_sha256": "d1a72976e94339750d437f1b2e1c7b83ceb7d95d2c87009e87e61680770c1070",
+      "source_sha256": {
+        "Modules/PC-AI.Acceleration/Public/New-ProcessLassoOverlay.ps1": "030d287fb76dd69e7dd6b5086372264816a5dd2ade69eb2aef4d8cdb7546d36e"
+      },
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T01:03:16Z",
+      "base_commit": "820284c22c283e834196b7162aef39fcefddb160",
+      "disposition": "keep",
+      "scope": "This positive control passed before and after the fix. An explicit literal profile wins against an invalid default machine root. The file output and returned overlay match."
+    },
+    {
+      "selector": "rejects <Defect> before writing the output file under Continue (missing default, malformed JSON and missing rule object)",
+      "test_path": "Tests/Unit/ProcessLassoOverlay.Tests.ps1",
+      "test_sha256": "48fc739d6d4fe5fa0615193d5f30f3a3d4f80eedb4c6d74134a7136a2179cd26",
+      "selector_sha256": "cfa2913d03f335861998e78c9aa3bd4eb1a33f7e85f7d3af9fdb56b6d3052620",
+      "source_sha256": {
+        "Modules/PC-AI.Acceleration/Public/New-ProcessLassoOverlay.ps1": "030d287fb76dd69e7dd6b5086372264816a5dd2ade69eb2aef4d8cdb7546d36e"
+      },
+      "reviewer": "codex-p1gen9-pcai-integration",
+      "reviewer_type": "independent-agent",
+      "reviewed_utc": "2026-12-08T01:03:16Z",
+      "base_commit": "820284c22c283e834196b7162aef39fcefddb160",
+      "disposition": "keep",
+      "scope": "All three cases reproduced an empty INI written under Continue. Each now requires the corresponding error, a failing child exit code and the absence of the requested INI file."
+    }
+  ]
+}

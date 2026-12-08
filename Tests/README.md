@@ -231,6 +231,14 @@ The JSON holds the test inventory (Pester `It` blocks per directory, Rust and C#
 `*.Tests.ps1` file (files nothing reaches are orphans), measured Pester coverage overall and per module, and quality counts found through
 the PowerShell AST: `It` blocks with no assertion, with only `Should -Not -Throw`, or with a constant input (`$true | Should -BeTrue`).
 
+The [evaluation statistics tests](Unit/PcaiEvaluationStatistics.Tests.ps1) exercise
+[A/B analysis](../Modules/PC-AI.Evaluation/Public/Get-ABTestAnalysis.ps1) and
+[Student t probabilities](../Modules/PC-AI.Evaluation/Private/Get-StudentTProbability.ps1)
+against independent references in the Pester process. Portable assessment and Linux CI run them without a model or inference service.
+The [evaluation consumer tests](Unit/EvaluationSuiteType.Tests.ps1) still launch fresh PowerShell processes to check first import,
+type binding, and endpoint behavior. Pester records their pass/fail results. Its command coverage measures the parent process,
+so it cannot measure the Evaluation commands those children execute.
+
 The thresholds live in `Config/test-baseline.json` and only ratchet. They start at what was measured, not at the 85% target
 (`target_coverage_pct`), and `-UpdateBaseline` can raise the coverage minimums and lower the violation counts, the orphan allowlist and
 the known-failure budget, never the reverse. Known failures are recorded per test file, so a new failing file fails the gate even while

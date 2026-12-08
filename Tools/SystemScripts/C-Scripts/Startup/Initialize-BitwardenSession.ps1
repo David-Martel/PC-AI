@@ -33,7 +33,8 @@
 
 .NOTES
     Author: Claude Code Framework
-    Version: 1.0
+    Version: 1.1 - reuses an unlocked session before logging in or unlocking (each `bw unlock` kills the previous
+    session key), unless -Force is given.
     Requires: Bitwarden CLI, Windows Credential Manager entries for:
       - bitwarden/client_id
       - bitwarden/client_secret
@@ -537,6 +538,55 @@ function Test-BitwardenSession {
 #endregion
 
 #region Main Execution
+function Get-BwStatusForSession {
+    <#
+    .SYNOPSIS
+        Returns `bw status` (locked, unlocked, unauthenticated or error) as seen with the given session key.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$Session)
+    $previous = $env:BW_SESSION
+    try {
+        $env:BW_SESSION = $Session
+        $json = & bw status 2>$null
+        if (-not $json) { return 'error' }
+        return [string]($json | ConvertFrom-Json).status
+    }
+    catch { return 'error' }
+    finally { $env:BW_SESSION = $previous }
+}
+
+function Get-ReusableBwSession {
+    <#
+    .SYNOPSIS
+        Returns an existing session key that `bw status` reports as unlocked, or $null.
+    .DESCRIPTION
+        Every `bw unlock` mints a new session key and invalidates the previous one, so unlocking while a valid
+        session exists kills the key the BW-Auto-Unlock task persisted. Order: the persisted session file, the User
+        variable, the process variable. Only BW-Auto-Unlock should mint sessions; this script mints one only when
+        none of these is unlocked, or when -Force asks for it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [string]$SessionFile = (Join-Path $env:USERPROFILE '.bwdata\session.txt'),
+        [string]$UserSession = [Environment]::GetEnvironmentVariable('BW_SESSION', 'User'),
+        [string]$ProcessSession = $env:BW_SESSION
+    )
+    $candidates = [Collections.Generic.List[string]]::new()
+    if (Test-Path -LiteralPath $SessionFile) {
+        $fromFile = ([IO.File]::ReadAllText($SessionFile)).Trim()
+        if ($fromFile) { $candidates.Add($fromFile) }
+    }
+    if ($UserSession) { $candidates.Add($UserSession) }
+    if ($ProcessSession) { $candidates.Add($ProcessSession) }
+    foreach ($c in ($candidates | Select-Object -Unique)) {
+        if ((Get-BwStatusForSession -Session $c) -eq 'unlocked') { return $c }
+    }
+    return $null
+}
+
 function Invoke-BitwardenSessionInit {
     <#
     .SYNOPSIS
@@ -554,6 +604,17 @@ function Invoke-BitwardenSessionInit {
     if (-not (Test-BitwardenCli)) {
         Write-Log 'Bitwarden CLI not available' -Level ERROR
         return $false
+    }
+
+    # Reuse first. Unlocking while a valid session exists mints a new key and kills the one BW-Auto-Unlock persisted
+    # (dtm-p1gen9 and dtm-work, 2026-12-07/08). -Force is an explicit request to log in and unlock again.
+    if (-not $Force) {
+        $reusable = Get-ReusableBwSession
+        if ($reusable) {
+            Write-Log 'An unlocked Bitwarden session already exists; reusing it without logging in or unlocking' -Level SUCCESS
+            Export-BitwardenSession -Session $reusable -Persistent:$ExportSession
+            return $true
+        }
     }
 
     # Check current status
@@ -616,19 +677,22 @@ function Invoke-BitwardenSessionInit {
     return $true
 }
 
-# Entry point
-try {
-    $result = Invoke-BitwardenSessionInit
-    if ($result) {
-        exit 0
+# Entry point. Dot-sourcing (the Pester tests) defines the functions only: before this guard, dot-sourcing ran the
+# whole initialization against the live vault (login, logout and unlock included).
+if ($MyInvocation.InvocationName -ne '.') {
+    try {
+        $result = Invoke-BitwardenSessionInit
+        if ($result) {
+            exit 0
+        }
+        else {
+            exit 1
+        }
     }
-    else {
+    catch {
+        Write-Log "Unhandled exception: $_" -Level ERROR
+        Write-Log $_.ScriptStackTrace -Level ERROR
         exit 1
     }
-}
-catch {
-    Write-Log "Unhandled exception: $_" -Level ERROR
-    Write-Log $_.ScriptStackTrace -Level ERROR
-    exit 1
 }
 #endregion

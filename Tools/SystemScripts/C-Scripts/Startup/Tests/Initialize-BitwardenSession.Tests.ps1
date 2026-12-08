@@ -497,3 +497,73 @@ AfterAll {
     $env:BW_CLIENTID = $null
     $env:BW_CLIENTSECRET = $null
 }
+
+Describe 'Session reuse: no login or unlock while a valid session exists' {
+    # Why: every `bw unlock` mints a new session key and invalidates the previous one. This script used to log in and
+    # unlock on every run, killing the key the BW-Auto-Unlock task had persisted (dtm-p1gen9 and dtm-work,
+    # 2026-12-07/08). It must reuse an unlocked session and mint one only when none exists, or when -Force asks.
+    # `bw` is mocked everywhere: no case touches a real vault. Reviewed with Tools/SystemScripts/README.md.
+    BeforeAll {
+        $script:ScriptPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'Initialize-BitwardenSession.ps1'
+        Mock bw { throw 'the real bw must never run in this test' }
+        . $script:ScriptPath
+    }
+
+    BeforeEach {
+        Mock Write-Log { }
+        Mock Test-BitwardenCli { $true }
+        Mock Get-BitwardenStatus { [pscustomobject]@{ status = 'locked' } }
+        Mock Get-BitwardenCredentials { [pscustomobject]@{ ClientId = 'id'; ClientSecret = 'secret'; MasterPassword = 'pw' } }
+        Mock Invoke-BitwardenLogin { $true }
+        Mock Invoke-BitwardenUnlock { 'freshly-minted-session' }
+        Mock Export-BitwardenSession { }
+        Mock Test-BitwardenSession { $true }
+    }
+
+    It 'dot-sourcing the script defines functions and runs nothing (the guard)' {
+        Should -Invoke bw -Times 0 -Exactly
+        Should -Invoke Invoke-BitwardenUnlock -Times 0 -Exactly
+        Get-Command Get-ReusableBwSession -ErrorAction Stop | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Get-ReusableBwSession prefers the session file, then the User variable, then the process variable' {
+        $file = Join-Path $TestDrive 'session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
+        Mock Get-BwStatusForSession { 'unlocked' }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -Be 'file-key'
+        Mock Get-BwStatusForSession { if ($Session -eq 'user-key') { 'unlocked' } else { 'locked' } }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -Be 'user-key'
+        Mock Get-BwStatusForSession { if ($Session -eq 'proc-key') { 'unlocked' } else { 'locked' } }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -Be 'proc-key'
+    }
+
+    It 'Get-ReusableBwSession returns nothing when every candidate is locked (positive control)' {
+        $file = Join-Path $TestDrive 'session2.txt'; Set-Content -LiteralPath $file -Value 'file-key'
+        Mock Get-BwStatusForSession { 'locked' }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -BeNullOrEmpty
+    }
+
+    It 'reuses an unlocked session: no credential lookup, no login, no unlock' {
+        Mock Get-ReusableBwSession { 'persisted-session' }
+        Invoke-BitwardenSessionInit | Should -BeTrue
+        Should -Invoke Invoke-BitwardenUnlock -Times 0 -Exactly
+        Should -Invoke Invoke-BitwardenLogin -Times 0 -Exactly
+        Should -Invoke Get-BitwardenCredentials -Times 0 -Exactly
+        Should -Invoke Export-BitwardenSession -Times 1 -Exactly -ParameterFilter { $Session -eq 'persisted-session' }
+    }
+
+    It 'unlocks exactly once when no session can be reused (positive control for the case above)' {
+        Mock Get-ReusableBwSession { $null }
+        Mock bw { $global:LASTEXITCODE = 0 }   # the mint path runs `bw logout` while locked; still a mock
+        Invoke-BitwardenSessionInit | Should -BeTrue
+        Should -Invoke Invoke-BitwardenUnlock -Times 1 -Exactly
+    }
+
+    It '-Force skips reuse and unlocks, because the caller asked to authenticate again' {
+        Mock Get-ReusableBwSession { 'persisted-session' }
+        Mock bw { $global:LASTEXITCODE = 0 }
+        $Force = [switch]$true
+        Invoke-BitwardenSessionInit | Should -BeTrue
+        Should -Invoke Get-ReusableBwSession -Times 0 -Exactly
+        Should -Invoke Invoke-BitwardenUnlock -Times 1 -Exactly
+    }
+}

@@ -1,247 +1,273 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
-    Presets the passphrase of the git signing key into gpg-agent so commit signing needs no pinentry.
+    Presets a protected Git signing key after verifying the supplied passphrase.
 .DESCRIPTION
-    Imported from the copy that ran on dtm-work as %APPDATA%\gnupg\Preset-GpgPassphrase.ps1 (no secrets in it;
-    sha256 fc36e99e8fe465cc90f6a1de815c3b907b28c40aa0e2bc3997ab17ab10f1ee3e when imported 2026-12-08), then changed:
-
-    - The keygrip and the verification key come from `git config --global user.signingkey` instead of the
-      hard-coded ED939034 key, so the script means the same thing on every host.
-    - Reads the passphrase from Credential Manager first, then Bitwarden. An S4U task (see
-      Register-GpgPresetTask.ps1) cannot read Credential Manager, so it always reaches the Bitwarden path.
-    - The Bitwarden path REUSES a valid session before it unlocks. Every `bw unlock` issues a new session key and
-      invalidates the one that BW-Auto-Unlock persisted, which left the vault locked again after boot (dtm-work,
-      2026-12-07 23:36 to 23:38). A session counts as valid only when `bw status` reports `unlocked`; the
-      candidates are $env:BW_SESSION, the User BW_SESSION and ~\.bwdata\session.txt, in that order. The task
-      delays (this task at startup +1 min and logon +0; BW-Auto-Unlock at +3 min and +1 min) still make this task
-      run first, so the reuse is a second line of defence and the delays stay.
-    - Unlock falls back to `bw unlock --passwordfile` using ~\.bwdata\bw_pass.txt, then the older ~\.bw_master and
-      ~\.bw\bw_pass.txt.
-
-    Needed only for a PASSPHRASE-PROTECTED key (gpg-agent KEYINFO protection `P`). A key stored unprotected (`C`)
-    signs with no preset, and Register-GpgPresetTask.ps1 refuses to register the task for it.
-
-    Prerequisites: `allow-preset-passphrase` in gpg-agent.conf, and the passphrase in Credential Manager
-    (target GPG:Passphrase:<keygrip> or GPG:Passphrase:default) or in the Bitwarden item "GPG Ed25519 Signing Key".
-    No passphrase, session key or master password is ever written to output.
+    Waits for the session published by BW-Auto-Unlock when Credential Manager
+    cannot supply the passphrase. Read-only Bitwarden calls get a process-scoped
+    BW_SESSION. The preset never authenticates or unlocks the vault.
 .PARAMETER Keygrip
-    Keygrip to preset. Default: the signing-capable key of `git config --global user.signingkey`.
+    Optional 40-character keygrip to verify and preset explicitly.
 .PARAMETER FromBitwarden
-    Skip Credential Manager and read the passphrase from the Bitwarden vault.
-.EXAMPLE
-    .\Preset-GpgPassphrase.ps1
-.EXAMPLE
-    .\Preset-GpgPassphrase.ps1 -FromBitwarden
+    Use the published Bitwarden session instead of Credential Manager.
+.PARAMETER DryRun
+    Describe the operation without accessing GnuPG or either credential backend.
+.PARAMETER Help
+    Display usage without accessing credentials.
 #>
 [CmdletBinding()]
 param(
-    [string]$Keygrip,
-    [switch]$FromBitwarden
+    [ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Keygrip,
+    [switch]$FromBitwarden,
+    [Alias('-DryRun')][switch]$DryRun,
+    [Alias('h', '-help', '?')][switch]$Help
 )
 
 $script:GpgBin = 'C:\Program Files\GnuPG\bin'
 
-function Select-GpgSigningKeygrip {
-    <#
-    .SYNOPSIS
-        Picks the keygrip of the first sign-capable key from `gpg --list-secret-keys --with-keygrip --with-colons` lines.
-    #>
-    param([string[]]$Lines)
-    $caps = $null
-    foreach ($l in $Lines) {
-        $f = $l -split ':'
-        if ($f[0] -in 'sec', 'ssb') { $caps = $f[11] }
-        elseif ($f[0] -eq 'grp' -and $caps -cmatch '[sS]') { return $f[9] }
+function Select-GpgSigningKey {
+    param([string[]]$Lines, [string]$RequestedKeygrip)
+    $eligible = $false
+    $fingerprint = $null
+    foreach ($line in $Lines) {
+        $fields = $line -split ':'
+        switch ($fields[0]) {
+            { $_ -in 'sec', 'ssb' } {
+                # Uppercase S on a primary key describes the entire key, including subkeys.
+                $eligible = $fields.Count -gt 14 -and $fields[11].Contains('s') -and
+                    -not $fields[11].Contains('D') -and $fields[1] -notin 'd', 'e', 'i', 'r' -and
+                    $fields[14] -eq '+'
+                $fingerprint = $null
+            }
+            'fpr' {
+                if ($eligible -and $fields.Count -gt 9 -and $fields[9] -match '^[0-9A-Fa-f]{40}$') {
+                    $fingerprint = $fields[9]
+                }
+            }
+            'grp' {
+                if ($eligible -and $fingerprint -and $fields.Count -gt 9 -and
+                    $fields[9] -match '^[0-9A-Fa-f]{40}$' -and
+                    (-not $RequestedKeygrip -or $RequestedKeygrip -eq $fields[9])) {
+                    [pscustomobject]@{ Keygrip = $fields[9]; Fingerprint = $fingerprint }
+                }
+            }
+        }
     }
+}
+
+function Invoke-GpgPresetTool {
+    param([string]$Name, [string[]]$Arguments, [string]$StandardInput)
+    $invocation = @{
+        FilePath = Join-Path $script:GpgBin $Name
+        Arguments = $Arguments
+        TimeoutSeconds = 10
+    }
+    if ($PSBoundParameters.ContainsKey('StandardInput')) {
+        $invocation.StandardInput = $StandardInput
+    }
+    Invoke-SecretBackendProcess @invocation
+}
+
+function Get-GpgPresetSigningKey {
+    param([string]$SigningKey, [string]$RequestedKeygrip)
+    $arguments = @('--batch', '--with-colons', '--with-secret', '--with-keygrip', '--with-subkey-fingerprint', '--list-secret-keys')
+    if ($SigningKey) { $arguments += @('--', $SigningKey) }
+    $result = Invoke-GpgPresetTool -Name 'gpg.exe' -Arguments $arguments
+    if (-not $result.Success) { return $null }
+    $keys = @(Select-GpgSigningKey -Lines ($result.StdOut -split '\r?\n') -RequestedKeygrip $RequestedKeygrip)
+    # An explicitly forced Git selector can identify the exact signing fingerprint or long key ID.
+    if ($SigningKey -match '^(?<id>[0-9A-Fa-f]{16,40})!$') {
+        $suffix = $Matches.id
+        $keys = @($keys | Where-Object { $_.Fingerprint.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase) })
+    }
+    if ($keys.Count -eq 1) { return $keys[0] }
     return $null
 }
 
-function Get-GpgSigningKeygrip {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$SigningKey, [string]$GpgBin = $script:GpgBin)
-    Select-GpgSigningKeygrip -Lines @(& "$GpgBin\gpg.exe" --batch --list-secret-keys --with-keygrip --with-colons $SigningKey 2>$null)
-}
-
 function ConvertFrom-GpgKeyinfoLine {
-    <#
-    .SYNOPSIS
-        Returns the protection letter (field 7: P passphrase, C cleartext) of an `S KEYINFO` line, or $null.
-    #>
     param([AllowNull()][string]$Line)
-    if (-not $Line -or $Line -notlike 'S KEYINFO*') { return $null }
-    $f = $Line -split ' '
-    if ($f.Count -ge 8) { return $f[7] }
+    if ($Line -match '^S KEYINFO\s+\S+\s+D\s+(?:\S+\s+){3}(?<protection>[PC])(?:\s|$)') {
+        return $Matches.protection
+    }
     return $null
 }
 
 function Get-GpgKeyProtection {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Keygrip, [string]$GpgBin = $script:GpgBin)
-    $line = & "$GpgBin\gpg-connect-agent.exe" "KEYINFO $Keygrip" /bye 2>$null | Where-Object { $_ -like 'S KEYINFO*' } | Select-Object -First 1
+    param([ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Keygrip)
+    $result = Invoke-GpgPresetTool -Name 'gpg-connect-agent.exe' -Arguments @("KEYINFO $Keygrip", '/bye')
+    if (-not $result.Success) { return $null }
+    $line = $result.StdOut -split '\r?\n' | Where-Object { $_ -like 'S KEYINFO*' } | Select-Object -First 1
     ConvertFrom-GpgKeyinfoLine -Line $line
 }
 
-function Get-BwStatusText {
-    # Thin wrapper so tests can replace the native call. Never prints the session.
-    param([string]$Session)
-    $old = $env:BW_SESSION
+function Read-GpgPublishedPassphrase {
+    $sessionFile = Get-BitwardenSessionFile
+    if (-not (Test-Path -LiteralPath $sessionFile)) { return $null }
+
+    $read = Open-CredentialPrivateRead -Path $sessionFile
+    $priorSession = $env:BW_SESSION
     try {
-        $env:BW_SESSION = $Session
-        $json = & bw status 2>$null
-        if (-not $json) { return 'error' }
-        return [string]($json | ConvertFrom-Json).status
-    } catch { return 'error' } finally { $env:BW_SESSION = $old }
-}
-
-function Resolve-ReusableBwSession {
-    <#
-    .SYNOPSIS
-        Returns an existing Bitwarden session key that `bw status` reports as unlocked, or $null.
-    .DESCRIPTION
-        Reusing it avoids `bw unlock`, which would mint a new key and kill the one BW-Auto-Unlock persisted.
-    #>
-    [CmdletBinding()]
-    param([string]$SessionFile = (Join-Path $env:USERPROFILE '.bwdata\session.txt'))
-    $candidates = [Collections.Generic.List[string]]::new()
-    if ($env:BW_SESSION) { $candidates.Add($env:BW_SESSION) }
-    $user = [Environment]::GetEnvironmentVariable('BW_SESSION', 'User')
-    if ($user) { $candidates.Add($user) }
-    if (Test-Path -LiteralPath $SessionFile) {
-        $fromFile = ([IO.File]::ReadAllText($SessionFile)).Trim()
-        if ($fromFile) { $candidates.Add($fromFile) }
-    }
-    foreach ($c in ($candidates | Select-Object -Unique)) {
-        if ((Get-BwStatusText -Session $c) -eq 'unlocked') { return $c }
-    }
-    return $null
-}
-
-function Invoke-BwUnlockRaw {
-    # Last resort: this mints a new session key. Returns it, or $null.
-    param([Parameter(Mandatory)][string]$PasswordFile)
-    $s = & bw unlock --passwordfile $PasswordFile --raw 2>$null
-    if ($s) { return [string]$s }
-    return $null
-}
-
-function Save-GpgPassphraseCache {
-    # Caches the passphrase in Credential Manager for the next interactive run; harmless under S4U, where it is refused.
-    param([string]$Keygrip, [string]$KeyLabel, [string]$Passphrase)
-    Add-WinCredType
-    [WinCred]::Write('GPG:Passphrase:default', $KeyLabel, $Passphrase) | Out-Null
-    [WinCred]::Write("GPG:Passphrase:$Keygrip", $KeyLabel, $Passphrase) | Out-Null
-}
-
-function Get-PassphraseFromBitwarden {
-    [CmdletBinding()]
-    param([string]$Keygrip, [string]$KeyLabel = 'GPG-Key')
-    $session = Resolve-ReusableBwSession
-    if (-not $session) {
-        $pwFile = @("$env:USERPROFILE\.bwdata\bw_pass.txt", "$env:USERPROFILE\.bw_master", "$env:USERPROFILE\.bw\bw_pass.txt") |
-            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        if (-not $pwFile) { Write-Warning 'No Bitwarden session is unlocked and no password file exists (~\.bwdata\bw_pass.txt).'; return $null }
-        $session = Invoke-BwUnlockRaw -PasswordFile $pwFile
-        if (-not $session) { Write-Warning 'Failed to unlock the Bitwarden vault.'; return $null }
-    }
-    $items = & bw list items --search 'GPG Ed25519 Signing Key' --session $session 2>$null | ConvertFrom-Json
-    foreach ($item in $items) {
-        if ($item.name -match 'GPG' -and $item.login.password) {
-            Save-GpgPassphraseCache -Keygrip $Keygrip -KeyLabel $KeyLabel -Passphrase $item.login.password
-            return $item.login.password
+        $candidate = $read.Text.Trim()
+        if ([string]::IsNullOrWhiteSpace($candidate) -or $candidate -match '\s') {
+            throw 'Published Bitwarden session has invalid format.'
         }
+        Assert-CredentialPrivateReadCurrent -Read $read
+        $env:BW_SESSION = $candidate
+        $status = Get-BwStatusSafe
+        if ($status.status -in 'locked', 'unauthenticated', 'timeout') { return $null }
+        if ($status.status -ne 'unlocked') { throw 'Bitwarden session could not be validated.' }
+
+        $name = 'GPG Ed25519 Signing Key'
+        $result = Invoke-BitwardenCli -Arguments @('list', 'items', '--search', $name)
+        if (-not $result.Success) { throw 'Bitwarden item lookup did not succeed.' }
+        $items = @($result.StdOut | ConvertFrom-SecretBackendJson -ErrorAction Stop |
+            Where-Object { $_.name -ceq $name })
+        if ($items.Count -ne 1 -or [string]::IsNullOrWhiteSpace($items[0].login.password)) {
+            throw 'One exact Bitwarden GPG item with a passphrase is required.'
+        }
+        Assert-CredentialPrivateReadCurrent -Read $read
+        return [string]$items[0].login.password
+    } finally {
+        $env:BW_SESSION = $priorSession
+        $read.Stream.Dispose()
     }
-    Write-Warning 'The GPG passphrase was not found in the Bitwarden vault.'
+}
+
+function Wait-GpgPublishedPassphrase {
+    param([ValidateRange(0, 210)][int]$WaitSeconds = 210)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $passphrase = Read-GpgPublishedPassphrase
+        if ($passphrase) { return $passphrase }
+        $remaining = $WaitSeconds - $timer.Elapsed.TotalSeconds
+        if ($remaining -gt 0) {
+            Start-Sleep -Milliseconds ([int][Math]::Min(5000, $remaining * 1000))
+        }
+    } while ($timer.Elapsed.TotalSeconds -lt $WaitSeconds)
     return $null
 }
 
-function Add-WinCredType {
-    if ('WinCred' -as [type]) { return }
-    Add-Type -TypeDefinition @'
+function Get-GpgCachedPassphrase {
+    param([string]$Keygrip)
+    if (-not ('Pcai.GpgCredentialReader' -as [type])) {
+        Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
-public static class WinCred {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct CREDENTIAL {
-        public int Flags; public int Type; public string TargetName; public string Comment;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
-        public int CredentialBlobSize; public IntPtr CredentialBlob; public int Persist;
-        public int AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName;
-    }
-    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-    public static extern bool CredRead(string t, int ty, int f, out IntPtr c);
-    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-    public static extern bool CredWrite(ref CREDENTIAL credential, int flags);
-    [DllImport("advapi32.dll", SetLastError=true)]
-    public static extern void CredFree(IntPtr c);
-    public static string Read(string target) {
-        IntPtr p; if(!CredRead(target,1,0,out p)) return null;
-        try { CREDENTIAL cr=(CREDENTIAL)Marshal.PtrToStructure(p,typeof(CREDENTIAL));
-            if(cr.CredentialBlobSize>0 && cr.CredentialBlob!=IntPtr.Zero)
-                return Marshal.PtrToStringUni(cr.CredentialBlob, cr.CredentialBlobSize/2);
-            return null;
-        } finally { CredFree(p); }
-    }
-    public static bool Write(string target, string username, string secret) {
-        byte[] blob = Encoding.Unicode.GetBytes(secret);
-        CREDENTIAL cred = new CREDENTIAL();
-        cred.Type = 1; cred.TargetName = target; cred.UserName = username;
-        cred.CredentialBlobSize = blob.Length; cred.Persist = 2;
-        cred.CredentialBlob = Marshal.AllocHGlobal(blob.Length);
-        try { Marshal.Copy(blob, 0, cred.CredentialBlob, blob.Length); return CredWrite(ref cred, 0); }
-        finally { Marshal.FreeHGlobal(cred.CredentialBlob); }
+namespace Pcai {
+    public static class GpgCredentialReader {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct Credential {
+            public int Flags, Type;
+            public string Target, Comment;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+            public int BlobSize;
+            public IntPtr Blob;
+            public int Persist, AttributeCount;
+            public IntPtr Attributes;
+            public string Alias, UserName;
+        }
+        [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+        private static extern bool CredRead(string target, int type, int flags, out IntPtr value);
+        [DllImport("advapi32.dll")]
+        private static extern void CredFree(IntPtr value);
+        public static string Read(string target) {
+            IntPtr value;
+            if (!CredRead(target, 1, 0, out value)) return null;
+            try {
+                var credential = Marshal.PtrToStructure<Credential>(value);
+                return credential.BlobSize > 0 && credential.Blob != IntPtr.Zero
+                    ? Marshal.PtrToStringUni(credential.Blob, credential.BlobSize / 2) : null;
+            } finally { CredFree(value); }
+        }
     }
 }
-'@ -ErrorAction SilentlyContinue
+'@
+    }
+    $passphrase = [Pcai.GpgCredentialReader]::Read("GPG:Passphrase:$Keygrip")
+    if ($passphrase) { return $passphrase }
+    return [Pcai.GpgCredentialReader]::Read('GPG:Passphrase:default')
+}
+
+function Save-GpgVerifiedPassphrase {
+    param([string]$Keygrip, [Security.SecureString]$Passphrase)
+    Set-CredentialManagerCredential -Target "GPG:Passphrase:$Keygrip" -UserName 'GPG signing key' -Password $Passphrase -Confirm:$false | Out-Null
+}
+
+function Test-GpgPresetSignature {
+    param([string]$SigningKey, [string]$Fingerprint)
+    $arguments = @('--batch', '--pinentry-mode', 'error', '--status-fd', '1',
+        '--local-user', $SigningKey, '--output', '-', '--clearsign')
+    $proof = Invoke-GpgPresetTool -Name 'gpg.exe' -Arguments $arguments -StandardInput 'PC-AI signing check'
+    if (-not $proof.Success) { return $false }
+    $match = [regex]::Match($proof.StdOut, '(?m)^\[GNUPG:\] SIG_CREATED (?:\S+ ){5}([0-9A-Fa-f]{40})\r?$')
+    return $match.Success -and $match.Groups[1].Value -eq $Fingerprint
 }
 
 function Invoke-GpgPassphrasePreset {
     [CmdletBinding()]
-    param([string]$Keygrip, [switch]$FromBitwarden)
+    param(
+        [string]$Keygrip,
+        [switch]$FromBitwarden,
+        [switch]$DryRun,
+        [ValidateRange(0, 210)][int]$WaitSeconds = 210
+    )
+    if ($DryRun) {
+        Write-Host 'Would verify and preset the selected GPG signing key.'
+        return 0
+    }
+
     $ErrorActionPreference = 'Stop'
-    $signingKey = (& git config --global --get user.signingkey 2>$null)
-    if (-not $Keygrip) {
-        if (-not $signingKey) { Write-Warning 'No -Keygrip given and git user.signingkey is not set.'; return 1 }
-        $Keygrip = Get-GpgSigningKeygrip -SigningKey $signingKey
-        if (-not $Keygrip) { Write-Warning "No secret key for user.signingkey $signingKey in this keyring; nothing to preset."; return 1 }
-    }
-    Add-WinCredType
-    & "$script:GpgBin\gpg-connect-agent.exe" /bye 2>$null | Out-Null   # make sure gpg-agent is running
-
-    $passphrase = $null
-    if (-not $FromBitwarden) {
-        foreach ($t in "GPG:Passphrase:$Keygrip", 'GPG:Passphrase:default') {
-            $passphrase = [WinCred]::Read($t)
-            if ($passphrase) { break }
+    try {
+        if (-not (Get-Command Invoke-SecretBackendProcess -CommandType Function -ErrorAction SilentlyContinue)) {
+            . (Join-Path $PSScriptRoot 'SecretBackendUtilities.ps1')
         }
-        if (-not $passphrase) { Write-Host 'Not in Credential Manager (expected under S4U), trying Bitwarden...' }
-    }
-    $label = "GPG-Key-$($Keygrip.Substring(0, 8))"
-    if (-not $passphrase) { $passphrase = Get-PassphraseFromBitwarden -Keygrip $Keygrip -KeyLabel $label }
-    if (-not $passphrase) { Write-Warning 'Could not retrieve the GPG passphrase from any source.'; return 1 }
+        $signingKey = (& git config --global --get user.signingkey 2>$null)
+        if (-not $Keygrip -and -not $signingKey) { throw 'No signing key is configured.' }
+        $selector = if (-not $Keygrip) { $signingKey }
+        $selection = Get-GpgPresetSigningKey -SigningKey $selector -RequestedKeygrip $Keygrip
+        if (-not $selection) { throw 'One unambiguous local signing key is required.' }
+        if ($Keygrip) { $signingKey = $selection.Fingerprint + '!' }
 
-    $passphrase | & "$script:GpgBin\gpg-preset-passphrase.exe" --preset $Keygrip 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "GPG passphrase preset for keygrip $Keygrip"
-    } else {
-        $hexPass = -join ($passphrase.ToCharArray() | ForEach-Object { '{0:X2}' -f [int][char]$_ })
-        $result = "PRESET_PASSPHRASE $Keygrip -1 $hexPass" | & "$script:GpgBin\gpg-connect-agent.exe" 2>&1
-        if ($result -match 'OK') { Write-Host 'GPG passphrase preset via gpg-connect-agent' }
-        else { Write-Warning 'Failed to preset the passphrase.'; return 1 }
-    }
+        # Protect an already-working agent cache from replacement.
+        if (Test-GpgPresetSignature -SigningKey $signingKey -Fingerprint $selection.Fingerprint) { return 0 }
 
-    # Verify without a pinentry: a failure here is a warning, the preset itself already succeeded.
-    $verifyArgs = @('--batch', '--pinentry-mode', 'error', '--clearsign')
-    if ($signingKey) { $verifyArgs = @('-u', $signingKey) + $verifyArgs }
-    $test = 'test' | & "$script:GpgBin\gpg.exe" @verifyArgs 2>&1
-    if ($test -match 'BEGIN PGP SIGNED') { Write-Host 'Verified: GPG signing works without a pinentry.' }
-    else { Write-Warning 'The test signature failed although the passphrase was preset.' }
-    $passphrase = $null
-    return 0
+        $passphrase = $null
+        if (-not $FromBitwarden) { $passphrase = Get-GpgCachedPassphrase -Keygrip $selection.Keygrip }
+        $fromVault = -not $passphrase
+        if ($fromVault) { $passphrase = Wait-GpgPublishedPassphrase -WaitSeconds $WaitSeconds }
+        if (-not $passphrase -or $passphrase -match '[\r\n]') { throw 'A usable passphrase was not available.' }
+
+        $preset = Invoke-GpgPresetTool -Name 'gpg-preset-passphrase.exe' -Arguments @('--preset', $selection.Keygrip) -StandardInput ($passphrase + [Environment]::NewLine)
+        if (-not $preset.Success) { throw 'The agent refused the preset.' }
+        if (-not (Test-GpgPresetSignature -SigningKey $signingKey -Fingerprint $selection.Fingerprint)) {
+            $null = Invoke-GpgPresetTool -Name 'gpg-preset-passphrase.exe' -Arguments @('--forget', $selection.Keygrip)
+            throw 'Exact-key signing verification failed.'
+        }
+        if ($fromVault) {
+            $secure = [Security.SecureString]::new()
+            $characters = $passphrase.ToCharArray()
+            try {
+                foreach ($character in $characters) { $secure.AppendChar($character) }
+                $secure.MakeReadOnly()
+                Save-GpgVerifiedPassphrase -Keygrip $selection.Keygrip -Passphrase $secure
+            } catch { Write-Verbose 'Credential Manager cache was unavailable; agent signing was verified.' }
+            finally {
+                [Array]::Clear($characters, 0, $characters.Length)
+                $secure.Dispose()
+            }
+        }
+        Write-Host 'Verified GPG signing without pinentry.'
+        return 0
+    } catch {
+        Write-Warning 'GPG signing could not be verified. Verify the signing key, agent settings, and BW-Auto-Unlock status.'
+        return 1
+    } finally { $passphrase = $null }
 }
 
-# Dot-sourcing (the Pester tests) defines the functions only.
 if ($MyInvocation.InvocationName -ne '.') {
-    $code = Invoke-GpgPassphrasePreset -Keygrip $Keygrip -FromBitwarden:$FromBitwarden
-    exit $code
+    if ($Help) {
+        Write-Output 'Usage: Preset-GpgPassphrase.ps1 [-Keygrip <hex>] [-FromBitwarden] [-DryRun] [-Help|-h|--help]'
+        exit 0
+    }
+    exit (Invoke-GpgPassphrasePreset -Keygrip $Keygrip -FromBitwarden:$FromBitwarden -DryRun:$DryRun)
 }

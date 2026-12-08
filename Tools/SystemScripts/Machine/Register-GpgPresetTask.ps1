@@ -3,10 +3,8 @@
     Registers the GPG-Preset-Passphrase scheduled task: S4U, at startup (+1 min) and at logon (+0).
 .DESCRIPTION
     Runs Preset-GpgPassphrase.ps1 (next to this script) so a passphrase-protected signing key is cached in gpg-agent
-    after a headless reboot, with no pinentry. It uses the same shape as Register-BwAutoUnlockTask.ps1 and is ordered
-    BEFORE it: startup +1 min / logon +0 here, startup +3 min / logon +1 min for BW-Auto-Unlock. Tests/Unit pins
-    that the BW delay is greater than the GPG delay on both triggers, because an S4U task cannot read Credential
-    Manager and so unlocks Bitwarden itself, and a later `bw unlock` by the other task would kill the session.
+    after a headless reboot. BW-Auto-Unlock publishes the session; this task
+    waits for it when Credential Manager is unavailable.
 
     The task is registered ONLY where it does something: git signs with OpenPGP (`gpg.format` unset or openpgp,
     `commit.gpgsign` true), the secret key for `user.signingkey` is in the keyring, and its passphrase is stored
@@ -17,7 +15,7 @@
     Starts through dtm-task-run when it is deployed (same resolution as Register-BwAutoUnlockTask.ps1), at normal
     priority (the default 7 starved a similar unlock on a CPU-saturated host). Where Task Scheduler refuses S4U it
     registers an Interactive logon-only task and warns. An existing definition is exported to
-    ~\.local\state\task-backups\pre-register__GPG-Preset-Passphrase.xml first; restore it with
+    a unique verified XML under ~\.local\state\task-backups first; restore it with
     Register-ScheduledTask -TaskName GPG-Preset-Passphrase -Xml (Get-Content -Raw <file>) -Force.
 .PARAMETER Unregister
     Removes the scheduled task instead of creating it.
@@ -25,12 +23,18 @@
     Register without starting the task once.
 .PARAMETER Force
     Register even where the applicability check says the task would do nothing.
+.PARAMETER DryRun
+    Describe the operation without inspecting the keyring or contacting Task Scheduler.
+.PARAMETER Help
+    Display usage without contacting Task Scheduler.
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [switch]$Unregister,
     [switch]$NoStart,
-    [switch]$Force
+    [switch]$Force,
+    [Alias('-DryRun')][switch]$DryRun,
+    [Alias('h', '-help', '?')][switch]$Help
 )
 
 function Resolve-GpgTaskLauncher {
@@ -83,7 +87,8 @@ function Get-GpgPresetTaskDefinition {
         [Parameter(Mandatory)][string]$UserId,
         [Parameter(Mandatory)]$Spec,
         [Parameter(Mandatory)][string]$WorkingDirectory,
-        [ValidateSet('S4U', 'Interactive')][string]$LogonType = 'S4U'
+        [ValidateSet('S4U', 'Interactive')][string]$LogonType = 'S4U',
+        [switch]$Disabled
     )
     $action = New-ScheduledTaskAction -Execute $Spec.Execute -Argument $Spec.Argument -WorkingDirectory $WorkingDirectory
     $triggers = @(New-ScheduledTaskTrigger -AtLogOn -User $UserId)
@@ -94,6 +99,7 @@ function Get-GpgPresetTaskDefinition {
     }
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
         -RestartCount 2 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew -Priority 4
+    if ($Disabled) { $settings.Enabled = $false }
     $principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType $LogonType -RunLevel Limited
     [pscustomobject]@{ Action = $action; Triggers = $triggers; Settings = $settings; Principal = $principal }
 }
@@ -108,84 +114,143 @@ function Register-GpgPresetTaskDefinition {
         [Parameter(Mandatory)][string]$UserId,
         [Parameter(Mandatory)]$Spec,
         [Parameter(Mandatory)][string]$WorkingDirectory,
-        [Parameter(Mandatory)][string]$Description
+        [Parameter(Mandatory)][string]$Description,
+        [switch]$Disabled
     )
-    $def = Get-GpgPresetTaskDefinition -UserId $UserId -Spec $Spec -WorkingDirectory $WorkingDirectory -LogonType S4U
+    $def = Get-GpgPresetTaskDefinition -UserId $UserId -Spec $Spec -WorkingDirectory $WorkingDirectory -LogonType S4U -Disabled:$Disabled
     try {
-        Register-ScheduledTask -TaskName $TaskName -Action $def.Action -Trigger $def.Triggers -Settings $def.Settings -Principal $def.Principal `
+        Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $def.Action -Trigger $def.Triggers -Settings $def.Settings -Principal $def.Principal `
             -Description $Description -Force -ErrorAction Stop | Out-Null
         return 'S4U'
     } catch {
         $reason = $_.Exception.Message.Trim()
         Write-Warning "S4U registration was refused ($reason). Registering an Interactive task, which runs only while $UserId is signed in, so a headless reboot will NOT preset the passphrase. Grant the 'Log on as a batch job' right and re-run."
-        $fallback = Get-GpgPresetTaskDefinition -UserId $UserId -Spec $Spec -WorkingDirectory $WorkingDirectory -LogonType Interactive
-        Register-ScheduledTask -TaskName $TaskName -Action $fallback.Action -Trigger $fallback.Triggers -Settings $fallback.Settings -Principal $fallback.Principal `
+        $fallback = Get-GpgPresetTaskDefinition -UserId $UserId -Spec $Spec -WorkingDirectory $WorkingDirectory -LogonType Interactive -Disabled:$Disabled
+        Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $fallback.Action -Trigger $fallback.Triggers -Settings $fallback.Settings -Principal $fallback.Principal `
             -Description $Description -Force -ErrorAction Stop | Out-Null
         return "Interactive (S4U refused: $reason)"
     }
 }
 
 function Get-GpgHostFacts {
-    # Reads this host's git and gpg state; kept apart from the decision so the decision is testable.
-    . (Join-Path $PSScriptRoot 'Preset-GpgPassphrase.ps1')   # parsers only: dot-sourcing registers and runs nothing
+    . (Join-Path $PSScriptRoot 'Preset-GpgPassphrase.ps1')
+    . (Join-Path $PSScriptRoot 'SecretBackendUtilities.ps1')
     $key = (& git config --global --get user.signingkey 2>$null)
-    $present = $false; $protection = $null
-    if ($key -and (Test-Path -LiteralPath "$script:GpgBin\gpg.exe")) {
-        $present = [bool](& "$script:GpgBin\gpg.exe" --batch --list-secret-keys --with-colons $key 2>$null | Where-Object { $_ -like 'sec:*' })
-        $grip = Get-GpgSigningKeygrip -SigningKey $key
-        if ($grip) { $protection = Get-GpgKeyProtection -Keygrip $grip }
+    $selected = $null
+    $protection = $null
+    if ($key -and (Test-Path -LiteralPath "$script:GpgBin\gpg.exe" -PathType Leaf)) {
+        $selected = Get-GpgPresetSigningKey -SigningKey $key
+        if ($selected) { $protection = Get-GpgKeyProtection -Keygrip $selected.Keygrip }
     }
     [pscustomobject]@{
         GpgFormat = (& git config --global --get gpg.format 2>$null)
-        CommitGpgSign = (& git config --global --get commit.gpgsign 2>$null)
+        CommitGpgSign = (& git config --global --bool --get commit.gpgsign 2>$null)
         SigningKey = $key
-        SecretKeyPresent = $present
+        SecretKeyPresent = [bool]$selected
         Protection = $protection
     }
 }
 
+function Get-GpgPresetExistingTask {
+    param([string]$TaskName)
+    $tasks = @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -EQ $TaskName)
+    if ($tasks.Count -gt 1) { throw 'The root task query returned an ambiguous result.' }
+    if ($tasks.Count -eq 1) { return $tasks[0] }
+}
+
+function Save-GpgPresetTaskBackup {
+    param(
+        [string]$TaskName,
+        [string]$Directory = (Join-Path $env:USERPROFILE '.local\state\task-backups')
+    )
+    $exported = Export-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    if ($exported -isnot [string] -or [string]::IsNullOrWhiteSpace($exported)) { throw 'Task export was empty.' }
+    $xml = [xml]$exported
+    $namespaces = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+    $namespaces.AddNamespace('task', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    if (-not $xml.SelectSingleNode('/task:Task/task:Actions/*', $namespaces)) {
+        throw 'Task export was not a Task Scheduler definition.'
+    }
+    if (-not (Get-Command Write-BitwardenPrivateFile -CommandType Function -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'SecretBackendUtilities.ps1')
+    }
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        New-Item -ItemType Directory -Path $Directory -ErrorAction Stop | Out-Null
+    }
+    $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $path = Join-Path $Directory "pre-register__${TaskName}-${stamp}-${suffix}.xml"
+    Write-BitwardenPrivateFile -LiteralPath $path -Value $exported -Confirm:$false -ErrorAction Stop
+    $snapshot = Open-CredentialPrivateRead -Path $path
+    try {
+        Assert-CredentialPrivateReadCurrent -Read $snapshot
+        if ($snapshot.Text -cne $exported) { throw 'Task backup readback did not match the export.' }
+    } finally { $snapshot.Stream.Dispose() }
+    return $path
+}
+
 function Invoke-GpgPresetRegistration {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([switch]$Unregister, [switch]$NoStart, [switch]$Force, [switch]$DryRun)
+
     $TaskName = 'GPG-Preset-Passphrase'
-    $ScriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+    if ($DryRun -or $WhatIfPreference) {
+        $operation = if ($Unregister) { 'remove' } else { 'register' }
+        Write-Host "Would $operation scheduled task '$TaskName'."
+        return
+    }
+    $ScriptRoot = $PSScriptRoot
     $ScriptPath = Join-Path $ScriptRoot 'Preset-GpgPassphrase.ps1'
-
     if ($Unregister) {
-        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-            Write-Host "Scheduled task '$TaskName' removed." -ForegroundColor Green
-        } else { Write-Host "Scheduled task '$TaskName' not found." -ForegroundColor Yellow }
+        if (-not (Get-GpgPresetExistingTask -TaskName $TaskName)) { return }
+        if ($PSCmdlet.ShouldProcess($TaskName, 'Back up and remove task')) {
+            $backup = Save-GpgPresetTaskBackup -TaskName $TaskName
+            Write-Host "Verified task backup: $backup"
+            Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+        }
         return
     }
-    if (-not (Test-Path -LiteralPath $ScriptPath)) { Write-Error "Preset script not found: $ScriptPath"; return }
+    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) { throw 'Preset script not found.' }
 
-    $f = Get-GpgHostFacts
-    $verdict = Test-GpgPresetApplicable -GpgFormat $f.GpgFormat -CommitGpgSign $f.CommitGpgSign -SigningKey $f.SigningKey -SecretKeyPresent $f.SecretKeyPresent -Protection $f.Protection
+    $facts = Get-GpgHostFacts
+    $verdict = Test-GpgPresetApplicable -GpgFormat $facts.GpgFormat -CommitGpgSign $facts.CommitGpgSign -SigningKey $facts.SigningKey -SecretKeyPresent $facts.SecretKeyPresent -Protection $facts.Protection
     if (-not $verdict.Applicable -and -not $Force) {
-        Write-Host "Not registering '$TaskName' on this host: $($verdict.Reason). Use -Force to register anyway." -ForegroundColor Yellow
+        Write-Host "Task not registered: $($verdict.Reason)."
         return
     }
 
-    $pwshPath = @("$env:ProgramFiles\PowerShell\7\pwsh.exe", (Get-Command pwsh -ErrorAction SilentlyContinue).Source) |
-        Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-    if (-not $pwshPath) { Write-Error 'PowerShell 7 (pwsh.exe) not found; install it first (winget install Microsoft.PowerShell).'; return }
+    $pwshPath = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $launcher = Resolve-GpgTaskLauncher
-    if (-not $launcher) { Write-Warning 'dtm-task-run is not deployed; registering pwsh.exe directly (a terminal may show at logon). Deploy the launcher (docs/scheduled-tasks/LAUNCHER.md) and re-run.' }
+    if (-not $launcher) { Write-Warning 'The windowless launcher is unavailable. The action uses pwsh directly.' }
 
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-        $backupDir = Join-Path $env:USERPROFILE '.local\state\task-backups'
-        New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-        Export-ScheduledTask -TaskName $TaskName | Set-Content -LiteralPath (Join-Path $backupDir 'pre-register__GPG-Preset-Passphrase.xml') -Encoding utf8
+    if (-not $PSCmdlet.ShouldProcess($TaskName, 'Register GPG preset task')) { return }
+    $existing = Get-GpgPresetExistingTask -TaskName $TaskName
+    $disabled = $existing -and ($existing.State -eq 'Disabled' -or $existing.Settings.Enabled -eq $false)
+    if ($existing) {
+        $backup = Save-GpgPresetTaskBackup -TaskName $TaskName
+        Write-Host "Verified task backup: $backup"
     }
     $spec = Get-GpgPresetAction -LauncherPath $launcher -PwshPath $pwshPath -ScriptPath $ScriptPath
-    $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $mode = Register-GpgPresetTaskDefinition -TaskName $TaskName -UserId $userId -Spec $spec -WorkingDirectory $ScriptRoot `
-        -Description 'Preset the GPG signing-key passphrase into gpg-agent at startup and at logon, with no sign-in needed. Runs before BW-Auto-Unlock. Runs as S4U through dtm-task-run when deployed.'
-    Write-Host "Scheduled task '$TaskName' registered as ${mode}: $($spec.Execute) $($spec.Argument)" -ForegroundColor Green
-    if (-not $NoStart) {
-        Start-ScheduledTask -TaskName $TaskName
-        Write-Host "Started once; check: Get-ScheduledTaskInfo -TaskName '$TaskName'" -ForegroundColor Cyan
+    $parameters = @{
+        TaskName = $TaskName
+        UserId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        Spec = $spec
+        WorkingDirectory = $ScriptRoot
+        Disabled = $disabled
+        Description = 'Preset and verify the signing key. Waits for the session published by BW-Auto-Unlock when needed.'
+    }
+    $mode = Register-GpgPresetTaskDefinition @parameters
+    Write-Host "Scheduled task '$TaskName' registered as $mode."
+    if (-not $NoStart -and -not $disabled) {
+        Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
     }
 }
 
-# Dot-sourcing (the Pester tests) defines the functions without registering anything.
-if ($MyInvocation.InvocationName -ne '.') { Invoke-GpgPresetRegistration }
+if ($MyInvocation.InvocationName -ne '.') {
+    if ($Help) {
+        Write-Output 'Usage: Register-GpgPresetTask.ps1 [-Unregister] [-NoStart] [-Force] [-DryRun] [-Help|-h|--help]'
+        exit 0
+    }
+    $ErrorActionPreference = 'Stop'
+    Invoke-GpgPresetRegistration -Unregister:$Unregister -NoStart:$NoStart -Force:$Force -DryRun:$DryRun -WhatIf:$WhatIfPreference
+}

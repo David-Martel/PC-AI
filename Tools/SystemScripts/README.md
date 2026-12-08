@@ -77,30 +77,37 @@ account is passwordless and autologon is off; an Interactive, logon-only task ne
 (owner decision 2026-12-08: keep the startup auto-unlock on every host). S4U has no Credential Manager or DPAPI user
 secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.json` pair (see
 `Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
-S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The delays let `\GPG-Preset-Passphrase`
-(startup +1 min, logon +0) run first: its S4U fallback also runs `bw unlock`, and each unlock invalidates the previous
-session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task is registered by [Register-GpgPresetTask.ps1](Machine/Register-GpgPresetTask.ps1); see the next section.
+S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The
+[task definition tests](../../Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1) pin the existing
+startup and logon delays. BW-Auto-Unlock owns Bitwarden authentication, vault
+unlock and publication for these tasks.
 
 ## GPG preset task
 
-`Machine/Preset-GpgPassphrase.ps1` and `Machine/Register-GpgPresetTask.ps1` are the repo source of `\GPG-Preset-Passphrase`,
-which used to exist only on dtm-work (`%APPDATA%\gnupg\Preset-GpgPassphrase.ps1`, registered by hand). The script caches the
-passphrase of the git signing key in gpg-agent so a signing commit needs no pinentry after a headless reboot. It is imported
-from dtm-work's copy (no secrets in it) with three changes: the keygrip and the verification key come from
-`git config user.signingkey` instead of a hard-coded key; it reuses an unlocked Bitwarden session (`$env:BW_SESSION`, the User
-variable, then `~\.bwdata\session.txt`, each checked with `bw status`) before it runs `bw unlock`, because every unlock issues a
-new session key and kills the one `\BW-Auto-Unlock` persisted; and it looks for the master password in `~\.bwdata\bw_pass.txt`
-first. Under S4U it cannot read Credential Manager, so it always takes the Bitwarden path.
+[Register-GpgPresetTask.ps1](Machine/Register-GpgPresetTask.ps1) registers
+[Preset-GpgPassphrase.ps1](Machine/Preset-GpgPassphrase.ps1) for one unambiguous
+local signing key. Git must use OpenPGP with commit signing enabled, and the
+key must be passphrase-protected. `-DryRun` previews the operation and `-NoStart`
+registers it for its scheduled triggers.
 
-The task is S4U with a startup trigger at +1 min and a logon trigger with no delay, at normal priority. `\BW-Auto-Unlock` is
-delayed to +3 min and +1 min, so it always runs after this task; `Tests/Unit/Register-GpgPresetTask.Tests.ps1` asserts that the
-BW delay is greater on both triggers. The registration script registers the task only where it does something: git signs with
-OpenPGP (`gpg.format` unset or `openpgp`, `commit.gpgsign` true), the secret key for `user.signingkey` is in the keyring, and its
-passphrase is stored (gpg-agent KEYINFO protection `P`). Otherwise it prints the reason and exits; `-Force` overrides. On
-2026-12-08 that meant dtm-work only: dtm-p1gen9 and dtm-p1gen7 keep the key unprotected (nothing to preset), dtm-super-nuc has no
-secret key for its configured key (owner decision pending), and dtm-carbon has no signing configured. dtm-work still runs its
-unversioned copy; switch it by running `Register-GpgPresetTask.ps1` there, which exports the old definition to
-`~\.local\state\task-backups\pre-register__GPG-Preset-Passphrase.xml` first.
+The S4U task runs at normal priority, one minute after startup and at logon.
+When it needs Bitwarden, it waits up to 210 seconds for the protected session
+file published by BW-Auto-Unlock. Its existing scheduler retries handle a late
+producer. The preset uses the [backend's protected read](Machine/SecretBackendUtilities.ps1)
+and a process-scoped `BW_SESSION` to select one exact `GPG Ed25519 Signing Key`
+item. It verifies signing with the expected fingerprint before updating the
+key-specific Credential Manager cache. A signing failure returns nonzero.
+
+Both tasks must use the same Windows user profile. An Interactive fallback runs
+at logon and requires a signed-in session. Confirm the producer configuration
+and the agent's `allow-preset-passphrase` setting before deployment. This change
+does not enroll or change any host task.
+
+Before replacing or removing a task, the registrar saves and reads back a unique
+XML file under `%USERPROFILE%\.local\state\task-backups`. It preserves the
+old task's disabled setting during replacement. The [task tests](../../Tests/Unit/Register-GpgPresetTask.Tests.ps1)
+cover the wait, vault selection, failed signature, preview, and rollback gates
+with synthetic inputs.
 
 ## Credential backend code and custody
 

@@ -1,4 +1,38 @@
 #Requires -Version 5.1
+function Invoke-UsbWslListProcess {
+    [CmdletBinding()]
+    param(
+        [string]$ExecutablePath = (Get-Command wsl.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Path,
+        [string]$Arguments = '-l -v'
+    )
+
+    # Redirected WSL administrative output defaults to UTF-16LE. Keep the
+    # capture independent of the user's console codepage and WSL_UTF8 setting.
+    $startInfo = [Diagnostics.ProcessStartInfo]::new($ExecutablePath, $Arguments)
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [Text.Encoding]::Unicode
+    $startInfo.StandardErrorEncoding = [Text.Encoding]::Unicode
+    $startInfo.EnvironmentVariables.Remove('WSL_UTF8')
+
+    $process = [Diagnostics.Process]::Start($startInfo)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        [PSCustomObject]@{
+            ExitCode = $process.ExitCode
+            Stdout = $stdout.GetAwaiter().GetResult()
+            Stderr = $stderr.GetAwaiter().GetResult()
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
 <#
 .SYNOPSIS
     Gets complete USB/WSL status
@@ -6,6 +40,8 @@
 .DESCRIPTION
     Returns comprehensive status including WSL distributions, USB devices,
     usbipd service status, and WSL usbip client status.
+    A failed WSL listing sets Severity to Warning. USB enumeration and the
+    service check still run, and the WSL client probe needs a reported default.
 
 .EXAMPLE
     Get-UsbWSLStatus
@@ -33,10 +69,14 @@ function Get-UsbWSLStatus {
     # Get WSL distributions
     Write-Host "WSL Distributions:" -ForegroundColor Yellow
     try {
-        $wslList = wsl -l -v 2>&1
-        Write-Host $wslList
+        $listing = Invoke-UsbWslListProcess
+        if ($listing.ExitCode -ne 0) {
+            $details = if ($listing.Stderr) { $listing.Stderr.Trim() } else { $listing.Stdout.Trim() }
+            throw "wsl --list --verbose exited with code $($listing.ExitCode). $details"
+        }
+        Write-Host $listing.Stdout.TrimEnd()
 
-        $lines = $wslList -split "`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\s*NAME\s+STATE\s+VERSION' }
+        $lines = $listing.Stdout -split '\r?\n' | Where-Object { $_.Trim() -and $_ -notmatch '^\s*NAME\s+STATE\s+VERSION' }
         foreach ($line in $lines) {
             if ($line -match '^\s*(\*?)\s*(\S+)\s+(\S+)\s+(\d+)') {
                 $result.WSLDistributions += [PSCustomObject]@{

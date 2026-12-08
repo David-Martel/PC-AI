@@ -72,6 +72,17 @@ Describe 'Plan approval gating' -Tag 'Unit', 'Portable' {
 Describe 'jules-review.yml hardening' -Tag 'Unit', 'Portable' {
     BeforeAll { $script:Wf = Get-Content -Raw (Join-Path $script:ProjectRoot '.github' 'workflows' 'jules-review.yml') }
 
+    # Protects owner-initiated Jules use. Detects implicit recurring dispatch or loss of an explicit route.
+    # Needs the checked-in workflow; see .github/workflows/jules-review.yml and AGENTS.md.
+    It 'dispatches Jules only for deliberately labeled issues and manual requests' {
+        $triggerBlock = [regex]::Match($script:Wf, '(?m)^on:\r?\n((?: +[^\r\n]+\r?\n)+)').Groups[1].Value
+        $triggers = [regex]::Matches($triggerBlock, '(?m)^  ([a-z_]+):') | ForEach-Object { $_.Groups[1].Value }
+        $triggers | Should -Be @('issues', 'workflow_dispatch')
+        $triggerBlock | Should -Match '(?m)^    types: \[labeled\]'
+        $script:Wf | Should -Match "github\.event_name == 'workflow_dispatch'"
+        $script:Wf | Should -Not -Match "github\.event_name == 'schedule'"
+    }
+
     It 'grants GITHUB_TOKEN contents: read only' {
         $block = [regex]::Match($script:Wf, '(?m)^permissions:\r?\n((?:[ \t]+.+\r?\n)+)').Groups[1].Value
         ($block -split '\r?\n' | Where-Object { $_.Trim() }) | ForEach-Object { $_.Trim() } | Should -Be @('contents: read')

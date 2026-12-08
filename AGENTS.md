@@ -417,7 +417,12 @@ Sessions dispatched by `Tools/Invoke-JulesBatchReview.ps1` use `requirePlanAppro
 
 Jules expires sessions whose plans wait too long (about 10 minutes), so review promptly or re-dispatch.
 
-The `jules-review.yml` issue job starts only when the repository owner applies the `jules` label, and the issue text is passed to Jules fenced as untrusted data.
+The [Jules Review workflow](.github/workflows/jules-review.yml) starts on manual
+dispatch or when the repository owner applies the `jules` label. Issue text is
+fenced as untrusted data. Removing the former weekly sweep avoids three automatic
+Jules sessions and their review queue entries each week. The
+[workflow contract](Tests/Unit/Invoke-JulesOrchestrator.Tests.ps1) checks both
+supported launch routes and rejects a recurring trigger.
 
 ### Code conventions
 - Rust: edition 2021, `cargo fmt` + `cargo clippy -- -D warnings`, see `[lints]` in Cargo.toml

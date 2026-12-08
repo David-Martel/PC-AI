@@ -18,10 +18,10 @@ config.
 Path to the Process Lasso INI file.
 
 .PARAMETER ReportPath
-Optional JSON report path describing planned or applied changes.
+Optional JSON report path for an actual run. Preview modes return their result on the pipeline.
 
 .PARAMETER DryRun
-Preview changes and write the optional report without modifying the INI file.
+Preview changes without writing the INI, a backup or a report file.
 The long CLI form `--DryRun` is also accepted.
 
 .PARAMETER Help
@@ -524,18 +524,17 @@ $defaultGpuAfter = Merge-PairCsvValue -Existing $defaultGpuBefore -Additions $gp
 Set-IniValue -Lines $lines -Section 'ProcessDefaults' -Key 'DefaultGPUPriorities' -Value $defaultGpuAfter
 Add-Change -Changes $changes -Section 'ProcessDefaults' -Key 'DefaultGPUPriorities' -Before $defaultGpuBefore -After $defaultGpuAfter
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backupPath = Join-Path (Split-Path -Parent $ConfigPath) "prolasso.ini.bak-$stamp-boot-safety"
+$backupPath = $null
 $wouldApply = $changes.Where({ $_.Changed }).Count -gt 0
 $dryRunActive = [bool]($DryRun -or $WhatIfPreference)
 
 if ($wouldApply -and -not $dryRunActive) {
     if ($PSCmdlet.ShouldProcess($ConfigPath, 'Apply Process Lasso boot-safety exclusions and logging flags')) {
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $backupPath = Join-Path (Split-Path -Parent $ConfigPath) "prolasso.ini.bak-$stamp-boot-safety"
         Copy-Item -LiteralPath $ConfigPath -Destination $backupPath -Force
         Write-ProcessLassoIni -Path $ConfigPath -Lines $lines -Encoding $ini.Encoding -Newline $ini.Newline
     }
-} elseif ($wouldApply -and $dryRunActive) {
-    $backupPath = $null
 }
 
 $result = [pscustomobject]@{
@@ -554,7 +553,7 @@ $result = [pscustomobject]@{
     VerificationChanges = @($changes)
 }
 
-if ($ReportPath) {
+if ($ReportPath -and -not $dryRunActive) {
     $reportDirectory = Split-Path -Parent $ReportPath
     if ($reportDirectory) {
         New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null

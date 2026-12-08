@@ -5,6 +5,10 @@ proposal, with initial measured evidence. No live priority, affinity, memory,
 power, network, service, or task policy was changed. The user selected a bounded
 60-minute baseline now and an initial three-workday measurement plan.
 
+The [policy preview script](../../Tools/Apply-ProcessLassoUiSyncTuning.ps1) returns its change list to
+the caller in both preview modes. The [boot validation fixture](../../Tests/Boot/BootValidationTools.Tests.ps1)
+checks that previews create no files and that apply retains the original INI before writing the new one.
+
 ## Findings that matter
 
 The first priority is to protect useful resident memory and time-sensitive

@@ -134,6 +134,8 @@ The workflow inventory records which jobs are active. Check GitHub for the curre
   `registry-validation` for the `PC-AI.Gpu` module and the NVIDIA and driver registries.
 - **`maintenance.yml`** (Weekly Maintenance): jobs `security-scan` (credential scan, manifest validation, `cargo audit`),
   `dependency-health`, `compatibility` (PowerShell 5.1 tests, Rust MSRV), `documentation` and `health-report`.
+  The NVIDIA snapshot records absent components as `NotInstalled` and fails on provider errors or an empty registry.
+  The [snapshot workflow test](Tests/Unit/NvidiaMaintenanceSnapshot.Tests.ps1) runs its three result paths in fresh shells.
 - **[PowerShell release](.github/workflows/release.yml)** runs the
   [module export smoke check](Tools/Test-PcaiReleaseModule.ps1) and the
   [installation and upgrade contract](Tests/Integration/PowerShellReleaseInstall.Tests.ps1) on the staged ZIP.

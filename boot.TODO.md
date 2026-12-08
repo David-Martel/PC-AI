@@ -26,6 +26,34 @@ See [the topology maintenance review](Reports/usb4-topology-maintenance.md) and
       access and explicit address ownership before applying a new link.
 - [ ] Qualify Work/QNAP/UniFi forwarding and sharing per enrolled edge. Keep NAS
       transfers on the owner-cleared Work path; do not bridge management networks.
+- [ ] Add `pcai-tb publish` (Rust, in `Native/pcai_core/pcai_tb_cli`) and a
+      `\PC-AI\Usb4PeerPublish` task (systemd --user unit on Linux). It publishes
+      opt-in local services, such as a dashboard, go2rtc or a camera relay, to the
+      localhost of a USB4-attached peer over `ssh -R`.
+      - Why: three separate event-era copies do this today, each pinned to
+        Gen9 -> Carbon Two and 172.31.251.x:
+        - the `-Target carbon` mode of the machine-local
+          `~/.machine/tools/merit-badge-forwards/Start-DemoForwards.ps1`;
+        - the merit_badge_day `tools/firefly_viewer/Start-FireflyRelay.ps1`;
+        - flir-streaming-camera `tools/mbd-thermal`, which also vendors a copy of
+          `Invoke-Usb4PeerNetwork.ps1` that differs from this repo's.
+        The local copy retried an absent peer for weeks: 1.86 MB of exit-255 log
+        lines.
+      - Read the peer address and host-key alias from
+        [`Config/thunderbolt-peers.json`](Config/thunderbolt-peers.json). Note:
+        `tbHostAlias` `dtm-carbon-two-tb` has no Host entry in the Gen9
+        `~/.ssh/config`.
+      - Start only on the [link-health](docs/usb4/link-health.md) PnP and
+        NetworkProfile events, and only when the peer's local /30 address is
+        present and the adapter is Up. Otherwise exit 0 as `LinkDown`.
+      - While running, use bounded backoff with a circuit breaker, as the FireFly
+        relay does, and stop on adapter removal. No logon trigger and no
+        unbounded retry.
+      - Tests: a black-box contract test, plus a positive control showing the
+        link gate refuses to start without the address.
+      - When it lands, retire `\MeritBadgeCarbonPresentation` and repoint the
+        thermal and FireFly tools at it. Home-lab remote access is separate:
+        David-Martel/unifi#146.
 
 ## Explicit mount-health and registry selection review (2026-10-19)
 

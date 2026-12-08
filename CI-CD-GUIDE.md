@@ -55,7 +55,7 @@ NVIDIA Stack Validation also runs for GPU changes and accepts manual dispatch.
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | active (2026-12-07) |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
 | `.github/workflows/evaluation-smoke.yml` | Manual | active (2026-12-07) |
-| `.github/workflows/release.yml` | Tags `v*` | disabled_manually |
+| `.github/workflows/release.yml` | Tags `v*`, manual verification | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
 | `.github/workflows/changelog.yml` | Manual preview at the selected ref | disabled_manually |
 
@@ -134,9 +134,13 @@ The workflow inventory records which jobs are active. Check GitHub for the curre
   `registry-validation` for the `PC-AI.Gpu` module and the NVIDIA and driver registries.
 - **`maintenance.yml`** (Weekly Maintenance): jobs `security-scan` (credential scan, manifest validation, `cargo audit`),
   `dependency-health`, `compatibility` (PowerShell 5.1 tests, Rust MSRV), `documentation` and `health-report`.
-- **`release.yml`** (Release): on a `v*` tag, extracts the version, runs tests, builds the module release ZIP and its
-  generated `Install.ps1`, writes release notes and creates the GitHub release. The
-  [module smoke check](Tools/Test-PcaiReleaseModule.ps1) verifies that the staged module itself exports the required functions.
+- **[PowerShell release](.github/workflows/release.yml)** runs the
+  [module export smoke check](Tools/Test-PcaiReleaseModule.ps1) and the
+  [installation and upgrade contract](Tests/Integration/PowerShellReleaseInstall.Tests.ps1) on the staged ZIP.
+  When the workflow is enabled, `gh workflow run release.yml --ref main` verifies the package and uploads a one-day
+  artifact using read-only repository access. A pushed version tag runs the broad test suite and publishes the verified ZIP
+  after the workflow checks the tag's current commit. The publishing job downloads the verified artifact into runner
+  scratch and passes the resolved ZIP path to the release action.
 - **`release-cuda.yml`** (Release Native Binaries): on a `v*` tag or manual dispatch, builds and tests via `Build.ps1`,
   builds CPU and CUDA binaries for `llamacpp` and `mistralrs`, packages `.pcai/build/artifacts` and uploads release
   assets.

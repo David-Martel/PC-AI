@@ -34,6 +34,7 @@ Invoke-LLMChatRouted.Tests.ps1
 Invoke-RustBuild.Tests.ps1
 EvaluationSmokeWorkflow.Tests.ps1
 NativeReleaseWorkflow.Tests.ps1
+PowerShellReleaseWorkflow.Tests.ps1
 LlamaDeviceBenchmark.Tests.ps1
 LLM-ErrorHandling.Tests.ps1
 LLM-Fallback.Tests.ps1

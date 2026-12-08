@@ -92,5 +92,49 @@ Describe 'PowerShell release verification workflow' -Tag 'Unit', 'Portable' {
         $publish | Should -Match "(?m)^    if: github\.event_name == 'push' && github\.ref_type == 'tag' && needs\.package\.outputs\.release_tag != '' && needs\.package\.outputs\.artifact_id != ''\s*$"
         $publish | Should -Match '(?m)^    needs: package\s*$'
         $publish | Should -Match '(?s)artifact-ids: \$\{\{ needs\.package\.outputs\.artifact_id \}\}.*Reject a Moved Tag.*softprops/action-gh-release.*fail_on_unmatched_files: true'
+        $publish | Should -Match '(?m)^          path: \$\{\{ runner\.temp \}\}/pcai-release-package\s*$'
+        $publish | Should -Match '(?m)^          merge-multiple: true\s*$'
+        $publish | Should -Match '(?m)^          PCAI_PACKAGE_DIR: \$\{\{ steps\.download-package\.outputs\.download-path \}\}\s*$'
+        $publish | Should -Match '(?m)^          files: \$\{\{ steps\.release-zip\.outputs\.path \}\}\s*$'
+    }
+
+    # Protects: The publisher receives the exact ZIP extracted into the download directory.
+    # Detects: Looking in the checkout, or proceeding when the ZIP exists only under an artifact-name directory.
+    # Needs: PowerShell 7, Pester 5 and one ZIP in TestDrive; no GitHub release or tag is needed.
+    # Breadcrumb: .github/workflows/release.yml Resolve Verified Package.
+    It 'resolves the ZIP at the download root when nested is <Nested>' -ForEach @(
+        @{ Nested = $false }
+        @{ Nested = $true }
+    ) {
+        $downloadRoot = Join-Path $TestDrive "publisher downloads $Nested"
+        $artifactRoot = if ($Nested) { Join-Path $downloadRoot 'PC-AI-1.2.3-attempt-1' } else { $downloadRoot }
+        New-Item -ItemType Directory -Path $artifactRoot | Out-Null
+        $payload = Join-Path $TestDrive "payload-$Nested.txt"
+        Set-Content -LiteralPath $payload -Value 'verified module fixture'
+        $archive = Join-Path $artifactRoot 'PC-AI-1.2.3.zip'
+        Compress-Archive -LiteralPath $payload -DestinationPath $archive
+
+        $match = [regex]::Match($script:WorkflowText, '(?ms)^      - name: Resolve Verified Package\r?\n.*?^        run: \|\r?\n(?<body>.*?)(?=^      - |\z)')
+        if (-not $match.Success) { throw 'Missing verified ZIP path handoff to the release action.' }
+        $resolve = [scriptblock]::Create(($match.Groups['body'].Value -replace '(?m)^          ', ''))
+        $priorRoot = $env:PCAI_PACKAGE_DIR
+        $priorVersion = $env:PCAI_RELEASE_VERSION
+        $priorOutput = $env:GITHUB_OUTPUT
+        try {
+            $env:PCAI_PACKAGE_DIR = $downloadRoot
+            $env:PCAI_RELEASE_VERSION = '1.2.3'
+            $env:GITHUB_OUTPUT = Join-Path $TestDrive "publish-output-$Nested.txt"
+            if ($Nested) {
+                { & $resolve } | Should -Throw '*missing from the download directory*'
+                Test-Path -LiteralPath $env:GITHUB_OUTPUT | Should -BeFalse
+            } else {
+                & $resolve
+                Get-Content -LiteralPath $env:GITHUB_OUTPUT | Should -BeExactly "path=$archive"
+            }
+        } finally {
+            $env:PCAI_PACKAGE_DIR = $priorRoot
+            $env:PCAI_RELEASE_VERSION = $priorVersion
+            $env:GITHUB_OUTPUT = $priorOutput
+        }
     }
 }

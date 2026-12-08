@@ -134,9 +134,24 @@ jobs:
       contents: write
     steps:
       - name: Download Verified Package
+        id: download-package
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: ${{ runner.temp }}/pcai-release-package
+          merge-multiple: true
+
+      - name: Resolve Verified Package
+        id: release-zip
+        shell: pwsh
+        env:
+          PCAI_PACKAGE_DIR: ${{ steps.download-package.outputs.download-path }}
+          PCAI_RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PCAI_PACKAGE_DIR)) { throw 'The artifact download directory was not reported.' }
+          $zip = Join-Path $env:PCAI_PACKAGE_DIR "PC-AI-$env:PCAI_RELEASE_VERSION.zip"
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'The verified ZIP is missing from the download directory.' }
+          "path=$((Get-Item -LiteralPath $zip).FullName)" >> $env:GITHUB_OUTPUT
 
       - name: Generate Release Notes
         shell: pwsh
@@ -200,7 +215,7 @@ jobs:
           tag_name: ${{ needs.package.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
           body_path: RELEASE_NOTES.md
-          files: PC-AI-${{ needs.package.outputs.version }}.zip
+          files: ${{ steps.release-zip.outputs.path }}
           fail_on_unmatched_files: true
           draft: false
           prerelease: false

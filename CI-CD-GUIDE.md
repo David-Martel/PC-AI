@@ -135,7 +135,8 @@ These files stay in the repository and run again if re-enabled; do not treat the
   [installation and upgrade contract](Tests/Integration/PowerShellReleaseInstall.Tests.ps1) on the staged ZIP.
   When the workflow is enabled, `gh workflow run release.yml --ref main` verifies the package and uploads a one-day
   artifact using read-only repository access. A pushed version tag runs the broad test suite and publishes the verified ZIP
-  after the workflow checks the tag's current commit.
+  after the workflow checks the tag's current commit. The publishing job downloads the verified artifact into runner
+  scratch and passes the resolved ZIP path to the release action.
 - **`release-cuda.yml`** (Release Native Binaries): on a `v*` tag or manual dispatch, builds and tests via `Build.ps1`,
   builds CPU and CUDA binaries for `llamacpp` and `mistralrs`, packages `.pcai/build/artifacts` and uploads release
   assets.

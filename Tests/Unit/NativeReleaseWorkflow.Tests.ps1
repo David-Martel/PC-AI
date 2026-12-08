@@ -118,6 +118,9 @@ Describe 'Native release workflow source and permissions' -Tag 'Unit', 'Portable
 
 Describe 'Native release workflow artifact staging' -Tag 'Unit', 'Portable' {
     BeforeAll {
+        # Reproduce an outer caller's SHA so a missing case field cannot pick it up unnoticed.
+        Set-Variable -Name Sha -Value ('9' * 40)
+
         function Invoke-PrepareNativeArtifact {
             param(
                 [string]$Root,
@@ -334,27 +337,28 @@ Describe 'Native release workflow artifact staging' -Tag 'Unit', 'Portable' {
         @{ Case = 'the target is an array'; MetadataTarget = @('x86_64-pc-windows-msvc'); ErrorText = '*target or profile is incompatible*' },
         @{ Case = 'the profile is an array'; MetadataProfile = @('release'); ErrorText = '*target or profile is incompatible*' }
     ) {
-        $root = Join-Path $TestDrive $Case
+        # Read optional values from the row. Pester only binds variables for keys the row contains.
+        $fixtureCase = $_
+        $root = Join-Path $TestDrive $fixtureCase['Case']
         $staged = Join-Path $root '.pcai/build/artifacts/pcai-llamacpp'
         $null = New-Item -ItemType Directory -Path $staged -Force
         Set-Content -LiteralPath (Join-Path $staged 'pcai-llamacpp.exe') -Value 'canonical executable' -NoNewline
         Set-Content -LiteralPath (Join-Path $staged 'pcai_inference.dll') -Value 'canonical library' -NoNewline
         Set-Content -LiteralPath (Join-Path $staged 'pcai_inference_lib.dll') -Value 'canonical library' -NoNewline
-        $commit = if ($Sha) { $Sha } else { $script:SourceCommit }
-        $identity = if ($Malformed) {
+        $identity = if ($fixtureCase['Malformed']) {
             '{broken'
         } else {
             @{
-                git_hash = $commit
-                features = $(if ($Features) { $Features } else { 'llamacpp,cuda-llamacpp,ffi,server' })
-                target = $(if ($null -ne $MetadataTarget) { ,$MetadataTarget } else { 'x86_64-pc-windows-msvc' })
-                profile = $(if ($null -ne $MetadataProfile) { ,$MetadataProfile } else { 'release' })
+                git_hash = $fixtureCase['Sha'] ?? $script:SourceCommit
+                features = $fixtureCase['Features'] ?? 'llamacpp,cuda-llamacpp,ffi,server'
+                target = $(if ($null -ne $fixtureCase['MetadataTarget']) { ,$fixtureCase['MetadataTarget'] } else { 'x86_64-pc-windows-msvc' })
+                profile = $(if ($null -ne $fixtureCase['MetadataProfile']) { ,$fixtureCase['MetadataProfile'] } else { 'release' })
             } | ConvertTo-Json -Compress
         }
 
         $query = @{ Root = $root; Backend = 'llamacpp'; Cuda = $true; MetadataJson = $identity }
-        if ($IdentityMode) { $query['MetadataMode'] = $IdentityMode }
-        { Invoke-PrepareNativeArtifact @query } | Should -Throw -ExpectedMessage $ErrorText
+        if ($fixtureCase['IdentityMode']) { $query['MetadataMode'] = $fixtureCase['IdentityMode'] }
+        { Invoke-PrepareNativeArtifact @query } | Should -Throw -ExpectedMessage $fixtureCase['ErrorText']
         Test-Path -LiteralPath (Join-Path $root 'pcai-inference-llamacpp-cuda-win64.zip') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $root 'github-output') | Should -BeFalse
     }

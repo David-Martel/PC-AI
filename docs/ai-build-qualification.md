@@ -115,6 +115,9 @@ EXE reported the expected commit and Cargo features. The P/Invoke DLL loaded
 and exposed `pcai_version`. The same archive gate rejected an actual Debug
 build. [Pester fixtures](../Tests/Unit/NativeReleaseWorkflow.Tests.ps1) cover
 all four package labels and check digests against the archived bytes.
+The [fixture scope review](../Tests/Unit/native-release-fixture-scope-review.json)
+records how each negative case reaches its own validation when the surrounding
+PowerShell scope has a different source commit.
 
 On Gen7 the native executable accepted its configuration and rejected the
 installed 668,788,096-byte TinyLlama 1.1B Q4_K_M GGUF at model load. Its pinned

@@ -253,7 +253,7 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
     It 'deletes only the regenerable entries and never follows the junction' {
         $items = @($script:TEntries | Where-Object Class -eq 'regenerable')
         $items.Count | Should -Be 2
-        $res = @(Remove-StaleArtifact -Items $items -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -TempPaths $script:Tmp -TempMinAgeDays 7 -Now $script:Now -ProcessCommandLine @())
         ($res.Result | Sort-Object -Unique) | Should -Be 'deleted'
         Test-Path $script:TOld | Should -BeFalse
         Test-Path $script:TFile | Should -BeFalse
@@ -262,7 +262,7 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
     }
 }
 
-Describe 'Docker plan and prune' -Skip:(-not $script:OnWindows) {
+Describe 'Docker plan (report only)' -Skip:(-not $script:OnWindows) {
     BeforeAll {
         function New-FakeDocker {
             # A docker.cmd that records its arguments and prints canned answers, so no daemon is needed or touched.
@@ -282,28 +282,24 @@ exit /b 0
         }
         $script:Hex = ('a' * 64)
     }
-    It 'refuses a runner engine and runs no prune' {
+    It 'refuses a runner engine and plans nothing' {
         # Why: ms01 and dtm-work run CI runners in Docker; pruning there is the runner steward's call.
         $f = New-FakeDocker -Containers 'vigil-runner-1', 'redis' -Volumes $script:Hex
         $plan = Get-StaleDockerPlan -DockerPath "$f\docker.cmd"
         $plan.Available | Should -BeFalse
         $plan.Skipped | Should -BeLike 'runner engine*'
-        (Invoke-StaleDockerPrune -Plan $plan -Confirm:$false).Result | Should -BeLike 'skipped*'
         (Get-Content "$f\calls.log" -Raw) | Should -Not -Match 'prune'
     }
-    It 'prunes dangling images and old cache and removes only anonymous volumes by name' {
-        # Why: named volumes hold database data. They must never be passed to a remove, and `volume prune` is not used.
+    It 'plans only anonymous volumes and runs no mutating command (Docker is report-only)' {
+        # Why: named volumes hold database data, and Apply must never change Docker until the objects and engine are bound to a report.
         $f = New-FakeDocker -Containers 'redis' -Volumes $script:Hex, 'pgdata'
         $plan = Get-StaleDockerPlan -DockerPath "$f\docker.cmd"
         $plan.Available | Should -BeTrue
         $plan.AnonymousVolumes | Should -Be @($script:Hex)
-        (Invoke-StaleDockerPrune -Plan $plan -Confirm:$false).Result | Should -Be 'pruned'
         $calls = Get-Content "$f\calls.log" -Raw
-        $calls | Should -Match 'image prune -f'
-        $calls | Should -Match 'builder prune -f --filter until=720h'
-        $calls | Should -Match "volume rm $($script:Hex)"
-        $calls | Should -Not -Match 'pgdata'
-        $calls | Should -Not -Match 'volume prune'
+        $calls | Should -Not -Match 'prune'
+        $calls | Should -Not -Match 'volume rm'
+        Get-Command Invoke-StaleDockerPrune -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
     It 'reports a missing docker as skipped, not as an error' {
         (Get-StaleDockerPlan -DockerPath 'definitely-not-docker-xyz').Skipped | Should -Be 'docker not found'
@@ -337,7 +333,7 @@ Describe 'Invoke-StaleArtifactSweep.ps1 (black box)' -Skip:(-not $script:OnWindo
         $new = New-FixtureRepo -Name 'bb-apply-new' -IgnoreTarget -When $script:Now.AddDays(-1) -Under $script:BB
         $rp = Join-Path $script:Root 'report-2.json'
         (Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:BB, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
-        $res = Invoke-Sweep @('-Mode', 'Apply', '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'logs'), '-SkipProcessScan')
+        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', $script:BB, '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'logs'), '-SkipProcessScan')
         $res.Exit | Should -Be 0
         $res.Out | Should -Match 'freed:'
         Test-Path "$old\target" | Should -BeFalse
@@ -371,5 +367,139 @@ Describe 'Register-StaleArtifactSweepTask.ps1' -Skip:(-not $script:OnWindows) {
         $d.LogonType | Should -Be 'S4U'
         $d.WeeksInterval | Should -Be 4
         $d.ExecutionTimeLimitMinutes | Should -Be 120
+    }
+}
+
+Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -Skip:(-not $script:OnWindows) {
+    # Each case answers one point of the 2026-12-08 codex review of this change: the report is a proposal, never authority.
+    It 'refuses an item outside the allowed roots even if the report calls it regenerable' {
+        # Why: a forged or stale report must not widen the roots. The outside tree is a perfectly good candidate on its own.
+        $in = Join-Path $script:Root 'allowed-area'; New-Item -ItemType Directory $in | Out-Null
+        $out = New-FixtureRepo -Name 'outside-the-roots' -IgnoreTarget
+        $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$out\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
+        $res = @(Remove-StaleArtifact -Items $forged -Roots $in -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res[0].Result | Should -BeLike 'refused: outside*'
+        Test-Path "$out\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'refuses a path that reaches the root through a junction' {
+        # Why: a reparse point between the root and the item means the item may live somewhere else entirely.
+        $real = Join-Path $script:Root 'real-area'; New-Item -ItemType Directory $real | Out-Null
+        $repo = New-FixtureRepo -Name 'behind-link' -IgnoreTarget -Under $real
+        $rootWithLink = Join-Path $script:Root 'root-with-link'; New-Item -ItemType Directory $rootWithLink | Out-Null
+        cmd /c mklink /J "`"$rootWithLink\hop`"" "`"$real`"" | Out-Null
+        $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$rootWithLink\hop\behind-link\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
+        $res = @(Remove-StaleArtifact -Items $forged -Roots $rootWithLink -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res[0].Result | Should -BeLike 'refused: a reparse point*'
+        Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'skips when the path now names a different object than the report saw' {
+        # Why: identity binding. The report recorded the directory's file ID; a replacement with the same name must not be deleted on the old verdict.
+        $dir = Join-Path $script:Root 'swap-area'; New-Item -ItemType Directory $dir | Out-Null
+        $r = New-FixtureRepo -Name 'swapped' -IgnoreTarget -Under $dir
+        $items = @(Find-StaleBuildOutput -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+        $items.Count | Should -Be 1
+        $items[0].DirKey | Should -Not -BeNullOrEmpty
+        Rename-Item "$r\target" 'target-moved-away'
+        New-Item -ItemType Directory "$r\target\debug" -Force | Out-Null
+        Set-Content "$r\target\CACHEDIR.TAG" 'Signature: 8a477f597d28d172789f06886806bc55'
+        [IO.File]::WriteAllBytes("$r\target\debug\replacement.bin", (New-Object byte[] (2MB)))
+        Set-Age -Path "$r\target" -When $script:Old
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res[0].Result | Should -BeLike 'skipped: not the object*'
+        Test-Path "$r\target\debug\replacement.bin" | Should -BeTrue
+    }
+    It 'treats a directory replaced by a junction as no longer a candidate and leaves the target alone' {
+        $dir = Join-Path $script:Root 'relink-area'; New-Item -ItemType Directory $dir | Out-Null
+        $r = New-FixtureRepo -Name 'relinked' -IgnoreTarget -Under $dir
+        $items = @(Find-StaleBuildOutput -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+        $sentinel = Join-Path $script:Root 'relink-sentinel'; New-Item -ItemType Directory $sentinel | Out-Null; Set-Content "$sentinel\keep.txt" 'x'
+        Rename-Item "$r\target" 'target-old'
+        cmd /c mklink /J "`"$r\target`"" "`"$sentinel`"" | Out-Null
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res[0].Result | Should -BeLike 'skipped*'
+        Get-Content "$sentinel\keep.txt" | Should -Be 'x'
+    }
+    It 'keeps a hardlinked file that has a name outside the tree, and a SYSTEM-attribute file, and reports partial' {
+        # Why: deleting one name of a shared file, or clearing a protected attribute, needs a custody decision the sweeper does not have.
+        $r = New-FixtureRepo -Name 'shared-and-system' -IgnoreTarget
+        $outside = Join-Path $r 'partner.bin'
+        $linked = Join-Path $r 'target\debug\linked.bin'
+        [IO.File]::WriteAllBytes($linked, (New-Object byte[] 4096)); cmd /c mklink /H "`"$outside`"" "`"$linked`"" | Out-Null
+        $sys = Join-Path $r 'target\debug\sys.bin'; [IO.File]::WriteAllBytes($sys, (New-Object byte[] 4096)); (Get-Item $sys -Force).Attributes = 'System'
+        Set-Age -Path $r -When $script:Old
+        $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res[0].Result | Should -BeLike 'partial*'
+        Test-Path $linked | Should -BeTrue          # in-tree name of the shared file is kept
+        Test-Path $outside | Should -BeTrue
+        Test-Path $sys | Should -BeTrue
+        Test-Path "$r\target\debug\big.bin" | Should -BeFalse   # positive control: the plain file in the same tree is gone
+    }
+    It 'previews with -WhatIf without renaming, deleting or logging' {
+        $dir = Join-Path $script:Root 'whatif-area'; New-Item -ItemType Directory $dir | Out-Null
+        $r = New-FixtureRepo -Name 'preview' -IgnoreTarget -Under $dir
+        $items = @(Find-StaleBuildOutput -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+        $log = Join-Path $script:Root 'whatif.jsonl'
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() -LogPath $log -WhatIf)
+        $res[0].Result | Should -Be 'whatif'
+        Test-Path "$r\target\debug\big.bin" | Should -BeTrue
+        Test-Path $log | Should -BeFalse
+    }
+}
+
+Describe 'Invoke-StaleArtifactSweep.ps1 policy and preview (black box)' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        $script:Script2 = Join-Path $script:MachineDir 'Invoke-StaleArtifactSweep.ps1'
+        $script:BB2 = Join-Path $script:Root 'bb2'; New-Item -ItemType Directory $script:BB2 | Out-Null
+        function Invoke-Sweep2 { param([string[]]$Args1) $out = & $script:Pwsh -NoProfile -NonInteractive -File $script:Script2 @Args1 2>&1; [pscustomobject]@{ Exit = $LASTEXITCODE; Out = ($out | Out-String) } }
+    }
+    It 'Report -WhatIf scans and prints but writes no report and creates no directory' {
+        $r = New-FixtureRepo -Name 'preview-report' -IgnoreTarget -Under $script:BB2
+        $rd = Join-Path $script:Root 'never-created'
+        $res = Invoke-Sweep2 @('-Mode', 'Report', '-Roots', "$script:BB2\preview-report", '-Category', 'BuildOutput', '-ReportDir', $rd, '-SkipProcessScan', '-WhatIf')
+        $res.Exit | Should -Be 0
+        $res.Out | Should -Match 'regenerable:'
+        Test-Path $rd | Should -BeFalse
+    }
+    It 'Apply -WhatIf deletes nothing and creates no log directory' {
+        $r = New-FixtureRepo -Name 'preview-apply' -IgnoreTarget -Under $script:BB2
+        $rp = Join-Path $script:Root 'report-pa.json'
+        (Invoke-Sweep2 @('-Mode', 'Report', '-Roots', "$script:BB2\preview-apply", '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        $ld = Join-Path $script:Root 'apply-whatif-logs'
+        $res = Invoke-Sweep2 @('-Mode', 'Apply', '-Roots', "$script:BB2\preview-apply", '-ReportPath', $rp, '-ReportDir', $ld, '-SkipProcessScan', '-WhatIf')
+        $res.Exit | Should -Be 0
+        Test-Path "$r\target\debug\big.bin" | Should -BeTrue
+        Test-Path $ld | Should -BeFalse
+    }
+    It 'Apply ignores roots and age written into the report: a forged report cannot widen the policy' {
+        # Why: roots, minAgeDays and tempMinAgeDays inside the report are attacker- or accident-controlled input.
+        $mine = New-FixtureRepo -Name 'forge-allowed' -IgnoreTarget -Under $script:BB2
+        $foreign = New-FixtureRepo -Name 'forge-foreign' -IgnoreTarget -Under $script:Root
+        $recent = New-FixtureRepo -Name 'forge-recent' -IgnoreTarget -When $script:Now.AddDays(-1) -Under $script:BB2
+        $rp = Join-Path $script:Root 'report-forge.json'
+        (Invoke-Sweep2 @('-Mode', 'Report', '-Roots', $script:BB2, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        $rep = Get-Content $rp -Raw | ConvertFrom-Json
+        $rep.roots = @($script:Root); $rep.minAgeDays = 0
+        $rep.items = @($rep.items) + [pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$foreign\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' }
+        foreach ($i in $rep.items) { if ($i.Path -eq "$recent\target") { $i.Class = 'regenerable' } }
+        $rep | ConvertTo-Json -Depth 8 | Set-Content $rp
+        $res = Invoke-Sweep2 @('-Mode', 'Apply', '-Roots', $script:BB2, '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'forge-logs'), '-SkipProcessScan')
+        $res.Exit | Should -Be 3                                  # the foreign entry was refused loudly
+        Test-Path "$foreign\target\debug\big.bin" | Should -BeTrue   # outside the allowed roots
+        Test-Path "$recent\target\debug\big.bin" | Should -BeTrue    # age policy is the command line's, not the report's
+        Test-Path "$mine\target" | Should -BeFalse                   # positive control: the legitimate item was removed
+    }
+    It 'Apply does not touch Docker even when the report carries a plan and Docker is requested' {
+        $r = New-FixtureRepo -Name 'docker-skip' -IgnoreTarget -Under $script:BB2
+        $f = Join-Path $script:Root ('fakedocker-bb-' + [guid]::NewGuid().ToString('N').Substring(0, 6)); New-Item -ItemType Directory $f | Out-Null
+        Set-Content "$f\calls.log" ''
+        "@echo off`r`necho %*>>`"%~dp0calls.log`"`r`nif `"%1`"==`"ps`" (echo redis & exit /b 0)`r`nexit /b 0`r`n" | Set-Content "$f\docker.cmd" -Encoding ASCII
+        $rp = Join-Path $script:Root 'report-docker.json'
+        (Invoke-Sweep2 @('-Mode', 'Report', '-Roots', "$script:BB2\docker-skip", '-Category', 'BuildOutput,Docker', '-DockerPath', "$f\docker.cmd", '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        $before = (Get-Content "$f\calls.log" -Raw)
+        $res = Invoke-Sweep2 @('-Mode', 'Apply', '-Roots', "$script:BB2\docker-skip", '-Category', 'BuildOutput,Docker', '-DockerPath', "$f\docker.cmd", '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'docker-logs'), '-SkipProcessScan')
+        $res.Exit | Should -Be 0
+        (Get-Content "$f\calls.log" -Raw) | Should -Be $before     # no docker command ran during Apply
+        Test-Path "$r\target" | Should -BeFalse
     }
 }

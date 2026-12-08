@@ -27,7 +27,7 @@ namespace StaleSweep
 {
     public class Candidate
     {
-        public string Kind; public string Path; public string Parent; public string Marker;
+        public string Kind; public string Path; public string Parent; public string Marker; public string DirKey;
         public long Files; public long LogicalBytes; public long ReclaimBytes; public long SharedBytes;
         public long NewestWriteFileTime; public int Offline; public int Links;
     }
@@ -170,6 +170,12 @@ namespace StaleSweep
                 return true;
             }
         }
+        // Stable identity of a file or directory (volume and file index), used to bind a delete to the object a report named.
+        public static string DirKey(string path)
+        {
+            uint links; ulong id;
+            return FileId(Prefix(path), out links, out id) ? id.ToString("x") : "";
+        }
         public static long Allocated(string path, long size)
         {
             uint hi; uint lo = Native.GetCompressedFileSizeW(path, out hi);
@@ -306,7 +312,7 @@ namespace StaleSweep
         // Alias-aware size: files of 1 MB or more are keyed by volume+file index; a group frees space only if every name is inside this tree.
         public static Candidate Measure(string dir)
         {
-            Candidate c = new Candidate(); c.Path = Fs.Clean(dir);
+            Candidate c = new Candidate(); c.Path = Fs.Clean(dir); c.DirKey = Fs.DirKey(dir);
             Dictionary<ulong, Big> big = new Dictionary<ulong, Big>();
             Stack<string> st = new Stack<string>(); st.Push(dir);
             List<string> errs = new List<string>();
@@ -344,52 +350,88 @@ namespace StaleSweep
 
     public static class Deleter
     {
+        const uint READONLY = 0x1, SYSTEM = 0x4;
         // Rename first: NTFS refuses to rename a directory with an open file inside, so an in-use tree is skipped whole.
-        public static string Quarantine(string path)
+        // expectedKey (file ID of the directory the report named) binds the rename to that exact object: if the path now
+        // names something else, or is a reparse point, nothing is renamed.
+        public static string Quarantine(string path, string expectedKey)
         {
             string p = Fs.Prefix(path.TrimEnd('\\'));
+            Ent e;
+            if (!Fs.Stat(p, out e) || e.IsReparse) return null;
+            if (!string.IsNullOrEmpty(expectedKey) && Fs.DirKey(path) != expectedKey) return null;
             string dst = p + ".sweep-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             if (!Native.MoveFileW(p, dst)) return null;
+            // A rename keeps the file ID. If it differs the object changed between the check and the rename: put it back.
+            if (!string.IsNullOrEmpty(expectedKey) && Fs.DirKey(dst) != expectedKey) { Native.MoveFileW(dst, p); return null; }
             return dst;
         }
         public static void Restore(string quarantined, string original)
         {
             Native.MoveFileW(quarantined, Fs.Prefix(original.TrimEnd('\\')));
         }
+        sealed class FileRec { public string Path; public Ent E; public ulong Id; public uint Links; }
+        // Deletes the tree, but keeps (and reports) anything that is not plainly regenerable: a file or folder with the SYSTEM
+        // attribute, and a hardlinked file that has a name outside the tree. Only the read-only bit is cleared. A junction or
+        // symlink is removed as a link and never followed.
         public static long DeleteTree(string quarantined, List<string> errors)
         {
-            long freed = 0; List<string> dirs = new List<string>(); Stack<string> st = new Stack<string>();
+            long freed = 0;
             Ent self;
-            if (Fs.Stat(quarantined, out self) && !self.IsDir)
+            if (!Fs.Stat(quarantined, out self)) { errors.Add(Fs.Clean(quarantined) + " (missing)"); return 0; }
+            if (self.IsReparse) { errors.Add(Fs.Clean(quarantined) + " (is a reparse point; kept)"); return 0; }
+            if ((self.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(quarantined) + " (system attribute; kept)"); return 0; }
+            if (!self.IsDir)
             {
-                Native.SetFileAttributesW(quarantined, 0x80);
+                if ((self.Attr & READONLY) != 0) Native.SetFileAttributesW(quarantined, self.Attr & ~READONLY);
                 if (Native.DeleteFileW(quarantined)) return self.Size;
                 errors.Add(Fs.Clean(quarantined) + " (win32 " + Marshal.GetLastWin32Error() + ")");
                 return 0;
             }
-            st.Push(quarantined);
+            List<string> dirs = new List<string>(); List<FileRec> files = new List<FileRec>(); List<KeyValuePair<string, Ent>> links = new List<KeyValuePair<string, Ent>>();
+            Stack<string> st = new Stack<string>(); st.Push(quarantined);
             while (st.Count > 0)
             {
                 string d = st.Pop(); dirs.Add(d);
                 foreach (Ent e in Fs.List(d, errors))
                 {
                     string p = d + "\\" + e.Name;
-                    if (e.IsDir && !e.IsReparse) { st.Push(p); continue; }
-                    // Junction or symlink: remove the link itself, never what it points to.
-                    Native.SetFileAttributesW(p, 0x80);
-                    bool ok = e.IsDir ? Native.RemoveDirectoryW(p) : Native.DeleteFileW(p);
-                    if (ok) freed += e.Size; else errors.Add(Fs.Clean(p) + " (win32 " + Marshal.GetLastWin32Error() + ")");
+                    if (e.IsReparse) { links.Add(new KeyValuePair<string, Ent>(p, e)); continue; }
+                    if (e.IsDir) { st.Push(p); continue; }
+                    FileRec f = new FileRec(); f.Path = p; f.E = e;
+                    uint nl; ulong id;
+                    if (Fs.FileId(p, out nl, out id) && nl > 1) { f.Id = id; f.Links = nl; }
+                    files.Add(f);
                 }
+            }
+            Dictionary<ulong, int> inside = new Dictionary<ulong, int>();
+            foreach (FileRec f in files) if (f.Links > 1) { int c; inside.TryGetValue(f.Id, out c); inside[f.Id] = c + 1; }
+            foreach (KeyValuePair<string, Ent> l in links)
+            {
+                // The link object itself, never its target.
+                bool ok = l.Value.IsDir ? Native.RemoveDirectoryW(l.Key) : Native.DeleteFileW(l.Key);
+                if (!ok) errors.Add(Fs.Clean(l.Key) + " (link win32 " + Marshal.GetLastWin32Error() + ")");
+            }
+            foreach (FileRec f in files)
+            {
+                if ((f.E.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(f.Path) + " (system attribute; kept)"); continue; }
+                if (f.Links > 1 && inside[f.Id] < f.Links) { errors.Add(Fs.Clean(f.Path) + " (hardlink with a name outside the tree; kept)"); continue; }
+                if ((f.E.Attr & READONLY) != 0) Native.SetFileAttributesW(f.Path, f.E.Attr & ~READONLY);
+                if (Native.DeleteFileW(f.Path)) freed += f.E.Size; else errors.Add(Fs.Clean(f.Path) + " (win32 " + Marshal.GetLastWin32Error() + ")");
             }
             for (int i = dirs.Count - 1; i >= 0; i--)
             {
-                Native.SetFileAttributesW(dirs[i], 0x80);
+                Ent de;
+                if (Fs.Stat(dirs[i], out de))
+                {
+                    if ((de.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(dirs[i]) + " (system attribute; kept)"); continue; }
+                    if ((de.Attr & READONLY) != 0) Native.SetFileAttributesW(dirs[i], de.Attr & ~READONLY);
+                }
                 if (!Native.RemoveDirectoryW(dirs[i])) errors.Add(Fs.Clean(dirs[i]) + " (rmdir win32 " + Marshal.GetLastWin32Error() + ")");
             }
             return freed;
         }
-    }
-}
+    }}
 '@
 
 function Initialize-SweepNative {
@@ -534,7 +576,7 @@ function Find-StaleBuildOutput {
         $gb = [math]::Round($c.ReclaimBytes / 1GB, 3)
         $risk = Get-SweepRisk -Kind $c.Kind -Reproducible $reproducible
         [pscustomobject]@{
-            Category = 'BuildOutput'; Kind = $c.Kind; Path = $c.Path; Repo = $owner; Marker = $c.Marker
+            Category = 'BuildOutput'; Kind = $c.Kind; Path = $c.Path; DirKey = $c.DirKey; Repo = $owner; Marker = $c.Marker
             ReclaimGB = $gb; SharedGB = [math]::Round($c.SharedBytes / 1GB, 3); LogicalGB = [math]::Round($c.LogicalBytes / 1GB, 3)
             Files = $c.Files; Links = $c.Links; Offline = $c.Offline
             LastActivityUtc = $lastActivity.ToString('o'); IdleDays = [int]($Now - $lastActivity).TotalDays
@@ -544,19 +586,66 @@ function Find-StaleBuildOutput {
     }
 }
 
+function Test-SweepOwner {
+    # The directory must belong to the current user, the Administrators group or SYSTEM; anything else was not made by this
+    # user's own builds and is not the sweeper's to delete.
+    param([string]$Path)
+    try {
+        $owner = (Get-Acl -LiteralPath $Path -ErrorAction Stop).Owner
+    } catch { return $false }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    return ($owner -eq $me -or $owner -match '^(BUILTIN\\Administrators|NT AUTHORITY\\SYSTEM)$')
+}
+
+function Test-SweepUnderRoot {
+    # True when Path is a strict descendant of one of Roots. Compared on normalised full paths, so '..' and case do not matter.
+    param([string]$Path, [string[]]$Roots)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    foreach ($r in $Roots) {
+        $rf = [IO.Path]::GetFullPath($r).TrimEnd('\')
+        if ($full.StartsWith($rf + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Test-SweepAncestry {
+    # No directory between the allowed root and the item may be a reparse point, or the item could live somewhere else.
+    param([string]$Path, [string[]]$Roots)
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    foreach ($r in $Roots) {
+        $rf = [IO.Path]::GetFullPath($r).TrimEnd('\')
+        if (-not $full.StartsWith($rf + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $cur = Split-Path -Parent $full
+        while ($cur -and $cur.Length -gt $rf.Length) {
+            $a = [int](Get-Item -LiteralPath $cur -Force -ErrorAction Stop).Attributes
+            if (($a -band 0x400) -ne 0) { return $false }
+            $cur = Split-Path -Parent $cur
+        }
+        return $true
+    }
+    return $false
+}
+
 function Remove-StaleArtifact {
     <#
     .SYNOPSIS
-        Delete report items (build output or temp entries) of class 'regenerable', after re-checking every rule at delete time.
+        Delete report items (build output or temp entries) of class 'regenerable', after re-deriving every fact at delete time.
     .DESCRIPTION
-        Re-derives the safety facts instead of trusting the report file, because the report may be hours old. Each directory
-        is renamed first; if the rename fails (a handle is open) the item is skipped whole and left exactly as it was.
+        The report is a proposal, never authority. Allowed locations (-Roots for build output, -TempPaths for temp entries) and
+        the age policy come from the caller's host policy, not from the report. Each item must (1) lie under an allowed
+        location with no reparse point on the way, (2) be found again by a fresh scan of those locations only, (3) still be the
+        same object the report named (file ID), (4) be owned by this user or an administrator group, and (5) rename without an
+        open handle. The rename is checked against the file ID again. Inside the tree, SYSTEM-attribute entries and hardlinks
+        that have a name outside the tree are kept and reported, and junctions are removed as links, never followed.
+        -WhatIf performs every check and the scan but renames, deletes and logs nothing.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)][object[]]$Items,
         [string[]]$Roots = @(),
+        [string[]]$TempPaths = @(),
         [int]$MinAgeDays = 30,
+        [int]$TempMinAgeDays = 7,
         [string]$LogPath,
         [datetime]$Now = [datetime]::UtcNow,
         [string[]]$ProcessCommandLine
@@ -568,35 +657,42 @@ function Remove-StaleArtifact {
     if ($Roots.Count -gt 0) {
         foreach ($f in (Find-StaleBuildOutput -Roots $Roots -MinAgeDays $MinAgeDays -Now $Now @extra)) { $fresh[$f.Path.ToLowerInvariant()] = $f }
     }
-    $tempItems = @($Items | Where-Object { $_.PSObject.Properties['Category'] -and $_.Category -eq 'Temp' })
-    if ($tempItems.Count -gt 0) {
-        $tp = @($tempItems | ForEach-Object { Split-Path -Parent $_.Path } | Select-Object -Unique)
-        $minTemp = ($tempItems | Select-Object -First 1).MinAgeDays
-        foreach ($f in (Find-StaleTempEntry -Paths $tp -MinAgeDays $minTemp -Now $Now @extra)) { $fresh[$f.Path.ToLowerInvariant()] = $f }
+    if ($TempPaths.Count -gt 0) {
+        foreach ($f in (Find-StaleTempEntry -Paths $TempPaths -MinAgeDays $TempMinAgeDays -Now $Now @extra)) { $fresh[$f.Path.ToLowerInvariant()] = $f }
     }
     foreach ($it in $Items) {
-        # Not named $now: PowerShell variables are case-insensitive and that would overwrite the -Now parameter.
-        $cur = $fresh[$it.Path.ToLowerInvariant()]
         $row = [ordered]@{ Path = $it.Path; Kind = $it.Kind; ReportedGB = $it.ReclaimGB; Result = ''; FreedGB = 0 }
-        if (-not $cur) { $row.Result = 'skipped: no longer a candidate' }
+        $isTemp = $it.PSObject.Properties['Category'] -and $it.Category -eq 'Temp'
+        $parent = Split-Path -Parent $it.Path
+        $locationOk = if ($isTemp) { @($TempPaths | Where-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') -ieq [IO.Path]::GetFullPath($parent).TrimEnd('\') }).Count -gt 0 }
+        else { Test-SweepUnderRoot -Path $it.Path -Roots $Roots }
+        $cur = $fresh[$it.Path.ToLowerInvariant()]
+        if (-not $locationOk) { $row.Result = 'refused: outside the allowed roots' }
+        elseif (-not $isTemp -and -not (Test-SweepAncestry -Path $it.Path -Roots $Roots)) { $row.Result = 'refused: a reparse point lies between the root and the item' }
+        elseif (-not $cur) { $row.Result = 'skipped: no longer a candidate' }
         elseif ($cur.Class -ne 'regenerable') { $row.Result = "skipped: class is now $($cur.Class)" }
-        elseif (-not $PSCmdlet.ShouldProcess($it.Path, 'Remove build output')) { $row.Result = 'whatif' }
+        elseif ($it.PSObject.Properties['DirKey'] -and $it.DirKey -and $cur.DirKey -ne $it.DirKey) { $row.Result = 'skipped: not the object the report named (identity changed)' }
+        elseif (-not (Test-SweepOwner -Path $it.Path)) { $row.Result = 'skipped: owner is not this user or an administrator group' }
+        elseif (-not $PSCmdlet.ShouldProcess($it.Path, 'Remove')) { $row.Result = 'whatif' }
         else {
-            $q = [StaleSweep.Deleter]::Quarantine($it.Path)
-            if (-not $q) { $row.Result = 'skipped: rename failed (in use)' }
+            $q = [StaleSweep.Deleter]::Quarantine($it.Path, $cur.DirKey)
+            if (-not $q) { $row.Result = 'skipped: rename refused (in use, reparse point or identity changed)' }
             else {
                 $errs = New-Object 'System.Collections.Generic.List[string]'
                 $freed = [StaleSweep.Deleter]::DeleteTree($q, $errs)
                 $row.FreedGB = [math]::Round($freed / 1GB, 3)
-                $row.Result = if ($errs.Count -eq 0) { 'deleted' } else { "partial: $($errs.Count) errors, first $($errs[0])" }
+                if ($errs.Count -gt 0 -and (Test-Path -LiteralPath $q)) {
+                    # What was kept stays at its original path, so a later run finds it instead of a stray .sweep- folder.
+                    [StaleSweep.Deleter]::Restore($q, $it.Path)
+                }
+                $row.Result = if ($errs.Count -eq 0) { 'deleted' } else { "partial: $($errs.Count) kept or failed, first $($errs[0])" }
             }
         }
         $obj = [pscustomobject]$row
-        if ($LogPath) { ($obj | ConvertTo-Json -Compress) | Add-Content -LiteralPath $LogPath -Encoding UTF8 }
+        if ($LogPath -and $row.Result -ne 'whatif') { ($obj | ConvertTo-Json -Compress) | Add-Content -LiteralPath $LogPath -Encoding UTF8 }
         $obj
     }
 }
-
 function Find-StaleTempEntry {
     <#
     .SYNOPSIS
@@ -649,7 +745,7 @@ function Find-StaleTempEntry {
             else { 'regenerable' }
             $gb = [math]::Round($bytes / 1GB, 3)
             [pscustomobject]@{
-                Category = 'Temp'; Kind = $(if ($e.PSIsContainer) { 'temp-dir' } else { 'temp-file' }); Path = $e.FullName; Repo = $null; Marker = ''
+                Category = 'Temp'; Kind = $(if ($e.PSIsContainer) { 'temp-dir' } else { 'temp-file' }); Path = $e.FullName; DirKey = [StaleSweep.Fs]::DirKey($e.FullName); Repo = $null; Marker = ''
                 ReclaimGB = $gb; SharedGB = 0; LogicalGB = $gb; Files = 0; Links = 0; Offline = 0
                 LastActivityUtc = $newest.ToString('o'); IdleDays = [int]($Now - $newest).TotalDays
                 Ignored = $false; Reproducible = $true; InUse = $inUse; MinAgeDays = $MinAgeDays
@@ -664,10 +760,10 @@ function Get-StaleDockerPlan {
     .SYNOPSIS
         Report-only: what a Docker prune would touch, or why it is refused.
     .DESCRIPTION
-        Docker is opt-in per host. It is refused on a runner engine (any running container whose name contains 'runner'),
-        because pruning there is the runner steward's decision. The plan covers dangling images, build cache older than
-        BuilderKeepHours, and anonymous volumes (64-hex names) that no container uses. Named volumes are never touched:
-        on Docker before 23 'volume prune' removes named volumes too, so volumes are removed by explicit name.
+        Report only: Apply never changes Docker, because a report does not yet bind object IDs or the engine. Refused on a runner
+        engine (any running container whose name contains 'runner'): pruning there is the runner steward's decision. The plan lists
+        dangling images and anonymous volumes (64-hex names) that no container uses. Named volumes are never listed as removable:
+        on Docker before 23 'volume prune' removes named volumes too.
     #>
     [CmdletBinding()]
     param([string]$DockerPath = 'docker', [int]$BuilderKeepHours = 720, [switch]$AllowRunnerEngine)
@@ -684,21 +780,4 @@ function Get-StaleDockerPlan {
     [pscustomobject]$plan
 }
 
-function Invoke-StaleDockerPrune {
-    <#
-    .SYNOPSIS
-        Execute a Get-StaleDockerPlan result. Does nothing if the plan was refused.
-    #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Mandatory)]$Plan)
-    if (-not $Plan.Available) { return [pscustomobject]@{ Result = "skipped: $($Plan.Skipped)"; Output = @() } }
-    $out = New-Object System.Collections.Generic.List[string]
-    if ($PSCmdlet.ShouldProcess('docker', 'prune dangling images, old build cache, anonymous volumes')) {
-        $out.AddRange([string[]]@(& $Plan.DockerPath image prune -f 2>&1 | ForEach-Object { "$_" }))
-        $out.AddRange([string[]]@(& $Plan.DockerPath builder prune -f --filter ('until={0}h' -f $Plan.BuilderKeepHours) 2>&1 | ForEach-Object { "$_" }))
-        foreach ($v in $Plan.AnonymousVolumes) { $out.AddRange([string[]]@(& $Plan.DockerPath volume rm $v 2>&1 | ForEach-Object { "$_" })) }
-        return [pscustomobject]@{ Result = 'pruned'; Output = $out.ToArray() }
-    }
-    [pscustomobject]@{ Result = 'whatif'; Output = @() }
-}
-Export-ModuleMember -Function Find-StaleBuildOutput, Find-StaleTempEntry, Remove-StaleArtifact, Get-StaleDockerPlan, Invoke-StaleDockerPrune, Initialize-SweepNative, Invoke-SweepGit
+Export-ModuleMember -Function Find-StaleBuildOutput, Find-StaleTempEntry, Remove-StaleArtifact, Get-StaleDockerPlan, Initialize-SweepNative, Invoke-SweepGit

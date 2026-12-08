@@ -1,6 +1,6 @@
 # Stale-artifact sweep
 
-Report-first removal of regenerable build output, stale temp entries and unused Docker data on developer hosts.
+Report-first removal of regenerable build output and stale temp entries on developer hosts. Docker is report-only.
 
 ## Install, build, test, run
 
@@ -11,7 +11,8 @@ Invoke-Pester -Path Tests\Unit\StaleArtifactSweep.Tests.ps1 -Output Detailed
 
 # Run: report first. This deletes nothing.
 pwsh -File Tools\SystemScripts\Machine\Invoke-StaleArtifactSweep.ps1 -Mode Report
-# Read the report, then apply exactly what it lists (the report must be under 14 days old):
+# Preview without writing anything: add -WhatIf to either mode.
+# Read the report, then apply what it lists that still passes every check (report under 14 days old, from this host):
 pwsh -File Tools\SystemScripts\Machine\Invoke-StaleArtifactSweep.ps1 -Mode Apply -ReportPath <report.json>
 
 # Schedule the report every four weeks (S4U, report mode only, never deletes):
@@ -53,8 +54,11 @@ An item is `regenerable` only when every rule holds. Each rule exists because of
 Temp entries (`Find-StaleTempEntry`) are whole top-level entries of `%TEMP%`, `%LOCALAPPDATA%\CrashDumps` and the WER report folders, never a per-file sweep. They additionally
 must be 1 MB or more, hold no git repository (unpushed work was found in `%TEMP%` on dtm-p1gen9), and not carry a keep-like name.
 
-Docker is opt-in (`-Category Docker`) and refused on any host with a running container whose name contains `runner`. It removes dangling images, build cache older than 30 days and anonymous volumes
-by explicit name; it never calls `volume prune` (older Docker versions remove named volumes with it).
+Docker is report-only (`-Category Docker`): it lists dangling images and anonymous volumes and is refused on any host with a running container whose name contains `runner`. Apply never changes Docker, because a report does not yet bind the affected object IDs or the engine, and a daemon-wide prune would act on whatever exists at apply time. Do not use `volume prune`: older Docker versions remove named volumes with it.
+
+## The report is a proposal, not authority
+
+Apply takes its policy from the command line and the host, never from the report file (the codex review of the first version found that it trusted the report's roots and ages). The allowed roots (`-Roots`, default the host's dev folders), the temp folders and both age thresholds are fixed by the caller. For every item Apply checks, in order: the path lies under an allowed root (or is a direct child of an allowed temp folder); no reparse point lies between the root and the item; a fresh scan of the allowed locations finds the item again and still classes it `regenerable`; the directory's file ID equals the one the report recorded; the owner is this user, Administrators or SYSTEM; the rename succeeds (no open handle) and the renamed object still has that file ID, otherwise it is renamed back. Inside the tree it clears only the read-only bit, keeps anything with the SYSTEM attribute, keeps a hardlinked file that has a name outside the tree, and removes junctions as links. Kept entries make the item `partial` and the exit code 3, as does any entry refused for being outside the roots. `-WhatIf` runs every check and the scan but renames, deletes, logs and creates nothing, in both modes.
 
 ## What it does not do
 

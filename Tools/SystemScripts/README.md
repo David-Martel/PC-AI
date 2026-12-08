@@ -687,7 +687,7 @@ user PATH from the same policy. Details, measurements and deferred items: [MACHI
 ## Stale-artifact sweep
 
 `Machine/Invoke-StaleArtifactSweep.ps1` reports, and on request removes, regenerable build output (`target/`, `node_modules/`, venvs, vcpkg
-`buildtrees`), stale `%TEMP%` entries and, opt-in, unused Docker data. `-Mode Report` (the default, and the only mode the scheduled task
+`buildtrees`), stale `%TEMP%` entries; Docker is report-only. `-Mode Report` (the default, and the only mode the scheduled task
 runs) deletes nothing; `-Mode Apply -ReportPath <report>` removes only the items a report under 14 days old marks `regenerable`, after re-checking
 every rule. `Machine/Register-StaleArtifactSweepTask.ps1` registers `\Stale-Artifact-Sweep-Report` (S4U, every four weeks, report only). Rules and
 the failure each one prevents: [docs/STALE_ARTIFACT_SWEEP.md](../../docs/STALE_ARTIFACT_SWEEP.md). Tests: `Tests/Unit/StaleArtifactSweep.Tests.ps1`.

@@ -1,47 +1,55 @@
 <#
 .SYNOPSIS
-    Report, then remove, regenerable build output, stale temp entries and (opt-in) unused Docker data on a developer host.
+    Report, then remove, regenerable build output and stale temp entries on a developer host. Docker is report-only.
 .DESCRIPTION
     Two modes, so that nothing is deleted that a person has not been shown first:
 
       Report (default)  Scans, classifies and writes a JSON report. Deletes nothing. This is what the monthly task runs.
-      Apply             Reads a report written by Report mode (-ReportPath, required, at most -MaxReportAgeDays old) and
-                        removes only the items that report marks 'regenerable'. Every rule is checked again at delete
-                        time, so an item that became active since the report is skipped, not deleted.
+                        With -WhatIf it scans and prints but writes no file at all.
+      Apply             Reads a report written by Report mode (-ReportPath, required, at most -MaxReportAgeDays old, from this
+                        host) and removes only the items that report marks 'regenerable' AND that still pass every check
+                        against the policy given on THIS command line. The report is a proposal, not authority: it cannot
+                        widen the allowed roots, lower the age threshold, or name another object. Each item must lie under an
+                        allowed root (or be a direct child of an allowed temp folder), be found again by a fresh scan, still be
+                        the same object (file ID), be owned by this user or an administrator group, and rename without an
+                        open handle. Inside a tree, SYSTEM-attribute entries and hardlinks with a name outside the tree are
+                        kept and reported, and junctions are removed as links, never followed. -WhatIf does all checks and
+                        scans, then renames, deletes and logs nothing.
 
     Categories (-Category):
       BuildOutput  target/, node_modules/, venvs, bin/obj, vcpkg buildtrees and similar, in repositories with no commit,
                    source write or build write for -MinAgeDays (default 30), only when git ignores the path.
       Temp         Whole top-level entries of %TEMP%, %LOCALAPPDATA%\CrashDumps and the WER report folders that nothing has
                    written to for -TempMinAgeDays (default 7) and that hold no git repository.
-      Docker       Opt-in. Dangling images, build cache older than 30 days and anonymous volumes. Refused on a runner
-                   engine (a running container whose name contains 'runner'): that belongs to the runner steward.
+      Docker       Report only. Lists what a prune could touch and refuses to plan on a runner engine. Apply never changes
+                   Docker: the affected objects and the engine are not bound to a report yet.
 
-    Exit codes: 0 success (including "nothing to do"); 2 invalid usage (no report, report too old, bad schema);
-    3 Apply finished but at least one item failed or was only partly deleted.
+    Exit codes: 0 success (including "nothing to do"); 2 invalid usage (no report, report too old, wrong schema, another
+    host's report); 3 Apply finished but at least one item failed, was only partly deleted, or was refused.
 
     Design and the failure each rule prevents: docs/STALE_ARTIFACT_SWEEP.md. Code: StaleArtifactSweep.psm1.
 .PARAMETER Mode
     Report or Apply.
 .PARAMETER Roots
-    Directories to scan for repositories. Defaults to the first of C:\codedev, ~\projects, ~\dev, T:\projects, C:\dev that exist.
-    Cloud-synced roots (OneDrive, Dropbox, Google Drive) are refused.
+    Allowed scan roots. Defaults to those of C:\codedev, ~\projects, ~\dev, T:\projects, C:\dev that exist. In Apply this is the
+    fixed allowed set. Cloud-synced roots (OneDrive, Dropbox, Google Drive) are refused.
 .PARAMETER ReportPath
     Report mode: where to write the report (default: a new file in -ReportDir). Apply mode: the report to apply.
 .PARAMETER SkipProcessScan
     Do not read running process command lines (they are used to refuse deleting a tree a process names). Test seam: the
     CIM query takes seconds, and the tests must not depend on what is running on the machine.
 .EXAMPLE
+    pwsh -File Invoke-StaleArtifactSweep.ps1 -Mode Report -WhatIf
     pwsh -File Invoke-StaleArtifactSweep.ps1 -Mode Report
-    pwsh -File Invoke-StaleArtifactSweep.ps1 -Mode Apply -ReportPath $env:LOCALAPPDATA\stale-sweep\reports\report-HOST-1a2b3c4d.json
+    pwsh -File Invoke-StaleArtifactSweep.ps1 -Mode Apply -ReportPath $env:LOCALAPPDATA\stale-sweep\reports\report-HOST-1a2b3c4d.json -WhatIf
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateSet('Report', 'Apply')][string]$Mode = 'Report',
     [string[]]$Roots,
     [int]$MinAgeDays = 30,
     [int]$TempMinAgeDays = 7,
-    [ValidateSet('BuildOutput', 'Temp', 'Docker')][string[]]$Category = @('BuildOutput', 'Temp'),
+    [string[]]$Category = @('BuildOutput', 'Temp'),
     [string]$ReportPath,
     [string]$ReportDir = (Join-Path $env:LOCALAPPDATA 'stale-sweep\reports'),
     [int]$MaxReportAgeDays = 14,
@@ -54,6 +62,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'StaleArtifactSweep.psm1') -Force
 
+# `pwsh -File` hands a comma list to an array parameter as ONE string, so split here instead of relying on binding.
+$Category = @($Category | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$badCategory = @($Category | Where-Object { $_ -notin @('BuildOutput', 'Temp', 'Docker') })
+if ($badCategory.Count -gt 0) { Write-Error "Unknown -Category: $($badCategory -join ', '). Use BuildOutput, Temp, Docker." -ErrorAction Continue; exit 2 }
+if ($Roots) { $Roots = @($Roots | ForEach-Object { if (Test-Path -LiteralPath $_) { $_ } else { $_ -split ',' } } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 $schema = 'pcai.stale-sweep/1'
 $procArgs = @{}
 if ($SkipProcessScan) { $procArgs.ProcessCommandLine = @() }
@@ -61,6 +74,11 @@ if ($SkipProcessScan) { $procArgs.ProcessCommandLine = @() }
 function Get-DefaultSweepRoot {
     $home1 = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
     @('C:\codedev', (Join-Path $home1 'projects'), (Join-Path $home1 'dev'), 'T:\projects', 'C:\dev') | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+}
+
+function Get-SweepTempPath {
+    @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'CrashDumps'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')) | Where-Object { $_ }
 }
 
 function Write-SweepSummary {
@@ -78,9 +96,7 @@ if ($Mode -eq 'Report') {
         else { foreach ($i in (Find-StaleBuildOutput -Roots $Roots -MinAgeDays $MinAgeDays @procArgs)) { $items.Add($i) } }
     }
     if ($Category -contains 'Temp') {
-        $tempPaths = @($env:TEMP, (Join-Path $env:LOCALAPPDATA 'CrashDumps'),
-            (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')) | Where-Object { $_ }
-        foreach ($i in (Find-StaleTempEntry -Paths $tempPaths -MinAgeDays $TempMinAgeDays @procArgs)) { $items.Add($i) }
+        foreach ($i in (Find-StaleTempEntry -Paths (Get-SweepTempPath) -MinAgeDays $TempMinAgeDays @procArgs)) { $items.Add($i) }
     }
     $docker = $null
     if ($Category -contains 'Docker') { $docker = Get-StaleDockerPlan -DockerPath $DockerPath -AllowRunnerEngine:$AllowDockerRunnerEngine }
@@ -92,16 +108,15 @@ if ($Mode -eq 'Report') {
         docker = $docker
         items = @($items | Sort-Object ReclaimGB -Descending)
     }
-    if (-not $ReportPath) {
-        New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null
-        $ReportPath = Join-Path $ReportDir ('report-{0}-{1}.json' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8))
-    } else {
+    Write-SweepSummary -Items $items
+    if (-not $ReportPath) { $ReportPath = Join-Path $ReportDir ('report-{0}-{1}.json' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+    # The only write in Report mode. -WhatIf (or a declined -Confirm) skips it, so a preview leaves no trace at all.
+    if ($PSCmdlet.ShouldProcess($ReportPath, 'Write report')) {
         $parent = Split-Path -Parent $ReportPath
         if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+        [IO.File]::WriteAllText($ReportPath, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+        Write-Output ("report: {0}" -f $ReportPath)
     }
-    [IO.File]::WriteAllText($ReportPath, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
-    Write-SweepSummary -Items $items
-    Write-Output ("report: {0}" -f $ReportPath)
     Write-Output ("regenerable: {0:N2} GB in {1} items (nothing deleted)" -f $report.totals.regenerableGB, $regen.Count)
     exit 0
 }
@@ -114,27 +129,25 @@ $age = ([datetime]::UtcNow - [datetime]::Parse($rep.generatedUtc, [Globalization
 if ($age -gt $MaxReportAgeDays) { Write-Error ("Report is {0:N1} days old (limit {1}). Run Report again." -f $age, $MaxReportAgeDays) -ErrorAction Continue; exit 2 }
 if ($rep.host -ne $env:COMPUTERNAME) { Write-Error "Report was written on $($rep.host), this is $($env:COMPUTERNAME)." -ErrorAction Continue; exit 2 }
 
-New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null
-$logPath = Join-Path $ReportDir ('apply-{0}-{1}.jsonl' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8))
-$todo = @($rep.items | Where-Object { $_.Class -eq 'regenerable' })
+# Policy comes from this command line and this host, never from the report.
+if (-not $Roots) { $Roots = @(Get-DefaultSweepRoot) }
+$tempPaths = @(Get-SweepTempPath)
+if ($Category -contains 'Docker') { Write-Warning 'Docker is report-only: Apply does not change Docker.' }
+$logPath = $null
+if (-not $WhatIfPreference) {
+    New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null
+    $logPath = Join-Path $ReportDir ('apply-{0}-{1}.jsonl' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8))
+}
+$todo = @($rep.items | Where-Object { $_.Class -eq 'regenerable' -and $_.Category -in $Category -and $_.Category -in @('BuildOutput', 'Temp') })
 $results = New-Object System.Collections.Generic.List[object]
-$build = @($todo | Where-Object { $_.Category -eq 'BuildOutput' })
-$temp = @($todo | Where-Object { $_.Category -eq 'Temp' })
-if ($build.Count -gt 0) {
-    foreach ($r in (Remove-StaleArtifact -Items $build -Roots @($rep.roots) -MinAgeDays ([int]$rep.minAgeDays) -LogPath $logPath -Confirm:$false @procArgs)) { $results.Add($r) }
-}
-if ($temp.Count -gt 0) {
-    foreach ($r in (Remove-StaleArtifact -Items $temp -Roots @($rep.roots) -MinAgeDays ([int]$rep.tempMinAgeDays) -LogPath $logPath -Confirm:$false @procArgs)) { $results.Add($r) }
-}
-if ($rep.docker -and $rep.docker.Available) {
-    $plan = Get-StaleDockerPlan -DockerPath $DockerPath -AllowRunnerEngine:$AllowDockerRunnerEngine
-    $dr = Invoke-StaleDockerPrune -Plan $plan -Confirm:$false
-    ($dr | ConvertTo-Json -Compress) | Add-Content -LiteralPath $logPath -Encoding UTF8
-    Write-Output ("docker: {0}" -f $dr.Result)
+if ($todo.Count -gt 0) {
+    $removeArgs = @{ Items = $todo; Roots = $Roots; TempPaths = $tempPaths; MinAgeDays = $MinAgeDays; TempMinAgeDays = $TempMinAgeDays; Confirm = $false }
+    if ($logPath) { $removeArgs.LogPath = $logPath }
+    foreach ($r in (Remove-StaleArtifact @removeArgs @procArgs)) { $results.Add($r) }
 }
 $freed = ($results | Measure-Object FreedGB -Sum).Sum
-$bad = @($results | Where-Object { $_.Result -like 'partial*' })
-$results | Group-Object Result | ForEach-Object { '{0,-44} n={1,5} freedGB={2,8:N2}' -f $_.Name, $_.Count, ($_.Group | Measure-Object FreedGB -Sum).Sum }
-Write-Output ("freed: {0:N2} GB; log: {1}" -f $freed, $logPath)
+$bad = @($results | Where-Object { $_.Result -like 'partial*' -or $_.Result -like 'refused*' })
+$results | Group-Object Result | ForEach-Object { '{0,-60} n={1,5} freedGB={2,8:N2}' -f $_.Name, $_.Count, ($_.Group | Measure-Object FreedGB -Sum).Sum }
+Write-Output ("freed: {0:N2} GB; log: {1}" -f $freed, $(if ($logPath) { $logPath } else { '(none, -WhatIf)' }))
 if ($bad.Count -gt 0) { exit 3 }
 exit 0

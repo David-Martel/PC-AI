@@ -617,7 +617,8 @@ function Find-StaleTempEntry {
     )
     Initialize-SweepNative
     $cut = $Now.AddDays(-$MinAgeDays)
-    $keepName = '(?i)(preserve|bundle|\.bak|bak-|keep|evidence|asio|backup|ledger|evtx|custody|\.sweep-[0-9a-f]{8}$)'
+    # Names disk-reclaim protected on 2026-12-07 (claude scratch, asio_sdk per LEARNED_RULES 153, tool caches that rebuild slowly or hold live state)
+    $keepName = '(?i)(preserve|bundle|\.bak|bak-|keep|evidence|asio|backup|ledger|evtx|custody|\.sweep-[0-9a-f]{8}$|^(claude|DockerDesktop|codex-uv-cache|uv-cache|WinGet|chocolatey|msdtc)$)'
     $cmdlines = @()
     if ($PSBoundParameters.ContainsKey('ProcessCommandLine')) { $cmdlines = @($ProcessCommandLine) }
     else { try { $cmdlines = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "$($_.CommandLine) $($_.ExecutablePath)" }) } catch { } }

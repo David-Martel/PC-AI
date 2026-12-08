@@ -225,6 +225,7 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
         $script:TNew = New-TempEntry 'fresh-dir' -When $script:Now.AddDays(-1)
         $script:TSmall = New-TempEntry 'tiny-dir' -Bytes 100
         $script:TKeep = New-TempEntry 'preserve-me'
+        $script:TTool = New-TempEntry 'uv-cache'
         $script:TGit = New-TempEntry 'has-repo'
         & $script:Git -C $script:TGit init -q 2>&1 | Out-Null
         Set-Age -Path $script:TGit -When $script:Old
@@ -244,6 +245,8 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
         $script:TClass['fresh-dir'] | Should -Be 'active'
         $script:TClass['tiny-dir'] | Should -Be 'small'
         $script:TClass['preserve-me'] | Should -Be 'protected'
+        # Why: uv-cache, WinGet, DockerDesktop, claude, msdtc, chocolatey, codex-uv-cache are on disk-reclaim's skip list.
+        $script:TClass['uv-cache'] | Should -Be 'protected'
         $script:TClass['has-repo'] | Should -Be 'has-git'
         $script:TClass['link-dir'] | Should -Be 'link'
     }

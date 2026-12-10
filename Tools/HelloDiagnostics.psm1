@@ -663,7 +663,7 @@ function Get-EssCameraReadiness {
 function Get-RegistryValueOrNull {
     <#
     .SYNOPSIS
-    Reads one registry value, or returns $null when the key or the value is absent.
+    Reads one registry value, or returns $null when the key or value is absent or the key is empty.
     .DESCRIPTION
     Why: `(Get-ItemProperty $key).Name` throws PropertyNotFoundStrict under
     Set-StrictMode -Version Latest when either is missing, even with
@@ -678,6 +678,7 @@ function Get-RegistryValueOrNull {
     } catch {
         return $null
     }
+    if ($null -eq $item) { return $null }
     $prop = $item.PSObject.Properties[$Name]
     if ($null -eq $prop) { return $null }
     return $prop.Value

@@ -454,6 +454,26 @@ Describe 'Find-WindowsErrorText' -Tag 'Unit' -Skip:(-not $IsWindows) {
     }
 }
 
+Describe 'Get-RegistryValueOrNull empty provider response' -Tag 'Unit', 'Portable' {
+    # Protects: the passkey probe continues when WinBio has a key with no values.
+    # Detects: dereferencing the absent property object under StrictMode.
+    # Needs: a mocked provider that returns an explicit null property object.
+    # Breadcrumb: Tools/HelloDiagnostics.psm1
+    It 'returns null when a registry key yields no properties under StrictMode' {
+        Mock Get-ItemProperty -ModuleName HelloDiagnostics { return $null }
+
+        $result = & (Get-Module HelloDiagnostics) {
+            Set-StrictMode -Version Latest
+            Get-RegistryValueOrNull -Path 'Fixture:\empty-key' -Name 'LastBioUseTime'
+        }
+
+        [object]::ReferenceEquals($null, $result) | Should -BeTrue
+        Should -Invoke Get-ItemProperty -ModuleName HelloDiagnostics -Times 1 -Exactly -Scope It -ParameterFilter {
+            $LiteralPath -eq 'Fixture:\empty-key'
+        }
+    }
+}
+
 Describe 'Get-RegistryValueOrNull' -Tag 'Unit' -Skip:(-not $IsWindows) {
     # Why: the probe read WinBio's LastBioUseTime as
     # (Get-ItemProperty $key).LastBioUseTime. Under Set-StrictMode -Version Latest

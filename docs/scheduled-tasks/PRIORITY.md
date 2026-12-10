@@ -4,7 +4,8 @@ Part of the [scheduled task documentation](LAUNCHER.md) ([registry](TASK_REGISTR
 [`Tools/Set-ScheduledTaskPriority.ps1`](../../Tools/Set-ScheduledTaskPriority.ps1), policy
 [`Config/scheduled-tasks/priority-policy.json`](../../Config/scheduled-tasks/priority-policy.json), installer
 [`Install-PcaiLinkHealthTrigger.ps1`](../../Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1), tests
-[`Tests/Unit/ScheduledTaskPriority.Tests.ps1`](../../Tests/Unit/ScheduledTaskPriority.Tests.ps1).
+[`Tests/Unit/ScheduledTaskPriority.Tests.ps1`](../../Tests/Unit/ScheduledTaskPriority.Tests.ps1) and
+[`Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1`](../../Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1).
 
 ## Install, run, test
 
@@ -12,11 +13,18 @@ Part of the [scheduled task documentation](LAUNCHER.md) ([registry](TASK_REGISTR
 pwsh -NoProfile -File Tools\Set-ScheduledTaskPriority.ps1            # preview (default; changes nothing)
 pwsh -NoProfile -File Tools\Set-ScheduledTaskPriority.ps1 -Apply     # set the policy priority, backing up each task first
 pwsh -NoProfile -File Tools\Set-ScheduledTaskPriority.ps1 -Revert    # restore the priority recorded in each backup
-Invoke-Pester Tests\Unit\ScheduledTaskPriority.Tests.ps1
+Invoke-Pester -Path @('Tests/Unit/ScheduledTaskPriority.Tests.ps1', 'Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1')
 ```
 
-Backups go to `~\.local\state\task-backups\pre-priority__<task>.xml`. The first backup is kept, so a second `-Apply` cannot
-overwrite the original priority. `Export-ScheduledTask` omits `<Priority>` at the default of 7; a missing element means 7.
+Backups go to `~\.local\state\task-backups\pre-priority__<identity-hash>.xml`. The key is the SHA-256 of the UTF-8,
+invariant-uppercase local computer name, a NUL separator, and the full scheduler path including the task name. The
+tool binds the same key into the XML and publishes the first complete backup without replacing any existing file.
+`Export-ScheduledTask` can omit `<Priority>` at the default of 7. A missing element means 7.
+
+The default Pester run uses XML and scheduler fixtures. The `HostLocal` group requires an explicitly prepared Windows
+test host with the `\PC-AI-Test\` folder, registration access and `PCAI_RUN_SCHEDULER_HOST_TESTS=1`. Only that group
+registers a temporary task, during test execution. The [review register](../../Tests/Unit/scheduled-task-priority-backup-review.json)
+records the source and selector hashes.
 
 ## Why
 
@@ -61,8 +69,11 @@ the backups above, and the result is recorded in the PR.
 
 ## Rollback
 
-`Set-ScheduledTaskPriority.ps1 -Revert` restores each task's priority from its backup; `Unregister`/`Register-ScheduledTask -Xml`
-of the backup XML restores the whole definition. Reverting the PR removes the policy and the installer default change.
+`Set-ScheduledTaskPriority.ps1 -Revert` restores each task's priority from the backup bound to that host and task.
+The backup remains available after rollback. An older backup with a flattened task name and no identity binding is
+preserved for manual inspection. The tool stops for that task until its original state can be confirmed. The native
+task definition in the backup can support whole-task recovery after the intended host and task have been independently
+verified. Reverting the PR removes the policy and the installer default change.
 
 ## Related
 

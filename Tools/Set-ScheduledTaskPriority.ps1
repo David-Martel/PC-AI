@@ -11,7 +11,8 @@ priority 6 (Normal); bulk tasks keep 7.
 
 The tool changes ONLY Settings.Priority of the tasks named in the policy. Triggers, principal, actions, time limits and run
 history are untouched (Set-ScheduledTask updates in place). Before any change the task XML is exported to
-<BackupDir>\pre-priority__<task>.xml; -Revert sets each task back to the priority recorded in its newest backup.
+<BackupDir>\pre-priority__<identity-hash>.xml. The first backup is bound to the local host and full task path.
+-Revert restores the priority recorded in that backup.
 
 Default is a preview: nothing changes without -Apply or -Revert. A task named in the policy that does not exist on this host
 is reported and skipped (the policy is fleet-wide; hosts differ).
@@ -19,7 +20,7 @@ is reported and skipped (the policy is fleet-wide; hosts differ).
 .PARAMETER PolicyPath  Policy file. Default: Config/scheduled-tasks/priority-policy.json.
 .PARAMETER BackupDir   Where task XML backups go. Default: ~\.local\state\task-backups.
 .PARAMETER Apply       Make the changes.
-.PARAMETER Revert      Restore the priority recorded in each task's newest pre-priority backup.
+.PARAMETER Revert      Restore the priority recorded in each task's first bound pre-priority backup.
 .PARAMETER DryRun      Same as the default preview; accepted for the repo CLI contract. The long form --DryRun is also accepted.
 .PARAMETER Help        Print this help. -h and --help are also accepted.
 
@@ -30,8 +31,8 @@ is reported and skipped (the policy is fleet-wide; hosts differ).
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$PolicyPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Config\scheduled-tasks\priority-policy.json'),
-    [string]$BackupDir = (Join-Path $env:USERPROFILE '.local\state\task-backups'),
+    [string]$PolicyPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Config/scheduled-tasks/priority-policy.json'),
+    [string]$BackupDir = (Join-Path $HOME '.local/state/task-backups'),
     [switch]$Apply,
     [switch]$Revert,
     [switch]$DryRun,
@@ -59,44 +60,116 @@ if (-not (Test-Path -LiteralPath $PolicyPath -PathType Leaf)) { throw "Policy no
 $policy = Get-Content -LiteralPath $PolicyPath -Raw | ConvertFrom-Json
 if ($policy.schemaVersion -ne 1) { throw "Unsupported policy schemaVersion: $($policy.schemaVersion)" }
 foreach ($entry in $policy.tasks) {
+    if ($entry.path -isnot [string] -or $entry.path -notmatch '^\\(?:[^\\/*?]+\\)*$' -or
+        $entry.name -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.name) -or $entry.name -match '[\\/*?]') {
+        throw 'Each policy entry needs an exact task name and absolute task folder with trailing backslash.'
+    }
     # ConvertFrom-Json yields Int64 for JSON integers, so test for either integer type.
     if ($entry.priority -isnot [int] -and $entry.priority -isnot [long]) { throw "Invalid priority for $($entry.name): $($entry.priority) (an integer 0 to 10)" }
     if ($entry.priority -lt 0 -or $entry.priority -gt 10) { throw "Invalid priority for $($entry.name): $($entry.priority) (0 to 10)" }
     if ([string]::IsNullOrWhiteSpace($entry.reason)) { throw "Policy entry $($entry.name) has no reason" }
 }
 
-function Get-BackupFile([string]$Name) {
-    $stem = ($Name -replace '[^A-Za-z0-9._-]', '_')
-    Join-Path $BackupDir "pre-priority__$stem.xml"
+function Get-TaskBackupKey([string]$TaskIdentity) {
+    $identity = "$([Environment]::MachineName)`0$TaskIdentity".ToUpperInvariant()
+    $bytes = [Text.Encoding]::UTF8.GetBytes($identity)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha256.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+    finally { $sha256.Dispose() }
+}
+
+function Get-TaskXmlPriority([xml]$Document) {
+    $namespace = [Xml.XmlNamespaceManager]::new($Document.NameTable)
+    $namespace.AddNamespace('task', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    if (-not $Document.SelectSingleNode('/task:Task', $namespace)) { throw 'Backup XML is not a scheduled task definition.' }
+    $settings = $Document.SelectNodes('/task:Task/task:Settings', $namespace)
+    $values = $Document.SelectNodes('/task:Task/task:Settings/task:Priority', $namespace)
+    if ($settings.Count -gt 1 -or $values.Count -gt 1) { throw 'Backup XML has duplicate task settings or priority.' }
+    # Export-ScheduledTask can omit the default priority.
+    if ($values.Count -eq 0) { return 7 }
+    $priority = 0
+    if (-not [int]::TryParse($values[0].InnerText, [ref]$priority) -or $priority -lt 0 -or $priority -gt 10) {
+        throw 'Backup XML priority must be an integer from 0 through 10.'
+    }
+    $priority
+}
+
+function Read-TaskBackupPriority([string]$Path, [string]$Key) {
+    $document = [xml]::new()
+    $reader = [Xml.XmlReader]::Create($Path)
+    try { $document.Load($reader) } finally { $reader.Dispose() }
+    $markers = $document.SelectNodes('/processing-instruction("pcai-priority-backup")')
+    if ($markers.Count -ne 1 -or $markers[0].Value -cne "v1 $Key") {
+        throw "Scheduled task backup identity does not match the task and host: $Path"
+    }
+    Get-TaskXmlPriority $document
+}
+
+function Save-FirstTaskBackup([string]$Path, [string]$Key, [object]$Task) {
+    $exports = @(Export-ScheduledTask -InputObject $Task)
+    if ($exports.Count -ne 1) { throw 'Expected one XML export for the selected task.' }
+    $document = [xml]$exports[0]
+    $null = Get-TaskXmlPriority $document
+    $marker = $document.CreateProcessingInstruction('pcai-priority-backup', "v1 $Key")
+    $null = $document.InsertBefore($marker, $document.DocumentElement)
+
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
+    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.pending'
+    $stream = [IO.File]::Open($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+        try {
+            $document.Save($stream)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        [IO.File]::Move($temporary, $Path, $false)
+    } finally { [IO.File]::Delete($temporary) }
 }
 
 $mode = if ($Apply) { 'apply' } elseif ($Revert) { 'revert' } else { 'preview' }
+if ($Apply -or $Revert) {
+    $provider = $null
+    $drive = $null
+    $backupRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BackupDir, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem') { throw 'BackupDir must be on the filesystem.' }
+}
 $rows = foreach ($entry in $policy.tasks) {
-    $task = Get-ScheduledTask -TaskPath $entry.path -TaskName $entry.name -ErrorAction SilentlyContinue
-    if (-not $task) { [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $null; Target = $entry.priority; Action = 'skipped: not on this host' }; continue }
+    $requestedIdentity = "$($entry.path)$($entry.name)"
+    $resolvedTasks = @(Get-ScheduledTask -TaskPath $entry.path -TaskName $entry.name -ErrorAction SilentlyContinue)
+    if ($resolvedTasks.Count -eq 0) { [pscustomobject]@{ Task = $requestedIdentity; Current = $null; Target = $entry.priority; Action = 'skipped: not on this host' }; continue }
+    $task = $resolvedTasks[0]
+    if ($resolvedTasks.Count -ne 1 -or
+        -not [string]::Equals($task.TaskPath, $entry.path, [StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($task.TaskName, $entry.name, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Scheduler did not resolve one exact task for $requestedIdentity."
+    }
+    $identity = "$($task.TaskPath)$($task.TaskName)"
     $current = [int]$task.Settings.Priority
-    $backup = Get-BackupFile "$($entry.path)$($entry.name)"
+    if (-not $Revert -and $current -eq $entry.priority) { [pscustomobject]@{ Task = $requestedIdentity; Current = $current; Target = $entry.priority; Action = 'unchanged' }; continue }
+    if (-not ($Apply -or $Revert)) { [pscustomobject]@{ Task = $requestedIdentity; Current = $current; Target = $entry.priority; Action = 'would change' }; continue }
+
+    $key = Get-TaskBackupKey $identity
+    $backup = Join-Path $backupRoot "pre-priority__$key.xml"
+    $hasBackup = Test-Path -LiteralPath $backup
+    $legacyStem = $identity -replace '[^A-Za-z0-9._-]', '_'
+    if (-not $hasBackup -and (Test-Path -LiteralPath (Join-Path $backupRoot "pre-priority__$legacyStem.xml"))) {
+        throw "An unbound legacy backup for $identity needs separate review before changing the task. The file was preserved."
+    }
     if ($Revert) {
-        if (-not (Test-Path -LiteralPath $backup -PathType Leaf)) { [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $current; Target = $null; Action = 'skipped: no backup' }; continue }
-        # Export-ScheduledTask omits <Priority> when it is the default, 7, so a missing element means 7.
-        $backupSettings = ([xml](Get-Content -LiteralPath $backup -Raw)).Task.Settings
-        $recorded = if ($backupSettings.PSObject.Properties['Priority']) { [int]$backupSettings.Priority } else { 7 }
-        if ($recorded -eq $current) { [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $current; Target = $recorded; Action = 'unchanged' }; continue }
+        if (-not $hasBackup) { [pscustomobject]@{ Task = $requestedIdentity; Current = $current; Target = $null; Action = 'skipped: no backup' }; continue }
+        $recorded = Read-TaskBackupPriority $backup $key
+        if ($recorded -eq $current) { [pscustomobject]@{ Task = $requestedIdentity; Current = $current; Target = $recorded; Action = 'unchanged' }; continue }
         $settings = $task.Settings; $settings.Priority = $recorded
-        Set-ScheduledTask -TaskPath $entry.path -TaskName $entry.name -Settings $settings | Out-Null
-        [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $current; Target = $recorded; Action = 'reverted' }
+        Set-ScheduledTask -TaskPath $task.TaskPath -TaskName $task.TaskName -Settings $settings | Out-Null
+        [pscustomobject]@{ Task = $requestedIdentity; Current = $current; Target = $recorded; Action = 'reverted' }
         continue
     }
-    if ($current -eq $entry.priority) { [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $current; Target = $entry.priority; Action = 'unchanged' }; continue }
-    if (-not $Apply) { [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $current; Target = $entry.priority; Action = 'would change' }; continue }
-    [void](New-Item -ItemType Directory -Path $BackupDir -Force)
-    # Keep the FIRST backup: it records the original priority, which a second Apply must not overwrite.
-    if (-not (Test-Path -LiteralPath $backup -PathType Leaf)) { Export-ScheduledTask -TaskPath $entry.path -TaskName $entry.name | Set-Content -LiteralPath $backup -Encoding utf8NoBOM }
+    if ($hasBackup) { $null = Read-TaskBackupPriority $backup $key }
+    else { Save-FirstTaskBackup $backup $key $task }
     $settings = $task.Settings; $settings.Priority = [int]$entry.priority
-    Set-ScheduledTask -TaskPath $entry.path -TaskName $entry.name -Settings $settings | Out-Null
-    $after = [int](Get-ScheduledTask -TaskPath $entry.path -TaskName $entry.name).Settings.Priority
-    if ($after -ne $entry.priority) { throw "Set-ScheduledTask reported success but $($entry.path)$($entry.name) is at priority $after, not $($entry.priority)." }
-    [pscustomobject]@{ Task = "$($entry.path)$($entry.name)"; Current = $current; Target = $entry.priority; Action = 'changed' }
+    Set-ScheduledTask -TaskPath $task.TaskPath -TaskName $task.TaskName -Settings $settings | Out-Null
+    $after = [int](Get-ScheduledTask -TaskPath $task.TaskPath -TaskName $task.TaskName).Settings.Priority
+    if ($after -ne $entry.priority) { throw "Set-ScheduledTask reported success but $requestedIdentity is at priority $after, not $($entry.priority)." }
+    [pscustomobject]@{ Task = $requestedIdentity; Current = $current; Target = $entry.priority; Action = 'changed' }
 }
 "mode: $mode ($PolicyPath)"
 $rows

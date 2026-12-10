@@ -3,18 +3,7 @@
 # Why these exist: Task Scheduler's default priority 7 is BELOW_NORMAL. On a host kept busy by other agents, a
 # BelowNormal watchdog is starved and its check runs late or is killed by its own timeout. The change gives the watchdog
 # class priority 6 (Normal) and leaves bulk tasks at 7. Each group below says what it protects and what would break it.
-# The live-task group registers a throwaway task under \PC-AI-Test\ that has no trigger and never runs, then removes it.
-
-BeforeDiscovery {
-    $script:CanRegister = $false
-    try {
-        $probe = 'psaccel-probe-' + [guid]::NewGuid().ToString('N')
-        $a = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0'
-        Register-ScheduledTask -TaskPath '\PC-AI-Test\' -TaskName $probe -Action $a -ErrorAction Stop | Out-Null
-        Unregister-ScheduledTask -TaskPath '\PC-AI-Test\' -TaskName $probe -Confirm:$false -ErrorAction Stop
-        $script:CanRegister = $true
-    } catch { $script:CanRegister = $false }
-}
+# Opt-in host tests register a throwaway task under \PC-AI-Test\ with no trigger, then remove it.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '..\Helpers\Import-PcaiTestModule.ps1')
@@ -27,8 +16,10 @@ BeforeAll {
 }
 
 Describe 'Installer task definitions carry the watchdog priority' -Tag 'Unit', 'Portable' {
+    # Selectors: every XML definition case in this group.
     # Protects: the priority of the tasks Install-PcaiLinkHealthTrigger.ps1 registers.
     # Detects: a regression to the hard-coded 7, which leaves these health checks BelowNormal.
+    # Needs: PowerShell 7 and the installer definitions. Scheduler access is unnecessary.
     # Breadcrumb: Install-PcaiLinkHealthTrigger.ps1 New-PcaiTaskXml and Get-PcaiTaskSpec.
     BeforeAll {
         $script:Common = @{ Description = 'd'; Command = 'pwsh.exe'; Arguments = '-File x.ps1'; Principal = 'User'; UserId = 'DOMAIN\user' }
@@ -46,7 +37,7 @@ Describe 'Installer task definitions carry the watchdog priority' -Tag 'Unit', '
     It 'registers <Name> at priority 6' -ForEach @(
         @{ Name = 'LinkHealth'; System = $false }, @{ Name = 'ToolingHealth'; System = $false }, @{ Name = 'LinkHealthSystem'; System = $true }
     ) {
-        $params = @{ BinDir = 'C:\bin'; Pwsh = 'pwsh.exe'; UserId = 'DOMAIN\user'; Components = @('LinkHealth', 'ToolingHealth') }
+        $params = @{ BinDir = (Join-Path $TestDrive 'bin'); Pwsh = 'pwsh.exe'; UserId = 'DOMAIN\user'; Components = @('LinkHealth', 'ToolingHealth') }
         if ($System) { $params.SystemTask = $true }
         $spec = @(Get-PcaiTaskSpec @params | Where-Object Name -eq $Name)
         $spec.Count | Should -Be 1
@@ -55,8 +46,11 @@ Describe 'Installer task definitions carry the watchdog priority' -Tag 'Unit', '
 }
 
 Describe 'Priority policy file' -Tag 'Unit', 'Portable' {
-    # Protects: the list the tool applies. Detects: an entry that would apply an out-of-range or unexplained priority, a
-    # duplicate (the second would silently win), or a bulk task slipped into the watchdog class.
+    # Selectors: every policy validation case in this group.
+    # Protects: the scope of the watchdog priority policy.
+    # Detects: an unjustified or duplicate entry, an incorrect priority, or a bulk task in the watchdog class.
+    # Needs: the checked-in JSON policy.
+    # Breadcrumb: Config/scheduled-tasks/priority-policy.json and Tools/Set-ScheduledTaskPriority.ps1 policy validation.
     BeforeAll { $script:Policy = Get-Content -LiteralPath $script:PolicyFile -Raw | ConvertFrom-Json }
     It 'is schema version 1 and names the five watchdog tasks' {
         $script:Policy.schemaVersion | Should -Be 1
@@ -75,7 +69,11 @@ Describe 'Priority policy file' -Tag 'Unit', 'Portable' {
 }
 
 Describe 'Set-ScheduledTaskPriority.ps1 input checks' -Tag 'Unit', 'Portable' {
-    # Protects: against a typo in the policy changing a task to a wrong priority. Detects: a validator that lets one through.
+    # Selectors: every input and help case in this group.
+    # Protects: rejecting invalid invocation or policy inputs before scheduler access.
+    # Detects: an unsupported schema, invalid priority, absent rationale, conflicting mode, or broken help.
+    # Needs: PowerShell 7 and Pester TestDrive.
+    # Breadcrumb: Tools/Set-ScheduledTaskPriority.ps1 CLI and policy validation.
     It 'rejects a priority above 10' {
         $p = Join-Path $TestDrive 'bad.json'
         '{"schemaVersion":1,"tasks":[{"path":"\\","name":"X","priority":11,"reason":"r"}]}' | Set-Content $p
@@ -99,15 +97,17 @@ Describe 'Set-ScheduledTaskPriority.ps1 input checks' -Tag 'Unit', 'Portable' {
     }
 }
 
-Describe 'Set-ScheduledTaskPriority.ps1 on a live throwaway task' -Tag 'HostLocal' -Skip:(-not $script:CanRegister) {
-    # Protects: that Apply changes ONLY the priority, keeps the first backup, and Revert undoes it. Detects: a tool that
-    # reports success without changing the task (it re-reads the task), that overwrites the original backup on a second
-    # Apply, or that alters triggers or actions. The throwaway task has no trigger and never runs.
+Describe 'Set-ScheduledTaskPriority.ps1 on a live throwaway task' -Tag 'HostLocal' -Skip:(-not ($IsWindows -and $env:PCAI_RUN_SCHEDULER_HOST_TESTS -ceq '1')) {
+    # Selectors: every opted-in Task Scheduler case in this group.
+    # Protects: safe preview, priority-only Apply, preservation of the first backup, and rollback.
+    # Detects: scheduler state disagreeing with the tool output, backup overwrite, or a changed action.
+    # Needs: an explicitly opted-in Windows host with permission to register a triggerless task under \PC-AI-Test\.
+    # Breadcrumb: Tools/Set-ScheduledTaskPriority.ps1 preview, Apply and Revert.
     BeforeAll {
         $script:Name = 'psaccel-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
         $a = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0'
         $s = New-ScheduledTaskSettingsSet; $s.Priority = 7
-        Register-ScheduledTask -TaskPath $script:TestPath -TaskName $script:Name -Action $a -Settings $s | Out-Null
+        Register-ScheduledTask -TaskPath $script:TestPath -TaskName $script:Name -Action $a -Settings $s -ErrorAction Stop | Out-Null
         $script:Backups = Join-Path $TestDrive 'backups'
         $script:Pol = Join-Path $TestDrive 'live.json'
         (@{ schemaVersion = 1; tasks = @(

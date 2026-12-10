@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "base_commit": "551fd9ad0ca86ba77f3848842599ed0417267253",
+  "hash_normalization": "UTF-8 with CRLF converted to LF. Describe spans cover all cases in the named block. It spans include the leading rationale and every parametrized case. Spans include their final LF.",
+  "paths": {
+    "source": { "path": "Tools/Set-ScheduledTaskPriority.ps1", "sha256": "5230b17c587c41841f896f6ce15b42969210fab9b7b47740d1ff69dccfa7d0b3" },
+    "installer": { "path": "Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1", "sha256": "9964a3a23e3c27a9cd210d4ec98249d3476a8d5921776384f0e0387ebe742bcd" },
+    "policy": { "path": "Config/scheduled-tasks/priority-policy.json", "sha256": "a96a53a7b88bce03b1c552c729ece168e44c419fec362e2224bd311f6c2fbea3" },
+    "priority_tests": { "path": "Tests/Unit/ScheduledTaskPriority.Tests.ps1", "sha256": "8519312b0d020c922a77754dbf18492d47b7a72645343d7254e37263e3c3618d" },
+    "backup_tests": { "path": "Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1", "sha256": "2c0ab0741faad567d7eb1f97955e98194f40c984e297d3fbbd09cac99340ef58" }
+  },
+  "independent_review": {
+    "reviewer": "/root/pcai_pr_review",
+    "reviewer_type": "independent Codex technical source review on Gen9",
+    "reviewed_utc": "2026-12-10",
+    "scope": "Compared the exact reviewed source and fixture files. Verified the backup controls for exact task binding, immutable first publication, old-name collisions, refusal of unrelated or legacy XML, and retained rollback custody. The HostLocal disposition covers the default discovery gate only. No Windows scheduler was used for review."
+  },
+  "reviews": [
+    {
+      "path_key": "priority_tests",
+      "selector": "Installer task definitions carry the watchdog priority",
+      "selector_sha256": "bbbe4aad9ad344fa35469a9eacea8776d8af3dd47f70a62dcbd7c04285ccce7e",
+      "disposition": "unreviewed",
+      "author_validation": "All six installer XML fixtures passed on Windows and Ubuntu under WSL."
+    },
+    {
+      "path_key": "priority_tests",
+      "selector": "Priority policy file",
+      "selector_sha256": "7a0136d3825e2dadfb80d0a88e36c6afc328558cb4362491e5257b34cfe03acd",
+      "disposition": "unreviewed",
+      "author_validation": "All three policy definitions passed on Windows and Ubuntu under WSL."
+    },
+    {
+      "path_key": "priority_tests",
+      "selector": "Set-ScheduledTaskPriority.ps1 input checks",
+      "selector_sha256": "c96481ca6921f1204f074b64aa0bc66278c254937b0e66a35ce71930f688b471",
+      "disposition": "unreviewed",
+      "author_validation": "All five input and help cases passed on Windows and Ubuntu under WSL."
+    },
+    {
+      "path_key": "priority_tests",
+      "selector": "Set-ScheduledTaskPriority.ps1 on a live throwaway task",
+      "selector_sha256": "8066858dfda7451738ef194ac0ac5c8193452922bbe23b8232b5ec254dd09fc5",
+      "disposition": "keep",
+      "review_scope": "Static review of the Windows and explicit opt-in discovery gate. The live scheduler cases remain unqualified.",
+      "author_validation": "The four native cases were skipped on both hosts by design. In a discovery-only control with scheduler stubs, the former implementation reached the fake registration once and the candidate made zero registration or removal calls. Both discovered 18 total selectors from the file."
+    },
+    {
+      "path_key": "backup_tests",
+      "selector": "keeps and restores distinct first backups for ambiguous old names",
+      "selector_sha256": "784eda46e8685118eece3dafdba16ed59345fb3ce64528334a0b6037cb1895d5",
+      "disposition": "keep",
+      "author_validation": "Old code created one backup for two different tasks. The candidate kept two distinct original priorities, including the implicit default of 7, and neither repeat Apply nor Revert changed either backup hash."
+    },
+    {
+      "path_key": "backup_tests",
+      "selector": "refuses another task backup before any <Mode>",
+      "selector_sha256": "a5856138f4bb2750002c5151c5eacb2cd2f2fd13e930d3df3a876f75b8057e28",
+      "disposition": "keep",
+      "author_validation": "The old Apply and Revert accepted the other task's valid XML. Both candidate modes rejected its identity with zero settings calls and unchanged priorities."
+    },
+    {
+      "path_key": "backup_tests",
+      "selector": "preserves a legacy backup and refuses <Mode> without a bound backup",
+      "selector_sha256": "f7351ee97911b25a0d309f293037cc24b16fae9d780aa6837a7e69cb7e53ff0d",
+      "disposition": "keep",
+      "author_validation": "The old Apply and Revert accepted an unbound legacy filename. Both candidate modes kept its original digest and stopped before settings calls."
+    }
+  ],
+  "author_validation_date": "2026-12-10",
+  "mocked_scheduler": {
+    "before": "The five added fixture cases failed on the previous implementation as intended.",
+    "windows_after": "19 passed, 0 failed, 4 opted-in Windows cases skipped.",
+    "ubuntu_wsl_after": "19 passed, 0 failed, 4 opted-in Windows cases skipped."
+  }
+}

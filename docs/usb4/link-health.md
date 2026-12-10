@@ -16,6 +16,8 @@ installs, updates and removes those triggers. It also installs the profile and t
 [link health and triggers](../../Tests/Unit/PcaiLinkHealth.Tests.ps1), with
 [source route](../../Tests/Unit/pcai-link-health-source-route-review.json) and
 [payload publication](../../Tests/Unit/pcai-link-health-payload-review.json) reviews.
+The [priority review](../../Tests/Unit/pcai-link-health-priority-review.json)
+binds the Windows task XML controls to the installer.
 
 The [tooling check](../../Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1)
 resolves directory links above each checkout as well as links on the checkout
@@ -70,6 +72,12 @@ restoring a known-good payload.
 | Windows, SYSTEM (owner opt-in, `-System`) | `\PC-AI\LinkHealthSystem` | boot (+1 min) and the same events, in Apply mode |
 | Linux, systemd --user | `pcai-link-health.timer`, `pcai-link-health-monitor.service` | user-manager start (+60 s), every 30 min, and any link or address change on a `thunderbolt-net` interface (`ip -o monitor link address`; one run 10 s after the first event of a burst, not delayed by unrelated veth churn) |
 | Linux, systemd --user | `pcai-tooling-health.timer` | user-manager start (+2 min), every 4 h |
+
+Windows installations set Task Scheduler priority 6 (Normal) for `LinkHealth`,
+`ToolingHealth`, and the opt-in `LinkHealthSystem`. The health checks can then
+compete with other Normal-priority processes on busy workstations. A task built
+without a priority override uses the scheduler default of 7 (BelowNormal).
+The definition is used on installation or re-registration.
 
 The Windows event sources were checked against real USB4NET plug history on dtm-p1gen9
 (2026-11-21), not only against documentation:

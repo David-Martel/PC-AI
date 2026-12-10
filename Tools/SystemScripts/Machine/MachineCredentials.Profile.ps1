@@ -1,5 +1,6 @@
 # Global wrappers dot-sourced by the PowerShell profile. Each imports ~/.machine/MachineCredentials.psm1 only when
-# invoked, so profile startup performs no vault access. Fleet RDP runbook: docs/windows-fleet-rdp.md.
+# invoked, so profile startup performs no vault access. Fleet RDP diagnostics runbook: docs/windows-fleet-rdp.md; stored
+# TERMSRV/* credentials and .rdp files come from headscale-ops (fleet/fleet-access/README.md).
 
 function global:Get-MachineFirmwareCredential {
     <#
@@ -58,22 +59,6 @@ function global:Get-MachineRdpCredential {
     param([Parameter(Position = 0)][Alias('Machine')][string]$Profile = 'minisforum-ms01', [switch]$AsCredential)
     Import-Module (Join-Path $env:USERPROFILE '.machine\MachineCredentials.psm1') -Global -ErrorAction Stop
     MachineCredentials\Get-MachineRdpCredential @PSBoundParameters
-}
-
-function global:Start-FleetDesktop {
-    <#
-    .SYNOPSIS
-    Opens a fleet RDP profile: creates the .rdp if missing, refreshes TERMSRV/<address> from Bitwarden, starts mstsc.
-    .EXAMPLE
-    Start-FleetDesktop dtm-work
-    .EXAMPLE
-    Start-FleetDesktop dtm-work-msa
-    #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = '-WhatIf and -Confirm are forwarded in PSBoundParameters to Start-MachineDesktop, which calls ShouldProcess.')]
-    [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Position = 0)][Alias('Machine')][string]$Profile = 'dtm-work', [switch]$SkipCredentialRefresh)
-    Import-Module (Join-Path $env:USERPROFILE '.machine\MachineCredentials.psm1') -Global -ErrorAction Stop
-    MachineCredentials\Start-MachineDesktop @PSBoundParameters
 }
 
 function global:Test-FleetRdpReadiness {

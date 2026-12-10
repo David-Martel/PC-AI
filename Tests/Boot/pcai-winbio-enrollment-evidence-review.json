@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "reviewedAtUtc": "2026-12-10T19:23:23Z",
+  "reviewedAtUtc": "2026-12-10T19:44:01Z",
   "reviewer": "pcai_pr_review",
   "reviewerType": "independent technical agent",
   "sourceBaseline": "7ac169debdee11896e13d173c7de7cd837e5000e",
   "hashConvention": "SHA-256 of UTF-8 LF file text and the exact Pester It AST extent.",
   "sourceBindings": {
     "Tools/Test-HardwareHealth.ps1": "adaf3161387203c224cc92f26844d2302218a4b42fe3c6998ad0133c16795e02",
-    "Tests/Boot/HardwareHealth.Tests.ps1": "b49af229abbc487bf348fcae8f153c901dd6c41b4a1a39f9e14d6fdcab53ce91"
+    "Tests/Boot/HardwareHealth.Tests.ps1": "f81864c2a4109f4e213f51beeda157de3389705f7cb82c70a86805aa7efb4856"
   },
-  "reviewScope": "The reviewer independently ran the extracted production function against a command-shadow registry provider. Denied, missing, malformed and unrecognized inputs stayed unknown. UInt32 zero and Int32 face and fingerprint values gave the corresponding affirmative evidence. Both PowerShell files parsed without errors. These controls inspect no actual credential state.",
+  "reviewScope": "The reviewer independently ran the extracted production function against a command-shadow registry provider. Denied, missing, malformed and unrecognized inputs stayed unknown. UInt32 zero and Int32 face and fingerprint values gave the corresponding affirmative evidence. Both PowerShell files parsed without errors. The follow-up uses separate path segments for portable test discovery. The reviewer verified the file binding and both unchanged selector extents. These controls inspect no actual credential state.",
   "failingControl": "Running the original production statements with a simulated unreadable current-user WinBio entry emitted INFO with no biometric factor enrolled.",
   "selectors": [
     {

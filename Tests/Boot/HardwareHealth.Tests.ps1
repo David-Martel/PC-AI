@@ -3,7 +3,7 @@
 
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    $script:ToolPath = Join-Path $script:RepoRoot 'Tools\Test-HardwareHealth.ps1'
+    $script:ToolPath = Join-Path $script:RepoRoot 'Tools' 'Test-HardwareHealth.ps1'
 }
 
 Describe 'WinBio enrollment evidence' -Tag 'Unit', 'Portable' {

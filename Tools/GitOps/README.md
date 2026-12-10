@@ -40,7 +40,7 @@ git -c commit.gpgsign=true -c gpg.format=ssh `
 | Script | Purpose |
 |---|---|
 | `Watch-WorkflowHealth.ps1` | Detect silent CI failures: `startup_failure` (billing/permissions), failures, disabled workflows, Actions-minutes exhaustion → `Reports/gitops/workflow-health-*.json` |
-| `Get-UpstreamReviews.ps1` | Harvest Dependabot + code-scanning alerts + Copilot/Gemini/Jules PR reviews → `Reports/gitops/upstream-reviews-*.json` |
+| `Get-UpstreamReviews.ps1` | Collect Dependabot and code-scanning alerts plus Copilot, Gemini, and other bot reviews in `Reports/gitops/upstream-reviews-*.json` |
 | `Invoke-GitOpsMonitors.ps1` | Runs both, writes a combined snapshot, best-effort posts to the agent-bus (`localhost:8400`). Launched **detached** from the hook so it never blocks. |
 | `Install-GitOpsHooks.ps1` | Installs a non-blocking `pre-push` hook for non-lefthook repos; prints the lefthook snippet otherwise. |
 
@@ -134,15 +134,15 @@ This report-schema correction does not qualify live billing availability or incl
 - [ ] Reconcile legacy *classic* branch protection on any repo that still has it (PC-AI done; it conflicted with the ruleset's 0-approval self-merge).
 
 ## Coordination
-Multiple agents (Claude, Codex, Jules) work these repos. Claim files via the agent-bus `topic=ownership`
+Multiple agents (Claude and Codex) work these repos. Claim files via the agent-bus `topic=ownership`
 before editing shared config; post pushed SHAs so peers rebase, not clobber.
 
 The reusable [GitOps contract workflow](../../.github/workflows/gitops-contracts.yml)
 is a dependency of the existing required ci-gate in [Linux CI](../../.github/workflows/linux-ci.yml)
-under its unchanged trusted-event/runner-enabled condition. It pins this fixture inventory at 66 cases. Intentional case additions or removals require
-a reviewed count update and refreshed [gate bindings](../../Tests/Unit/gitops-ci-review.json).
+under its trusted-event/runner-enabled condition. It pins this fixture inventory at 67 cases. Intentional case additions or removals require
+a reviewed count update and refreshed [gate bindings](../../Tests/Unit/upstream-review-retirement-review.json).
 The workflow downloads the [Pester 5.7.1 package](https://www.powershellgallery.com/packages/Pester/5.7.1)
 directly into runner scratch, checks its SHA-256 before extraction, and imports its manifest from that scratch directory.
 The contract job can start on a clean runner without a registered PowerShellGet repository.
-The gate requires an actual Linux 64-pass/two-skip result; synthetic Linux
-controls do not qualify Linux execution.
+Linux qualification requires an actual result with 65 passes and two platform skips.
+Windows qualification requires 67 passes.

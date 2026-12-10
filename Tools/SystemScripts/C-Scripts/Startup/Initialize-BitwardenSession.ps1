@@ -603,48 +603,40 @@ function Get-BwStatusForSession {
     catch { return 'error' }
 }
 
-function Assert-SessionFileTrusted {
-    <#
-    .SYNOPSIS
-        Throws unless the persisted session file passes the repository's private-input checks.
-    .DESCRIPTION
-        Uses Assert-BitwardenPrivateInput from SecretBackendUtilities.ps1 (leaf file, real ancestry with no links,
-        ACL limited to the current user, SYSTEM and Administrators), loading it from ~\.machine when this standalone
-        startup script runs without it. If the check cannot be had, the file is not trusted.
-    #>
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
-    if (-not (Get-Command Assert-BitwardenPrivateInput -CommandType Function -ErrorAction SilentlyContinue)) {
-        $backend = Join-Path $env:USERPROFILE '.machine\SecretBackendUtilities.ps1'
-        if (Test-Path -LiteralPath $backend -PathType Leaf) { . $backend *> $null }
-    }
-    if (-not (Get-Command Assert-BitwardenPrivateInput -CommandType Function -ErrorAction SilentlyContinue)) {
-        throw 'The private-input check is unavailable, so the session file is not trusted.'
-    }
-    Assert-BitwardenPrivateInput -Path $Path
-}
-
 function Read-TrustedSessionFile {
     <#
     .SYNOPSIS
         Returns the persisted session key, or $null when the file is absent, not a plain file, untrusted or unreadable.
     .DESCRIPTION
-        Never throws: a bad session file must not stop the remaining candidates (User and process variables) from
-        being validated. The key and the underlying error text are never logged.
+        Revalidates the credential backend's open read before returning its text.
+        File failures leave the User and process candidates available. The key and raw errors stay private.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $read = $null
     try {
-        Assert-SessionFileTrusted -Path $Path
-        $text = ([IO.File]::ReadAllText($Path)).Trim()
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf -ErrorAction Stop)) { return $null }
+        $readerCommands = @('Open-CredentialPrivateRead', 'Assert-CredentialPrivateReadCurrent')
+        if (@(Get-Command -Name $readerCommands -CommandType Function -ErrorAction SilentlyContinue).Count -ne $readerCommands.Count) {
+            $backend = Join-Path $env:USERPROFILE '.machine\SecretBackendUtilities.ps1'
+            if (Test-Path -LiteralPath $backend -PathType Leaf -ErrorAction Stop) { . $backend *> $null }
+        }
+        if (@(Get-Command -Name $readerCommands -CommandType Function -ErrorAction SilentlyContinue).Count -ne $readerCommands.Count) {
+            return $null
+        }
+        $read = Open-CredentialPrivateRead -Path $Path
+        Assert-CredentialPrivateReadCurrent -Read $read
+        $text = $read.Text.Trim()
         if ($text) { return $text }
         return $null
     }
     catch {
-        Write-Log 'The persisted Bitwarden session file was skipped (untrusted or unreadable); other sources are still checked' -Level WARNING
+        Write-Verbose 'The persisted Bitwarden session file was inaccessible or untrusted. Session reuse will check the environment.'
         return $null
+    }
+    finally {
+        if ($null -ne $read) { $read.Stream.Dispose() }
     }
 }
 

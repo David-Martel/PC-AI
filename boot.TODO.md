@@ -229,6 +229,20 @@ reproduction, driver review and diagnostic-tool corrections. No keyboard fix is 
 
 Evidence: `Reports/credential-selection-20260912.md`.
 
+## Bitwarden startup session reuse
+
+- [ ] Cover leading and late producer publication and the bounded deadline in the
+  [WSL Docker startup consumer](Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1).
+  Its initial delay is 20 seconds. The [unlock task](Tools/SystemScripts/Machine/Register-BwAutoUnlockTask.ps1)
+  delays startup and may still be running when the consumer makes its readiness check.
+- [ ] Qualify persisted-cache reuse in the scheduled PowerShell host with the
+  [credential backend](Tools/SystemScripts/Machine/SecretBackendUtilities.ps1). The
+  [startup initializer](Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1)
+  falls back to environment candidates when that host cannot load the private reader.
+- [ ] Bound both output streams and process exit on one deadline in the
+  [startup status probe](Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1).
+  Include a fixture where the CLI exits but an inherited pipe stays open.
+
 ## Watchdog window follow-up (2026-09-12)
 
 - [x] Add `-WindowStyle Hidden` to the Process Lasso governor watchdog action.

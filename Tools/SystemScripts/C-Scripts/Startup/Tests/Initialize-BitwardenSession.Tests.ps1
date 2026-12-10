@@ -37,6 +37,17 @@ BeforeAll {
             status    = $Status
         }
     }
+
+    function Open-CredentialPrivateRead {
+        param([string]$Path)
+        if ([IO.Path]::GetDirectoryName($Path) -ne $TestDrive) { throw 'Only fixture files may be read.' }
+        [pscustomobject]@{ Text = [IO.File]::ReadAllText($Path); Stream = [IO.MemoryStream]::new() }
+    }
+
+    function Assert-CredentialPrivateReadCurrent {
+        param($Read)
+        if (-not $Read.Stream.CanRead) { throw 'The fixture handle was closed before verification.' }
+    }
 }
 
 Describe 'Initialize-BitwardenSession Script Structure' {
@@ -526,8 +537,11 @@ Describe 'Session reuse: no login or unlock while a valid session exists' {
         Get-Command Get-ReusableBwSession -ErrorAction Stop | Should -Not -BeNullOrEmpty
     }
 
+    # Protects: preference for the first unlocked candidate in file, User, process order.
+    # Detects: reordering sources or stopping at a locked candidate.
+    # Needs: synthetic private reader and mocked status responses.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Get-ReusableBwSession.
     It 'Get-ReusableBwSession prefers the session file, then the User variable, then the process variable' {
-        Mock Assert-SessionFileTrusted { }   # trust is covered by its own cases; this one pins the order
         $file = Join-Path $TestDrive 'session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         Mock Get-BwStatusForSession { 'unlocked' }
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -Be 'file-key'
@@ -537,8 +551,11 @@ Describe 'Session reuse: no login or unlock while a valid session exists' {
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -Be 'proc-key'
     }
 
+    # Protects: an unlocked result is required for session reuse.
+    # Detects: an accepted candidate with a locked status, regardless of priority.
+    # Needs: synthetic private reader and mocked locked status.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Get-ReusableBwSession.
     It 'Get-ReusableBwSession returns nothing when every candidate is locked (positive control)' {
-        Mock Assert-SessionFileTrusted { }
         $file = Join-Path $TestDrive 'session2.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         Mock Get-BwStatusForSession { 'locked' }
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession 'proc-key' | Should -BeNullOrEmpty
@@ -593,36 +610,104 @@ Describe 'Session reuse: defensive candidate handling (review of PC-AI #505)' {
         Mock Get-BwStatusForSession { if ($Session -in 'user-key', 'file-key') { 'unlocked' } else { 'locked' } }
     }
 
+    # Protects: a directory can never enter the private-file reader.
+    # Detects: probing the directory as a file or failing to check the next candidate.
+    # Needs: TestDrive directory and mocked status response.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
     It 'a directory in place of the session file is skipped and the next candidate is still validated' {
-        Mock Assert-SessionFileTrusted { }
+        Mock Open-CredentialPrivateRead { throw 'A directory is not a readable session file.' }
         Get-ReusableBwSession -SessionFile $TestDrive -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
+        Should -Invoke Open-CredentialPrivateRead -Times 0 -Exactly
     }
 
+    # Protects: reuse of a valid environment session when the cache cannot be inspected.
+    # Detects: a terminating file probe that prevents environment fallback.
+    # Needs: mocked Test-Path and status responses, with no vault access.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
+    It 'continues candidate fallback when the session-file probe is denied' {
+        Mock Test-Path { throw [UnauthorizedAccessException]::new('synthetic denial') } -ParameterFilter {
+            $LiteralPath -like '*denied-probe-session.txt'
+        }
+        $file = Join-Path $TestDrive 'denied-probe-session.txt'
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
+        Should -Invoke Get-BwStatusForSession -Times 1 -Exactly -ParameterFilter { $Session -eq 'user-key' }
+    }
+
+    # Protects: falling back to a usable session when the cache is exclusively held.
+    # Detects: a sharing violation escaping or ending candidate selection.
+    # Needs: exclusive fixture file handle and mocked environment status.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
     It 'an unreadable (locked) session file is skipped and the next candidate is still validated' {
-        Mock Assert-SessionFileTrusted { }
         $file = Join-Path $TestDrive 'locked-session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         $fs = [IO.File]::Open($file, 'Open', 'Read', 'None')
         try { Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key' }
         finally { $fs.Dispose() }
     }
 
+    # Protects: candidate status never receives bytes from a rejected cache.
+    # Detects: admitting the untrusted candidate or stopping environment fallback.
+    # Needs: mocked private-reader refusal and known unlocked fixture candidates.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
     It 'a session file that fails the private-input check is never probed or returned' {
-        Mock Assert-SessionFileTrusted { throw 'untrusted ACL' }
+        Mock Open-CredentialPrivateRead { throw 'untrusted ACL' }
         $file = Join-Path $TestDrive 'untrusted-session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
         Should -Invoke Get-BwStatusForSession -Times 0 -Exactly -ParameterFilter { $Session -eq 'file-key' }
     }
 
+    # Protects: successful use of a trusted and unlocked cache.
+    # Detects: vacuous fail-closed controls when cache reuse is always disabled.
+    # Needs: synthetic private reader and an unlocked file status.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Get-ReusableBwSession.
     It 'a trusted session file is used first (positive control for the two cases above)' {
-        Mock Assert-SessionFileTrusted { }
         $file = Join-Path $TestDrive 'trusted-session.txt'; Set-Content -LiteralPath $file -Value 'file-key'
         Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'file-key'
     }
 
-    It 'Assert-SessionFileTrusted fails closed when the private-input check cannot be loaded' {
-        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'Assert-BitwardenPrivateInput' }
-        Mock Test-Path { $false }
-        { Assert-SessionFileTrusted -Path 'C:\nowhere\session.txt' } | Should -Throw '*not trusted*'
+    # Protects: the identity and lifetime of the read selected by credential custody.
+    # Detects: reopening the path or returning bytes before validating the retained handle.
+    # Needs: opaque mocked read, alternate path bytes and simulated unlocked status.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
+    It 'uses bytes from the same open read that was verified' {
+        $file = Join-Path $TestDrive 'different-path-key.txt'
+        Set-Content -LiteralPath $file -Value 'path-key'
+        $script:FixtureSessionRead = [pscustomobject]@{ Text = " file-key`n"; Stream = [IO.MemoryStream]::new() }
+        Mock Open-CredentialPrivateRead { $script:FixtureSessionRead }
+        Mock Assert-CredentialPrivateReadCurrent { }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'file-key'
+        Should -Invoke Assert-CredentialPrivateReadCurrent -Times 1 -Exactly -ParameterFilter {
+            [object]::ReferenceEquals($Read, $script:FixtureSessionRead)
+        }
+        $script:FixtureSessionRead.Stream.CanRead | Should -BeFalse
+    }
+
+    # Protects: rejecting stale or replaced cache reads and disposing the denied handle.
+    # Detects: using captured bytes after revalidation fails or leaking the retained read.
+    # Needs: mocked read and failing revalidation with a valid synthetic environment candidate.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
+    It 'discards a changed open read and validates the environment instead' {
+        $file = Join-Path $TestDrive 'replaced-session.txt'
+        Set-Content -LiteralPath $file -Value 'file-key'
+        $script:FixtureSessionRead = [pscustomobject]@{ Text = 'file-key'; Stream = [IO.MemoryStream]::new() }
+        Mock Open-CredentialPrivateRead { $script:FixtureSessionRead }
+        Mock Assert-CredentialPrivateReadCurrent { throw 'synthetic identity change' }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
+        Should -Invoke Get-BwStatusForSession -Times 0 -Exactly -ParameterFilter { $Session -eq 'file-key' }
+        $script:FixtureSessionRead.Stream.CanRead | Should -BeFalse
+    }
+
+    # Protects: fallback without a private reader, including older deployed backends.
+    # Detects: opening the file when handle revalidation is unavailable.
+    # Needs: mocked command and backend-path discovery with a valid synthetic environment candidate.
+    # Breadcrumb: ../Initialize-BitwardenSession.ps1, Read-TrustedSessionFile.
+    It 'skips the cache when the private reader cannot be loaded' {
+        $file = Join-Path $TestDrive 'unvalidated-session.txt'
+        Set-Content -LiteralPath $file -Value 'file-key'
+        Mock Get-Command { $null } -ParameterFilter { $Name -contains 'Assert-CredentialPrivateReadCurrent' }
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*SecretBackendUtilities.ps1' }
+        Mock Open-CredentialPrivateRead { throw 'The file should never be opened.' }
+        Get-ReusableBwSession -SessionFile $file -UserSession 'user-key' -ProcessSession '' | Should -Be 'user-key'
+        Should -Invoke Open-CredentialPrivateRead -Times 0 -Exactly
     }
 }
 

@@ -18,5 +18,8 @@ hex.workspace = true
 pcai_core_lib = { path = "../pcai_core_lib", features = ["nvml"] }
 mimalloc = "0.1"
 
+[dev-dependencies]
+tempfile = "3.27"
+
 [lints]
 workspace = true

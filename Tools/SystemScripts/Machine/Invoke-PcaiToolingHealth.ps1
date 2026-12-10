@@ -14,21 +14,21 @@ interactive shell. It checks:
   PATH are reported with their hashes (LEARNED_RULES 30: identify by path and --help, never by
   --version alone).
 - Repositories (dtm-claude, dtm-codex, PC-AI, google-access, agent-hub by default): fetch, then
-  fast-forward a checkout only when it is on its default branch, has no tracked changes, no
-  operation in progress and no local commits. Everything else is reported, never changed.
+  fast-forward a clean, behind-only default checkout to its verified published tip. Paths in
+  repoReportOnlyPaths stay in the report for their deployment owner.
   Linked worktrees, stale local branches and your open pull requests are listed for action.
   Nothing is deleted.
 
 Writes status.json and posts a compact summary to agent-bus when the result changes.
 .PARAMETER Quick
-Skip network fetch, pull-request listing and the timed profile load (well under 2 s).
+Skip repository inspection, pull-request listing and the timed profile load (well under 2 s).
 .PARAMETER MinIntervalSeconds
 A non-Manual run that starts within this many seconds of the previous one waits out the rest, then
 evaluates (trailing-edge debounce, as LinkHealth does). Default 60, at most 300; the task allows 15 minutes.
 .PARAMETER NoFastForward
 Report what would be fast-forwarded without merging.
 .PARAMETER DryRun
-Collect and print only: no fetch, no merge, no files, no bus.
+Collect and print cached repository state without fetching, merging, writing status, or posting.
 .EXAMPLE
 pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -Quick -DryRun
 #>
@@ -156,6 +156,13 @@ function Invoke-PcaiToolingCommand {
     # Read-only inspection must not refresh .git/index (git status otherwise rewrites stat data and
     # takes index.lock, even in -DryRun, and can collide with an interactive git command).
     $psi.Environment['GIT_OPTIONAL_LOCKS'] = '0'
+    if ([IO.Path]::GetFileNameWithoutExtension($FilePath) -ieq 'git') {
+        # A hook or another Git process can export values that override -C.
+        $UnsetEnvironment += @('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_NAMESPACE',
+            'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX', 'GIT_SHALLOW_FILE',
+            'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_REPLACE_REF_BASE')
+        $psi.Environment['GIT_NO_REPLACE_OBJECTS'] = '1'
+    }
     foreach ($name in $UnsetEnvironment) { [void]$psi.Environment.Remove($name) }
     foreach ($name in $Environment.Keys) { $psi.Environment[$name] = [string]$Environment[$name] }
     $psi.Environment['GCM_INTERACTIVE'] = 'never'
@@ -179,6 +186,7 @@ function Read-PcaiToolingConfig {
         repoNames            = @('dtm-claude', 'dtm-codex', 'PC-AI', 'google-access', 'agent-hub')
         repoRoots            = $roots
         repoPaths            = @((Join-Path $HOME '.claude'), (Join-Path $HOME '.codex'))
+        repoReportOnlyPaths  = @()
         tools                = if ($IsWindows) { @('agent-bus', 'pcai-tb', 'git', 'gh', 'rg', 'uv', 'rclone', 'pwsh', 'sccache', 'ssh') } else { @('agent-bus', 'pcai-tb', 'git', 'gh', 'rg', 'uv', 'pwsh', 'ssh') }
         profileLoadBudgetSec = 5
         busEnabled           = $true
@@ -189,6 +197,11 @@ function Read-PcaiToolingConfig {
         foreach ($key in @($raw.Keys)) {
             if (-not $config.Contains($key)) { throw "Unknown tooling-health configuration key '$key' in $Path" }
             $config[$key] = $raw[$key]
+        }
+    }
+    foreach ($entry in @($config.repoReportOnlyPaths)) {
+        if ($entry -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($entry)) {
+            throw 'repoReportOnlyPaths entries must be absolute checkout paths.'
         }
     }
     return [pscustomobject]$config
@@ -387,6 +400,10 @@ function Invoke-PcaiParallel {
         'Start-PcaiToolingProcessCapture'
         'Receive-PcaiToolingProcess'
         'Invoke-PcaiToolingCommand'
+        'Resolve-PcaiCheckoutPath'
+        'Test-PcaiRepoTopLevel'
+        'Test-PcaiRepoOperation'
+        'Test-PcaiRepoPublishedDefault'
         'Get-PcaiRepoState'
     )
     $prelude = ($functionNames | ForEach-Object { "function $_ {`n$((Get-Item "function:$_").Definition)`n}" }) -join "`n"
@@ -460,50 +477,104 @@ function Get-PcaiRepoAction {
     stashes or deletes.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$State)
+    param([Parameter(Mandatory)]$State, [switch]$ReportOnly)
     if (-not $State.FetchOk) { return 'FetchFailed' }
     if ($State.PSObject.Properties['InspectOk'] -and -not $State.InspectOk) { return 'InspectFailed' }
     if ($State.Busy) { return 'Busy' }
     if (-not $State.Branch) { return 'Detached' }
     if ($State.Branch -cne $State.DefaultBranch) { return 'OffDefault' }
     if ($State.TrackedChanges -gt 0) { return 'Dirty' }
+    if ($State.PSObject.Properties['Untracked'] -and $State.Untracked -gt 0) { return 'Untracked' }
+    if ($State.PSObject.Properties['HiddenChanges'] -and $State.HiddenChanges) { return 'HiddenChanges' }
+    if ($State.PSObject.Properties['HasStash'] -and $State.HasStash) { return 'Stashed' }
     if ($State.Ahead -gt 0 -and $State.Behind -gt 0) { return 'Diverged' }
     if ($State.Ahead -gt 0) { return 'Ahead' }
-    if ($State.Behind -gt 0) { return 'FastForward' }
+    if ($State.Behind -gt 0) {
+        if ($ReportOnly) { return 'ReportOnly' }
+        return 'FastForward'
+    }
     return 'UpToDate'
+}
+
+function Test-PcaiRepoOperation {
+    param([Parameter(Mandatory)][string]$GitDir)
+    foreach ($operation in @('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_START', 'sequencer', 'index.lock')) {
+        if (Test-Path -LiteralPath (Join-Path $GitDir $operation) -ErrorAction Stop) { return $true }
+    }
+    return $false
+}
+
+function Test-PcaiRepoTopLevel {
+    param([Parameter(Mandatory)][string]$Path, [AllowEmptyString()][string]$Observed)
+    if (-not $Observed -or -not [IO.Path]::IsPathFullyQualified($Observed)) { return $false }
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    return [string]::Equals((Resolve-PcaiCheckoutPath -Path $Path), (Resolve-PcaiCheckoutPath -Path $Observed), $comparison)
+}
+
+function Test-PcaiRepoPublishedDefault {
+    param([Parameter(Mandatory)]$Remote, [string]$Branch, [string]$Target)
+    if ($Remote.ExitCode -ne 0 -or -not $Branch -or -not $Target) { return $false }
+    $advertised = @($Remote.Stdout.TrimEnd() -split '\r?\n')
+    return $advertised.Count -eq 2 -and $advertised -ccontains "ref: refs/heads/$Branch`tHEAD" -and
+        $advertised -ccontains "$Target`tHEAD"
 }
 
 function Get-PcaiRepoState {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Repo, [switch]$NoFetch)
     $git = { param([string[]]$a, [int]$t = 30) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $Repo.Path) + $a) -TimeoutSeconds $t }
-    $fetchOk = $true; $fetchNote = 'skipped'
-    if (-not $NoFetch) {
+    # An unsuccessful or mismatched inspection never authorizes a write.
+    $failed = [Collections.Generic.List[string]]::new()
+    $run = { param([string[]]$a) $r = & $git $a; if ($r.ExitCode -ne 0) { $failed.Add("git $($a[0]) exit $($r.ExitCode)") }; $r }
+    $top = & $run @('rev-parse', '--show-toplevel')
+    $checkoutMatches = $top.ExitCode -eq 0 -and (Test-PcaiRepoTopLevel -Path $Repo.Path -Observed $top.Stdout.Trim())
+    if (-not $checkoutMatches) { $failed.Add('git checkout root does not match the enrolled path') }
+    $fetchOk = $true; $fetchNote = 'skipped'; $refFreshness = 'Cached'
+    if (-not $NoFetch -and $checkoutMatches) {
         $f = & $git @('fetch', '--prune', '--quiet', 'origin') 120
         $fetchOk = $f.ExitCode -eq 0
         $fetchNote = if ($fetchOk) { 'ok' } else { ($f.Stderr.Trim() -split "`n")[0] }
+        $refFreshness = if ($fetchOk) { 'Fetched' } else { 'FetchFailed' }
     }
     $def = (& $git @('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')).Stdout.Trim() -replace '^origin/', ''
     if (-not $def) { $def = if ((& $git @('rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main')).ExitCode -eq 0) { 'main' } else { 'master' } }
     # Every inspection that feeds the fast-forward decision must succeed: an empty stdout from a
     # failed or timed-out git call would otherwise read as "clean" or "up to date".
-    $failed = [Collections.Generic.List[string]]::new()
-    $run = { param([string[]]$a) $r = & $git $a; if ($r.ExitCode -ne 0) { $failed.Add("git $($a[0]) exit $($r.ExitCode)") }; $r }
-    $branch = (& $git @('branch', '--show-current')).Stdout.Trim()
+    $branch = (& $run @('branch', '--show-current')).Stdout.Trim()
     $head = (& $run @('rev-parse', 'HEAD')).Stdout.Trim()
     $target = (& $run @('rev-parse', "refs/remotes/origin/$def")).Stdout.Trim()
-    $tracked = @((& $run @('status', '--porcelain=v1', '--untracked-files=no')).Stdout -split "`n" | Where-Object { $_.Trim() }).Count
-    $untracked = @((& $git @('ls-files', '--others', '--exclude-standard', '--directory')).Stdout -split "`n" | Where-Object { $_.Trim() }).Count
-    $counts = (& $run @('rev-list', '--left-right', '--count', "HEAD...refs/remotes/origin/$def")).Stdout.Trim() -split '\s+'
-    if ($counts.Count -ne 2) { $failed.Add('git rev-list returned no ahead/behind counts') }
-    $ahead = if ($counts.Count -eq 2) { [int]$counts[0] } else { 0 }
-    $behind = if ($counts.Count -eq 2) { [int]$counts[1] } else { 0 }
-    $gitDir = Join-Path $Repo.Path '.git'
-    $busy = @('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'index.lock' | Where-Object { Test-Path -LiteralPath (Join-Path $gitDir $_) }).Count -gt 0
+    if ($refFreshness -eq 'Fetched') {
+        $upstream = & $git @('ls-remote', '--symref', '--exit-code', 'origin', 'HEAD')
+        if (-not (Test-PcaiRepoPublishedDefault -Remote $upstream -Branch $def -Target $target)) {
+            $refFreshness = 'Unverified'
+            $failed.Add('published default branch or tip could not be verified after fetch')
+        }
+    }
+    $entries = @((& $run @('status', '--porcelain=v1', '--untracked-files=normal')).Stdout -split "`n" | Where-Object { $_.Trim() })
+    $tracked = @($entries | Where-Object { -not $_.StartsWith('?? ') }).Count
+    $untracked = $entries.Count - $tracked
+    $index = (& $run @('ls-files', '-v', '-z')).Stdout
+    $hiddenChanges = $index -cmatch '(?:\A|\x00)[a-zS] '
+    $hasStash = [bool](& $run @('stash', 'list', '--max-count=1', '--format=%H')).Stdout.Trim()
+    $ahead = 0; $behind = 0
+    if ($head -cmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z' -and $target -cmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z') {
+        $counts = (& $run @('rev-list', '--left-right', '--count', "$head...$target")).Stdout.Trim() -split '\s+'
+        if ($counts.Count -ne 2 -or -not [int]::TryParse($counts[0], [ref]$ahead) -or -not [int]::TryParse($counts[1], [ref]$behind) -or $ahead -lt 0 -or $behind -lt 0) {
+            $failed.Add('git rev-list returned invalid ahead/behind counts')
+        }
+    } else { $failed.Add('git rev-parse returned invalid commit IDs') }
+    $gitDir = (& $run @('rev-parse', '--absolute-git-dir')).Stdout.Trim()
+    $busy = $false
+    if (-not $gitDir -or -not [IO.Path]::IsPathFullyQualified($gitDir)) {
+        $failed.Add('git rev-parse returned no absolute git directory')
+    } else {
+        try { $busy = Test-PcaiRepoOperation -GitDir $gitDir }
+        catch { $failed.Add('git operation state could not be read') }
+    }
 
     $worktrees = [Collections.Generic.List[object]]::new()
     $current = $null
-    foreach ($line in ((& $git @('worktree', 'list', '--porcelain')).Stdout -split "`n")) {
+    foreach ($line in ((& $run @('worktree', 'list', '--porcelain')).Stdout -split "`n")) {
         if ($line -like 'worktree *') { if ($current) { $worktrees.Add([pscustomobject]$current) }; $current = [ordered]@{ Path = $line.Substring(9).Trim(); Branch = $null; Detached = $false; Locked = $false; Prunable = $false } }
         elseif ($line -like 'branch *' -and $current) { $current.Branch = $line.Substring(7).Trim() -replace '^refs/heads/', '' }
         elseif ($line -eq 'detached' -and $current) { $current.Detached = $true }
@@ -511,8 +582,8 @@ function Get-PcaiRepoState {
         elseif ($line -like 'prunable*' -and $current) { $current.Prunable = $true }
     }
     if ($current) { $worktrees.Add([pscustomobject]$current) }
-    $merged = @((& $git @('branch', '--format=%(refname:lstrip=2)', '--merged', "refs/remotes/origin/$def")).Stdout -split "`n" | ForEach-Object Trim | Where-Object { $_ })
-    $gone = @((& $git @('for-each-ref', '--format=%(refname:lstrip=2)|%(upstream:track)', 'refs/heads')).Stdout -split "`n" |
+    $merged = @((& $run @('branch', '--format=%(refname:lstrip=2)', '--merged', $target)).Stdout -split "`n" | ForEach-Object Trim | Where-Object { $_ })
+    $gone = @((& $run @('for-each-ref', '--format=%(refname:lstrip=2)|%(upstream:track)', 'refs/heads')).Stdout -split "`n" |
             Where-Object { $_ -like '*|`[gone`]*' } | ForEach-Object { ($_ -split '\|')[0] })
     $staleBranches = @(@($merged + $gone) | Sort-Object -Unique -CaseSensitive | Where-Object { $_ -and $_ -cne $def -and $_ -cne $branch })
     $linked = @($worktrees | Select-Object -Skip 1 | ForEach-Object {
@@ -525,8 +596,8 @@ function Get-PcaiRepoState {
         })
     return [pscustomobject]@{
         Path = $Repo.Path; Slug = $Repo.Slug; Name = $Repo.Name; DefaultBranch = $def; Branch = $branch; Head = $head; Target = $target
-        TrackedChanges = $tracked; Untracked = $untracked; Ahead = $ahead; Behind = $behind; Busy = $busy
-        FetchOk = $fetchOk; Fetch = $fetchNote; InspectOk = ($failed.Count -eq 0); InspectErrors = $failed.ToArray(); Worktrees = $linked; StaleBranches = $staleBranches
+        TrackedChanges = $tracked; Untracked = $untracked; HiddenChanges = $hiddenChanges; HasStash = $hasStash; Ahead = $ahead; Behind = $behind; Busy = $busy
+        FetchOk = $fetchOk; Fetch = $fetchNote; RefFreshness = $refFreshness; InspectOk = ($failed.Count -eq 0); InspectErrors = $failed.ToArray(); Worktrees = $linked; StaleBranches = $staleBranches
     }
 }
 
@@ -534,21 +605,35 @@ function Test-PcaiRepoUnchanged {
     <#
     .SYNOPSIS
     Re-reads a checkout immediately before a fast-forward and confirms it still matches the
-    sampled state: same branch, same HEAD, no tracked changes and no operation in progress.
+    sampled state: same branch, same HEAD, clean index and checkout, no operation in progress.
     `git merge --ff-only` only refuses a non-fast-forward; it does not check the branch.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$State)
     $git = { param([string[]]$a) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $State.Path) + $a) -TimeoutSeconds 30 }
+    if (-not $State.PSObject.Properties['DefaultBranch'] -or -not $State.PSObject.Properties['Target']) { return 'inspection failed' }
+    $top = & $git @('rev-parse', '--show-toplevel')
+    if ($top.ExitCode -ne 0 -or -not (Test-PcaiRepoTopLevel -Path $State.Path -Observed $top.Stdout.Trim())) { return 'inspection failed' }
+    # A restricted fetch or a stale origin/HEAD can point at the wrong branch or tip.
+    $upstream = & $git @('ls-remote', '--symref', '--exit-code', 'origin', 'HEAD')
+    if (-not (Test-PcaiRepoPublishedDefault -Remote $upstream -Branch $State.DefaultBranch -Target $State.Target)) {
+        return 'published default tip unavailable or changed'
+    }
     $b = & $git @('branch', '--show-current')
     $h = & $git @('rev-parse', 'HEAD')
-    $st = & $git @('status', '--porcelain=v1', '--untracked-files=no')
-    if ($b.ExitCode -ne 0 -or $h.ExitCode -ne 0 -or $st.ExitCode -ne 0) { return 'inspection failed' }
+    $st = & $git @('status', '--porcelain=v1', '--untracked-files=normal')
+    $index = & $git @('ls-files', '-v', '-z')
+    $stash = & $git @('stash', 'list', '--max-count=1', '--format=%H')
+    $dir = & $git @('rev-parse', '--absolute-git-dir')
+    if ($b.ExitCode -ne 0 -or $h.ExitCode -ne 0 -or $st.ExitCode -ne 0 -or $index.ExitCode -ne 0 -or $stash.ExitCode -ne 0 -or $dir.ExitCode -ne 0 -or
+        -not [IO.Path]::IsPathFullyQualified($dir.Stdout.Trim())) { return 'inspection failed' }
     if ($b.Stdout.Trim() -cne $State.Branch) { return 'branch changed' }
     if ($h.Stdout.Trim() -ne $State.Head) { return 'HEAD moved' }
-    if (@($st.Stdout -split "`n" | Where-Object { $_.Trim() }).Count) { return 'tracked changes appeared' }
-    $gitDir = Join-Path $State.Path '.git'
-    if (@('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'index.lock' | Where-Object { Test-Path -LiteralPath (Join-Path $gitDir $_) }).Count) { return 'operation in progress' }
+    if ($st.Stdout.Trim()) { return 'tracked or untracked changes appeared' }
+    if ($index.Stdout -cmatch '(?:\A|\x00)[a-zS] ') { return 'hidden index changes appeared' }
+    if ($stash.Stdout.Trim()) { return 'stash appeared' }
+    try { if (Test-PcaiRepoOperation -GitDir $dir.Stdout.Trim()) { return 'operation in progress' } }
+    catch { return 'inspection failed' }
     return $null
 }
 
@@ -590,6 +675,9 @@ function Invoke-PcaiFastForward {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$State, [scriptblock]$BeforeMerge, [scriptblock]$AfterMerge)
+    if (-not $State.PSObject.Properties['RefFreshness'] -or $State.RefFreshness -ne 'Fetched') {
+        return [pscustomobject]@{ Action = 'StaleSample'; Note = 'fast-forward requires a successful fetch in this preflight' }
+    }
     $nonce = "pcai-tooling-health fast-forward $([guid]::NewGuid().ToString('n'))"
     $git = { param([string[]]$a, [int]$t = 120, [hashtable]$e = @{}) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $State.Path) + $a) -TimeoutSeconds $t -Environment $e }
     $changedSince = Test-PcaiRepoUnchanged -State $State
@@ -598,19 +686,19 @@ function Invoke-PcaiFastForward {
     # Merge the exact commit that was sampled, not whatever the ref points at now. An ignored local
     # file that the target starts tracking is never overwritten: its contents were never committed,
     # so nothing could recover them (codex review of PR 345 at 57f35770).
-    $m = & $git @('-c', 'core.logAllRefUpdates=true', 'merge', '--ff-only', '--no-overwrite-ignore', '--quiet', $State.Target) 120 @{ GIT_REFLOG_ACTION = $nonce }
+    $m = & $git @('-c', 'core.logAllRefUpdates=true', 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--quiet', $State.Target) 120 @{ GIT_REFLOG_ACTION = $nonce }
     if ($AfterMerge) { & $AfterMerge }
     $log = & $git @('log', '--walk-reflogs', '--all', '-n', '500', '--format=%gD%x09%H%x09%gs') 60
     if ($log.ExitCode -ne 0) {
         return [pscustomobject]@{ Action = 'FastForwardMisapplied'; Note = "the reflog could not be read after the merge (exit $($log.ExitCode)), so what this run moved is unknown; check $($State.Branch) and the checked-out ref" }
     }
     # Each line: <ref>@{<n>} TAB <new value> TAB <subject>. Group by ref, newest first.
-    $byRef = [ordered]@{}
+    $byRef = [Collections.Generic.Dictionary[string, Collections.Generic.List[object]]]::new([StringComparer]::Ordinal)
     foreach ($line in ($log.Stdout -split "`n")) {
         $parts = $line.TrimEnd("`r") -split "`t", 3
         if ($parts.Count -ne 3 -or $parts[0] -notmatch '^(?<ref>.+)@\{(?<n>\d+)\}$') { continue }
         $ref = $Matches.ref
-        if (-not $byRef.Contains($ref)) { $byRef[$ref] = [Collections.Generic.List[object]]::new() }
+        if (-not $byRef.ContainsKey($ref)) { $byRef[$ref] = [Collections.Generic.List[object]]::new() }
         $byRef[$ref].Add([pscustomobject]@{ N = [int]$Matches.n; Hash = $parts[1]; Subject = $parts[2] })
     }
     $moved = @(foreach ($ref in $byRef.Keys) {
@@ -633,9 +721,12 @@ function Invoke-PcaiFastForward {
             if ($branchNow -ceq $State.Branch) { return [pscustomobject]@{ Action = 'FastForwardFailed'; Note = ($m.Stderr.Trim() -split "`n")[0] } }
             return [pscustomobject]@{ Action = 'Changed'; Note = "checkout changed during fast-forward; the merge was refused and nothing moved" }
         }
-        return [pscustomobject]@{ Action = 'Changed'; Note = 'this run''s merge moved nothing (the checked-out ref already held the target)' }
+        return [pscustomobject]@{ Action = 'Changed'; Note = 'the reflog recorded no ref movement for this run' }
     }
-    if ($moved.Count -eq 1 -and $moved[0].Ref -ceq $sampled) { return [pscustomobject]@{ Action = 'FastForwarded'; Note = "behind $($State.Behind)" } }
+    if ($moved.Count -eq 1 -and $moved[0].Ref -ceq $sampled) {
+        if ($m.ExitCode -eq 0 -and $moved[0].After -ceq $State.Target) { return [pscustomobject]@{ Action = 'FastForwarded'; Note = "behind $($State.Behind)" } }
+        return [pscustomobject]@{ Action = 'FastForwardMisapplied'; Note = 'the sampled branch moved without a successful merge to the verified target; check the checkout and reflog' }
+    }
     $short = { param([string]$x) if ($x) { $x.Substring(0, [Math]::Min(8, $x.Length)) } else { 'unknown' } }
     $q = "git -C `"$($State.Path)`""
     $notes = @(foreach ($mv in $moved) {
@@ -664,7 +755,7 @@ function Format-PcaiToolingSummary {    [CmdletBinding()]
     $repos = @($Status.repos)
     $ff = @($repos | Where-Object Action -eq 'FastForwarded' | ForEach-Object { "$($_.Name)" })
     $wouldFf = @($repos | Where-Object Action -eq 'FastForward' | ForEach-Object { "$($_.Name) (behind $($_.Behind))" })
-    $off = @($repos | Where-Object Action -in @('OffDefault', 'Detached', 'Dirty', 'Diverged', 'Ahead', 'Busy', 'FetchFailed', 'FastForwardFailed', 'Changed', 'InspectFailed', 'RolledBack', 'FastForwardMisapplied') | ForEach-Object { "$($_.Name)@$($_.Branch)($($_.Action))" })
+    $off = @($repos | Where-Object Action -in @('OffDefault', 'Detached', 'Dirty', 'Untracked', 'HiddenChanges', 'Stashed', 'ReportOnly', 'Diverged', 'Ahead', 'Busy', 'FetchFailed', 'FastForwardFailed', 'StaleSample', 'Changed', 'InspectFailed', 'RolledBack', 'FastForwardMisapplied') | ForEach-Object { "$($_.Name)@$($_.Branch)($($_.Action))" })
     $wt = @($repos | ForEach-Object { @($_.Worktrees | Where-Object NeedsAction) }).Count
     $stale = @($repos | ForEach-Object { @($_.StaleBranches) }).Count
     $prs = @($Status.pullRequests | ForEach-Object { @($_.Items) }).Count
@@ -685,6 +776,7 @@ function Invoke-PcaiToolingHealth {
     if (-not $Root) {
         $Root = if ($IsWindows) { Join-Path $env:LOCALAPPDATA 'PC-AI\tooling-health' } else { Join-Path $(if ($env:XDG_STATE_HOME) { $env:XDG_STATE_HOME } else { Join-Path $HOME '.local/state' }) 'pcai/tooling-health' }
     }
+    if ($Config -and -not (Test-Path -LiteralPath $Config -PathType Leaf)) { throw "Tooling-health configuration file not found: $Config" }
     if (-not $Config) { $Config = Join-Path $Root 'config.json' }
     $cfg = Read-PcaiToolingConfig -Path $Config
     $hostName = Get-PcaiToolingHostName
@@ -715,12 +807,17 @@ function Invoke-PcaiToolingHealth {
     $tools = Test-PcaiToolShim -Name @($cfg.tools) -ResolveOnly:$IsQuick
     # -Quick covers the profile chain and tool shims only, which stay under about 2 s; repository
     # checks need git and the network and run in the full (scheduled) pass.
+    $pathComparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $reportOnlyPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
+    foreach ($entry in @($cfg.repoReportOnlyPaths)) { [void]$reportOnlyPaths.Add((Resolve-PcaiCheckoutPath -Path $entry)) }
     $states = if ($IsQuick -or -not $found) { @() } else {
-        Invoke-PcaiParallel -Item $found -Throttle 4 -Argument @{ NoFetch = [bool]$IsDryRun } -Body { param($repo, $a) Get-PcaiRepoState -Repo $repo -NoFetch:($a.NoFetch) }
+        Invoke-PcaiParallel -Item $found -Throttle 4 -Argument @{ NoFetch = [bool]$IsDryRun; ReportOnlyPaths = $reportOnlyPaths } -Body {
+            param($repo, $a)
+            Get-PcaiRepoState -Repo $repo -NoFetch:($a.NoFetch -or $a.ReportOnlyPaths.Contains($repo.Path))
+        }
     }
     $repos = @(foreach ($state in @($states | Sort-Object Path)) {
-            $repo = $state
-            $action = Get-PcaiRepoAction -State $state
+            $action = Get-PcaiRepoAction -State $state -ReportOnly:($reportOnlyPaths.Contains($state.Path))
             $note = $null
             if ($action -eq 'FastForward' -and -not $SkipFastForward -and -not $IsDryRun) {
                 $ff = Invoke-PcaiFastForward -State $state

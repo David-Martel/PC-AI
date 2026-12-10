@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T13:54:06.0598356-05:00",
+  "reviewer": "codex-p1gen9-pcai",
+  "reviewerType": "independent technical agent",
+  "sourceBaseline": "b096f578a4219e52aa7cd886402eca0629808ac8",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1": "f657059c63dd7de0d3ccba0f0fc936bf1d3446d8aa34a3a891feed4f7ebb0797",
+    "Tests/Unit/PcaiToolingHealth.Tests.ps1": "b6e118e9df579c8ad2a4a348f22f5d81a751328038ea4fd375292373d0f35bf6"
+  },
+  "reviewScope": "The reviewer examined the complete added and changed selector diff. Local Git fixtures exercise actual default-ref movement and restricted fetches, shared checkout identity, untracked and stashed work, hidden index entries, autostash and races. Mocked checks pin failed or stale observations, configuration admission, and suppression of fetch or repair when a checkout is report-only. All repositories are disposable fixtures. Historical review records retain their original bindings.",
+  "failingControl": "Twelve initial added behavior cases each failed against the baseline script in an isolated temporary fixture. They detected unguarded cached repair, missing fetch and role state, hidden and untracked checkout contents, a linked-worktree index lock, unresolved inspections, mutable rev-list refs, and implicit autostash.",
+  "selectors": [
+    {
+      "selector": "keeps a cached fast-forward plan but refuses a repair without fetched evidence",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "d63b0e9051025e2284b038a704bca6452fd8e126b4b6190e016b0e4a171d4e57",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports a failed re-inspection instead of merging",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "ab9f4ecc7a31c8392d317a1b74c9ae4ea17412da53858e9bbc800b1b2970b205",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "writes no file, merges nothing, queries no PR and posts nothing with -IsDryRun",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "77c86babd7c255c136214afcc09ee26ad922a1ed402f80ff4e6998e97d6cd4e9",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "refuses a missing explicit config before discovery or repair",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "b4fd904609a906fd875f6b7cc4c3bb2bfe3162511d6f3e8b6150b27b5b648f5a",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports a listed checkout without applying the otherwise eligible fast-forward",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "b367902f6825054e217b35a623cb6e928297c99850bb20a144fa4964a156c732",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "inspects a real behind checkout in the scheduled parallel runspace",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "e330ee39810e5c7f3982166cd8d73d00c0e2c738d8620deb27584d04c6c118b4",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fast-forwards the sampled branch when nothing changes",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "47db6074edb8ce40c1680451a2399657e1836929517222cb3797604d0806fab9",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "keeps a failed fetch distinct from a cached comparison",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "ab2833c9d686ae1a54c10946d6ced8735584167799510ea36e978b4713e8aee0",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "marks a restricted fetch unverified when it leaves the default ref stale",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "818374daae477efbc928a430b4ace6b5ae22bbdd16af03c93033e48e091e5358",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "refuses a sample when the origin default changes to an alias at the same commit",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "6ebcfd637cf0994844167e86794d998a2c4eb268719b8a641cbb5952a1a09576",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports stashed work and refuses a stash created after sampling",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "4bd2768345b817a6ad3c3c06719e3f42155cb10550c735dd8d3a91daddab2836",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports an untracked checkout and leaves the file in place",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "b2ae4ef2c6f28f85011abcb635fa4e5a7d19f3468a9fa5f17033bf1620620bf5",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports an index lock from a linked checkout git directory",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "f18a4a3f8ee4c29e86dccebb4fad7a5769aa0cc56d2145ea34bc88fba7ae3341",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports <Flag> index entries as hidden changes",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "1daa96b48dd013207419805fd7ea298e48cfd4b22b95c82b465c8c3e847f7b96",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports failed native inspection of <Probe>",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "ff674b033c324a520e6f5a4e50d5a20f5bfb02671e89ce849a68d61b123baa88",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "counts ahead and behind against the literal sampled commit pair",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "670d1ded5c5f244c383acc03ac82984daccae5da19374c7008d17708ba8fcc53",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "inspects the declared checkout even when ambient Git points to another checkout",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "04e0b3e62fd5a2b5158cc6c14d935f61b8ed86492066ea5f6136009203ac920b",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "does not fetch when an enrolled path is inside another checkout",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "374d0dc1729a045099926fdeee3b4081ed57688f762a491717cf55a75eca1759",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "does not auto-stash or advance a checkout with a late tracked edit",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "1064ad09ad6e881c4bdd7be2f188a761f16ef9e57d3c0854f19107ea6aea3738",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "refuses a fast-forward that would overwrite an ignored local file",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "c3b70f7bb4681b9a233ac3202bbc5511e39d857459d70026463bc55d37563d19",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    }
+  ],
+  "validation": "The full PcaiToolingHealth.Tests.ps1 suite, run with Windows PowerShell Core 7.6.7 and Pester 5.7.1 against the bound source, passed 90 cases with zero failures, skips, inconclusive, or not-run cases in 121.85 seconds."
+}

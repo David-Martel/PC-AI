@@ -7,7 +7,11 @@ BeforeAll {
     . (Join-Path $repoRoot 'Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1')
     function New-RepoState {
         param([string]$Branch = 'main', [int]$Tracked = 0, [int]$Ahead = 0, [int]$Behind = 0, [bool]$Busy = $false, [bool]$FetchOk = $true)
-        [pscustomobject]@{ Branch = $Branch; DefaultBranch = 'main'; TrackedChanges = $Tracked; Ahead = $Ahead; Behind = $Behind; Busy = $Busy; FetchOk = $FetchOk }
+        [pscustomobject]@{
+            Branch = $Branch; DefaultBranch = 'main'; TrackedChanges = $Tracked; Untracked = 0
+            Ahead = $Ahead; Behind = $Behind; Busy = $Busy; FetchOk = $FetchOk
+            RefFreshness = if ($FetchOk) { 'Fetched' } else { 'FetchFailed' }
+        }
     }
 }
 
@@ -21,14 +25,44 @@ Describe 'Get-PcaiRepoAction fast-forwards only clean default-branch checkouts t
     It 'reports local commits instead of merging' { Get-PcaiRepoAction -State (New-RepoState -Ahead 1) | Should -Be 'Ahead' }
     It 'reports divergence instead of merging' { Get-PcaiRepoAction -State (New-RepoState -Ahead 1 -Behind 1) | Should -Be 'Diverged' }
     It 'does not act on stale refs after a failed fetch' { Get-PcaiRepoAction -State (New-RepoState -Behind 3 -FetchOk $false) | Should -Be 'FetchFailed' }
+
+    # Protects: cached comparisons remain actionable evidence without authorizing a write.
+    # Detects: accepting an unfetched or unlabelled checkout sample as repair input.
+    # Needs: synthetic behind-default state and mocked Git process boundary.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiFastForward.
+    It 'keeps a cached fast-forward plan but refuses a repair without fetched evidence' {
+        Mock Test-PcaiRepoUnchanged { $null }
+        Mock Invoke-PcaiToolingCommand { throw 'repair entered Git for an unfetched sample' }
+        $state = New-RepoState -Behind 3
+        $state | Add-Member -NotePropertyName Target -NotePropertyValue 'bbb'
+        $state.RefFreshness = 'Cached'
+        Get-PcaiRepoAction -State $state | Should -Be 'FastForward'
+        (Invoke-PcaiFastForward -State $state).Action | Should -Be 'StaleSample'
+        $state.PSObject.Properties.Remove('RefFreshness')
+        (Invoke-PcaiFastForward -State $state).Action | Should -Be 'StaleSample'
+        Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly
+    }
     It 'does not act when a git inspection failed (empty output must not read as clean)' {
         $state = New-RepoState -Behind 3
         $state | Add-Member -NotePropertyName InspectOk -NotePropertyValue $false
         Get-PcaiRepoAction -State $state | Should -Be 'InspectFailed'
     }
+    # Protects: a matching origin cannot substitute for a successful local checkout reinspection.
+    # Detects: treating a failed local Git observation as unchanged.
+    # Needs: mocked matching origin and a failed local Git process boundary.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Test-PcaiRepoUnchanged.
     It 'reports a failed re-inspection instead of merging' {
         Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 128; Stdout = ''; Stderr = 'fatal'; TimedOut = $false; Seconds = 0 } }
-        Test-PcaiRepoUnchanged -State ([pscustomobject]@{ Path = 'C:ake'; Branch = 'main'; Head = 'aaa' }) | Should -Be 'inspection failed'
+        Mock Invoke-PcaiToolingCommand {
+            [pscustomobject]@{ ExitCode = 0; Stdout = $ArgumentList[1]; Stderr = ''; TimedOut = $false; Seconds = 0 }
+        } -ParameterFilter { $ArgumentList -contains '--show-toplevel' }
+        Mock Invoke-PcaiToolingCommand {
+            $lines = @('bbb{0}HEAD' -f [char]9; 'ref: refs/heads/main{0}HEAD' -f [char]9)
+            [pscustomobject]@{ ExitCode = 0; Stdout = ($lines -join [Environment]::NewLine); Stderr = ''; TimedOut = $false; Seconds = 0 }
+        } -ParameterFilter { $ArgumentList -contains 'ls-remote' }
+        $checkout = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'reinspect')).FullName
+        Test-PcaiRepoUnchanged -State ([pscustomobject]@{ Path = $checkout; Branch = 'main'; DefaultBranch = 'main'; Head = 'aaa'; Target = 'bbb' }) | Should -Be 'inspection failed'
+        Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains '--show-current' }
     }
 }
 
@@ -179,7 +213,7 @@ Describe 'Invoke-PcaiToolingHealth side effects' -Tag 'Unit', 'Portable' {
     BeforeEach {
         $script:behind = [pscustomobject]@{
             Path = 'C:\fake\PC-AI'; Slug = 'David-Martel/PC-AI'; Name = 'PC-AI'; DefaultBranch = 'main'; Branch = 'main'; Head = 'aaa'; Target = 'bbb'
-            TrackedChanges = 0; Untracked = 0; Ahead = 0; Behind = 2; Busy = $false; FetchOk = $true; Fetch = 'ok'; Worktrees = @(); StaleBranches = @()
+            TrackedChanges = 0; Untracked = 0; Ahead = 0; Behind = 2; Busy = $false; FetchOk = $true; Fetch = 'ok'; RefFreshness = 'Fetched'; Worktrees = @(); StaleBranches = @()
         }
         Mock Find-PcaiToolingRepo { , @([pscustomobject]@{ Path = 'C:\fake\PC-AI'; Slug = 'David-Martel/PC-AI'; Name = 'PC-AI' }) }
         Mock Invoke-PcaiParallel { , @($script:behind) }
@@ -189,8 +223,13 @@ Describe 'Invoke-PcaiToolingHealth side effects' -Tag 'Unit', 'Portable' {
         Mock Get-PcaiOpenPullRequest { , @() }
         Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 0; Stdout = ''; Stderr = ''; TimedOut = $false; Seconds = 0 } }
     }
+    # Protects: report-only preflight uses cached refs and keeps writes and live probes disabled.
+    # Detects: DryRun starting discovery fetch, profile loading, report writes, checkout changes or publication.
+    # Needs: a mocked behind sample, all external boundaries stubbed, and a missing TestDrive output root.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingHealth.
     It 'writes no file, merges nothing, queries no PR and posts nothing with -IsDryRun' {
         $root = Join-Path $TestDrive 'dry'
+        $script:behind.RefFreshness = 'Cached'
         $status = @(Invoke-PcaiToolingHealth -RunTrigger Event -Root $root -IsDryRun) | Where-Object { $_ -isnot [string] }
         Test-Path -LiteralPath $root | Should -BeFalse
         $status.repos[0].Action | Should -Be 'FastForward'
@@ -199,6 +238,19 @@ Describe 'Invoke-PcaiToolingHealth side effects' -Tag 'Unit', 'Portable' {
         Should -Invoke Invoke-PcaiParallel -Times 1 -Exactly -ParameterFilter { $Argument.NoFetch -eq $true }
         # Loading the profile executes it, so a dry run must not start the probe.
         Should -Invoke Measure-PcaiProfileLoad -Times 0 -Exactly
+    }
+
+    # Protects: a supplied checkout policy is required even when the default policy is optional.
+    # Detects: silently using discovery defaults when the caller misspells the policy path.
+    # Needs: a missing path in TestDrive and mocked preflight boundaries.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingHealth.
+    It 'refuses a missing explicit config before discovery or repair' {
+        $root = Join-Path $TestDrive 'missing-explicit-config'
+        $config = Join-Path $TestDrive 'no-such-config.json'
+        { Invoke-PcaiToolingHealth -RunTrigger Manual -Root $root -Config $config -SkipBus } | Should -Throw '*config*'
+        Should -Invoke Find-PcaiToolingRepo -Times 0 -Exactly
+        Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly
+        Test-Path -LiteralPath $root | Should -BeFalse
     }
     It 'does not fast-forward a checkout whose branch changed after sampling' {
         Mock Test-PcaiRepoUnchanged { 'branch changed' }
@@ -220,6 +272,29 @@ Describe 'Invoke-PcaiToolingHealth side effects' -Tag 'Unit', 'Portable' {
         $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'ff') -SkipBus) | Where-Object { $_ -isnot [string] }
         $status.repos[0].Action | Should -Be 'FastForwarded'
         Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains 'merge' -and $ArgumentList -contains 'bbb' }
+    }
+
+    # Protects: checkout-specific reporting roles use the same repository probe as ordinary clones.
+    # Detects: the configured checkout fetching or reaching the unattended fast-forward.
+    # Needs: mocked repository observation and a disposable JSON policy file.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingHealth.
+    It 'reports a listed checkout without applying the otherwise eligible fast-forward' {
+        $root = Join-Path $TestDrive 'report-only'
+        $checkout = Join-Path $TestDrive 'report-only-checkout'
+        $null = New-Item -ItemType Directory -Path $root, $checkout
+        $script:behind.Path = $checkout
+        Mock Find-PcaiToolingRepo { , @([pscustomobject]@{ Path = $script:behind.Path; Slug = $script:behind.Slug; Name = $script:behind.Name }) }
+        Mock Invoke-PcaiParallel {
+            , @(foreach ($itemValue in $Item) { & $Body $itemValue $Argument })
+        }
+        Mock Get-PcaiRepoState { $script:behind }
+        @{ repoReportOnlyPaths = @($checkout); busEnabled = $false } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $root 'config.json')
+        Mock Invoke-PcaiFastForward { throw 'report-only config entered repair' }
+        $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $root -SkipBus) | Where-Object { $_ -isnot [string] }
+        $status.repos[0].Action | Should -Be 'ReportOnly'
+        Should -Invoke Get-PcaiRepoState -Times 1 -Exactly -ParameterFilter { $NoFetch }
+        Should -Invoke Invoke-PcaiFastForward -Times 0 -Exactly
     }
     It 'reports a fast-forward of the wrong ref as a warning needing its owner, and resets nothing' {
         Mock Test-PcaiRepoUnchanged { $null }
@@ -290,7 +365,7 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
             Invoke-TestGit $src @('commit', '-qam', 'three') | Out-Null
             Invoke-TestGit $work @('fetch', '-q', 'origin') | Out-Null
             Invoke-TestGit $work @('branch', 'featNew', 'origin/main') | Out-Null
-            $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+            $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $work; Slug = 'x/y'; Name = 'y' })
             [pscustomobject]@{ Work = $work; State = $state; Old = (Invoke-TestGit $work @('rev-parse', 'featOld')) }
         }
     }
@@ -313,17 +388,228 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
         $state.Head | Should -Be $checkout.State.Head
         $state.Target | Should -Be $checkout.State.Target
         $state.Behind | Should -Be 1
+        $state.RefFreshness | Should -Be 'Cached'
         Get-PcaiRepoAction -State $state | Should -Be 'FastForward'
         Invoke-TestGit $checkout.Work @('rev-parse', 'HEAD') | Should -Be $state.Head
     }
 
+    # Protects: repair succeeds for the intended clean, freshly fetched checkout.
+    # Detects: an overly broad safety gate or worktree/HEAD movement to an unintended ref.
+    # Needs: Git and a temporary behind checkout with a known advertised origin default.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiFastForward.
     It 'fast-forwards the sampled branch when nothing changes' {
         $c = New-BehindCheckout 'happy'
+        $c.State.RefFreshness | Should -Be 'Fetched'
         (Get-PcaiRepoAction -State $c.State) | Should -Be 'FastForward'
         $r = Invoke-PcaiFastForward -State $c.State
         $r.Action | Should -Be 'FastForwarded'
         Invoke-TestGit $c.Work @('rev-parse', 'main') | Should -Be $c.State.Target
         (Get-Content -LiteralPath (Join-Path $c.Work 'a.txt')) | Should -Be 'three'
+    }
+
+    # Protects: identifiable failure when the current local origin cannot be fetched.
+    # Detects: treating a failed fetch as fresh or falling back to stale data for repair.
+    # Needs: temporary repository with an origin URL pointing to a nonexistent local path.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'keeps a failed fetch distinct from a cached comparison' {
+        $c = New-BehindCheckout 'unavailable-origin'
+        Invoke-TestGit $c.Work @('remote', 'set-url', 'origin', (Join-Path $TestDrive 'no-such-origin')) | Out-Null
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' })
+        $state.RefFreshness | Should -Be 'FetchFailed'
+        Get-PcaiRepoAction -State $state | Should -Be 'FetchFailed'
+        (Invoke-PcaiFastForward -State $state).Action | Should -Be 'StaleSample'
+        Invoke-TestGit $c.Work @('rev-parse', 'HEAD') | Should -Be $c.State.Head
+    }
+
+    # Protects: only samples of the actual origin default tip can be used for repair.
+    # Detects: treating a restricted fetch that leaves an old cached default as verified.
+    # Needs: local disposable Git repositories and a branch-specific fetch refspec.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'marks a restricted fetch unverified when it leaves the default ref stale' {
+        $c = New-BehindCheckout 'restricted-fetch'
+        $src = Join-Path (Split-Path -Parent $c.Work) 'src'
+        Invoke-TestGit $src @('branch', 'side') | Out-Null
+        Set-Content -LiteralPath (Join-Path $src 'a.txt') -Value 'four'
+        Invoke-TestGit $src @('commit', '-qam', 'four') | Out-Null
+        Invoke-TestGit $c.Work @('config', 'remote.origin.fetch', '+refs/heads/side:refs/remotes/origin/side') | Out-Null
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' })
+        $state.Target | Should -Be $c.State.Target
+        $state.Target | Should -Not -Be (Invoke-TestGit $src @('rev-parse', 'HEAD'))
+        $state.RefFreshness | Should -Be 'Unverified'
+        $state.InspectOk | Should -BeFalse
+        Get-PcaiRepoAction -State $state | Should -Be 'InspectFailed'
+        (Invoke-PcaiFastForward -State $state).Action | Should -Be 'StaleSample'
+        Invoke-TestGit $c.Work @('rev-parse', 'HEAD') | Should -Be $state.Head
+    }
+
+    # Protects: live origin default identity as well as the advertised commit.
+    # Detects: a remote default branch switch missed when both branches share the same tip.
+    # Needs: disposable Git repositories and a synthetic symbolic-ref switch on the local origin.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Test-PcaiRepoUnchanged.
+    It 'refuses a sample when the origin default changes to an alias at the same commit' {
+        $c = New-BehindCheckout 'origin-default-change'
+        $src = Join-Path (Split-Path -Parent $c.Work) 'src'
+        Invoke-TestGit $src @('branch', 'renamed-main') | Out-Null
+        Invoke-TestGit $src @('symbolic-ref', 'HEAD', 'refs/heads/renamed-main') | Out-Null
+        Invoke-TestGit $src @('rev-parse', 'HEAD') | Should -Be $c.State.Target
+        $result = Invoke-PcaiFastForward -State $c.State
+        $result.Action | Should -Be 'Changed'
+        $result.Note | Should -Match 'published default tip unavailable or changed'
+        Invoke-TestGit $c.Work @('rev-parse', 'HEAD') | Should -Be $c.State.Head
+    }
+
+    # Protects: stashed work remains an owner decision at inspection and repair time.
+    # Detects: a clean-looking checkout authorized despite a new or existing stash.
+    # Needs: a disposable behind checkout and one synthetic stash.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Test-PcaiRepoUnchanged.
+    It 'reports stashed work and refuses a stash created after sampling' {
+        $c = New-BehindCheckout 'stashed'
+        Set-Content -LiteralPath (Join-Path $c.Work 'a.txt') -Value 'stashed custody'
+        Invoke-TestGit $c.Work @('stash', 'push', '-q', '-m', 'fixture only') | Out-Null
+        $stash = Invoke-TestGit $c.Work @('rev-parse', 'refs/stash')
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        Get-PcaiRepoAction -State $state | Should -Be 'Stashed'
+        $state.HasStash | Should -BeTrue
+        $result = Invoke-PcaiFastForward -State $c.State
+        $result.Action | Should -Be 'Changed'
+        $result.Note | Should -Match 'stash'
+        Invoke-TestGit $c.Work @('rev-parse', 'HEAD') | Should -Be $c.State.Head
+        Invoke-TestGit $c.Work @('rev-parse', 'refs/stash') | Should -Be $stash
+    }
+
+    # Protects: preservation of ordinary untracked checkout data.
+    # Detects: representing a checkout with untracked files as eligible for unattended fast-forward.
+    # Needs: temporary checkout that is behind and has exactly one untracked file.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoAction.
+    It 'reports an untracked checkout and leaves the file in place' {
+        $c = New-BehindCheckout 'untracked'
+        $path = Join-Path $c.Work 'untracked.txt'
+        Set-Content -LiteralPath $path -Value 'untracked custody'
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        $state.Untracked | Should -Be 1
+        Get-PcaiRepoAction -State $state | Should -Be 'Untracked'
+        (Get-Content -LiteralPath $path) | Should -Be 'untracked custody'
+    }
+
+    # Protects: gitfiles in linked worktrees do not hide active operations.
+    # Detects: looking under the literal checkout .git path instead of Git's metadata directory.
+    # Needs: Git, a disposable linked worktree and a synthetic index lock marker.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'reports an index lock from a linked checkout git directory' {
+        $c = New-BehindCheckout 'linked-operation'
+        $linked = Join-Path $TestDrive 'linked-operation-checkout'
+        Invoke-TestGit $c.Work @('worktree', 'add', '-q', '-b', 'linked-probe', $linked) | Out-Null
+        Test-Path -LiteralPath (Join-Path $linked '.git') -PathType Leaf | Should -BeTrue
+        $gitDirectory = Invoke-TestGit $linked @('rev-parse', '--absolute-git-dir')
+        $lock = Join-Path $gitDirectory 'index.lock'
+        Set-Content -LiteralPath $lock -Value 'fixture lock'
+        try {
+            $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $linked; Slug = 'x/y'; Name = 'y' }) -NoFetch
+            $state.Busy | Should -BeTrue
+            Get-PcaiRepoAction -State $state | Should -Be 'Busy'
+        } finally { Remove-Item -LiteralPath $lock }
+    }
+
+    # Protects: locally masked edits survive checkout hygiene regardless of Git status output.
+    # Detects: accepting each unsurfaced assume-unchanged or skip-worktree path as clean.
+    # Needs: Git and a disposable behind checkout with one modified tracked file.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoAction.
+    It 'reports <Flag> index entries as hidden changes' -ForEach @(
+        @{ Flag = '--assume-unchanged'; Case = 'assumed' }
+        @{ Flag = '--skip-worktree'; Case = 'skipped' }
+    ) {
+        $c = New-BehindCheckout $Case
+        Invoke-TestGit $c.Work @('update-index', $Flag, 'a.txt') | Out-Null
+        Set-Content -LiteralPath (Join-Path $c.Work 'a.txt') -Value 'hidden custody'
+        Invoke-TestGit $c.Work @('status', '--porcelain=v1') | Should -BeExactly ''
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        Get-PcaiRepoAction -State $state | Should -Be 'HiddenChanges'
+    }
+
+    # Protects: failed required subprobes retain an unknown inspection result.
+    # Detects: silently treating unavailable branch, index or worktree metadata as clean.
+    # Needs: a disposable checkout and a failed-only native probe mock.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'reports failed native inspection of <Probe>' -ForEach @(
+        @{ Probe = '--show-current'; Case = 'failed-branch' }
+        @{ Probe = '--absolute-git-dir'; Case = 'failed-git-dir' }
+        @{ Probe = '-v'; Case = 'failed-hidden-index' }
+    ) {
+        $c = New-BehindCheckout $Case
+        Mock Invoke-PcaiToolingCommand {
+            [pscustomobject]@{ ExitCode = 128; Stdout = ''; Stderr = 'synthetic failure'; TimedOut = $false }
+        } -ParameterFilter { $ArgumentList -contains $Probe }
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        $state.InspectOk | Should -BeFalse
+        Get-PcaiRepoAction -State $state | Should -Be 'InspectFailed'
+    }
+
+    # Protects: ahead/behind counts describe the exact pair of commits retained in the sample.
+    # Detects: use of mutable refs in the later rev-list subprocess.
+    # Needs: Git, a disposable behind checkout and a mocked rev-list boundary.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'counts ahead and behind against the literal sampled commit pair' {
+        $c = New-BehindCheckout 'sampled-revs'
+        $pair = "$($c.State.Head)...$($c.State.Target)"
+        Mock Invoke-PcaiToolingCommand {
+            [pscustomobject]@{ ExitCode = 0; Stdout = "0`t1"; Stderr = ''; TimedOut = $false }
+        } -ParameterFilter { $ArgumentList -contains 'rev-list' }
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        $state.Behind | Should -Be 1
+        Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains 'rev-list' -and $ArgumentList -ccontains $pair }
+    }
+
+    # Protects: a preflight observes its declared checkout in a process launched from another Git context.
+    # Detects: inherited checkout locators overriding the requested working directory.
+    # Needs: two disposable local repositories, with ambient Git paths scoped to this case.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiToolingCommand.
+    It 'inspects the declared checkout even when ambient Git points to another checkout' {
+        $checkout = New-BehindCheckout 'declared-repo'
+        $other = New-BehindCheckout 'other-repo'
+        Invoke-TestGit $other.Work @('switch', '-q', 'featOld') | Out-Null
+        $savedDir = $env:GIT_DIR
+        $savedTree = $env:GIT_WORK_TREE
+        try {
+            $env:GIT_DIR = Join-Path $other.Work '.git'
+            $env:GIT_WORK_TREE = $other.Work
+            $repo = [pscustomobject]@{ Path = $checkout.Work; Slug = 'x/y'; Name = 'y' }
+            $sample = Get-PcaiRepoState -Repo $repo -NoFetch
+            $sample.InspectOk | Should -BeTrue
+            $sample.Branch | Should -BeExactly 'main'
+            $sample.Head | Should -Be $checkout.State.Head
+        } finally {
+            $env:GIT_DIR = $savedDir
+            $env:GIT_WORK_TREE = $savedTree
+        }
+    }
+
+    # Protects: a candidate path must match Git's actual checkout root before a repository is fetched.
+    # Detects: Git's upward discovery silently using an enclosing checkout.
+    # Needs: a synthetic checkout with a nested directory and a mocked fetch sentinel.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'does not fetch when an enrolled path is inside another checkout' {
+        $c = New-BehindCheckout 'wrong-root'
+        $nested = (New-Item -ItemType Directory -Path (Join-Path $c.Work 'nested')).FullName
+        Mock Invoke-PcaiToolingCommand { throw 'fetch entered for an unverified checkout path' } -ParameterFilter { $ArgumentList -contains 'fetch' }
+        $sample = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $nested; Slug = 'x/y'; Name = 'y' })
+        $sample.InspectOk | Should -BeFalse
+        $sample.InspectErrors | Should -Contain 'git checkout root does not match the enrolled path'
+        Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains 'fetch' }
+    }
+
+    # Protects: late worktree edits are preserved without auto-stashing them.
+    # Detects: Git merge honoring merge.autostash after revalidation has already run.
+    # Needs: a private checkout with merge.autostash=true and an edit inside the test seam.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiFastForward.
+    It 'does not auto-stash or advance a checkout with a late tracked edit' {
+        $c = New-BehindCheckout 'late-dirty'
+        Invoke-TestGit $c.Work @('config', 'merge.autostash', 'true') | Out-Null
+        $file = Join-Path $c.Work 'a.txt'
+        $result = Invoke-PcaiFastForward -State $c.State -BeforeMerge { Set-Content -LiteralPath $file -Value 'late edit' }
+        $result.Action | Should -Be 'FastForwardFailed'
+        Invoke-TestGit $c.Work @('rev-parse', 'HEAD') | Should -Be $c.State.Head
+        (Get-Content -LiteralPath $file) | Should -Be 'late edit'
+        Invoke-TestGit $c.Work @('stash', 'list') | Should -BeExactly ''
     }
     It 'reports, and does not reset, a feature branch at the same HEAD checked out inside the window' {
         $c = New-BehindCheckout 'window'
@@ -426,6 +712,10 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
     # Why: an ignored local file passes every clean-checkout check (status ignores it), and a
     # fast-forward to a commit that starts tracking the same path replaced its contents, which were
     # never committed and so could not be recovered (codex review of PR 345 at 57f35770).
+    # Protects: ignored local content stays intact when the fetched target tracks that path.
+    # Detects: a checkout operation replacing an ignored file or advancing after refusing it.
+    # Needs: a disposable checkout, local origin and untracked ignored settings.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Invoke-PcaiFastForward.
     It 'refuses a fast-forward that would overwrite an ignored local file' {
         $root = Join-Path $TestDrive 'ignored'
         $src = Join-Path $root 'src'
@@ -442,7 +732,7 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
         Invoke-TestGit $work @('fetch', '-q', 'origin') | Out-Null
         Add-Content -LiteralPath (Join-Path $work '.git/info/exclude') -Value 'local.cfg'
         Set-Content -LiteralPath (Join-Path $work 'local.cfg') -Value 'my uncommitted settings'
-        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $work; Slug = 'x/y'; Name = 'y' })
         Get-PcaiRepoAction -State $state | Should -Be 'FastForward' -Because 'an ignored file does not make the checkout dirty'
         $r = Invoke-PcaiFastForward -State $state
         $r.Action | Should -Be 'FastForwardFailed'

@@ -25,6 +25,12 @@ The [repository discovery tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1)
 exercise both cases. The [review record](../../Tests/Unit/pcai-tooling-health-checkout-review.json)
 binds the new fixture to its source.
 
+Every installed copy uses the [fleet checkout preflight](../../Tools/GitOps/README.md#fleet-checkout-preflight).
+Its configuration can keep a deployment checkout report-only while regular
+developer checkouts receive the same verified fast-forward on each host. The
+installer publishes versioned bytes, so a source update reaches a scheduled
+monitor through the normal payload publication procedure below.
+
 The tooling check reads native subprocess stdout and stderr concurrently.
 Each stream can hold 262,144 UTF-16 code units. A larger response yields an
 output-limit failure, discards partial output and stops a still-running probe.

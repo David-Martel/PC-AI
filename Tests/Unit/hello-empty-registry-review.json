@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T20:43:41Z",
+  "reviewer": "/root",
+  "reviewerType": "independent technical agent",
+  "sourceBaseline": "43f6232a9b898ec0c02dc0aebf834a7703237fba",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/HelloDiagnostics.psm1": "52026f1907f140af27e1430d6a9e19a606ad442e310f1533030903adf8c2c2ea",
+    "Tests/Unit/HelloDiagnostics.Tests.ps1": "5c6114a804a8310f3416096d51e1b6ce18cef4f487ea9faff94643b63f270f33"
+  },
+  "reviewScope": "The guard returns null before dereferencing an empty provider result. The selector exercises the strict-mode path and requires one provider call at the synthetic path. The existing value and missing-value fixtures still exercise property selection. Review covers the helper and synthetic regression.",
+  "failingControl": "The published head raises PropertyNotFoundStrict in Get-RegistryValueOrNull for the explicit null response on Windows and WSL.",
+  "selectors": [
+    {
+      "selector": "returns null when a registry key yields no properties under StrictMode",
+      "source": "Tests/Unit/HelloDiagnostics.Tests.ps1",
+      "sha256": "14a9dd84874b535bc8041d7380f7d1c980e442d138781e6bf73f03b94b12abc0",
+      "codeUnderTest": "Tools/HelloDiagnostics.psm1",
+      "disposition": "keep"
+    }
+  ]
+}

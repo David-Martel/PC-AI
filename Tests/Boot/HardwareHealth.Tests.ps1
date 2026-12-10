@@ -61,6 +61,57 @@ Describe 'WinBio enrollment evidence' -Tag 'Unit', 'Portable' {
         $finding.Severity | Should -BeExactly 'INFO'
         $finding.Detail | Should -Match $DetailPattern
     }
+
+    # Protects: enrollment and ESS coverage use the same current-user provider result.
+    # Detects: losing the VSM split, changing a real zero to unknown, or reading the registry twice.
+    # Needs: a mock WinBio record with a face and fingerprint enrollment and an explicit zero case.
+    # Breadcrumb: Tools/Test-HardwareHealth.ps1::Write-PcaiBiometricEnrollment.
+    It 'captures the <Case> ESS mask from the enrollment read' -ForEach @(
+        @{ Case = 'split'; Vsm = [uint32]8; NonVsm = 10 }
+        @{ Case = 'explicit zero'; Vsm = [uint32]0; NonVsm = 10 }
+    ) {
+        Mock Get-ItemProperty {
+            [pscustomobject]@{ EnrolledFactors = 10; VirtualSecureModeFactors = $Vsm; NonVsmFactors = $NonVsm }
+        }
+        $observed = $null
+        $finding = Write-PcaiBiometricEnrollment -AccountPath $script:FixtureAccount -Evidence ([ref]$observed)
+        $finding.Detail | Should -Match '^Enrolled: Face, Fingerprint'
+        $observed.EnrolledFactors | Should -Be 10
+        $observed.VirtualSecureModeFactors | Should -Be $Vsm
+        $observed.NonVsmFactors | Should -Be $NonVsm
+        Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter {
+            $LiteralPath -eq $script:FixtureAccount -and $ErrorAction -eq 'Stop'
+        }
+    }
+
+    # Protects: unreadable or incomplete provider data remains unknown for ESS coverage.
+    # Detects: stale evidence after denial or coercion of an invalid supplemental mask to a real DWORD.
+    # Needs: mocked denied, partial, and malformed registry replies.
+    # Breadcrumb: Tools/Test-HardwareHealth.ps1::Write-PcaiBiometricEnrollment.
+    It 'keeps unavailable <Case> ESS evidence unknown' -ForEach @(
+        @{ Case = 'denied'; Data = $null; Denied = $true }
+        @{ Case = 'supplemental-only'; Data = [pscustomobject]@{ VirtualSecureModeFactors = 8; NonVsmFactors = 10 }; Denied = $false }
+        @{ Case = 'partial'; Data = [pscustomobject]@{ EnrolledFactors = 10 }; Denied = $false }
+        @{ Case = 'malformed'; Data = [pscustomobject]@{ EnrolledFactors = 10; VirtualSecureModeFactors = '8'; NonVsmFactors = -1 }; Denied = $false }
+    ) {
+        Mock Get-ItemProperty {
+            if ($Denied) { throw [UnauthorizedAccessException]::new('fixture denial') }
+            $Data
+        }
+        $observed = [pscustomobject]@{ EnrolledFactors = 2; VirtualSecureModeFactors = 2; NonVsmFactors = 2 }
+        $finding = Write-PcaiBiometricEnrollment -AccountPath $script:FixtureAccount -Evidence ([ref]$observed)
+        if ($Case -in @('denied', 'supplemental-only')) {
+            [object]::ReferenceEquals($null, $observed) | Should -BeTrue
+            $finding.Detail | Should -Match 'UNKNOWN'
+        } else {
+            [object]::ReferenceEquals($null, $observed.VirtualSecureModeFactors) | Should -BeTrue
+            [object]::ReferenceEquals($null, $observed.NonVsmFactors) | Should -BeTrue
+            $finding.Detail | Should -Match '^Enrolled: Face, Fingerprint'
+        }
+        Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter {
+            $LiteralPath -eq $script:FixtureAccount -and $ErrorAction -eq 'Stop'
+        }
+    }
 }
 
 Describe 'Test-HardwareHealth' {
@@ -210,9 +261,26 @@ invocation is read-only, then add its exact text to `$allowedInvocations.
                 return
             }
             $finding.Detail | Should -Match "$($keys.Count) Passport key\(s\) total"
-            if (@($keys | Where-Object { $_ -match 'uvkey-' }).Count -gt 0) {
+            # Any Hello container key proves a PIN: uvkey-* only exists for LOCAL
+            # accounts. Requiring it reported "No PIN" on every Microsoft-account
+            # user (login.live.com key) - the dtm-carbon-two false negative.
+            $containerKeys = @($keys | Where-Object { $_ -match 'uvkey-|/login\.live\.com/|/login\.windows\.net/|/FIDO_AUTHENTICATOR//' })
+            if ($containerKeys.Count -gt 0) {
                 $finding.Detail | Should -Match 'PIN enrolled'
+                $finding.Detail | Should -Not -Match 'no PIN is set'
             }
+        }
+
+        It 'decodes WebAuthn NGC failures instead of echoing "Unknown HResult"' {
+            # The event log prints 0x80098044 as "Unknown HResult Error code"; the
+            # finding must carry the WinBio name that located the carbon-two fault.
+            $f = @($script:Summary.Findings | Where-Object { $_.Item -eq 'Passkey (NGC) assertion errors' })
+            if ($f.Count -eq 0) {
+                Set-ItResult -Skipped -Because 'no WebAuthN 1025 failures in the last 14 days on this machine'
+                return
+            }
+            $f[0].Detail | Should -Not -Match 'Unknown HResult'
+            $f[0].Detail | Should -Match '0x[0-9A-F]{8}'
         }
 
         It 'POSITIVE CONTROL: a device in a non-OK state is reported as an ERROR finding' {

@@ -10,6 +10,9 @@ applies the explicitly enrolled policy later. No machine registry is overwritten
 Optional deployable fleet release manifest. Installation validates and preserves
 the exact bytes; Verify reads its installed copy. Source authentication and
 network runtime qualification are separate from matching declared payload hashes.
+.PARAMETER PeerReadiness
+Read the Windows inbox package, present USB4NET device and current enrolled adapter.
+Use alone for a read-only report or with Apply to require exact local adapter readiness.
 #>
 [CmdletBinding()]
 param(
@@ -23,7 +26,8 @@ param(
     [switch]$DryRun,
     [switch]$Verify,
     [switch]$ReplaceLegacyTasks,
-    [Alias('h', 'help')][switch]$ShowHelp
+    [Alias('h', 'help')][switch]$ShowHelp,
+    [switch]$PeerReadiness
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -161,7 +165,8 @@ function Get-Usb4PeerInstallPlan {
     #>
     param([Parameter(Mandatory)][string]$PolicySource, [Parameter(Mandatory)][string]$ControllerSource,
         [Parameter(Mandatory)][string]$Destination, [Parameter(Mandatory)][string]$Executable,
-        [string]$ExpectedHash, [string]$CurrentHost = [Environment]::MachineName, [string]$ReleaseManifestSource)
+        [string]$ExpectedHash, [string]$CurrentHost = [Environment]::MachineName, [string]$ReleaseManifestSource,
+        [switch]$IncludeReadinessIdentity)
     $root = Assert-Usb4InstallPath $Destination
     foreach ($source in @($PolicySource, $ControllerSource, $Executable)) {
         if (-not [IO.Path]::IsPathFullyQualified($source) -or -not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Required absolute source file is unavailable: $source" }
@@ -182,7 +187,7 @@ function Get-Usb4PeerInstallPlan {
     }
     . $ControllerSource
     if (-not (Get-Command Assert-Usb4NetworkPolicy -CommandType Function -ErrorAction SilentlyContinue)) { throw 'Controller policy validator is unavailable.' }
-    $null = Assert-Usb4NetworkPolicy -Policy $policy -CurrentHost $CurrentHost
+    $normalized = Assert-Usb4NetworkPolicy -Policy $policy -CurrentHost $CurrentHost
     $revisions = @(if (Test-Path -LiteralPath $root) {
             Get-ChildItem -LiteralPath $root -Directory | Where-Object Name -Match '^r[1-9][0-9]*$' | ForEach-Object { [int]$_.Name.Substring(1) }
         })
@@ -192,7 +197,7 @@ function Get-Usb4PeerInstallPlan {
     $controller = Join-Path $revisionPath 'Invoke-Usb4PeerNetwork.ps1'
     $policyTarget = Join-Path $revisionPath 'policy.json'
     $state = Join-Path $root 'owned-state.json'; $report = Join-Path $root 'current.json'
-    [pscustomobject]@{
+    $plan = [ordered]@{
         schemaVersion = 1; owner = $script:Usb4InstallOwner; root = $root; revision = $revision
         revisionPath = $revisionPath; stagingPath = (Join-Path $root ('.staging-' + $revision))
         controllerSource = [IO.Path]::GetFullPath($ControllerSource); policySource = [IO.Path]::GetFullPath($PolicySource)
@@ -207,6 +212,141 @@ function Get-Usb4PeerInstallPlan {
         taskXml       = (New-Usb4PeerTaskXml -Executable $Executable -Controller $controller -Policy $policyTarget -State $state -Report $report)
         mode = $policy.mode; hostName = $policy.hostName
     }
+    if ($IncludeReadinessIdentity) { $plan.adapterMac = $normalized.adapterMac }
+    [pscustomobject]$plan
+}
+
+function Test-Usb4InboxDriverPackage {
+    <# .SYNOPSIS
+    Read the expected inbox package metadata via the Windows servicing provider.
+    #>
+    param(
+        [scriptblock]$GetDriver = {
+            param($InfName)
+            Dism\Get-WindowsDriver -Online -Driver $InfName -ErrorAction Stop
+        },
+        [string]$WindowsDirectory = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
+    )
+    if (-not [IO.Path]::IsPathFullyQualified($WindowsDirectory)) { throw 'Windows directory is unavailable.' }
+    $infName = 'usb4p2pnetadapter.inf'
+    $published = Join-Path (Join-Path $WindowsDirectory 'INF') $infName
+    try { $item = Get-Item -LiteralPath $published -Force -ErrorAction Stop }
+    catch [Management.Automation.ItemNotFoundException] { return $false }
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'USB4NET published INF is not a plain file.'
+    }
+    $records = @(& $GetDriver $infName)
+    if (-not $records.Count) { return $false }
+    if ($records.Count -ne 1 -or $records[0].Inbox -isnot [bool]) { throw 'Servicing provider did not identify one inbox status.' }
+    $driver = $records[0]
+    if (-not $driver.Inbox -or $driver.Driver -ine $infName -or $driver.ClassName -ine 'Net' -or
+        $driver.ProviderName -notin @('Microsoft', 'Microsoft Corporation')) { return $false }
+    $inf = [string]$driver.OriginalFileName
+    if (-not [IO.Path]::IsPathFullyQualified($inf)) { throw 'USB4NET Driver Store returned a relative path.' }
+    $store = [IO.Path]::GetFullPath((Join-Path $WindowsDirectory 'System32/DriverStore/FileRepository'))
+    $inf = [IO.Path]::GetFullPath($inf)
+    $package = Split-Path -Parent $inf
+    if ([IO.Path]::GetFileName($inf) -ine $infName -or (Split-Path -Parent $package) -ine $store -or
+        (Split-Path -Leaf $package) -notmatch '^usb4p2pnetadapter\.inf_[a-z0-9_]+$') { throw 'USB4NET inbox package path did not match the Windows Driver Store.' }
+    $true
+}
+
+function Get-Usb4PeerInstallReadiness {
+    <# .SYNOPSIS
+    Match local USB4NET inventory to the normalized policy adapter.
+    #>
+    param([Parameter(Mandatory)][string]$AdapterMac, [hashtable]$Operations = @{
+            GetDriverPackage = { Test-Usb4InboxDriverPackage }
+            GetDevnodes = { PnpDevice\Get-PnpDevice -PresentOnly -ErrorAction Stop }
+            GetAdapters = { NetAdapter\Get-NetAdapter -IncludeHidden -ErrorAction Stop }
+            GetSignedDrivers = { CimCmdlets\Get-CimInstance -ClassName Win32_PnPSignedDriver -Filter "InfName = 'usb4p2pnetadapter.inf'" -ErrorAction Stop }
+        })
+    if ($AdapterMac -cnotmatch '^[0-9A-F]{12}$') { throw 'Validated USB4 policy adapter MAC is required.' }
+    $report = [ordered]@{
+        State = 'InventoryUnavailable'; Ready = $false; RuntimeQualified = $false
+        DriverPackage = 'Unknown'; BoundDriverVerified = $false; PolicyAdapterMac = $AdapterMac
+        PresentDevnodeCount = $null; ObservedUsb4Macs = @()
+        InterfaceIndex = $null; InterfaceGuid = $null; PnpInstanceId = $null; FailedProbe = $null
+    }
+    $probe = 'DriverStore'
+    $readMac = { param($Adapter) ([string]$Adapter.MacAddress).Replace('-', '').Replace(':', '').ToUpperInvariant() }
+    try {
+        $staged = & $Operations.GetDriverPackage
+        if ($staged -isnot [bool]) { throw 'Inbox driver query did not return a boolean.' }
+        $report.DriverPackage = if ($staged) { 'Staged' } else { 'Absent' }
+        if (-not $staged) {
+            $report.State = 'DriverPackageAbsent'
+            return [pscustomobject]$report
+        }
+        $probe = 'PnP'
+        $devnodes = @(& $Operations.GetDevnodes | Where-Object {
+                $_.InstanceId -match '^USB4\\(?:[^\\&]+&)*PROT_USB4NET(?:&[^\\&]+)*\\[^\\]+$'
+            })
+        $report.PresentDevnodeCount = $devnodes.Count
+        if (-not $devnodes.Count) {
+            $report.State = 'NoUsb4NetDevnode'
+            return [pscustomobject]$report
+        }
+        $ids = @($devnodes.InstanceId)
+        $probe = 'NetAdapter'
+        $adapters = @(& $Operations.GetAdapters)
+        $usbAdapters = @($adapters | Where-Object { $_.PnPDeviceID -in $ids })
+        $report.ObservedUsb4Macs = @($usbAdapters | ForEach-Object {
+                $mac = & $readMac $_
+                if ($mac -cmatch '^[0-9A-F][02468ACE][0-9A-F]{10}$' -and $mac -cne '000000000000') { $mac }
+                elseif ($_.Status -eq 'Up') { throw 'An Up USB4 adapter has no valid unicast MAC.' }
+            } | Sort-Object -Unique)
+        $matchingAdapters = @($adapters | Where-Object { (& $readMac $_) -ceq $AdapterMac })
+        if (@($devnodes | Group-Object InstanceId | Where-Object Count -GT 1).Count -or
+            $matchingAdapters.Count -gt 1 -or ($matchingAdapters.Count -eq 1 -and $matchingAdapters[0].PnPDeviceID -notin $ids)) {
+            $report.State = 'AmbiguousAdapter'
+        } elseif (-not $usbAdapters.Count) {
+            $report.State = 'NoUsb4NetInterface'
+        } elseif (-not $matchingAdapters.Count) {
+            $report.State = if (@($usbAdapters | Where-Object Status -EQ 'Up').Count) { 'StalePolicyMac' } else { 'Disconnected' }
+        } else {
+            $adapter = $matchingAdapters[0]
+            $index = 0
+            $guid = [guid]::Empty
+            if (-not [int]::TryParse([string]$adapter.ifIndex, [ref]$index) -or $index -lt 1 -or
+                -not [guid]::TryParse([string]$adapter.InterfaceGuid, [ref]$guid) -or $guid -eq [guid]::Empty) {
+                throw 'USB4 adapter identity is incomplete.'
+            }
+            $node = @($devnodes | Where-Object InstanceId -EQ $adapter.PnPDeviceID)[0]
+            $byIdentity = @($adapters | Where-Object {
+                    $candidateGuid = [guid]::Empty
+                    $_.PnPDeviceID -eq $adapter.PnPDeviceID -or $_.ifIndex -eq $index -or
+                    ([guid]::TryParse([string]$_.InterfaceGuid, [ref]$candidateGuid) -and $candidateGuid -eq $guid)
+                })
+            if ($byIdentity.Count -ne 1) {
+                $report.State = 'AmbiguousAdapter'
+            } elseif ($adapter.Status -ne 'Up') {
+                $report.State = 'Disconnected'
+            } elseif ($node.Class -ne 'Net' -or $node.Status -ne 'OK') {
+                $report.State = 'DevnodeNotReady'
+            } else {
+                $probe = 'SignedDriver'
+                $driver = @(& $Operations.GetSignedDrivers | Where-Object DeviceID -EQ $node.InstanceId)
+                if ($driver.Count -ne 1 -or $driver[0].IsSigned -isnot [bool] -or -not $driver[0].IsSigned -or
+                    $driver[0].InfName -ine 'usb4p2pnetadapter.inf' -or
+                    $driver[0].DriverProviderName -notin @('Microsoft', 'Microsoft Corporation') -or
+                    $driver[0].Signer -notin @('Microsoft Windows', 'Microsoft Windows Hardware Compatibility Publisher')) {
+                    $report.State = 'UnverifiedDriver'
+                } else {
+                    $report.BoundDriverVerified = $true
+                    $report.InterfaceIndex = $index
+                    $report.InterfaceGuid = $guid.ToString()
+                    $report.PnpInstanceId = $node.InstanceId
+                    $report.State = 'Ready'
+                    $report.Ready = $true
+                }
+            }
+        }
+    } catch {
+        $report.State = 'InventoryUnavailable'
+        $report.FailedProbe = $probe
+    }
+    [pscustomobject]$report
 }
 
 function Get-Usb4ScheduledTaskSnapshot {
@@ -391,11 +531,20 @@ function Invoke-Usb4PeerInstall {
     Stage verified source and publish a task with explicit rollback preimages.
     #>
     param([Parameter(Mandatory)][object]$Plan, [hashtable]$Operations = (New-Usb4InstallerOperations),
-        [switch]$Apply, [switch]$ReplaceLegacyTasks)
+        [switch]$Apply, [switch]$ReplaceLegacyTasks, [switch]$PeerReadiness, [hashtable]$ReadinessOperations)
     if ($Plan.releaseManifestSource) {
         if ((Get-FileHash -LiteralPath $Plan.installerSource -Algorithm SHA256).Hash -ine $Plan.installerSha256) { throw 'Installer source changed after release planning.' }
         $binding = Assert-Usb4ReleaseBinding -ManifestPath $Plan.releaseManifestSource -HostName $Plan.hostName -ControllerHash $Plan.controllerSha256 -PolicyHash $Plan.policySha256 -InstallerHash $Plan.installerSha256 -ControllerSize (Get-Item -LiteralPath $Plan.controllerSource).Length -PolicySize (Get-Item -LiteralPath $Plan.policySource).Length -InstallerSize $Plan.installerSize
         if ($binding.sha256 -ine $Plan.releaseManifestSha256) { throw 'Release manifest changed after planning; no task changes performed.' }
+    }
+    if ($Apply -and $PeerReadiness) {
+        if ((Get-FileHash -LiteralPath $Plan.policySource -Algorithm SHA256).Hash -cne $Plan.policySha256) {
+            throw 'Source changed after planning; no USB4 readiness query or installation performed.'
+        }
+        $readinessArgs = @{ AdapterMac = $Plan.adapterMac }
+        if ($ReadinessOperations) { $readinessArgs.Operations = $ReadinessOperations }
+        $readiness = Get-Usb4PeerInstallReadiness @readinessArgs
+        if (-not $readiness.Ready) { throw "USB4 peer readiness refused installation: $($readiness.State)." }
     }
     $existing = & $Operations.GetTask $Plan.taskName $Plan.taskPath
     if ($existing -and -not (Test-Usb4OwnedTask $existing $Plan.root)) { throw 'Refusing to replace a foreign task with the same name.' }
@@ -592,10 +741,12 @@ function Test-Usb4PeerInstallation {
 if ($MyInvocation.InvocationName -eq '.') { return }
 if ($ShowHelp) { Get-Help $PSCommandPath -Detailed; return }
 if ($Apply -and $DryRun) { throw 'Apply and DryRun cannot be combined.' }
+if ($PeerReadiness -and ($Verify -or $DryRun)) { throw 'PeerReadiness cannot be combined with Verify or DryRun.' }
 if (-not $IsWindows) { throw 'The installer runtime requires Windows; portable planning helpers can be dot-sourced.' }
 if ($Verify) { Test-Usb4PeerInstallation -Root $InstallRoot | ConvertTo-Json -Depth 12; return }
 if (-not $PolicyPath) { throw 'PolicyPath is required.' }
-$plan = Get-Usb4PeerInstallPlan -PolicySource $PolicyPath -ControllerSource $ControllerPath -Destination $InstallRoot -Executable $PwshPath -ExpectedHash $ExpectedControllerSha256 -ReleaseManifestSource $ReleaseManifestPath
+$plan = Get-Usb4PeerInstallPlan -PolicySource $PolicyPath -ControllerSource $ControllerPath -Destination $InstallRoot -Executable $PwshPath -ExpectedHash $ExpectedControllerSha256 -ReleaseManifestSource $ReleaseManifestPath -IncludeReadinessIdentity:$PeerReadiness
+if ($PeerReadiness -and -not $Apply) { Get-Usb4PeerInstallReadiness -AdapterMac $plan.adapterMac | ConvertTo-Json -Depth 6; return }
 if (-not $Apply) { Invoke-Usb4PeerInstall -Plan $plan -ReplaceLegacyTasks:$ReplaceLegacyTasks | ConvertTo-Json -Depth 15; return }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Installation requires an elevated administrator.' }
@@ -604,8 +755,8 @@ $held = $false
 try {
     $held = $mutex.WaitOne(0)
     if (-not $held) { throw 'Another USB4 installation is active.' }
-    $plan = Get-Usb4PeerInstallPlan -PolicySource $PolicyPath -ControllerSource $ControllerPath -Destination $InstallRoot -Executable $PwshPath -ExpectedHash $ExpectedControllerSha256 -ReleaseManifestSource $ReleaseManifestPath
-    Invoke-Usb4PeerInstall -Plan $plan -Apply -ReplaceLegacyTasks:$ReplaceLegacyTasks | ConvertTo-Json -Depth 15
+    $plan = Get-Usb4PeerInstallPlan -PolicySource $PolicyPath -ControllerSource $ControllerPath -Destination $InstallRoot -Executable $PwshPath -ExpectedHash $ExpectedControllerSha256 -ReleaseManifestSource $ReleaseManifestPath -IncludeReadinessIdentity:$PeerReadiness
+    Invoke-Usb4PeerInstall -Plan $plan -Apply -ReplaceLegacyTasks:$ReplaceLegacyTasks -PeerReadiness:$PeerReadiness | ConvertTo-Json -Depth 15
 }
 finally {
     if ($held) { $mutex.ReleaseMutex() }

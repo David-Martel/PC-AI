@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+mod stale_build_report;
+
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
@@ -154,11 +156,14 @@ fn run() -> Result<()> {
     match command {
         "processes" => run_processes(&args[2..]),
         "disk" => run_disk(&args[2..]),
+        "stale-build-report" => stale_build_report::run(&args[2..]),
         "hash-list" => run_hash_list(&args[2..]),
         "preflight" => run_preflight(&args[2..]),
         "roofline" => run_roofline(&args[2..]),
         "worker" => run_worker(),
-        _ => bail!("usage: pcai-perf <processes|disk|hash-list|preflight|roofline|worker> [options]"),
+        _ => {
+            bail!("usage: pcai-perf <processes|disk|stale-build-report|hash-list|preflight|roofline|worker> [options]")
+        }
     }
 }
 

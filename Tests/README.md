@@ -82,6 +82,18 @@ the same test file. The installed-toolchain test opens a profile-free PowerShell
 process and requires a real Cargo version through the wrapper. Without this
 opt-in, Pester lists the live probe as skipped.
 
+### Bitwarden private reader
+
+Run `Invoke-Pester -Path Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1`
+from the repository root in Windows PowerShell 5.1 and PowerShell 7 with
+Pester 5.7.1. The [NTFS fixtures](Unit/BitwardenPrivateReadCompatibility.Tests.ps1)
+check [credential custody](../Tools/SystemScripts/Machine/SecretBackendUtilities.ps1)
+through both file-opening APIs. They accept a private file while its handle is
+held and reject a byte-identical replacement, a foreign ACL grant and a hardlink.
+The fixtures use synthetic local data without opening a Bitwarden vault. The
+[review record](Unit/bitwarden-private-read-compatibility-review.json) binds
+the reviewed selectors and backend source by hash.
+
 ### Running Tooling Benchmarks
 
 ```powershell

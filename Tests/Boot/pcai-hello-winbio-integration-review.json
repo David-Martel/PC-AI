@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T21:10:01Z",
+  "reviewer": "/root",
+  "reviewerType": "independent technical agent",
+  "sourceBaseline": "05f6abbc8b2bae1b8a3f37fa88c31f6c7c5be72f",
+  "mergeBaseRevision": "40424543bd04396367c8533254129f2dd540938a",
+  "priorReview": "pcai-winbio-enrollment-evidence-review.json",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/Test-HardwareHealth.ps1": "cf9e19234cb471b22a1e25cf3754b77b3b5698cdeab3f0ec716331fbf137aed0",
+    "Tests/Boot/HardwareHealth.Tests.ps1": "a34255819780bf0758310d904d0d707256ce653226e4c7c960a3ad46e50839a0",
+    "docs/windows-hello-passkey-diagnostics.md": "ab1f1ff33aff747d4498d60b7595b75345eac61a93b173de35a8804518a2f9d0"
+  },
+  "reviewScope": "The independent reviewer recomputed all three file hashes and the four selector hashes. The integrated probe uses one current-user WinBio registry read, validates the masks without coercing malformed provider data, distinguishes a denied read from explicit zero, and reports incomplete VSM evidence as unknown. Both parent branches' tests are preserved.",
+  "failingControl": "With the merged enrollment reporter unchanged, six ESS fixture cases failed because it had no output for the provider snapshot. Its six baseline enrollment cases still passed. The integrated reporter passed all twelve cases on Windows.",
+  "selectors": [
+    {
+      "selector": "reports <Case> WinBio evidence as unknown",
+      "source": "Tests/Boot/HardwareHealth.Tests.ps1",
+      "sha256": "f9c25297f299ae65b501d1b3b6d102ffa752ee5fabb9af43bf3d58d00b2968c7",
+      "codeUnderTest": "Tools/Test-HardwareHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports <Case> factors from a readable WinBio mask",
+      "source": "Tests/Boot/HardwareHealth.Tests.ps1",
+      "sha256": "05f505be82fb4059e4b6e29f3ccff215da6d5f404501832c27f38f048a866cf5",
+      "codeUnderTest": "Tools/Test-HardwareHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "captures the <Case> ESS mask from the enrollment read",
+      "source": "Tests/Boot/HardwareHealth.Tests.ps1",
+      "sha256": "6bae134b4c39a58eb9b8033583579ba356601c1167ac28cc74d3ae1ab86cad49",
+      "codeUnderTest": "Tools/Test-HardwareHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "keeps unavailable <Case> ESS evidence unknown",
+      "source": "Tests/Boot/HardwareHealth.Tests.ps1",
+      "sha256": "2b2d130ebeddff33b0499e9cb58e9ff138ac5b1d001b4f02913c2c23fc0ea819",
+      "codeUnderTest": "Tools/Test-HardwareHealth.ps1",
+      "disposition": "keep"
+    }
+  ]
+}

@@ -17,6 +17,7 @@ GitHub-enforced **required signed commits** and a **PR-only** merge flow.
 |---|---|---|
 | `Set-RepoRuleset.ps1` | Idempotently apply the ruleset to `-Repos <names>` or `-All` eligible repos; per-repo JSONL log under `Reports/gitops/`; `-DryRun` to preview | GitHub (rulesets) |
 | `Test-GitSigning.ps1` | Read-only doctor/preflight: effective signing config, ssh-agent, allowed_signers, throwaway SSH-signed-commit smoke test (`%G?`==G), gh auth, OneDrive-KFM guard. Non-zero exit on FAIL. Wire into commit-cluster / context-save pre-flight | no |
+| [`Invoke-PcaiToolingHealth.ps1`](../SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1) | Shared checkout preflight and clean fast-forward, plus worktree and PR reporting | `-DryRun` reports cached state |
 
 ## Quick start
 ```powershell
@@ -24,6 +25,33 @@ pwsh Tools/GitOps/Test-GitSigning.ps1                 # verify you can sign befo
 pwsh Tools/GitOps/Set-RepoRuleset.ps1 -Repos PC-AI -DryRun   # preview
 pwsh Tools/GitOps/Set-RepoRuleset.ps1 -All            # flip every eligible repo
 ```
+
+## Fleet checkout preflight
+
+Use the same checked-in tooling-health script on each host. Supply that host's
+checkout paths through its configuration. Use `repoRoots` to scan a directory's
+immediate checkouts and `repoPaths` for individual candidates. Both lists use
+`repoNames` to select repositories. Set `repoReportOnlyPaths` to the absolute
+paths that supply scheduled tasks or managed deployments. These remain in the
+report without a fetch or fast-forward. Directory aliases resolve to the same
+checkout identity. An explicitly supplied config path must exist.
+
+```powershell
+pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -ConfigPath ./tooling-health.json -DryRun -NoBus -PassThru
+pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -ConfigPath ./tooling-health.json -NoBus -PassThru
+```
+
+The first command reports cached refs and performs no fetch or repair. The second
+fetches and applies clean, behind-only default-branch updates. It compares fixed
+commit IDs, verifies the candidate again against the published default tip, and
+uses `--ff-only --no-overwrite-ignore --no-autostash`. Untracked paths, tracked
+edits, hidden index flags, stashes, pending Git operations, and inspection failures hold
+automatic repair. A no-op or unexpected ref move is reported separately. Use the
+[worktree custody procedure](https://github.com/David-Martel/monorepo-index/blob/main/docs/WORKTREE_LIFECYCLE.md)
+for branch and worktree disposition and the fleet merge autopilot for PRs.
+Use `-NoFastForward` for live observation with fetching. `-Quick` skips repository
+preflight. The [link-health integration](../../docs/usb4/link-health.md) describes
+how the existing host monitor starts this check.
 
 ## Signing under the agent-home redirect
 The Claude agent sandbox redirects `HOME`/`USERPROFILE` to a long path, which (a) hides the real global
@@ -40,7 +68,7 @@ git -c commit.gpgsign=true -c gpg.format=ssh `
 | Script | Purpose |
 |---|---|
 | `Watch-WorkflowHealth.ps1` | Detect silent CI failures: `startup_failure` (billing/permissions), failures, disabled workflows, Actions-minutes exhaustion → `Reports/gitops/workflow-health-*.json` |
-| `Get-UpstreamReviews.ps1` | Harvest Dependabot + code-scanning alerts + Copilot/Gemini/Jules PR reviews → `Reports/gitops/upstream-reviews-*.json` |
+| `Get-UpstreamReviews.ps1` | Collect Dependabot and code-scanning alerts plus Copilot, Gemini, and other bot reviews in `Reports/gitops/upstream-reviews-*.json` |
 | `Invoke-GitOpsMonitors.ps1` | Runs both, writes a combined snapshot, best-effort posts to the agent-bus (`localhost:8400`). Launched **detached** from the hook so it never blocks. |
 | `Install-GitOpsHooks.ps1` | Installs a non-blocking `pre-push` hook for non-lefthook repos; prints the lefthook snippet otherwise. |
 
@@ -134,15 +162,15 @@ This report-schema correction does not qualify live billing availability or incl
 - [ ] Reconcile legacy *classic* branch protection on any repo that still has it (PC-AI done; it conflicted with the ruleset's 0-approval self-merge).
 
 ## Coordination
-Multiple agents (Claude, Codex, Jules) work these repos. Claim files via the agent-bus `topic=ownership`
+Multiple agents (Claude and Codex) work these repos. Claim files via the agent-bus `topic=ownership`
 before editing shared config; post pushed SHAs so peers rebase, not clobber.
 
 The reusable [GitOps contract workflow](../../.github/workflows/gitops-contracts.yml)
 is a dependency of the existing required ci-gate in [Linux CI](../../.github/workflows/linux-ci.yml)
-under its unchanged trusted-event/runner-enabled condition. It pins this fixture inventory at 66 cases. Intentional case additions or removals require
-a reviewed count update and refreshed [gate bindings](../../Tests/Unit/gitops-ci-review.json).
+under its trusted-event/runner-enabled condition. It pins this fixture inventory at 67 cases. Intentional case additions or removals require
+a reviewed count update and refreshed [gate bindings](../../Tests/Unit/upstream-review-retirement-review.json).
 The workflow downloads the [Pester 5.7.1 package](https://www.powershellgallery.com/packages/Pester/5.7.1)
 directly into runner scratch, checks its SHA-256 before extraction, and imports its manifest from that scratch directory.
 The contract job can start on a clean runner without a registered PowerShellGet repository.
-The gate requires an actual Linux 64-pass/two-skip result; synthetic Linux
-controls do not qualify Linux execution.
+Linux qualification requires an actual result with 65 passes and two platform skips.
+Windows qualification requires 67 passes.

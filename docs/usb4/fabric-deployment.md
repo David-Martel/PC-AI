@@ -40,8 +40,16 @@ directions before reporting USB4 goodput, including for its sequential trials.
 The [direct-route review correction](../../Tests/Unit/thunderbolt-linux-peer-direct-route-review.json)
 records the revised test selectors and their review disposition.
 Compare physical USB4 and overlay counter deltas when both interfaces are active.
-The legacy `ms01UplinkCapMbps` registry field describes an uplink in lifecycle
-output. It supplies no socket or interface rate limit.
+The `ms01UplinkCapMbps` registry field describes an uplink in lifecycle
+output. It supplies no socket or interface rate limit. Its value is the
+negotiated link rating, in Mb/s, of the minisforum-ms01 interface that carries
+the VLAN 15 storage network (the Intel X710 port, 10000). ms01's onboard I226
+management link negotiates 1000 and is not the one described. Measured iperf3
+TCP goodput between that interface and dtm-work's 10 Gb/s VLAN 15 NIC, MTU 9000
+at both ends, 8 s runs, one run each: 9.86 Gbit/s ms01 to dtm-work and
+9.59 Gbit/s dtm-work to ms01 with one stream; 9.84 Gbit/s in each direction
+with four streams. UDP at 2 and 5 Gbit/s offered lost 4.3% and 11% at the
+receiver.
 
 Record the nominal port rating, reported adapter rate, and measured TCP
 receiver goodput separately. For Windows-to-Windows measurements use the

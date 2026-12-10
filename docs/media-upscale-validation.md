@@ -70,6 +70,20 @@ Independent selector/source review is recorded in
 [CPU graph review entry](../Tests/Portable/media-upscale-cpu-review.json) binds the
 new selector, fixture and ORT dependency graph.
 
+## Windows staging cleanup
+
+The [media FFI](../Native/pcai_core/pcai_media/src/ffi/mod.rs) marks a verified
+staging handle for deletion with the byte-valued `DeleteFile` field in
+`windows-sys` 0.101.0. The staging cleanup tests exercise deletion of the
+generated file and preservation of a substituted file. Compile the
+[native core](../Native/pcai_core/pcai_core_lib/Cargo.toml) separately to verify
+it declares the Win32 Security binding needed by its disk probe.
+
+```sh
+cargo build --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai_core_lib --no-default-features
+cargo test --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-media --features upscale --lib test_discard_staging
+```
+
 ## Windows C++ runtime policy
 
 The [root Cargo configuration](../.cargo/config.toml) supplies target-specific

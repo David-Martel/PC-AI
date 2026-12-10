@@ -9,9 +9,12 @@ using System.Runtime.InteropServices;
 namespace WorkProfileBackend {
     public sealed class SecureSecretArgumentAttribute : ArgumentTransformationAttribute {
         public override object Transform(EngineIntrinsics engine, object input) {
-            if(input is PSObject wrapper) input = wrapper.BaseObject;
-            if(input is SecureString secure) return secure;
-            if(input is string text) {
+            var wrapper = input as PSObject;
+            if(wrapper != null) input = wrapper.BaseObject;
+            var secure = input as SecureString;
+            if(secure != null) return secure;
+            var text = input as string;
+            if(text != null) {
                 var result=new SecureString();
                 foreach(char c in text) result.AppendChar(c);
                 result.MakeReadOnly();
@@ -36,7 +39,7 @@ namespace WorkProfileBackend {
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CredWrite(ref Credential credential, uint flags);
         public static void Write(string target, string user, SecureString password, bool domain) {
-            if(!OperatingSystem.IsWindows() || IntPtr.Size!=8) throw new PlatformNotSupportedException("The reviewed credential ABI requires Windows x64.");
+            if(Environment.OSVersion.Platform!=PlatformID.Win32NT || IntPtr.Size!=8) throw new PlatformNotSupportedException("The reviewed credential ABI requires Windows x64.");
             if(password==null || password.Length>1280) throw new ArgumentException("Credential blob is absent or too large.");
             if(String.IsNullOrWhiteSpace(target) || target.Length>(domain?337:32767)) throw new ArgumentException("Credential target is invalid.");
             if(String.IsNullOrWhiteSpace(user)) throw new ArgumentException("Credential user is required.");
@@ -552,7 +555,11 @@ function Open-CredentialOwnedFile {
     param([string]$Path, [switch]$RestoreRights)
     $rights = [Security.AccessControl.FileSystemRights]'ReadData,ReadPermissions'
     if ($RestoreRights) { $rights = $rights -bor [Security.AccessControl.FileSystemRights]'ChangePermissions,TakeOwnership' }
-    return [IO.FileSystemAclExtensions]::Create([IO.FileInfo]::new($Path), [IO.FileMode]::Open, $rights, [IO.FileShare]'ReadWrite,Delete', 4096, [IO.FileOptions]::None, $null)
+    $share = [IO.FileShare]'ReadWrite,Delete'
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        return [IO.FileStream]::new($Path, [IO.FileMode]::Open, $rights, $share, 4096, [IO.FileOptions]::None)
+    }
+    return [IO.FileSystemAclExtensions]::Create([IO.FileInfo]::new($Path), [IO.FileMode]::Open, $rights, $share, 4096, [IO.FileOptions]::None, $null)
 }
 
 function Read-CredentialOwnedSnapshot {

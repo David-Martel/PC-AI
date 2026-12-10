@@ -17,6 +17,12 @@
 .PARAMETER Force
     Force re-login even if already logged in.
 
+.PARAMETER ReuseOnly
+    Read-only readiness check for scheduled consumers: succeed only if an unlocked session already exists, and never
+    log out, log in or unlock. When none exists it logs the reason and exits 1; start the BW-Auto-Unlock task instead
+    (schtasks /Run /TN BW-Auto-Unlock). Scheduled callers such as Start-WSLDockerServices.ps1 use this so they cannot
+    overlap or invalidate the session that task produces. Cannot be combined with -Force.
+
 .PARAMETER ExportSession
     Export BW_SESSION to User environment variable for persistence.
 
@@ -33,7 +39,8 @@
 
 .NOTES
     Author: Claude Code Framework
-    Version: 1.0
+    Version: 1.2 - reuses an unlocked session before logging in or unlocking (each `bw unlock` kills the previous
+    session key), unless -Force is given; -ReuseOnly never logs in or unlocks (scheduled consumers).
     Requires: Bitwarden CLI, Windows Credential Manager entries for:
       - bitwarden/client_id
       - bitwarden/client_secret
@@ -50,6 +57,9 @@ param(
 
     [Parameter()]
     [switch]$Force,
+
+    [Parameter()]
+    [switch]$ReuseOnly,
 
     [Parameter()]
     [switch]$ExportSession,
@@ -537,6 +547,147 @@ function Test-BitwardenSession {
 #endregion
 
 #region Main Execution
+function Invoke-BwStatusProcess {
+    <#
+    .SYNOPSIS
+        Runs `bw status` with one exit and output deadline.
+    .DESCRIPTION
+        The session travels in the child environment. Standard error drains without being retained.
+        The launcher exit and both pipe closures share one deadline. A timeout discards stdout and
+        terminates the launcher if it is still running.
+    #>
+    [CmdletBinding()]
+    param([string]$Session, [ValidateRange(1, 2147483)][int]$TimeoutSeconds = 15)
+    $cmd = Get-Command bw -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $false } }
+    $psi = [Diagnostics.ProcessStartInfo]::new()
+    # Windows PowerShell 5.1 compatible: a single Arguments string, no ArgumentList.
+    if ($cmd.Source -match '\.ps1$') {
+        $psi.FileName = (Get-Process -Id $PID).Path
+        $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -File "' + $cmd.Source + '" status'
+    } else {
+        $psi.FileName = $cmd.Source
+        $psi.Arguments = 'status'
+    }
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.Environment['BW_SESSION'] = $Session
+    $timeoutMilliseconds = $TimeoutSeconds * 1000
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $proc = [Diagnostics.Process]::Start($psi)
+    $stdout = $null
+    $stderr = $null
+    try {
+        $stdout = $proc.StandardOutput
+        $stderr = $proc.StandardError
+        $outTask = $stdout.ReadToEndAsync()
+        $errorTask = $stderr.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $remaining = [int][Math]::Max(0, $timeoutMilliseconds - $watch.ElapsedMilliseconds)
+        if ($proc.WaitForExit($remaining)) {
+            $remaining = [int][Math]::Max(0, $timeoutMilliseconds - $watch.ElapsedMilliseconds)
+            $outputTasks = [Threading.Tasks.Task[]]@($outTask, $errorTask)
+            if ([Threading.Tasks.Task]::WaitAll($outputTasks, $remaining) -and $watch.ElapsedMilliseconds -lt $timeoutMilliseconds) {
+                return [pscustomobject]@{ ExitCode = $proc.ExitCode; StdOut = $outTask.GetAwaiter().GetResult(); TimedOut = $false }
+            }
+        }
+        return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $true }
+    }
+    finally {
+        try {
+            if (-not $proc.HasExited) { $proc.Kill() }
+        }
+        catch { Write-Verbose 'The bw status launcher could not be stopped.' }
+        if ($null -ne $stdout) { $stdout.Dispose() }
+        if ($null -ne $stderr) { $stderr.Dispose() }
+        $proc.Dispose()
+    }
+}
+
+function Get-BwStatusForSession {
+    <#
+    .SYNOPSIS
+        Returns `bw status` (locked, unlocked, unauthenticated or error) as seen with the given session key.
+    .DESCRIPTION
+        Anything other than a completed run with exit code 0 and well-formed JSON is `error`, so a failed or timed-out
+        CLI that still printed an unlocked-looking document is never accepted.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$Session)
+    try {
+        $r = Invoke-BwStatusProcess -Session $Session
+        if ($r.TimedOut -or $r.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($r.StdOut)) { return 'error' }
+        $status = [string]($r.StdOut | ConvertFrom-Json -ErrorAction Stop).status
+        if ($status -notin 'locked', 'unlocked', 'unauthenticated') { return 'error' }
+        return $status
+    }
+    catch { return 'error' }
+}
+
+function Read-TrustedSessionFile {
+    <#
+    .SYNOPSIS
+        Returns the persisted session key, or $null when the file is absent, not a plain file, untrusted or unreadable.
+    .DESCRIPTION
+        Revalidates the credential backend's open read before returning its text.
+        File failures leave the User and process candidates available. The key and raw errors stay private.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+    $read = $null
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf -ErrorAction Stop)) { return $null }
+        $readerCommands = @('Open-CredentialPrivateRead', 'Assert-CredentialPrivateReadCurrent')
+        if (@(Get-Command -Name $readerCommands -CommandType Function -ErrorAction SilentlyContinue).Count -ne $readerCommands.Count) {
+            $backend = Join-Path $env:USERPROFILE '.machine\SecretBackendUtilities.ps1'
+            if (Test-Path -LiteralPath $backend -PathType Leaf -ErrorAction Stop) { . $backend *> $null }
+        }
+        if (@(Get-Command -Name $readerCommands -CommandType Function -ErrorAction SilentlyContinue).Count -ne $readerCommands.Count) {
+            return $null
+        }
+        $read = Open-CredentialPrivateRead -Path $Path
+        Assert-CredentialPrivateReadCurrent -Read $read
+        $text = $read.Text.Trim()
+        if ($text) { return $text }
+        return $null
+    }
+    catch {
+        Write-Verbose 'The persisted Bitwarden session file was inaccessible or untrusted. Session reuse will check the environment.'
+        return $null
+    }
+    finally {
+        if ($null -ne $read) { $read.Stream.Dispose() }
+    }
+}
+
+function Get-ReusableBwSession {
+    <#
+    .SYNOPSIS
+        Returns an existing session key that `bw status` reports as unlocked, or $null.
+    .DESCRIPTION
+        Every `bw unlock` mints a new session key and invalidates the previous one, so unlocking while a valid
+        session exists kills the key the BW-Auto-Unlock task persisted. Order: the persisted session file (only if it
+        passes the private-input checks), the User variable, the process variable. Only BW-Auto-Unlock should mint
+        sessions; this script mints one only when none of these is unlocked and neither -ReuseOnly nor an existing
+        session says otherwise.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [string]$SessionFile = (Join-Path $env:USERPROFILE '.bwdata\session.txt'),
+        [string]$UserSession = [Environment]::GetEnvironmentVariable('BW_SESSION', 'User'),
+        [string]$ProcessSession = $env:BW_SESSION
+    )
+    $candidates = [Collections.Generic.List[string]]::new()
+    $fromFile = Read-TrustedSessionFile -Path $SessionFile
+    if ($fromFile) { $candidates.Add($fromFile) }
+    if ($UserSession) { $candidates.Add($UserSession) }
+    if ($ProcessSession) { $candidates.Add($ProcessSession) }
+    foreach ($c in ($candidates | Select-Object -Unique)) {
+        if ((Get-BwStatusForSession -Session $c) -eq 'unlocked') { return $c }
+    }
+    return $null
+}
 function Invoke-BitwardenSessionInit {
     <#
     .SYNOPSIS
@@ -553,6 +704,29 @@ function Invoke-BitwardenSessionInit {
     # Verify CLI is available
     if (-not (Test-BitwardenCli)) {
         Write-Log 'Bitwarden CLI not available' -Level ERROR
+        return $false
+    }
+
+    if ($ReuseOnly -and $Force) {
+        Write-Log '-ReuseOnly and -Force contradict each other: -ReuseOnly never logs in or unlocks' -Level ERROR
+        return $false
+    }
+
+    # Reuse first. Unlocking while a valid session exists mints a new key and kills the one BW-Auto-Unlock persisted
+    # (dtm-p1gen9 and dtm-work, 2026-12-07/08). -Force is an explicit request to log in and unlock again.
+    if (-not $Force) {
+        $reusable = Get-ReusableBwSession
+        if ($reusable) {
+            Write-Log 'An unlocked Bitwarden session already exists; reusing it without logging in or unlocking' -Level SUCCESS
+            Export-BitwardenSession -Session $reusable -Persistent:$ExportSession
+            return $true
+        }
+    }
+
+    if ($ReuseOnly) {
+        # Scheduled consumers must not mint: the BW-Auto-Unlock task is the producer, and a second unlock would
+        # invalidate its session. Report and stop without logout, login or unlock.
+        Write-Log 'No unlocked Bitwarden session exists and -ReuseOnly forbids creating one; start the BW-Auto-Unlock task (schtasks /Run /TN BW-Auto-Unlock)' -Level ERROR
         return $false
     }
 
@@ -616,19 +790,22 @@ function Invoke-BitwardenSessionInit {
     return $true
 }
 
-# Entry point
-try {
-    $result = Invoke-BitwardenSessionInit
-    if ($result) {
-        exit 0
+# Entry point. Dot-sourcing (the Pester tests) defines the functions only: before this guard, dot-sourcing ran the
+# whole initialization against the live vault (login, logout and unlock included).
+if ($MyInvocation.InvocationName -ne '.') {
+    try {
+        $result = Invoke-BitwardenSessionInit
+        if ($result) {
+            exit 0
+        }
+        else {
+            exit 1
+        }
     }
-    else {
+    catch {
+        Write-Log "Unhandled exception: $_" -Level ERROR
+        Write-Log $_.ScriptStackTrace -Level ERROR
         exit 1
     }
-}
-catch {
-    Write-Log "Unhandled exception: $_" -Level ERROR
-    Write-Log $_.ScriptStackTrace -Level ERROR
-    exit 1
 }
 #endregion

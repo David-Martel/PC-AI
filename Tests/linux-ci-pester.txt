@@ -28,12 +28,9 @@ CargoTools.Tests.ps1
 Compare-ProcessListPerformance.Tests.ps1
 FunctionGemmaPreparation.Tests.ps1
 FunctionGemmaConfig.Tests.ps1
-Get-JulesPRStatus.Tests.ps1
 GitOpsPesterBootstrap.Tests.ps1
 Initialize-CudaEnvironment.Tests.ps1
 Install-PcaiLlamaRuntime.Tests.ps1
-Invoke-JulesOrchestrator.Tests.ps1
-Invoke-JulesSession.Tests.ps1
 Invoke-LLMChatRouted.Tests.ps1
 Invoke-RustBuild.Tests.ps1
 EvaluationSmokeWorkflow.Tests.ps1
@@ -57,6 +54,7 @@ PcaiLinkHealth.Tests.ps1
 PcaiRuntimeDiscoveryIsolation.Tests.ps1
 PcaiUsb4RdmaReadiness.Tests.ps1
 PrebuiltCargoAudit.Tests.ps1
+RustGuidelinesWorkflow.Tests.ps1
 ProviderHealthCache.Tests.ps1
 Resolve-PcaiPath.Tests.ps1
 RustGuidelines.Compliance.Tests.ps1
@@ -67,6 +65,9 @@ Validate-ToolParameters.Tests.ps1
 
 # The required ci-gate runs on a hosted runner; it must stay free of repository code and need every other job.
 LinuxCiGate.Tests.ps1
+
+# Actual Pester workflow step, including zero-execution rejection and a passing NUnit result.
+LinuxPesterExecution.Tests.ps1
 
 # Manual Windows runner policy; reads ci.yml without requiring a hosted Windows runner.
 WindowsCiDispatch.Tests.ps1

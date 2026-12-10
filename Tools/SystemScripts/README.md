@@ -50,6 +50,39 @@ post-repair sync-health window.
 - `unifi_api`: UDM Windows and on-boot helper scripts required by the migrated
   UDM drive-stack task.
 
+## Bitwarden session reuse
+
+Every `bw unlock` mints a new session key and invalidates the previous one, so only the `\BW-Auto-Unlock` task should mint
+sessions; everything else reuses an unlocked one (the persisted `~\.bwdata\session.txt`, then the User `BW_SESSION`, then the
+process variable, each confirmed with `bw status`). `C-Scripts/Startup/Initialize-BitwardenSession.ps1` used to log in and
+unlock on every run. It now reuses first (`Get-ReusableBwSession`) and mints only when nothing is unlocked or `-Force` is given.
+The [startup initializer](C-Scripts/Startup/Initialize-BitwardenSession.ps1) uses the
+[credential backend](Machine/SecretBackendUtilities.ps1) to read from an admitted handle and revalidate its file identity,
+content and permissions before accepting the key. If the installed private reader is unavailable or the file fails inspection,
+the initializer checks the User and process variables. Deploy the matching credential backend with the initializer to use the
+cache from Windows PowerShell 5.1. The [private reader tests](../../Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1)
+exercise both PowerShell editions with synthetic NTFS fixtures. The status launcher and both output streams share a 15-second
+deadline. The initializer accepts stdout only after both streams close and the launcher exits with code 0.
+The [deadline tests](C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1) and
+[review record](C-Scripts/Startup/Tests/bitwarden-status-deadline-review.json) cover full stderr, nonzero exit, a stalled launcher
+and a descendant keeping a pipe open. Those fixtures launch synthetic children without accessing Bitwarden.
+Scheduled consumers pass `-ReuseOnly`. This mode never logs in, logs out or unlocks, and exits 1 when nothing is unlocked.
+[WSL Docker startup](C-Scripts/Startup/Start-WSLDockerServices.ps1) checks immediately in Phase 5 and waits up to five seconds
+between probes. Set `-BitwardenSessionWaitSeconds` from 0 to 480 to limit when retries start. The default covers the first
+[unlock task](Machine/Register-BwAutoUnlockTask.ps1) startup delay and execution limit. An in-flight check can finish after
+the window. It can make up to three 15-second native status checks, in addition to local file, process launch and logging work.
+Registry sync uses the session in the startup process. If the window ends without a usable session, Docker startup continues
+and skips registry sync. The [consumer fixtures](C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1) and
+[review record](C-Scripts/Startup/Tests/bitwarden-consumer-readiness-review.json) cover early and late publication, timeout
+and WhatIf using synthetic scripts.
+
+Dot-sourcing the initializer defines its functions without contacting the vault. The
+[startup Pester suite](C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1) and its
+[review record](C-Scripts/Startup/Tests/bitwarden-session-cache-review.json) cover the private cache and environment fallback.
+The shell and Python callers in dtm-claude
+(`scripts/ssh-fleet/bw-session.sh`) follow the same rule. `SecretBackendUtilities.ps1` (`Initialize-BitwardenSessionFromBackends`)
+already reuses the process session and the session file before it unlocks.
+
 ## Bitwarden archive maintenance
 
 `Machine/Update-BwArchive.ps1` is the canonical archive entrypoint; the installed
@@ -77,10 +110,59 @@ account is passwordless and autologon is off; an Interactive, logon-only task ne
 (owner decision 2026-12-08: keep the startup auto-unlock on every host). S4U has no Credential Manager or DPAPI user
 secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.json` pair (see
 `Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
-S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The delays let `\GPG-Preset-Passphrase`
-(startup +1 min, logon +0) run first: its S4U fallback also runs `bw unlock`, and each unlock invalidates the previous
-session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task and its
-`%APPDATA%\gnupg\Preset-GpgPassphrase.ps1` are not registered by this repo.
+S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The
+[task definition tests](../../Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1) pin the existing
+startup and logon delays and normal priority (4). At the scheduler's default
+priority of 7, CPU saturation on dtm-p1gen9 delayed unlock past its 290-second
+launcher timeout on 2026-12-08. BW-Auto-Unlock owns Bitwarden authentication,
+vault unlock and publication for these tasks.
+
+## GPG preset task
+
+[Register-GpgPresetTask.ps1](Machine/Register-GpgPresetTask.ps1) registers
+[Preset-GpgPassphrase.ps1](Machine/Preset-GpgPassphrase.ps1) for one unambiguous
+local signing key. Git must use OpenPGP with commit signing enabled, and the
+key must be passphrase-protected. `-DryRun` previews the operation and `-NoStart`
+registers it for its scheduled triggers.
+
+The S4U task runs at normal priority, one minute after startup and at logon.
+When it needs Bitwarden, it waits up to 450 seconds for the protected session
+file published by BW-Auto-Unlock. At startup this covers the 120-second trigger
+gap and the producer's full 300-second budget, with 30 seconds to observe
+publication. At logon the gap is 60 seconds. The GPG launcher runs for up to
+585 seconds, within the scheduler's 600-second limit. The extra time covers
+bounded key discovery, the final vault status and item lookup, and signing.
+The preset uses the [backend's protected read](Machine/SecretBackendUtilities.ps1)
+and a process-scoped `BW_SESSION` to select one exact `GPG Ed25519 Signing Key`
+item. It verifies signing with the expected fingerprint before updating the
+key-specific Credential Manager cache. A signing failure returns nonzero.
+
+Both tasks must use the same Windows user profile. Git must use the same GnuPG
+installation and agent as the preset. If the configured selector identifies
+multiple eligible signing keys, pin the intended signing fingerprint with
+GnuPG's `!` suffix. An Interactive fallback runs at logon and requires a signed-in
+session. Confirm the producer configuration and the agent's
+`allow-preset-passphrase` setting before deployment. If an interactive Credential
+Manager entry is stale, run the preset with `-FromBitwarden` to verify the vault
+value before refreshing the key-specific cache.
+
+Before replacing or removing a task, the registrar saves and reads back a unique
+XML file under `%USERPROFILE%\.local\state\task-backups`. It preserves the
+old task's disabled setting during replacement. The [task tests](../../Tests/Unit/Register-GpgPresetTask.Tests.ps1)
+cover the wait, vault selection, failed signature, preview, and rollback gates
+with synthetic inputs.
+
+## Fleet Remote Desktop tooling
+
+[MachineCredentials.psm1](Machine/MachineCredentials.psm1), its
+[profile wrappers](Machine/MachineCredentials.Profile.ps1) and the
+[readiness probe](Machine/RdpReadinessProbe.ps1) store Bitwarden RDP credentials under
+`TERMSRV/<address>`. They also generate `.rdp` files and launch mstsc. For MSA profiles mstsc
+runs with `/restrictedAdmin`. Over SSH they check host readiness, toggle Restricted Admin and
+classify failed logons. The machine-local `rdp-credentials.json` is never committed. Start from
+the [example](Machine/rdp-credentials.example.json). The deploy steps, naming convention and
+troubleshooting table are in [Windows fleet Remote Desktop](../../docs/windows-fleet-rdp.md).
+Tests: [MachineRdpTooling.Tests.ps1](../../Tests/Unit/MachineRdpTooling.Tests.ps1).
 
 ## Credential backend code and custody
 
@@ -90,10 +172,11 @@ extracts the existing pair from source commit
 `900a5330f6f977bb56d5e5ebff8c9bda5d3a97d2`; it does not integrate the other
 work in the fleet-runtime draft.
 
-Install/deploy only reviewed code. Reconcile the two-file
+Install/deploy only reviewed code. Reconcile the
 [source manifest](Machine/managed-files.json) with the installed manifest;
 preserve unrelated managed files, private configuration and active consumers.
-Do not replace a broader installed manifest with this two-file list. There is
+Do not replace a broader installed manifest with this list. It also names the
+[fleet RDP tooling](#fleet-remote-desktop-tooling) files. There is
 no separate build command: PowerShell loads source and compiles its inline
 interop when needed. Run a passive import with:
 

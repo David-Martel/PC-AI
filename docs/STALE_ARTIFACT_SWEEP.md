@@ -23,6 +23,9 @@ Code: [`StaleArtifactSweep.psm1`](../Tools/SystemScripts/Machine/StaleArtifactSw
 [`Invoke-StaleArtifactSweep.ps1`](../Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1),
 [`Register-StaleArtifactSweepTask.ps1`](../Tools/SystemScripts/Machine/Register-StaleArtifactSweepTask.ps1).
 Tests: [`Tests/Unit/StaleArtifactSweep.Tests.ps1`](../Tests/Unit/StaleArtifactSweep.Tests.ps1).
+
+Use `-DefinitionOnly` to inspect the planned task as JSON. The registrar rejects combining it with `-Unregister` before launcher discovery or any Task Scheduler call. The [preview fixture](../Tests/Unit/StaleArtifactSweepTaskPreview.Tests.ps1) checks this with local stand-ins.
+
 It sits beside the other host scripts rather than in [`PC-AI.Cleanup`](../Modules/PC-AI.Cleanup/PC-AI.Cleanup.psm1) because it must run
 unattended from Task Scheduler without importing the interactive PC-AI modules, and it is fleet host tooling in the same sense as
 [`MACHINE_PATH_POLICY.md`](MACHINE_PATH_POLICY.md).

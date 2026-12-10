@@ -1,5 +1,9 @@
 # Jules Integration Implementation Plan
 
+> **Archived after Jules retirement.** This document records the earlier integration.
+> The [pre-retirement source](https://github.com/David-Martel/PC-AI/tree/001673d84ba414969a578216762b547d910db4b0)
+> preserves the scripts and workflow for historical reference.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build a full Jules AI agent integration stack for PC_AI: API wrapper, AGENTS.md guidance, GitHub Actions automation, batch review pipeline, and LLM orchestration for smart dispatch and iterative plan review.

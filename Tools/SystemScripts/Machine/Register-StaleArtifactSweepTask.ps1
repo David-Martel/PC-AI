@@ -13,7 +13,7 @@
 .PARAMETER Unregister
     Remove the task instead of creating it.
 .PARAMETER DefinitionOnly
-    Print the planned definition as JSON and exit without touching Task Scheduler (used by the tests).
+    Print the planned definition as JSON and exit without touching Task Scheduler. Mutually exclusive with Unregister.
 #>
 [CmdletBinding()]
 param(
@@ -22,6 +22,10 @@ param(
     [string]$TaskName = 'Stale-Artifact-Sweep-Report',
     [string]$DeployedRoot = (Join-Path $env:USERPROFILE '.local\share\pc-ai\deployed')
 )
+
+if ($DefinitionOnly -and $Unregister) {
+    throw '-DefinitionOnly and -Unregister cannot be combined.'
+}
 
 function Resolve-SweepTaskLauncher {
     param([string]$Root)

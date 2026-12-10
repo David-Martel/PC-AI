@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Cross-platform test runner for PC_AI — entry point for remote AI agents (Jules, Codex).
+    Cross-platform test runner for PC_AI — entry point for remote review agents.
 
 .DESCRIPTION
     Runs every test section that works on both Linux and Windows without GPU, Windows

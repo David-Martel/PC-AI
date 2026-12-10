@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "c4d8fd9aa53182e84da70e32c4a9be576a439042",
+  "integrationBase": "eef545b1b7955089e1804f1b5603600d591af42c",
+  "reviewedAtUtc": "2026-12-10",
+  "reviewer": "/root",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Register-StaleArtifactSweepTask.ps1": "7e6b562e079abaa79b24df4eef78959702c0c4a89a7efdc9b5644a20dd1f70dc",
+    "Tests/Unit/StaleArtifactSweepTaskPreview.Tests.ps1": "160cc07deb2895e4aba80f7d42939ccf54c38d9c53eec4a7b43d1e94fb6631f5",
+    "docs/STALE_ARTIFACT_SWEEP.md": "d3ddb35eeb55a3b13654b622080c1c367222cdea7afbf18bfd12b9d125d917c0"
+  },
+  "selectors": [
+    {
+      "selector": "rejects DefinitionOnly with Unregister before discovery or scheduler calls",
+      "sha256": "e3d35d2ae29382aed5ae6535c0ab10878c6488564974607b78fd6b9bb2e28ca1",
+      "protects": "Definition-only task previews.",
+      "detects": "A mixed preview and unregister invocation that reaches discovery or the scheduler.",
+      "needs": "PowerShell 7, Pester, and synthetic discovery and scheduler functions.",
+      "breadcrumb": "Tools/SystemScripts/Machine/Register-StaleArtifactSweepTask.ps1",
+      "disposition": "keep",
+      "reviewScope": "The exception precedes discovery and all scheduler code. Independent review checked the test function stand-ins and the ordinary DefinitionOnly and Unregister control flow."
+    }
+  ],
+  "validation": {
+    "baseline": "The fixture recorded one unregister call against the published source and failed.",
+    "candidate": "The exact fixture passed once without skips on Windows with PowerShell 7.6.11 and Pester 6.2.0. The parser and PSScriptAnalyzer reported zero findings for the two PowerShell files.",
+    "positiveControl": "A separate DefinitionOnly invocation returned a synthetic Report definition with a four-week interval against both revisions."
+  }
+}

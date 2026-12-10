@@ -983,8 +983,8 @@ Describe 'Notification fingerprint' -Tag 'Unit', 'Portable' {
 }
 
 Describe 'Trigger definitions' -Tag 'Unit', 'Portable' {
-    # Protects: event coverage and least privilege for the per-user observer.
-    # Detects: missing or mutating triggers, or a privileged task principal.
+    # Protects: event coverage, least privilege and Normal scheduling for the per-user observer.
+    # Detects: missing or mutating triggers, a privileged task principal or BelowNormal priority.
     # Needs: PowerShell and synthetic task XML. Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::Get-PcaiTaskSpec.
     It 'registers the user task least-privileged with logon, USB4, network, resume and periodic triggers' {
         $spec = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth')
@@ -993,6 +993,7 @@ Describe 'Trigger definitions' -Tag 'Unit', 'Portable' {
         $xml.Task.Principals.Principal.RunLevel | Should -Be 'LeastPrivilege'
         $xml.Task.Principals.Principal.LogonType | Should -Be 'S4U'
         $xml.Task.Settings.MultipleInstancesPolicy | Should -Be 'IgnoreNew'
+        [int]$xml.Task.Settings.Priority | Should -Be 6
         $xml.Task.Triggers.LogonTrigger.UserId | Should -Be 'HOST\user'
         $sub = $xml.Task.Triggers.EventTrigger.Subscription
         foreach ($id in 10000, 10001, 400, 410, 1010) { $sub | Should -Match "EventID=$id\b" }
@@ -1001,23 +1002,45 @@ Describe 'Trigger definitions' -Tag 'Unit', 'Portable' {
         $xml.Task.Triggers.InnerXml | Should -Not -Match 'BootTrigger'
         $xml.Task.Actions.Exec.Arguments | Should -Not -Match '-Mode Apply'
     }
-    # Protects: desktop fallback for hosts missing S4U rights.
-    # Detects: losing the caller's logon type. Needs: PowerShell and synthetic task XML.
+    # Protects: Normal scheduling and desktop fallback for hosts missing S4U rights.
+    # Detects: losing the caller's logon type or falling back to BelowNormal priority.
+    # Needs: PowerShell and synthetic task XML.
     # Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::Get-PcaiTaskSpec.
     It 'can build the interactive-token fallback for hosts without the batch logon right' {
         $spec = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('ToolingHealth') -LogonType InteractiveToken
-        ([xml]($spec[0].Xml -replace 'encoding="UTF-16"', '')).Task.Principals.Principal.LogonType | Should -Be 'InteractiveToken'
+        $xml = [xml]($spec[0].Xml -replace 'encoding="UTF-16"', '')
+        $spec[0].Name | Should -Be 'ToolingHealth'
+        $xml.Task.Principals.Principal.LogonType | Should -Be 'InteractiveToken'
+        [int]$xml.Task.Settings.Priority | Should -Be 6
     }
-    # Protects: boot-time recovery is scoped to the opt-in SYSTEM principal.
-    # Detects: losing the SYSTEM principal, delay or Apply mode. Needs: PowerShell and synthetic task XML.
+    # Protects: boot-time Normal scheduling and recovery scoped to the opt-in SYSTEM principal.
+    # Detects: losing the SYSTEM principal, delay, Apply mode or Normal priority.
+    # Needs: PowerShell and synthetic task XML.
     # Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::Get-PcaiTaskSpec.
     It 'gives only the owner''s SYSTEM task a boot trigger and Apply mode' {
         $spec = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth') -SystemTask
         $xml = [xml]($spec[0].Xml -replace 'encoding="UTF-16"', '')
         $spec[0].Name | Should -Be 'LinkHealthSystem'
         $xml.Task.Principals.Principal.UserId | Should -Be 'S-1-5-18'
+        [int]$xml.Task.Settings.Priority | Should -Be 6
         $xml.Task.Triggers.BootTrigger.Delay | Should -Be 'PT1M'
         $xml.Task.Actions.Exec.Arguments | Should -Match '-Mode Apply'
+    }
+    # Protects: existing XML builder callers retain the Task Scheduler default priority.
+    # Detects: unconditionally raising all tasks instead of the specific watchdog definitions.
+    # Needs: PowerShell and a synthetic task action.
+    # Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::New-PcaiTaskXml.
+    It 'keeps priority 7 for task XML without an explicit priority' {
+        $xml = [xml](New-PcaiTaskXml -Description 'Fixture' -Command 'pwsh.exe' -Arguments '-File fixture.ps1' -Principal User -UserId 'HOST\user')
+        [int]$xml.Task.Settings.Priority | Should -Be 7
+    }
+    # Protects: the XML builder accepts only Task Scheduler priorities 0 through 10.
+    # Detects: emitting an invalid task priority or silently coercing a bad input.
+    # Needs: PowerShell and a synthetic task action.
+    # Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::New-PcaiTaskXml.
+    It 'rejects a scheduler priority outside the XML range' {
+        { New-PcaiTaskXml -Description 'Fixture' -Command 'pwsh.exe' -Arguments '-File fixture.ps1' -Principal User -UserId 'HOST\user' -Priority 11 } |
+            Should -Throw -ErrorId 'ParameterArgumentValidationError,New-PcaiTaskXml'
     }
     It 'writes systemd user units that treat exit 2 as a finding, not a failure' {
         $units = Get-PcaiSystemdUnit -BinDir '/opt/x' -Pwsh '/usr/bin/pwsh' -Components @('LinkHealth', 'ToolingHealth')

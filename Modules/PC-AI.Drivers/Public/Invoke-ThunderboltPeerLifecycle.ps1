@@ -1153,7 +1153,7 @@ function Invoke-ThunderboltPeerLifecycle {
     } elseif ($policyNode -and $policyNode.PSObject.Properties['ms01_uplink_cap_mbps'] -and $null -ne $policyNode.ms01_uplink_cap_mbps) {
         [int]$policyNode.ms01_uplink_cap_mbps
     } else {
-        1000
+        10000
     }
 
     return [PSCustomObject]@{

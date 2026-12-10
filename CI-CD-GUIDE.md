@@ -51,10 +51,9 @@ NVIDIA Stack Validation also runs for GPU changes and accepts manual dispatch.
 | `.github/workflows/usb4-route-verification.yml` | PR and push, path-filtered | active |
 | `.github/workflows/tooling-automation.yml` | Manual with toggles | active |
 | `.github/workflows/ci.yml` | Manual full Windows validation | disabled_manually |
-| `.github/workflows/rust-guidelines.yml` | PR and push touching Rust or Cargo files | disabled_manually |
+| `.github/workflows/rust-guidelines.yml` | Manual Windows Rust verification | disabled_manually |
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | active (2026-12-07) |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
-| `.github/workflows/jules-review.yml` | Monday 06:00 UTC, issue label, manual | disabled_manually |
 | `.github/workflows/evaluation-smoke.yml` | Manual | active (2026-12-07) |
 | `.github/workflows/release.yml` | Tags `v*`, manual verification | disabled_manually |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
@@ -129,15 +128,16 @@ The workflow inventory records which jobs are active. Check GitHub for the curre
 - **`ci.yml`** (CI): jobs `security-scan`, `rust-fmt`, `powershell-lint`, `rust-check`, `rust-test`, `powershell-test`,
   `build-llamacpp`, `integration-tests`, `dotnet-build`, `deploy-runtime` and `gate`, all on `windows-latest`. Stays
   disabled until a Windows runner for this repository exists.
-- **`rust-guidelines.yml`** (Rust Guidelines): format check, clippy with the guideline lints, unit tests, `cargo audit`
-  and a compliance scan for Rust and Cargo changes. Clippy now runs in `linux-ci.yml`.
+- **[Rust Guidelines](.github/workflows/rust-guidelines.yml)** runs the Windows format check, locked clippy and unit tests,
+  pinned Cargo advisory audit and production-source policy scan. After enabling the workflow, dispatch it with
+  `gh workflow run rust-guidelines.yml --ref main`. One verification runs at a time with a 45-minute job limit.
+  [`linux-ci.yml`](.github/workflows/linux-ci.yml) supplies the regular pull-request clippy check.
 - **`nvidia-validation.yml`** (NVIDIA Stack Validation): jobs `powershell-tests`, `rust-nvml-check` and
   `registry-validation` for the `PC-AI.Gpu` module and the NVIDIA and driver registries.
 - **`maintenance.yml`** (Weekly Maintenance): jobs `security-scan` (credential scan, manifest validation, `cargo audit`),
   `dependency-health`, `compatibility` (PowerShell 5.1 tests, Rust MSRV), `documentation` and `health-report`.
   The NVIDIA snapshot records absent components as `NotInstalled` and fails on provider errors or an empty registry.
   The [snapshot workflow test](Tests/Unit/NvidiaMaintenanceSnapshot.Tests.ps1) runs its three result paths in fresh shells.
-- **`jules-review.yml`** (Jules Review): weekly, issue-label and manual Jules review jobs.
 - **[PowerShell release](.github/workflows/release.yml)** runs the
   [module export smoke check](Tools/Test-PcaiReleaseModule.ps1) and the
   [installation and upgrade contract](Tests/Integration/PowerShellReleaseInstall.Tests.ps1) on the staged ZIP.
@@ -180,6 +180,10 @@ every job in it runs on `windows-latest` and PC-AI has no Windows runner, so it 
 | `pester-lint` | the Pester files listed in `Tests/linux-ci-pester.txt` (Portable tag), then PSScriptAnalyzer at Error severity over `Modules/` | `Tests/Invoke-PortableTests.ps1` sections Pester and Lint |
 | `rust-linux` | `cargo fmt --check`, clippy (`-D warnings`), `cargo nextest run` and `cargo test --doc` for `Native/pcai_core` with `--no-default-features --features server,ffi` | `Tests/Invoke-PortableTests.ps1` sections RustFmt, RustClippy, Rust |
 | `ci-gate` | fails unless every job above succeeded; runs on a hosted runner because it checks out nothing, and on `pc-ai-local` it queued a median of 8 minutes behind other jobs | single check name for this workflow |
+
+The `pester-lint` job requires an executed test and rejects test, fixture and discovery failures even when Pester
+returns a successful process exit for an empty selection. The
+[execution contract](Tests/Unit/LinuxPesterExecution.Tests.ps1) exercises the actual workflow step with pinned Pester.
 
 **What it does not cover.** The Windows-only PowerShell modules (CIM/WMI, registry, drivers, network adapters,
 Hyper-V and WSL), the `PcaiNative` C# bridge (the runner image has no .NET SDK), CUDA builds and the NVIDIA stack.

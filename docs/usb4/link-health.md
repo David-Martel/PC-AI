@@ -16,6 +16,8 @@ installs, updates and removes those triggers. It also installs the profile and t
 [link health and triggers](../../Tests/Unit/PcaiLinkHealth.Tests.ps1), with
 [source route](../../Tests/Unit/pcai-link-health-source-route-review.json) and
 [payload publication](../../Tests/Unit/pcai-link-health-payload-review.json) reviews.
+The [priority review](../../Tests/Unit/pcai-link-health-priority-review.json)
+binds the Windows task XML controls to the installer.
 
 The [tooling check](../../Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1)
 resolves directory links above each checkout as well as links on the checkout
@@ -25,14 +27,25 @@ The [repository discovery tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1)
 exercise both cases. The [review record](../../Tests/Unit/pcai-tooling-health-checkout-review.json)
 binds the new fixture to its source.
 
+Every installed copy uses the [fleet checkout preflight](../../Tools/GitOps/README.md#fleet-checkout-preflight).
+Its configuration can keep a deployment checkout report-only while regular
+developer checkouts receive the same verified fast-forward on each host. The
+installer publishes versioned bytes, so a source update reaches a scheduled
+monitor through the normal payload publication procedure below.
+
 The tooling check reads native subprocess stdout and stderr concurrently.
-Each stream can hold 262,144 UTF-16 code units. A larger response yields an
-output-limit failure, discards partial output and stops a still-running probe.
-The existing deadline also covers streams held open after the parent exits.
+Captured output can hold 262,144 UTF-16 code units per stream. A larger response
+yields an output-limit failure, discards partial output and stops a still-running
+probe. For Git index visibility, stdout is scanned in 8,192-code-unit chunks
+for hidden-entry tags and discarded as it is read. This supports clean checkouts
+with large indexes while keeping stderr bounded. The same deadline covers both
+streams, including streams held open after the parent exits.
 The [output tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1) exercise each
 stream, the exact boundary and ordinary tool help. The
 [output review](../../Tests/Unit/pcai-tooling-health-output-review.json)
-binds those checks to the source.
+binds those checks to the source. The
+[index stream review](../../Tests/Unit/pcai-tooling-health-index-stream-review.json)
+records the large clean checkout, hidden flag, and shared deadline controls.
 
 ## Install, run, remove
 
@@ -70,6 +83,12 @@ restoring a known-good payload.
 | Windows, SYSTEM (owner opt-in, `-System`) | `\PC-AI\LinkHealthSystem` | boot (+1 min) and the same events, in Apply mode |
 | Linux, systemd --user | `pcai-link-health.timer`, `pcai-link-health-monitor.service` | user-manager start (+60 s), every 30 min, and any link or address change on a `thunderbolt-net` interface (`ip -o monitor link address`; one run 10 s after the first event of a burst, not delayed by unrelated veth churn) |
 | Linux, systemd --user | `pcai-tooling-health.timer` | user-manager start (+2 min), every 4 h |
+
+Windows installations set Task Scheduler priority 6 (Normal) for `LinkHealth`,
+`ToolingHealth`, and the opt-in `LinkHealthSystem`. The health checks can then
+compete with other Normal-priority processes on busy workstations. A task built
+without a priority override uses the scheduler default of 7 (BelowNormal).
+The definition is used on installation or re-registration.
 
 The Windows event sources were checked against real USB4NET plug history on dtm-p1gen9
 (2026-11-21), not only against documentation:

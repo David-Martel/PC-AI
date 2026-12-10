@@ -68,15 +68,20 @@ Describe 'Get-BwAutoUnlockTaskDefinition' {
         $script:TriggerKinds.Count | Should -Be 2
     }
 
-    It 'delays the triggers so GPG-Preset-Passphrase (boot +1 min, logon +0) always runs first' {
-        # Why: each `bw unlock` issues a new session key. If the BW unlock ran before the GPG preset's own
-        # fallback unlock, the persisted BW_SESSION would be dead and every later session would see `locked`
-        # (seen on dtm-work 2026-12-07 23:36 -> 23:38).
+    # Preserves the configured startup/logon schedule. The GPG consumer's readiness is tested separately.
+    It 'keeps the configured startup and logon delays' {
         $boot = $script:Def.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }
         $logon = $script:Def.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }
         $boot.Delay | Should -Be 'PT3M'
         $logon.Delay | Should -Be 'PT1M'
         [string]$logon.UserId | Should -Be 'TESTHOST\david'
+    }
+
+    It 'runs at normal priority so a CPU-saturated host cannot starve the unlock past its time limit' {
+        # Why: Task Scheduler's default priority 7 is BelowNormal. On dtm-p1gen9 (2026-12-08) the S4U unlock sat
+        # at about 1 s of CPU for over 120 s behind Defender and rustc and hit the 290 s launcher timeout (0x41306);
+        # at priority 4 the same run finished in about 50 s with 0x0.
+        $script:Def.Settings.Priority | Should -Be 4
     }
 
     It 'passes the launcher action through unchanged and keeps the 5-minute limit' {

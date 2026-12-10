@@ -152,6 +152,18 @@ old task's disabled setting during replacement. The [task tests](../../Tests/Uni
 cover the wait, vault selection, failed signature, preview, and rollback gates
 with synthetic inputs.
 
+## Fleet Remote Desktop tooling
+
+[MachineCredentials.psm1](Machine/MachineCredentials.psm1), its
+[profile wrappers](Machine/MachineCredentials.Profile.ps1) and the
+[readiness probe](Machine/RdpReadinessProbe.ps1) store Bitwarden RDP credentials under
+`TERMSRV/<address>`. They also generate `.rdp` files and launch mstsc. For MSA profiles mstsc
+runs with `/restrictedAdmin`. Over SSH they check host readiness, toggle Restricted Admin and
+classify failed logons. The machine-local `rdp-credentials.json` is never committed. Start from
+the [example](Machine/rdp-credentials.example.json). The deploy steps, naming convention and
+troubleshooting table are in [Windows fleet Remote Desktop](../../docs/windows-fleet-rdp.md).
+Tests: [MachineRdpTooling.Tests.ps1](../../Tests/Unit/MachineRdpTooling.Tests.ps1).
+
 ## Credential backend code and custody
 
 The [backend helper](Machine/SecretBackendUtilities.ps1) and
@@ -160,10 +172,11 @@ extracts the existing pair from source commit
 `900a5330f6f977bb56d5e5ebff8c9bda5d3a97d2`; it does not integrate the other
 work in the fleet-runtime draft.
 
-Install/deploy only reviewed code. Reconcile the two-file
+Install/deploy only reviewed code. Reconcile the
 [source manifest](Machine/managed-files.json) with the installed manifest;
 preserve unrelated managed files, private configuration and active consumers.
-Do not replace a broader installed manifest with this two-file list. There is
+Do not replace a broader installed manifest with this list. It also names the
+[fleet RDP tooling](#fleet-remote-desktop-tooling) files. There is
 no separate build command: PowerShell loads source and compiles its inline
 interop when needed. Run a passive import with:
 

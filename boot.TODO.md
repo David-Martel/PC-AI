@@ -231,10 +231,10 @@ Evidence: `Reports/credential-selection-20260912.md`.
 
 ## Bitwarden startup session reuse
 
-- [ ] Cover leading and late producer publication and the bounded deadline in the
+- [x] Cover early and late producer publication and a bounded retry window in the
   [WSL Docker startup consumer](Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1).
-  Its initial delay is 20 seconds. The [unlock task](Tools/SystemScripts/Machine/Register-BwAutoUnlockTask.ps1)
-  delays startup and may still be running when the consumer makes its readiness check.
+  The [readiness fixtures](Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1)
+  verify same-process registry sync and continued Docker startup after a missed publication.
 - [ ] Qualify persisted-cache reuse in the scheduled PowerShell host with the
   [credential backend](Tools/SystemScripts/Machine/SecretBackendUtilities.ps1). The
   [startup initializer](Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1)

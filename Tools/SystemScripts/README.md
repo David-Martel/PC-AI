@@ -66,9 +66,17 @@ deadline. The initializer accepts stdout only after both streams close and the l
 The [deadline tests](C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1) and
 [review record](C-Scripts/Startup/Tests/bitwarden-status-deadline-review.json) cover full stderr, nonzero exit, a stalled launcher
 and a descendant keeping a pipe open. Those fixtures launch synthetic children without accessing Bitwarden.
-Scheduled consumers pass `-ReuseOnly` ([WSL Docker startup](C-Scripts/Startup/Start-WSLDockerServices.ps1) does). This mode never logs in,
-logs out or unlocks, and exits 1 when nothing is unlocked, so the consumer cannot overlap or invalidate the `\BW-Auto-Unlock`
-session. Dot-sourcing the script no longer runs the initialization against the live vault. The
+Scheduled consumers pass `-ReuseOnly`. This mode never logs in, logs out or unlocks, and exits 1 when nothing is unlocked.
+[WSL Docker startup](C-Scripts/Startup/Start-WSLDockerServices.ps1) checks immediately in Phase 5 and waits up to five seconds
+between probes. Set `-BitwardenSessionWaitSeconds` from 0 to 480 to limit when retries start. The default covers the first
+[unlock task](Machine/Register-BwAutoUnlockTask.ps1) startup delay and execution limit. An in-flight check can finish after
+the window. It can make up to three 15-second native status checks, in addition to local file, process launch and logging work.
+Registry sync uses the session in the startup process. If the window ends without a usable session, Docker startup continues
+and skips registry sync. The [consumer fixtures](C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1) and
+[review record](C-Scripts/Startup/Tests/bitwarden-consumer-readiness-review.json) cover early and late publication, timeout
+and WhatIf using synthetic scripts.
+
+Dot-sourcing the initializer defines its functions without contacting the vault. The
 [startup Pester suite](C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1) and its
 [review record](C-Scripts/Startup/Tests/bitwarden-session-cache-review.json) cover the private cache and environment fallback.
 The shell and Python callers in dtm-claude

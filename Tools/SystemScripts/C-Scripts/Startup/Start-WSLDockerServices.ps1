@@ -11,7 +11,7 @@
     - Phase 2: Initialize WSL distribution
     - Phase 3: Initialize DNS in WSL
     - Phase 4: Start Hyper-V socket bridges
-    - Phase 5: Bitwarden unlock (automated login and vault unlock)
+    - Phase 5: Wait for a published Bitwarden session
     - Phase 6: Credential sync (sync registry credentials from Bitwarden to wincred)
     - Phase 7: Start Docker Desktop
     - Phase 8: Wait for Docker engine readiness
@@ -32,6 +32,10 @@
 .PARAMETER StartupDelay
     Initial delay in seconds to allow system startup to complete. Default: 20
 
+.PARAMETER BitwardenSessionWaitSeconds
+    Seconds in Phase 5 during which to start read-only session checks. Default: 480.
+    Set to 0 for a single check. A check that has already started may finish after the window.
+
 .PARAMETER DockerReadyRetries
     Maximum retries waiting for Docker engine. Default: 30
 
@@ -48,7 +52,7 @@
     Skip starting the RAG-Redis container.
 
 .PARAMETER SkipBitwarden
-    Skip Bitwarden unlock and credential sync phases.
+    Skip Bitwarden readiness and credential sync phases.
 
 .PARAMETER SkipPodman
     Skip starting Podman machine.
@@ -128,7 +132,11 @@ param(
     [switch]$SkipBitwarden,
 
     [Parameter()]
-    [switch]$SkipPodman = $true
+    [switch]$SkipPodman = $true,
+
+    [Parameter()]
+    [ValidateRange(0, 480)]
+    [int]$BitwardenSessionWaitSeconds = 480
 )
 
 #region Script Configuration
@@ -492,50 +500,51 @@ function Start-HyperVBridges {
 function Initialize-Bitwarden {
     <#
     .SYNOPSIS
-        Initializes Bitwarden session by running the Initialize-BitwardenSession script.
+        Waits for a reusable Bitwarden session in the startup process.
     .OUTPUTS
-        [bool] True if Bitwarden session initialized successfully, False otherwise.
+        [bool] True if a session was reused or the check was previewed, False otherwise.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([bool])]
     param()
 
-    Write-Log 'Phase 5: Initializing Bitwarden session...'
-
-    # In WhatIf mode, simulate success
     if ($WhatIfPreference) {
-        if ($PSCmdlet.ShouldProcess('Bitwarden Session', 'Initialize')) {
-            Write-Log 'WhatIf: Would run Initialize-BitwardenSession.ps1'
-        }
+        $null = $PSCmdlet.ShouldProcess('Bitwarden Session', 'Wait for a reusable session')
         return $true
     }
 
-    # Check if script exists
-    if (-not (Test-Path -Path $script:Config.InitBitwardenScript)) {
-        Write-Log "Bitwarden initialization script not found: $($script:Config.InitBitwardenScript)" -Level WARNING
-        return $false
-    }
-
-    if (-not $PSCmdlet.ShouldProcess('Bitwarden Session', 'Initialize')) {
+    if (-not $PSCmdlet.ShouldProcess('Bitwarden Session', 'Wait for a reusable session')) {
         return $true
     }
 
+    Write-Log 'Phase 5: Checking for a published Bitwarden session...'
     try {
-        # Scheduled consumer: -ReuseOnly never logs in or unlocks, so it cannot overlap or invalidate the session
-        # that BW-Auto-Unlock (the producer) persists.
-        $result = & $script:Config.InitBitwardenScript -ReuseOnly 2>&1
-        $exitCode = $LASTEXITCODE
-
-        if ($exitCode -eq 0) {
-            Write-Log 'Bitwarden session initialized successfully' -Level SUCCESS
-            return $true
+        if (-not (Test-Path -LiteralPath $script:Config.InitBitwardenScript -PathType Leaf)) {
+            Write-Log 'The Bitwarden readiness script is missing' -Level WARNING
+            return $false
         }
 
-        Write-Log "Bitwarden initialization failed (exit code: $exitCode): $result" -Level WARNING
+        $budgetMilliseconds = $BitwardenSessionWaitSeconds * 1000
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            # Stay in the startup process so the credential sync phase sees the adopted session.
+            $global:LASTEXITCODE = $null
+            & $script:Config.InitBitwardenScript -ReuseOnly *> $null
+            if ($global:LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($env:BW_SESSION)) {
+                Write-Log 'Reused a published Bitwarden session' -Level SUCCESS
+                return $true
+            }
+            $remaining = $budgetMilliseconds - $timer.ElapsedMilliseconds
+            if ($remaining -gt 0) {
+                Start-Sleep -Milliseconds ([int][Math]::Min(5000, $remaining))
+            }
+        } while ($timer.ElapsedMilliseconds -lt $budgetMilliseconds)
+
+        Write-Log 'No reusable Bitwarden session was ready during the retry window' -Level WARNING
         return $false
     }
     catch {
-        Write-Log "Bitwarden initialization exception: $_" -Level WARNING
+        Write-Log 'The Bitwarden readiness check failed' -Level WARNING
         return $false
     }
 }

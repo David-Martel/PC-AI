@@ -890,6 +890,26 @@
       ]
     },
     {
+      "selector": "ssh_resolver_cli::seed_maps_gen7_and_nuc_addresses_to_their_owners",
+      "disposition": "keep",
+      "reviewer": "fleet_inventory",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-10T19:52:56Z",
+      "base_commit": "450540d1a2326f83bff8deaf9f8a55a8db54f251",
+      "selector_sha256": "2929c3fe5e64e7e3efc74b50557428f681dbcf01cf8ac3d8fa0d1ceabb87e1f5",
+      "rationale": "The reviewer verified the fleet ownership evidence, isolated seed plan, one canonical owner per address, and unchanged temporary file. The prior registry assigned the Gen7 test pin to Super NUC.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "5ef61709bd9608460f390c7c8c990aae027effa9f96169c3f87765ef853df8fc"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.json",
+          "sha256": "a2aacbb3fe8675bad53935fc1a8735f9494e3a5784f07fbaae06a3b04b638290"
+        }
+      ]
+    },
+    {
       "selector": "handshake::tests::repair_discovery_requires_a_link_local_target_on_the_exact_adapter",
       "disposition": "keep",
       "reviewer": "codex-p1gen9-backlog",

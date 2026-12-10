@@ -202,10 +202,13 @@ pin of a service on 31415. `HostKeyAlias` names are read bare, as OpenSSH stores
 when one key is trusted for two hosts (including a key already pinned under another host's
 canonical name, as when a stale address now belongs to that host), or when the host name already
 pins a different key. On
-dtm-carbon-two it found gen9's ed25519, ECDSA and RSA keys and ms01's ed25519 key, and reported
-three conflicts for the owner: gen7 and super-nuc share `10.10.15.38` (registry `lanAddresses` for
-super-nuc lists gen7's address), and super-nuc and dtm-work each have two different ed25519 keys
-under their addresses.
+dtm-carbon-two it found Gen9's ed25519, ECDSA and RSA keys and MS01's ed25519 key. It also
+reported conflicting ed25519 keys under addresses belonging to Super NUC and DTM-WORK.
+The [fleet registry](../../Config/thunderbolt-peers.json) assigns the wired reservation
+`10.10.15.38` to Gen7 and the verified LAN address `192.168.1.169` to Super NUC.
+These entries describe ownership and do not establish current reachability. The
+[seeding contract](../../Native/pcai_core/pcai_tb_cli/tests/ssh_resolver_cli.rs)
+checks the canonical owner for both addresses with synthetic pins.
 
 ## Adapter instance changes (link health)
 

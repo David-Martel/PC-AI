@@ -39,6 +39,13 @@ Zero-rounded measurements are rejected rather than treated as infinite speedup;
 higher timing precision/batched microbenchmarks remain necessary for very fast
 operations. Full native loading, GPU qualification and USB4 HIL remain separate.
 
+Use `-CaseId direct-core-probe,acceleration-probe` with the
+[benchmark runner](../Tests/Benchmarks/Invoke-PcaiToolingBenchmarks.ps1) to measure
+[native discovery](../Modules/PC-AI.Common/Module-Common.ps1). The scalar probe
+locates the same DLL pair as the full probe and skips external tool discovery.
+Report whether a native pair was present because available and missing DLLs
+exercise different paths. The full probe remains the comparison for tool inventory.
+
 [Admission tests](../Tests/Portable/test_benchmark_admission.py) run the real gate in
 fresh processes with a synthetic runner. [Runner controls](../Tests/Portable/Test-BenchmarkRunner.ps1)
 extract the actual runner function/child blocks and inject measurement failures;

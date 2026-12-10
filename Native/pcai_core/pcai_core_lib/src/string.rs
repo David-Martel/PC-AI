@@ -59,15 +59,14 @@ impl Default for PcaiStringBuffer {
 }
 
 impl PcaiByteBuffer {
-    pub fn from_vec(mut data: Vec<u8>) -> Self {
-        let len = data.len();
-        let ptr = data.as_mut_ptr();
-        std::mem::forget(data);
-
+    pub fn from_vec(data: Vec<u8>) -> Self {
+        // The C ABI carries the length. A boxed slice has no separate capacity.
+        let bytes = data.into_boxed_slice();
+        let length = bytes.len();
         Self {
             status: PcaiStatus::Success,
-            data: ptr,
-            length: len,
+            data: Box::into_raw(bytes).cast::<u8>(),
+            length,
         }
     }
 
@@ -125,9 +124,10 @@ pub extern "C" fn pcai_free_byte_buffer(buffer: *mut PcaiByteBuffer) {
     if !buffer.is_null() {
         let buf = unsafe { &mut *buffer };
         if !buf.data.is_null() {
-            unsafe {
-                let _ = Vec::from_raw_parts(buf.data, buf.length, buf.length);
-            }
+            let bytes = std::ptr::slice_from_raw_parts_mut(buf.data, buf.length);
+            // SAFETY: a successful buffer owns this boxed slice and its fields
+            // retain the original pointer and length until the first release.
+            drop(unsafe { Box::from_raw(bytes) });
             buf.data = std::ptr::null_mut();
             buf.length = 0;
         }

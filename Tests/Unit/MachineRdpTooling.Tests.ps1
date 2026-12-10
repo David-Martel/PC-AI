@@ -164,6 +164,59 @@ Describe 'MachineCredentials fleet RDP tooling' {
             ($r.Checks | Where-Object Check -eq 'ConsoleUser').Detail | Should -Not -Match 'example\.invalid'
         }
 
+        # Protects: readiness does not disclose identity fields from an older probe response.
+        # Detects: returning the console principal, certificate subject or remote access group roster in the verdict.
+        # Needs: Pester 5 and synthetic legacy probe JSON. No remote transport.
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpReadinessVerdict
+        It 'preserves legacy occupancy warnings without forwarding identity fields' {
+            $probe = $script:GoodProbe | ConvertFrom-Json
+            $probe.ConsoleUser = 'CONSOLE-IDENTITY-FIXTURE'
+            $probe.RemoteDesktopUsers = 'GROUP-MEMBER-FIXTURE'
+            $probe | Add-Member -NotePropertyName CertSubject -NotePropertyValue 'CERT-SUBJECT-FIXTURE'
+            $probe | Add-Member -NotePropertyName ExtraIdentity -NotePropertyValue 'OTHER-IDENTITY-FIXTURE'
+            $result = InModuleScope MachineCredentials -Parameters @{ P = $probe; N = $script:Now } {
+                param($P, $N) Get-MachineRdpReadinessVerdict -Probe $P -SshAlias 'fixture' -Now $N
+            }
+            Get-Check $result 'ConsoleUser' | Should -Be 'Warn'
+            $result.Probe.ConsoleOccupied | Should -BeTrue
+            $result.Host | Should -Be 'FIXTURE-HOST'
+            ($result | ConvertTo-Json -Depth 8) | Should -Not -Match 'CONSOLE-IDENTITY-FIXTURE|GROUP-MEMBER-FIXTURE|CERT-SUBJECT-FIXTURE|OTHER-IDENTITY-FIXTURE'
+        }
+
+        # Protects: occupancy information cannot be inferred from an unavailable current probe field.
+        # Detects: missing evidence reported as an empty console, or a legacy field overriding the current field.
+        # Needs: Pester 5 and synthetic current probe JSON. No remote transport.
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpReadinessVerdict
+        It 'honors explicit current occupancy evidence and warns when it is unknown' {
+            $probe = $script:GoodProbe | ConvertFrom-Json
+            $probe.ConsoleUser = 'STALE-CONSOLE-FIXTURE'
+            $probe | Add-Member -NotePropertyName ConsoleOccupied -NotePropertyValue $false
+            $result = InModuleScope MachineCredentials -Parameters @{ P = $probe; N = $script:Now } {
+                param($P, $N) Get-MachineRdpReadinessVerdict -Probe $P -SshAlias 'fixture' -Now $N
+            }
+            Get-Check $result 'ConsoleUser' | Should -Be 'Pass'
+            $result.Probe.ConsoleOccupied | Should -BeFalse
+
+            $probe.ConsoleOccupied = $null
+            $result = InModuleScope MachineCredentials -Parameters @{ P = $probe; N = $script:Now } {
+                param($P, $N) Get-MachineRdpReadinessVerdict -Probe $P -SshAlias 'fixture' -Now $N
+            }
+            Get-Check $result 'ConsoleUser' | Should -Be 'Warn'
+            ($result.Checks | Where-Object Check -eq 'ConsoleUser').Detail | Should -Match 'unknown'
+            $result.Probe.ConsoleOccupied | Should -BeNullOrEmpty
+        }
+
+        # Protects: the remote probe reports occupancy and certificate expiry without returning identities.
+        # Detects: direct identity fields shipped over SSH before the local verdict can filter them.
+        # Needs: Pester 5 and the remote probe source text. The probe is not executed.
+        # Breadcrumb: Tools/SystemScripts/Machine/RdpReadinessProbe.ps1
+        It 'omits identity fields from the remote probe JSON projection' {
+            $source = Get-Content -LiteralPath (Join-Path $script:MachineDir 'RdpReadinessProbe.ps1') -Raw
+            $source | Should -Match '(?m)^\s*ConsoleOccupied\s*='
+            $source | Should -Match '(?m)^\s*CertExpires\s*='
+            $source | Should -Not -Match '(?m)^\s*(?:ConsoleUser|RemoteDesktopUsers|CertSubject)\s*='
+        }
+
         # Protects: Test-MachineRdpReadiness sends the repo probe and rejects option-like SSH aliases.
         # Detects: a stale inline probe, or an alias such as -oProxyCommand=... reaching ssh as an option.
         # Needs: Pester 5; remote invoker mocked.

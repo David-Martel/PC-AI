@@ -299,9 +299,31 @@ function Get-MachineRdpReadinessVerdict {
         else { & $add 'CertExpiry' 'Pass' "Certificate expires in $days days ($expires)." }
     }
 
-    $consoleUser = ConvertTo-MachineRdpSanitizedText ([string](& $value 'ConsoleUser'))
-    if (-not $consoleUser) { & $add 'ConsoleUser' 'Pass' 'Nobody is signed in at the console.' }
-    else { & $add 'ConsoleUser' 'Warn' "$consoleUser is signed in at the console; a new session may lock or disconnect it. Do not connect without asking." }
+    $occupied = & $value 'ConsoleOccupied'
+    if ($null -eq $Probe.PSObject.Properties['ConsoleOccupied']) {
+        $legacyUser = & $value 'ConsoleUser'
+        if ($legacyUser -is [string]) { $occupied = -not [string]::IsNullOrWhiteSpace($legacyUser) }
+    }
+    if ($occupied -isnot [bool]) {
+        $occupied = $null
+        & $add 'ConsoleUser' 'Warn' 'Console occupancy is unknown. Confirm before connecting.'
+    } elseif ($occupied) {
+        & $add 'ConsoleUser' 'Warn' 'The console is occupied. A new session may lock or disconnect it. Ask before connecting.'
+    } else {
+        & $add 'ConsoleUser' 'Pass' 'Nobody is signed in at the console.'
+    }
+
+    $safeProbe = [ordered]@{}
+    foreach ($name in @(
+            'Host', 'Edition', 'Build', 'RdpEnabled', 'Port', 'NlaEnabled', 'NlaSource', 'SecurityLayer',
+            'FirewallInboundEnabled', 'DavidSource', 'DavidInRemoteDesktopUsers', 'DavidInAdministrators',
+            'FleetRdpPresent', 'FleetRdpEnabled', 'FleetRdpPasswordSet', 'FleetRdpInRemoteDesktopUsers',
+            'FleetRdpInAdministrators', 'DisableRestrictedAdmin', 'PasswordLessBuildVersion', 'ClipboardDisabled', 'CertExpires'
+        )) {
+        $property = $Probe.PSObject.Properties[$name]
+        if ($null -ne $property) { $safeProbe[$name] = $property.Value }
+    }
+    $safeProbe.ConsoleOccupied = $occupied
 
     $overall = if (@($checks | Where-Object Verdict -eq 'Fail').Count) { 'Fail' } elseif (@($checks | Where-Object Verdict -eq 'Warn').Count) { 'Warn' } else { 'Pass' }
     [pscustomobject]@{
@@ -309,7 +331,7 @@ function Get-MachineRdpReadinessVerdict {
         Host     = [string](& $value 'Host')
         Overall  = $overall
         Checks   = $checks.ToArray()
-        Probe    = $Probe
+        Probe    = [pscustomobject]$safeProbe
     }
 }
 
@@ -320,7 +342,7 @@ function Test-MachineRdpReadiness {
     .DESCRIPTION
     Runs RdpReadinessProbe.ps1 on the host and returns pass/warn/fail verdicts for RDP enabled, inbound firewall
     rules, NLA, an MSA-linked david, david's RDP rights, the fleet-rdp account, DisableRestrictedAdmin, certificate
-    expiry and the console user. It changes nothing on the host.
+    expiry and console occupancy. It changes nothing on the host.
     .EXAMPLE
     Test-MachineRdpReadiness -SshAlias dtm-work-ts
     #>

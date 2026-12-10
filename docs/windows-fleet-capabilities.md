@@ -44,6 +44,12 @@ TLS trust and authentication with the appropriate client. A working Windows path
 does not establish out-of-band readiness, and an AMT service can answer while
 Windows is unavailable. [Intel AMT TLS guidance](https://www.intel.com/content/www/us/en/support/articles/000102462/technologies.html)
 
+The separate Windows `Test-MachineRdpReadiness` command reports console occupancy,
+membership checks, and certificate expiry. Its probe and verdict omit console
+principals, group rosters and certificate subjects. An occupied or unknown console
+produces a warning so the operator can confirm whether connecting would disrupt a
+session. [RDP readiness runbook](windows-fleet-rdp.md) · [Readiness tests](../Tests/Unit/MachineRdpTooling.Tests.ps1)
+
 Device presence comes from `Win32_PnPEntity.Present`, with error 45 classified as
 disconnected. An old registered GPU or installed DLL never establishes current
 GPU availability. A present device with status OK, error 0 and a matching current

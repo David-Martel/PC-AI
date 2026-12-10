@@ -136,6 +136,7 @@ absolute. Planning/DryRun creates no files, receipts, tasks or networking state.
 ```powershell
 $installer = 'C:\source\PC_AI\Tools\SystemScripts\Networking\Install-Usb4PeerNetwork.ps1'
 & $installer -PolicyPath 'C:\approved\peer-policy.json' -DryRun
+& $installer -PolicyPath 'C:\approved\peer-policy.json' -PeerReadiness
 & $installer -PolicyPath 'C:\approved\peer-policy.json' -Apply -ReplaceLegacyTasks
 & $installer -Verify
 ```
@@ -177,6 +178,32 @@ networking. Qualify an actual scheduled SYSTEM run and its receipt on both
 hosts. A failed installation attempts task/configuration rollback; retained
 revision or staging artifacts and any rollback errors remain explicit. Inspect
 the retained preimages before restoring anything after an ownership change.
+
+### Optional local adapter gate
+
+Run `-PeerReadiness -PolicyPath <policy>` to compare the enrolled local MAC
+with current Windows inventory. The check asks the Windows servicing provider
+for the exact inbox USB4NET INF and confirms its Microsoft provider, network
+class, and Driver Store location. The query may require elevation and Windows
+may write its normal servicing diagnostics. Readiness joins a present
+`USB4\VEN_...&DEV_...&PROT_USB4NET\...` instance to the
+network adapter by PnP identifier, then checks the policy MAC, interface GUID
+and index, and operational state. It distinguishes an absent package, a staged
+package with no matching present device, a device without a network interface,
+a disconnected interface, and an Up adapter whose MAC differs from the policy.
+For `Ready`, Windows must also report the exact adapter's expected inbox INF
+and a Microsoft-signed bound driver. Ambiguous identities and unavailable
+inventory produce explicit refusal states. `FailedProbe` identifies the
+inventory source when a query fails. [Windows driver inventory](https://learn.microsoft.com/powershell/module/dism/get-windowsdriver), [Windows signed-driver inventory](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/whqlprov/win32-pnpsigneddriver)
+
+Add `-PeerReadiness` to `-Apply` to require a unique, Up, policy-matching
+USB4NET adapter before staging or changing task state. Ordinary planning and
+`-DryRun` retain their offline adapter behavior. `Ready` records a local
+adapter observation with `RuntimeQualified: false`. Use the
+[hardware qualification procedure](hardware-testing.md) to establish packet
+flow. See the [installer controls](../../Tests/Portable/Test-Usb4PeerNetworkInstall.ps1)
+and [readiness review record](../../Tests/Portable/usb4-peer-install-readiness-review.json)
+for the fixture scope.
 
 ## File-only deployment inspection
 

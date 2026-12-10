@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "0aeba48e64589b55ba18bb6249d467547eca5b1e",
+  "reviewedAtUtc": "2026-12-10T20:26:33Z",
+  "reviewer": "/root/rust_review",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF text. Selector extent starts at its four-space Selector comment and ends at its exact PASS line, with no final LF.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1": "a339c05c0e47d1e3243f72e2314422796043ab123d0c31adcb45793abb3d657b",
+    "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1": "038561b3a9caa03c1a5e395fd8a5a641b236984a2015eac1662548b820a61792",
+    "docs/usb4/peer-networking.md": "02014ed5aca288b87910436fe857144a2b7f76af240008518a495b777228fcf9"
+  },
+  "selectors": [
+    {
+      "selector": "PeerReadinessUsesAuthoritativeInboxInventory",
+      "source": "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1",
+      "sha256": "b9b43c813d79695d6be2435a647133716a3cc2f28fe0d3c980e44d542cc632e1",
+      "disposition": "keep",
+      "reviewScope": "Missing publication avoids the servicing call. A unique Microsoft inbox network package at the supported Driver Store path passes. Non-inbox, OEM, wrong-path and failed provider records are refused."
+    },
+    {
+      "selector": "PeerReadinessDistinguishesDriverDeviceAndAdapter",
+      "source": "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1",
+      "sha256": "f0409c8e9dfb5dcdf84591b4b8a548baaec069528c67eb0578bbaacfdd316162",
+      "disposition": "keep",
+      "reviewScope": "Separates stage, PnP and interface evidence. Disconnected, stale, ambiguous and unverified bound adapters cannot become Ready. The exact enrolled device and signed inbox driver produce Ready with RuntimeQualified false."
+    },
+    {
+      "selector": "PeerReadinessGatePrecedesInstallationMutation",
+      "source": "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1",
+      "sha256": "85b3e249167d8b10d3289e0f31a46e227b28bcc23d9c2e05403cd6575129b58b",
+      "disposition": "keep",
+      "reviewScope": "Checks normalized policy custody, source drift, opt-in isolation and closed readiness failures before filesystem or mocked scheduler changes. The positive synthetic route installs with RuntimeQualified false."
+    }
+  ],
+  "validation": {
+    "baseline": "The earlier installer reached the new portable fixture and failed because the readiness entry point was absent.",
+    "windows": "All 18 installer controls passed, and the separate controller suite passed 130 detecting assertions. Repository PowerShell analyzer reported zero findings on the installer.",
+    "ubuntuWsl": "16 portable installer controls passed. The two existing Windows-specific scheduler schema and elevated ACL controls were not run.",
+    "pairedReadOnlyHostEvidence": "An independent Gen9 run at installer raw SHA-256 55d230458b2ab7ce3b75ad1cb16d50081394c09e31b3a4dc0c785a0e907b868d reported StalePolicyMac for the installed r8 policy and Ready with BoundDriverVerified true and RuntimeQualified false for a corrected temporary policy. The installed policy and disabled task were preserved."
+  }
+}

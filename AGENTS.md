@@ -353,6 +353,7 @@ Useful commands when Windows Hello, passkeys or time sync misbehave (see
 
 - `Tools\Test-HardwareHealth.ps1` (ESS state, VSM enrolment gap, decoded NGC failures)
 - `Tools\Invoke-PasskeyProbe.ps1 -Label <factor>` (interactive desktop only; `-DryRun` first)
+- `Tools\Get-SecureDeviceState.ps1` (ACPI SDEV, SECUREDEVICE caps, live filters, Lenovo EWBS)
 - `Tools\Find-WindowsErrorText.ps1 <HRESULT>`
 - `Tools\Test-TimeSync.ps1`
 

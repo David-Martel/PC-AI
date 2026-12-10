@@ -434,7 +434,220 @@ function Get-NgcAssertionSummary {
     }
 }
 
+# ------------------------------------------------------------ ESS readiness ---
+# Why this block exists: the carbon-two face->passkey failure traced past Windows
+# into firmware. With the Lenovo BIOS option EnhancedWindowsBiometricSecurity
+# (EWBS) set to Disable, the firmware publishes no ACPI SDEV table, so neither
+# the IR camera nor its xHCI controller carries CM_DEVCAP_SECUREDEVICE, and the
+# WdmCompanionFilter that is CONFIGURED in the camera's LowerFilters never binds
+# into its live driver stack. The face unit then runs outside VSM. On hosts
+# where face passkeys work (EWBS=Enable) SDEV lists the xHCI PCIe endpoint plus
+# the camera's ACPI node (\_SB....RHUB.HSxx.ICAM), both caps are set and the
+# filter is in the live stack.
+
+$script:CmDevCapSecureDevice = 0x400   # CM_DEVCAP_SECUREDEVICE (cfgmgr32.h)
+
+function Test-DevCapSecureDevice {
+    <# .SYNOPSIS True when a DEVPKEY_Device_Capabilities value has CM_DEVCAP_SECUREDEVICE (0x400). Why: it is the PnP-visible result of an SDEV entry. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][AllowNull()][object]$Capabilities)
+    if ($null -eq $Capabilities -or "$Capabilities" -eq '') { return $false }
+    return ([long]$Capabilities -band $script:CmDevCapSecureDevice) -ne 0
+}
+
+function ConvertFrom-SdevTable {
+    <#
+    .SYNOPSIS
+    Parses the ACPI Secure Devices (SDEV) table bytes from GetSystemFirmwareTable('ACPI','SDEV').
+    .DESCRIPTION
+    Why: SDEV is how firmware tells Windows which devices may be assigned to the
+    secure (VBS) world. Its absence is the firmware-side reason a camera cannot
+    run Enhanced Sign-in Security face. Layout (ACPI 6.2+): 36-byte header, then
+    entries of Type(1) Flags(1) Length(2).
+      Type 0, ACPI namespace device: IdOffset(2) IdLength(2) VendorOffset(2) VendorLength(2),
+              offsets relative to the entry start; the id is a NUL-terminated ASCII path.
+      Type 1, PCIe endpoint: Segment(2) StartBus(2) PathOffset(2) PathLength(2)
+              VendorOffset(2) VendorLength(2); the path is (Device, Function) byte pairs.
+    Malformed input yields Malformed=$true instead of an exception, because a
+    report must not die on one odd firmware table.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][byte[]]$Bytes)
+    $result = [ordered]@{
+        Present = $false; Malformed = $false; Length = $null; Revision = $null
+        OemId = $null; OemTableId = $null; Entries = @()
+    }
+    if ($null -eq $Bytes -or $Bytes.Length -eq 0) { return [pscustomobject]$result }
+    $result.Present = $true
+    if ($Bytes.Length -lt 36 -or [Text.Encoding]::ASCII.GetString($Bytes, 0, 4) -ne 'SDEV') {
+        $result.Malformed = $true
+        return [pscustomobject]$result
+    }
+    $result.Length = [BitConverter]::ToUInt32($Bytes, 4)
+    $result.Revision = $Bytes[8]
+    $result.OemId = [Text.Encoding]::ASCII.GetString($Bytes, 10, 6).Trim([char]0, ' ')
+    $result.OemTableId = [Text.Encoding]::ASCII.GetString($Bytes, 16, 8).Trim([char]0, ' ')
+    $end = [Math]::Min([int]$result.Length, $Bytes.Length)
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $off = 36
+    while ($off + 4 -le $end) {
+        $type = $Bytes[$off]; $flags = $Bytes[$off + 1]; $len = [BitConverter]::ToUInt16($Bytes, $off + 2)
+        if ($len -lt 4 -or $off + $len -gt $end) { $result.Malformed = $true; break }
+        $entry = [ordered]@{ Type = 'Unknown'; TypeCode = $type; Flags = $flags; Length = $len; Name = $null; Segment = $null; StartBus = $null; Path = $null; VendorDataHex = $null }
+        $readVendor = {
+            param([int]$vo, [int]$vl)
+            if ($vl -gt 0 -and $vo + $vl -le $len) { [Convert]::ToHexString($Bytes, $off + $vo, $vl) } else { $null }
+        }
+        if ($type -eq 0 -and $len -ge 12) {
+            $entry.Type = 'AcpiNamespace'
+            $idOff = [BitConverter]::ToUInt16($Bytes, $off + 4); $idLen = [BitConverter]::ToUInt16($Bytes, $off + 6)
+            if ($idLen -gt 0 -and $idOff + $idLen -le $len) {
+                $entry.Name = [Text.Encoding]::ASCII.GetString($Bytes, $off + $idOff, $idLen).Trim([char]0)
+            } else { $result.Malformed = $true }
+            $entry.VendorDataHex = & $readVendor ([BitConverter]::ToUInt16($Bytes, $off + 8)) ([BitConverter]::ToUInt16($Bytes, $off + 10))
+        } elseif ($type -eq 1 -and $len -ge 16) {
+            $entry.Type = 'PcieEndpoint'
+            $entry.Segment = [BitConverter]::ToUInt16($Bytes, $off + 4)
+            $entry.StartBus = [BitConverter]::ToUInt16($Bytes, $off + 6)
+            $pOff = [BitConverter]::ToUInt16($Bytes, $off + 8); $pLen = [BitConverter]::ToUInt16($Bytes, $off + 10)
+            if ($pLen -gt 0 -and $pOff + $pLen -le $len) {
+                $pairs = for ($i = 0; $i + 1 -lt $pLen; $i += 2) { '{0:X2}.{1:X1}' -f $Bytes[$off + $pOff + $i], $Bytes[$off + $pOff + $i + 1] }
+                $entry.Path = @($pairs) -join '/'
+            }
+            $entry.VendorDataHex = & $readVendor ([BitConverter]::ToUInt16($Bytes, $off + 12)) ([BitConverter]::ToUInt16($Bytes, $off + 14))
+        }
+        $entries.Add([pscustomobject]$entry)
+        $off += $len
+    }
+    $result.Entries = @($entries)
+    [pscustomobject]$result
+}
+
+function Get-SystemFirmwareTableBytes {
+    <#
+    .SYNOPSIS
+    Reads a firmware table through GetSystemFirmwareTable, or returns $null when it is absent.
+    .DESCRIPTION
+    Why: the SDEV table is the firmware-side evidence for ESS; it is not exposed
+    through WMI. Read-only. Provider 'ACPI', table id e.g. 'SDEV'.
+    #>
+    [CmdletBinding()]
+    param([string]$Provider = 'ACPI', [Parameter(Mandatory)][ValidatePattern('^.{4}$')][string]$TableId)
+    if (-not $IsWindows) { return $null }
+    if (-not ('PcaiHello.FirmwareTable' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+namespace PcaiHello {
+public static class FirmwareTable {
+    [DllImport("kernel32", SetLastError=true)] static extern uint GetSystemFirmwareTable(uint sig, uint id, byte[] buf, uint size);
+    public static byte[] Get(string provider, string tableId) {
+        uint s = (uint)(provider[0] << 24 | provider[1] << 16 | provider[2] << 8 | provider[3]);
+        uint t = (uint)(tableId[3] << 24 | tableId[2] << 16 | tableId[1] << 8 | tableId[0]);
+        uint n = GetSystemFirmwareTable(s, t, null, 0);
+        if (n == 0) return null;
+        var b = new byte[n];
+        return GetSystemFirmwareTable(s, t, b, n) == n ? b : null;
+    }
+}}
+'@
+    }
+    [PcaiHello.FirmwareTable]::Get($Provider, $TableId)
+}
+
+function Get-LenovoBiosSettingValue {
+    <#
+    .SYNOPSIS
+    Extracts one setting's value from Lenovo_BiosSetting CurrentSetting strings.
+    .DESCRIPTION
+    Why: Lenovo reports settings as "Name,Value" or "Name,Value;[Optional:...]";
+    a naive split on ',' or a substring match on the name picks up neighbours
+    (e.g. a "...BiometricSecurity" prefix of a longer name). Exact name match only.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][AllowNull()][string[]]$CurrentSetting, [Parameter(Mandatory)][string]$Name)
+    foreach ($s in $CurrentSetting) {
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        $core = ($s -split ';', 2)[0]
+        $i = $core.IndexOf(',')
+        if ($i -gt 0 -and $core.Substring(0, $i) -ieq $Name) { return $core.Substring($i + 1).Trim() }
+    }
+    return $null
+}
+
+function Compare-DeviceFilterBinding {
+    <#
+    .SYNOPSIS
+    Reports, for each configured lower filter, whether it is bound in the device's live stack.
+    .DESCRIPTION
+    Why: on carbon-two WdmCompanionFilter is listed in the IR camera's
+    LowerFilters (configuration) but absent from DEVPKEY_Device_Stack (what
+    actually loaded) - the secure-camera companion is configured yet never runs.
+    Reading only the registry filters would report it as present.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][AllowEmptyCollection()][string[]]$LowerFilters, [AllowNull()][AllowEmptyCollection()][string[]]$Stack)
+    $live = @($Stack | Where-Object { $_ } | ForEach-Object { ($_ -replace '^\\(Driver|FileSystem)\\', '').ToLowerInvariant() })
+    foreach ($f in @($LowerFilters | Where-Object { $_ })) {
+        [pscustomobject]@{ Filter = $f; Bound = ($live -contains $f.ToLowerInvariant()) }
+    }
+}
+
+function Select-PnpPropertyData {
+    <#
+    .SYNOPSIS
+    Returns the Data of one key from Get-PnpDeviceProperty results, or $null.
+    .DESCRIPTION
+    Why: `($props | Where-Object KeyName -eq $k).Data` throws under
+    Set-StrictMode -Version Latest when the key is absent (e.g. no LowerFilters),
+    which killed the first version of Get-SecureDeviceState on a real device chain.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][AllowEmptyCollection()][object[]]$Properties, [Parameter(Mandatory)][string]$Key)
+    $hit = @($Properties | Where-Object { $_ -and $_.PSObject.Properties['KeyName'] -and $_.KeyName -eq $Key } | Select-Object -First 1)
+    if ($hit.Count -eq 0 -or -not $hit[0].PSObject.Properties['Data']) { return $null }
+    return $hit[0].Data
+}
+
+function Get-EssCameraReadiness {
+    <#
+    .SYNOPSIS
+    Decides whether the IR camera can take part in Enhanced Sign-in Security, and names the likely fix.
+    .DESCRIPTION
+    Why: turns the firmware/PnP evidence into one verdict. It is a fault only
+    when an IR camera exists, VBS-backed Windows Hello is on, and the camera is
+    not a secure device - the state in which face unlocks Windows but face
+    passkey assertions fail with WINBIO_E_INVALID_TICKET. When the Lenovo EWBS
+    option reads Disable, that option is named as the likely fix; the claim is
+    "likely", because enabling it has not yet been shown to fix every camera
+    module.
+    #>
+    [CmdletBinding()]
+    param(
+        [bool]$IrCameraPresent,
+        [Nullable[bool]]$VbsWindowsHello,
+        [Nullable[bool]]$IrSecureDevice,
+        [Nullable[bool]]$ControllerSecureDevice,
+        [Nullable[bool]]$SdevPresent,
+        [string]$EwbsValue
+    )
+    $isFault = ($IrCameraPresent -and $VbsWindowsHello -eq $true -and $IrSecureDevice -eq $false)
+    $reasons = @()
+    if ($SdevPresent -eq $false) { $reasons += 'firmware publishes no ACPI SDEV table' }
+    if ($IrSecureDevice -eq $false) { $reasons += 'IR camera lacks CM_DEVCAP_SECUREDEVICE' }
+    if ($ControllerSecureDevice -eq $false) { $reasons += 'its USB (xHCI) controller lacks CM_DEVCAP_SECUREDEVICE' }
+    $fix = if ($EwbsValue -and $EwbsValue -ieq 'Disable') {
+        'Likely fix: enable the BIOS option EnhancedWindowsBiometricSecurity (F1 setup > Security; needs the supervisor password if one is set), reboot, then remove and re-enrol face so it enrols in VSM.'
+    } elseif ($EwbsValue) {
+        "BIOS EnhancedWindowsBiometricSecurity is '$EwbsValue'; the camera module or its driver may not support ESS face. Check the OEM for an ESS-capable camera driver/firmware."
+    } else {
+        'No Lenovo EWBS setting readable; check the OEM firmware for an Enhanced Windows Biometric Security / secure-camera option.'
+    }
+    [pscustomobject]@{ IsFault = $isFault; Reasons = @($reasons); LikelyFix = $fix }
+}
+
 Export-ModuleMember -Function ConvertTo-HResult, Format-HResult, Get-KnownHResult, Find-WindowsErrorText,
     Get-RpIdHashName, Get-PassportKeyClass, Get-HelloContainerSummary, ConvertFrom-EssStateMessage,
     Get-WinBioFactorName, Get-WinBioVsmGap, ConvertFrom-W32tmStatus, ConvertFrom-W32tmStripchart,
-    Get-NgcAssertionSummary
+    Get-NgcAssertionSummary, Test-DevCapSecureDevice, ConvertFrom-SdevTable, Get-SystemFirmwareTableBytes,
+    Get-LenovoBiosSettingValue, Compare-DeviceFilterBinding, Get-EssCameraReadiness, Select-PnpPropertyData

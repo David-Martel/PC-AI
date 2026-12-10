@@ -249,6 +249,129 @@ Describe 'Get-NgcAssertionSummary' -Tag 'Unit', 'Portable' {
     }
 }
 
+Describe 'ESS readiness: SDEV, SECUREDEVICE, BIOS and filter binding' -Tag 'Unit', 'Portable' {
+    # Why: the carbon-two root cause sits in firmware. EWBS=Disable means no ACPI
+    # SDEV table, no CM_DEVCAP_SECUREDEVICE on the IR camera or its xHCI, and a
+    # companion filter that is configured but never bound. Each of those reads is
+    # pinned here with synthetic input so the readiness verdict cannot drift.
+    BeforeAll {
+        function New-SdevFixture {
+            # One PCIe endpoint (xHCI at 00:14.0) plus one ACPI-namespace device
+            # (the camera node) - the shape seen on hosts where face passkeys work.
+            $pcie = [System.Collections.Generic.List[byte]]::new()
+            $pcie.AddRange([byte[]](1, 0x01))                              # type 1 PCIe endpoint, flags
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]18))           # length
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]0))            # segment
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]0))            # start bus
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]16))           # path offset
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]2))            # path length
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]0))            # vendor offset
+            $pcie.AddRange([BitConverter]::GetBytes([uint16]0))            # vendor length
+            $pcie.AddRange([byte[]](0x14, 0x00))                           # device 0x14, function 0
+
+            $name = [Text.Encoding]::ASCII.GetBytes("\_SB.PC00.XHCI.RHUB.HS08.ICAM`0")
+            $acpi = [System.Collections.Generic.List[byte]]::new()
+            $acpi.AddRange([byte[]](0, 0x01))                              # type 0 ACPI namespace, flags
+            $acpi.AddRange([BitConverter]::GetBytes([uint16](12 + $name.Length)))
+            $acpi.AddRange([BitConverter]::GetBytes([uint16]12))           # id offset
+            $acpi.AddRange([BitConverter]::GetBytes([uint16]$name.Length)) # id length
+            $acpi.AddRange([BitConverter]::GetBytes([uint16]0))            # vendor offset
+            $acpi.AddRange([BitConverter]::GetBytes([uint16]0))            # vendor length
+            $acpi.AddRange($name)
+
+            $total = 36 + $pcie.Count + $acpi.Count
+            $hdr = [byte[]]::new(36)
+            [Text.Encoding]::ASCII.GetBytes('SDEV').CopyTo($hdr, 0)
+            [BitConverter]::GetBytes([uint32]$total).CopyTo($hdr, 4)
+            $hdr[8] = 1
+            [Text.Encoding]::ASCII.GetBytes('OEMXYZ').CopyTo($hdr, 10)
+            [Text.Encoding]::ASCII.GetBytes('TESTTBL ').CopyTo($hdr, 16)
+            [byte[]]($hdr + $pcie.ToArray() + $acpi.ToArray())
+        }
+        $script:SdevBytes = New-SdevFixture
+    }
+
+    It 'parses one PCIe endpoint and one ACPI-namespace device' {
+        $s = ConvertFrom-SdevTable -Bytes $script:SdevBytes
+        $s.Present | Should -BeTrue
+        $s.Malformed | Should -BeFalse
+        $s.OemId | Should -Be 'OEMXYZ'
+        $s.Entries.Count | Should -Be 2
+        $s.Entries[0].Type | Should -Be 'PcieEndpoint'
+        $s.Entries[0].Path | Should -Be '14.0'
+        $s.Entries[1].Type | Should -Be 'AcpiNamespace'
+        $s.Entries[1].Name | Should -Be '\_SB.PC00.XHCI.RHUB.HS08.ICAM'
+    }
+
+    It 'reports an absent table (EWBS=Disable) as not present, not as malformed' {
+        $s = ConvertFrom-SdevTable -Bytes $null
+        $s.Present | Should -BeFalse
+        $s.Malformed | Should -BeFalse
+        @($s.Entries).Count | Should -Be 0
+    }
+
+    It 'flags a truncated table as malformed instead of throwing' {
+        $cut = $script:SdevBytes[0..45]
+        { ConvertFrom-SdevTable -Bytes $cut } | Should -Not -Throw
+        (ConvertFrom-SdevTable -Bytes $cut).Malformed | Should -BeTrue
+        (ConvertFrom-SdevTable -Bytes ([Text.Encoding]::ASCII.GetBytes('XXXX' + ('0' * 40)))).Malformed | Should -BeTrue
+    }
+
+    It 'tests the CM_DEVCAP_SECUREDEVICE bit (0x400) and nothing else' {
+        # 0xA4 is the IR camera's real capability value with EWBS=Disable.
+        Test-DevCapSecureDevice -Capabilities 0xA4 | Should -BeFalse
+        Test-DevCapSecureDevice -Capabilities 0x4A4 | Should -BeTrue
+        Test-DevCapSecureDevice -Capabilities 0x400 | Should -BeTrue
+        Test-DevCapSecureDevice -Capabilities 0x3FF | Should -BeFalse
+        Test-DevCapSecureDevice -Capabilities $null | Should -BeFalse
+    }
+
+    It 'reads the EWBS value by exact name from Lenovo_BiosSetting strings' {
+        $settings = @(
+            '', 'FingerprintSecurityMode,Normal',
+            'EnhancedWindowsBiometricSecurityExtra,Enable',
+            'EnhancedWindowsBiometricSecurity,Disable;[Optional:Disable,Enable]'
+        )
+        Get-LenovoBiosSettingValue -CurrentSetting $settings -Name 'EnhancedWindowsBiometricSecurity' | Should -Be 'Disable'
+        Get-LenovoBiosSettingValue -CurrentSetting $settings -Name 'NoSuchOption' | Should -BeNullOrEmpty
+    }
+
+    It 'separates a configured lower filter from one bound in the live stack' {
+        $r = @(Compare-DeviceFilterBinding -LowerFilters @('WdmCompanionFilter') -Stack @('\Driver\ksthunk', '\Driver\usbvideo', '\Driver\ACPI', '\Driver\usbccgp'))
+        $r[0].Bound | Should -BeFalse
+        $r = @(Compare-DeviceFilterBinding -LowerFilters @('WdmCompanionFilter') -Stack @('\Driver\ksthunk', '\Driver\usbvideo', '\Driver\WdmCompanionFilter', '\Driver\ACPI'))
+        $r[0].Bound | Should -BeTrue
+        @(Compare-DeviceFilterBinding -LowerFilters $null -Stack @('\Driver\x')).Count | Should -Be 0
+    }
+
+    It 'returns $null for an absent PnP property instead of throwing under StrictMode' {
+        Set-StrictMode -Version Latest
+        $props = @([pscustomobject]@{ KeyName = 'DEVPKEY_Device_Capabilities'; Data = 0xA4 })
+        Select-PnpPropertyData -Properties $props -Key 'DEVPKEY_Device_Capabilities' | Should -Be 0xA4
+        Select-PnpPropertyData -Properties $props -Key 'DEVPKEY_Device_LowerFilters' | Should -BeNullOrEmpty
+        Select-PnpPropertyData -Properties @() -Key 'X' | Should -BeNullOrEmpty
+    }
+
+    It 'calls the affected-host state a fault and names EWBS as the likely fix' {
+        $r = Get-EssCameraReadiness -IrCameraPresent $true -VbsWindowsHello $true -IrSecureDevice $false `
+            -ControllerSecureDevice $false -SdevPresent $false -EwbsValue 'Disable'
+        $r.IsFault | Should -BeTrue
+        $r.Reasons | Should -Contain 'firmware publishes no ACPI SDEV table'
+        $r.LikelyFix | Should -Match 'EnhancedWindowsBiometricSecurity'
+    }
+
+    It 'does not call a secure camera, or a non-VBS device, a fault' {
+        (Get-EssCameraReadiness -IrCameraPresent $true -VbsWindowsHello $true -IrSecureDevice $true -ControllerSecureDevice $true -SdevPresent $true -EwbsValue 'Enable').IsFault | Should -BeFalse
+        (Get-EssCameraReadiness -IrCameraPresent $true -VbsWindowsHello $false -IrSecureDevice $false -SdevPresent $false -EwbsValue 'Disable').IsFault | Should -BeFalse
+        (Get-EssCameraReadiness -IrCameraPresent $false -VbsWindowsHello $true -IrSecureDevice $null).IsFault | Should -BeFalse
+    }
+
+    It 'does not blame EWBS when it is already enabled' {
+        $r = Get-EssCameraReadiness -IrCameraPresent $true -VbsWindowsHello $true -IrSecureDevice $false -SdevPresent $true -EwbsValue 'Enable'
+        $r.LikelyFix | Should -Not -Match '^Likely fix: enable'
+    }
+}
+
 Describe 'Find-WindowsErrorText' -Tag 'Unit' -Skip:(-not $IsWindows) {
     # POSITIVE CONTROL against a real message table: if this cannot find the WinBio
     # code in winbio.dll, the tool's "no text found" answer means nothing.
@@ -264,13 +387,13 @@ Describe 'Hello/passkey tool scripts' -Tag 'Unit' {
             ForEach-Object { Join-Path $script:RepoRoot "Tools\$_" }
     }
 
-    It 'parses without error: <_>' -ForEach @('Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1', 'Test-HardwareHealth.ps1', 'HelloDiagnostics.psm1') {
+    It 'parses without error: <_>' -ForEach @('Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1', 'Test-HardwareHealth.ps1', 'Get-SecureDeviceState.ps1', 'HelloDiagnostics.psm1') {
         $errors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot "Tools\$_"), [ref]$null, [ref]$errors)
         @($errors) | Should -BeNullOrEmpty
     }
 
-    It 'prints help for --help without side effects: <_>' -ForEach @('Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1') {
+    It 'prints help for --help without side effects: <_>' -ForEach @('Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1', 'Get-SecureDeviceState.ps1') {
         $out = & pwsh -NoLogo -NoProfile -File (Join-Path $script:RepoRoot "Tools\$_") '--help' 2>&1
         ($out | Out-String) | Should -Match 'SYNOPSIS'
     }
@@ -299,5 +422,18 @@ Describe 'Hello/passkey tool scripts' -Tag 'Unit' {
         foreach ($f in 'Start-Service', 'Restart-Service', 'Set-Service', 'Set-ItemProperty', 'Set-Date') {
             $invoked | Should -Not -Contain $f
         }
+    }
+    It 'never changes BIOS settings: <_>' -ForEach @('Get-SecureDeviceState.ps1', 'Test-HardwareHealth.ps1') {
+        # EWBS is reported, and named as the likely fix, but flipping it is a human
+        # decision in F1 setup. Lenovo exposes SetBiosSetting/SaveBiosSettings via
+        # WMI methods, so any WMI/CIM method call is forbidden here.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot "Tools\$_"), [ref]$null, [ref]$null)
+        $invoked = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        $invoked | Should -Contain 'Get-CimInstance' -Because 'positive control: the BIOS read must be visible to this check'
+        foreach ($f in 'Invoke-CimMethod', 'Invoke-WmiMethod', 'Set-CimInstance', 'Set-WmiInstance') {
+            $invoked | Should -Not -Contain $f
+        }
+        (Get-Content -LiteralPath (Join-Path $script:RepoRoot "Tools\$_") -Raw) | Should -Not -Match '\.(SetBiosSetting|SaveBiosSettings)\('
     }
 }

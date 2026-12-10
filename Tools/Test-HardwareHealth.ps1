@@ -410,6 +410,89 @@ if ($null -ne $vsmFactors -and $null -ne $nonVsmFactors -and $factors -ne 0) {
     }
 }
 
+# ESS readiness of the IR camera, from the firmware up. On carbon-two the BIOS
+# option EnhancedWindowsBiometricSecurity was Disable: no ACPI SDEV table, so
+# neither the IR camera nor its xHCI controller carried CM_DEVCAP_SECUREDEVICE,
+# and WdmCompanionFilter was configured in LowerFilters but never in the live
+# stack. Hosts where face passkeys work had EWBS=Enable, an SDEV listing the
+# xHCI endpoint and the camera's ACPI node, both caps set and the filter bound.
+$sdev = $null
+try { $sdev = ConvertFrom-SdevTable -Bytes (Get-SystemFirmwareTableBytes -TableId 'SDEV') } catch { }
+if ($null -ne $sdev) {
+    if ($sdev.Present -and -not $sdev.Malformed) {
+        $list = @($sdev.Entries | ForEach-Object {
+                if ($_.Type -eq 'AcpiNamespace') { $_.Name }
+                elseif ($_.Type -eq 'PcieEndpoint') { "PCIe seg $($_.Segment) bus $($_.StartBus) path $($_.Path)" }
+                else { "type $($_.TypeCode)" }
+            })
+        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'ACPI SDEV table' `
+            -Detail ("Present, $($sdev.Entries.Count) secure device(s): " + ($list -join '; ') + '.')
+    } elseif ($sdev.Malformed) {
+        Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'ACPI SDEV table' -Detail 'Present but could not be parsed; secure-device list UNKNOWN.'
+    } else {
+        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'ACPI SDEV table' `
+            -Detail 'Not published by the firmware - no device can be assigned to the VBS secure world.'
+    }
+}
+
+$ewbs = $null
+$maker = $null
+try { $maker = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).Manufacturer } catch { }
+if ($maker -match '(?i)lenovo') {
+    try {
+        $biosSettings = @(Get-CimInstance -Namespace 'root\wmi' -ClassName 'Lenovo_BiosSetting' -ErrorAction Stop |
+            ForEach-Object { $_.CurrentSetting })
+        $ewbs = Get-LenovoBiosSettingValue -CurrentSetting $biosSettings -Name 'EnhancedWindowsBiometricSecurity'
+        $ewbsText = if ($ewbs) { "EnhancedWindowsBiometricSecurity=$ewbs." } else { 'No EnhancedWindowsBiometricSecurity option on this model.' }
+        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'BIOS biometric security' -Detail $ewbsText
+    } catch {
+        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'BIOS biometric security' `
+            -Detail "Lenovo_BiosSetting WMI not readable ($($_.Exception.Message)); EWBS not checked."
+    }
+}
+
+$irCam = @($devices | Where-Object { $_.Present -and $_.FriendlyName -match '(?i)(\bIR\b|infrared).*camera' } | Select-Object -First 1)
+if ($irCam.Count -gt 0) {
+    $camProps = @(Get-PnpDeviceProperty -InstanceId $irCam[0].InstanceId -ErrorAction SilentlyContinue `
+            -KeyName 'DEVPKEY_Device_Capabilities', 'DEVPKEY_Device_LowerFilters', 'DEVPKEY_Device_Stack', 'DEVPKEY_Device_Parent')
+    $camCaps = Select-PnpPropertyData -Properties $camProps -Key 'DEVPKEY_Device_Capabilities'
+    $irSecure = if ($null -ne $camCaps -and "$camCaps" -ne '') { Test-DevCapSecureDevice -Capabilities $camCaps } else { $null }
+    $binding = @(Compare-DeviceFilterBinding `
+            -LowerFilters @(Select-PnpPropertyData -Properties $camProps -Key 'DEVPKEY_Device_LowerFilters') `
+            -Stack @(Select-PnpPropertyData -Properties $camProps -Key 'DEVPKEY_Device_Stack'))
+
+    # Walk up to the first PCI ancestor: the USB (xHCI) controller SDEV must name.
+    $ctlSecure = $null; $ctlName = $null
+    $cur = Select-PnpPropertyData -Properties $camProps -Key 'DEVPKEY_Device_Parent'
+    for ($i = 0; $i -lt 8 -and $cur -and $cur -notmatch '^(HTREE|ACPI_HAL)'; $i++) {
+        if ($cur -like 'PCI\*') {
+            $ctl = @(Get-PnpDeviceProperty -InstanceId $cur -KeyName 'DEVPKEY_Device_Capabilities', 'DEVPKEY_Device_FriendlyName' -ErrorAction SilentlyContinue)
+            $ctlCaps = Select-PnpPropertyData -Properties $ctl -Key 'DEVPKEY_Device_Capabilities'
+            if ($null -ne $ctlCaps -and "$ctlCaps" -ne '') { $ctlSecure = Test-DevCapSecureDevice -Capabilities $ctlCaps }
+            $ctlName = Select-PnpPropertyData -Properties $ctl -Key 'DEVPKEY_Device_FriendlyName'
+            break
+        }
+        $cur = Select-PnpPropertyData -Properties @(Get-PnpDeviceProperty -InstanceId $cur -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue) -Key 'DEVPKEY_Device_Parent'
+    }
+
+    $filterText = if ($binding.Count -gt 0) {
+        ($binding | ForEach-Object { "$($_.Filter) $(if ($_.Bound) { 'bound in live stack' } else { 'configured only, NOT in live stack' })" }) -join '; '
+    } else { 'no lower filters configured' }
+    Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'IR camera secure device' `
+        -Detail ("$($irCam[0].FriendlyName): SECUREDEVICE=$irSecure; controller $(if ($ctlName) { $ctlName } else { '(not found)' }): SECUREDEVICE=$ctlSecure; filters: $filterText.")
+
+    $vbsHelloNow = if ($ess -and $ess.Contains('VBS Windows Hello')) { [bool]$ess['VBS Windows Hello'] } else { $null }
+    $sdevPresent = if ($null -ne $sdev) { [bool]$sdev.Present } else { $null }
+    $ready = Get-EssCameraReadiness -IrCameraPresent $true -VbsWindowsHello $vbsHelloNow -IrSecureDevice $irSecure `
+        -ControllerSecureDevice $ctlSecure -SdevPresent $sdevPresent -EwbsValue $ewbs
+    if ($ready.IsFault) {
+        Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'ESS face readiness' `
+            -Detail ('The IR camera is not an ESS secure device while VBS Windows Hello is on (' + ($ready.Reasons -join '; ') +
+                     '). Face runs outside VSM: it can unlock Windows, but face passkey assertions fail with WINBIO_E_INVALID_TICKET (0x80098044).') `
+            -Remedy $ready.LikelyFix
+    }
+}
+
 # Recent Windows Hello (NGC) passkey assertion failures, decoded. The event log
 # itself prints 0x80098044 as "Unknown HResult Error code".
 try {

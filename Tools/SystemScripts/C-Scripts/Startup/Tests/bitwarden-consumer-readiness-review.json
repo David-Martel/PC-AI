@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T19:25:03Z",
+  "reviewer": "pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "authorFamily": "codex",
+  "sourceBaseline": "b4d9a561c181c6e3c32f85ca3fcb2fd4d2313efd",
+  "hashConvention": "SHA-256 of UTF-8 LF source text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1": "3a8144df23f5f0ec68ac7c784e991ed22cbc590a6913d5768d666366ef801f36",
+    "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1": "e5c2dff85f7adfa1e27879c71383800d2852f0198c52d0ebdb9ee0a0bda5ca80"
+  },
+  "selectors": [
+    {
+      "selector": "uses an already published session without sleeping",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1",
+      "sha256": "1279e6c9fc3810885d36be22bc6bc805578321c92cac13f09df8535fd3973a42",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7, Pester 5.7.1 and TestDrive. All shell calls use synthetic local scripts and no live vault or task.",
+      "detects": "Unnecessary waiting when the producer already published a usable session or a follow-on phase without the token.",
+      "reviewScope": "Keep the immediate ready control. It proves that no forced delay is introduced, the read-only initializer runs once, and sync observes the session in the same process."
+    },
+    {
+      "selector": "retries read-only after delayed publication and syncs in the caller process",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1",
+      "sha256": "36237649e59c39bed16a1033245aeddb9c27315eefcaf7957d2525291f4b5b39",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7, Pester 5.7.1 and TestDrive. All shell calls use synthetic local scripts and no live vault or task.",
+      "detects": "Skipping credential sync when publication follows the first check or losing the adopted session across a process boundary.",
+      "reviewScope": "Keep the delayed ready marker, two attempts, bounded sleep and same-PID sync assertions. The previous single attempt returned warning code 2 and skipped sync in both editions."
+    },
+    {
+      "selector": "ends the bounded retry window and continues without credential sync",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1",
+      "sha256": "41c9f50d6ebf6690f6b4a3c515b94fc9d64e44dbcd392eea957679be3a94f874",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7, Pester 5.7.1 and TestDrive. All shell calls use synthetic local scripts and no live vault or task.",
+      "detects": "A premature or unbounded wait, an unready credential sync, or refusal to continue Docker startup.",
+      "reviewScope": "Keep the real one-second clock and the absence of a sync receipt. The previous code returned in tens of milliseconds. The Docker phase must still run."
+    },
+    {
+      "selector": "bypasses the readiness probe and waiting during WhatIf",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1",
+      "sha256": "7b17bcd493fade63afc0eb94f37cf14992d444d7186a2b27e1dbd77a45cb7806",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Start-WSLDockerServices.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7, Pester 5.7.1 and TestDrive. All shell calls use synthetic local scripts and no live vault or task.",
+      "detects": "Running the Phase 5 initializer, sleeping or writing Phase 5 logs during a preview.",
+      "reviewScope": "Keep the no-probe, no-sleep and no-log assertions. Scope is Bitwarden readiness. The test loads definitions without invoking the deployed script entrypoint."
+    }
+  ]
+}

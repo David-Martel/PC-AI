@@ -126,6 +126,163 @@ function Assert-Usb4NetworkPolicy {
     Assert-InstallCondition ($result.State -eq 'Planned' -and -not $result.Applied -and $script:TaskCalls.Count -eq 0 -and -not (Test-Path -LiteralPath $destination)) 'DryRun changed tasks, ACLs or files.'
     Write-Output 'PASS: PurePlanAndExplicitTaskContract'
 
+    # Selector: PeerReadinessUsesAuthoritativeInboxInventory. Protects inbox
+    # package admission. Detects spoofed published identity, unclear provider
+    # output or a path outside the Windows store. Needs a synthetic Windows
+    # directory and an injected servicing provider. Breadcrumb:
+    # Install-Usb4PeerNetwork.ps1::Test-Usb4InboxDriverPackage.
+    $fixtureWindows = Join-Path $workspace 'windows-inventory'
+    $publishedFolder = Join-Path $fixtureWindows 'INF'
+    [IO.Directory]::CreateDirectory($publishedFolder) | Out-Null
+    $neverInventory = { throw 'missing published INF invoked the servicing provider' }
+    Assert-InstallCondition (-not (Test-Usb4InboxDriverPackage -WindowsDirectory $fixtureWindows -GetDriver $neverInventory)) 'Missing published package was promoted to staged.'
+    $publishedInf = Join-Path $publishedFolder 'usb4p2pnetadapter.inf'
+    [IO.File]::WriteAllText($publishedInf, 'synthetic inbox INF')
+    $script:FixtureDism = [pscustomobject]@{
+        Driver = 'usb4p2pnetadapter.inf'; Inbox = $true; ClassName = 'Net'; ProviderName = 'Microsoft'
+        OriginalFileName = Join-Path $fixtureWindows 'System32/DriverStore/FileRepository/usb4p2pnetadapter.inf_amd64_fixture/usb4p2pnetadapter.inf'
+    }
+    $readDism = {
+        param($Inf)
+        if ($Inf -cne 'usb4p2pnetadapter.inf') { throw 'Unexpected package lookup' }
+        $script:FixtureDism
+    }
+    Assert-InstallCondition (Test-Usb4InboxDriverPackage -WindowsDirectory $fixtureWindows -GetDriver $readDism) 'The exact Windows inbox record was refused.'
+    $script:FixtureDism.Inbox = $false
+    Assert-InstallCondition (-not (Test-Usb4InboxDriverPackage -WindowsDirectory $fixtureWindows -GetDriver $readDism)) 'A non-inbox Driver Store record passed.'
+    $script:FixtureDism.Inbox = $true
+    $script:FixtureDism.Driver = 'oem14.inf'
+    Assert-InstallCondition (-not (Test-Usb4InboxDriverPackage -WindowsDirectory $fixtureWindows -GetDriver $readDism)) 'An OEM-published package passed.'
+    $script:FixtureDism.Driver = 'usb4p2pnetadapter.inf'
+    $script:FixtureDism.OriginalFileName = $publishedInf
+    Assert-InstallThrows { Test-Usb4InboxDriverPackage -WindowsDirectory $fixtureWindows -GetDriver $readDism } 'Driver Store'
+    Assert-InstallThrows { Test-Usb4InboxDriverPackage -WindowsDirectory $fixtureWindows -GetDriver { throw 'synthetic servicing access denied' } } 'servicing access denied'
+    Write-Output 'PASS: PeerReadinessUsesAuthoritativeInboxInventory'
+
+    # Selector: PeerReadinessDistinguishesDriverDeviceAndAdapter. Protects an
+    # explicit installation gate. Detects missing, stale, ambiguous or invented
+    # adapter identities. Needs synthetic driver, PnP and network provider rows.
+    # Breadcrumb: Install-Usb4PeerNetwork.ps1::Get-Usb4PeerInstallReadiness.
+    $readiness = @{
+        GetDriverPackage = { $script:FixtureDriver }
+        GetDevnodes = { $script:FixtureDevnodes }
+        GetAdapters = { $script:FixtureAdapters }
+        GetSignedDrivers = { $script:FixtureSignedDrivers }
+    }
+    $fixturePnp = 'USB4\VEN_1111&DEV_2222&PROT_USB4NET\fixture'
+    $fixtureMac = '021122334455'
+    $fixtureAdapter = [pscustomobject]@{
+        PnPDeviceID = $fixturePnp; InterfaceGuid = '11111111-2222-3333-4444-555555555555'
+        ifIndex = 17; MacAddress = '02-11-22-33-44-55'; Status = 'Up'
+    }
+    $fixtureNode = [pscustomobject]@{ InstanceId = $fixturePnp; Class = 'Net'; Status = 'OK' }
+    $fixtureBoundDriver = [pscustomobject]@{
+        DeviceID = $fixturePnp; IsSigned = $true; InfName = 'usb4p2pnetadapter.inf'
+        DriverProviderName = 'Microsoft'; Signer = 'Microsoft Windows'
+    }
+    $script:FixtureSignedDrivers = @($fixtureBoundDriver)
+    $script:FixtureDriver = $false
+    $script:FixtureDevnodes = @()
+    $script:FixtureAdapters = @()
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'DriverPackageAbsent' -and -not $state.Ready) 'An absent inbox package passed readiness.'
+    $script:FixtureDriver = $true
+    $script:FixtureDevnodes = @([pscustomobject]@{ InstanceId = 'USB4\VEN_1111&NOT_PROT_USB4NET\fixture'; Class = 'Net'; Status = 'OK' })
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'NoUsb4NetDevnode' -and $state.DriverPackage -ceq 'Staged' -and -not $state.Ready) 'A staged package or lookalike protocol was treated as a present USB4NET device.'
+    $script:FixtureDevnodes = @($fixtureNode)
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'NoUsb4NetInterface' -and -not $state.Ready) 'A PnP node without a network adapter passed.'
+    $script:FixtureAdapters = @($fixtureAdapter)
+    $fixtureAdapter.Status = 'Disconnected'
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'Disconnected' -and -not $state.Ready) 'A disconnected interface passed.'
+    $fixtureAdapter.Status = 'Up'
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac '0266778899AA' -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'StalePolicyMac' -and -not $state.Ready) 'A live USB4 interface with a different MAC passed.'
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'Ready' -and $state.Ready -and $state.InterfaceIndex -eq 17 -and
+        $state.InterfaceGuid -ceq $fixtureAdapter.InterfaceGuid -and $state.PnpInstanceId -ceq $fixturePnp -and
+        $state.BoundDriverVerified -and -not $state.RuntimeQualified) 'The exact positive control failed or was counted as packet proof.'
+    foreach ($negative in @(
+            @{ Key = 'IsSigned'; Value = $false },
+            @{ Key = 'InfName'; Value = 'oem14.inf' },
+            @{ Key = 'DriverProviderName'; Value = 'Fixture vendor' },
+            @{ Key = 'Signer'; Value = $null },
+            @{ Key = 'DeviceID'; Value = 'USB4\VEN_1111&PROT_USB4NET\unrelated' })) {
+        $original = $fixtureBoundDriver.($negative.Key)
+        $fixtureBoundDriver.($negative.Key) = $negative.Value
+        $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+        Assert-InstallCondition ($state.State -ceq 'UnverifiedDriver' -and -not $state.Ready -and -not $state.BoundDriverVerified) "Invalid signed-driver evidence passed: $($negative.Key)."
+        $fixtureBoundDriver.($negative.Key) = $original
+    }
+    $alias = [pscustomobject]@{
+        PnPDeviceID = 'PCI\fixture\ethernet'; InterfaceGuid = '22222222-2222-3333-4444-555555555555'
+        ifIndex = 18; MacAddress = '02:11:22:33:44:55'; Status = 'Up'
+    }
+    $script:FixtureAdapters = @($fixtureAdapter, $alias)
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'AmbiguousAdapter' -and -not $state.Ready) 'Duplicate or unrelated MAC alias was accepted.'
+    $alias.MacAddress = '02-66-77-88-99-AA'
+    $alias.InterfaceGuid = ([guid]$fixtureAdapter.InterfaceGuid).ToString('N')
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'AmbiguousAdapter' -and -not $state.Ready) 'An alias using alternate GUID formatting was accepted.'
+    $script:FixtureAdapters = @($fixtureAdapter)
+    $script:FixtureDevnodes = @($fixtureNode, $fixtureNode)
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'AmbiguousAdapter' -and -not $state.Ready) 'Duplicate PnP instance evidence was accepted.'
+    $script:FixtureDevnodes = @($fixtureNode)
+    $providerError = $readiness.Clone()
+    $providerError.GetAdapters = { throw 'synthetic access denial' }
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $providerError
+    Assert-InstallCondition ($state.State -ceq 'InventoryUnavailable' -and $state.FailedProbe -ceq 'NetAdapter' -and -not $state.Ready) 'A failed provider query was treated as absence or readiness.'
+    $fixtureAdapter.MacAddress = 'invalid'
+    $state = Get-Usb4PeerInstallReadiness -AdapterMac $fixtureMac -Operations $readiness
+    Assert-InstallCondition ($state.State -ceq 'InventoryUnavailable' -and -not $state.Ready) 'A malformed live MAC was treated as stale policy evidence.'
+    $fixtureAdapter.MacAddress = '02-11-22-33-44-55'
+    Write-Output 'PASS: PeerReadinessDistinguishesDriverDeviceAndAdapter'
+
+    # Selector: PeerReadinessGatePrecedesInstallationMutation. Protects opt-in
+    # Apply and legacy planning. Detects source drift, premature filesystem or
+    # scheduler changes, or an involuntary inventory probe. Needs synthetic
+    # inventory, controller policy and task/ACL fixtures.
+    # Breadcrumb: Install-Usb4PeerNetwork.ps1::Get-Usb4PeerInstallPlan/Invoke-Usb4PeerInstall.
+    $realController = Join-Path $PSScriptRoot '../../Tools/SystemScripts/Networking/Invoke-Usb4PeerNetwork.ps1'
+    $readinessPolicy = Join-Path $workspace 'readiness-policy.json'
+    [IO.File]::WriteAllText($readinessPolicy, (@{
+                schemaVersion = 1; hostName = 'fixture-host'; mode = 'Peer'; adapterMac = '02:11:22:33:44:55'
+                peerMac = '02:66:77:88:99:AA'; peerLinkLocal = 'fe80::2'
+                localIPv4 = '10.254.250.1'; peerIPv4 = '10.254.250.2'; prefixLength = 30
+            } | ConvertTo-Json))
+    $readinessDestination = Join-Path $workspace 'readiness-runtime'
+    $readinessPlan = Get-Usb4PeerInstallPlan -PolicySource $readinessPolicy -ControllerSource $realController -Destination $readinessDestination -Executable $executable -CurrentHost 'fixture-host' -IncludeReadinessIdentity
+    Assert-InstallCondition ($readinessPlan.adapterMac -ceq $fixtureMac) 'The install gate did not retain the controller-normalized policy MAC.'
+    $operations = New-TaskFixture
+    $null = New-LegacyTaskFixture
+    $mustNotProbe = @{ GetDriverPackage = { throw 'offline plan tried to query driver inventory' } }
+    $offline = Invoke-Usb4PeerInstall -Plan $readinessPlan -Operations $operations -ReadinessOperations $mustNotProbe -ReplaceLegacyTasks
+    Assert-InstallCondition ($offline.State -ceq 'Planned' -and -not (Test-Path -LiteralPath $readinessDestination)) 'Offline plan ran readiness or wrote files.'
+    $policyBeforeDrift = [IO.File]::ReadAllBytes($readinessPolicy)
+    try {
+        [IO.File]::AppendAllText($readinessPolicy, ' ')
+        Assert-InstallThrows { Invoke-Usb4PeerInstall -Plan $readinessPlan -Operations $operations -ReadinessOperations $mustNotProbe -Apply -PeerReadiness } 'Source changed after planning'
+    }
+    finally { [IO.File]::WriteAllBytes($readinessPolicy, $policyBeforeDrift) }
+    Assert-InstallCondition ($script:TaskCalls.Count -eq 0 -and -not (Test-Path -LiteralPath $readinessDestination)) 'Policy drift changed files, ACLs or tasks.'
+    $fixtureAdapter.Status = 'Disconnected'
+    Assert-InstallThrows { Invoke-Usb4PeerInstall -Plan $readinessPlan -Operations $operations -ReadinessOperations $readiness -Apply -PeerReadiness -ReplaceLegacyTasks } 'Disconnected'
+    Assert-InstallCondition ($script:TaskCalls.Count -eq 0 -and $script:TaskStore['\PC-AI-ThunderboltPeerAgent'].Enabled -and -not (Test-Path -LiteralPath $readinessDestination)) 'Link refusal mutated files, ACLs or tasks.'
+    $fixtureAdapter.Status = 'Up'
+    $fixtureBoundDriver.IsSigned = $false
+    Assert-InstallThrows { Invoke-Usb4PeerInstall -Plan $readinessPlan -Operations $operations -ReadinessOperations $readiness -Apply -PeerReadiness } 'UnverifiedDriver'
+    Assert-InstallCondition ($script:TaskCalls.Count -eq 0 -and -not (Test-Path -LiteralPath $readinessDestination)) 'Unverified driver evidence changed files, ACLs or tasks.'
+    $fixtureBoundDriver.IsSigned = $true
+    $installed = Invoke-Usb4PeerInstall -Plan $readinessPlan -Operations $operations -ReadinessOperations $readiness -Apply -PeerReadiness
+    Assert-InstallCondition ($installed.State -ceq 'Installed' -and -not $installed.RuntimeQualified -and (Test-Path -LiteralPath $readinessDestination)) 'The admitted synthetic gate did not reach unqualified installation.'
+    Write-Output 'PASS: PeerReadinessGatePrecedesInstallationMutation'
+    $operations = New-TaskFixture
+    $legacy = New-LegacyTaskFixture
+
     # Selector: SourceAndOwnershipRefusalsPreserveOldTask. Detects changed bytes,
     # malformed source, hash mismatch and foreign-task overwrite before mutation.
     Assert-InstallThrows { Get-Usb4PeerInstallPlan -PolicySource $policy -ControllerSource $controller -Destination $destination -Executable $executable -CurrentHost 'fixture-host' -ExpectedHash ('0' * 64) } 'SHA-256'

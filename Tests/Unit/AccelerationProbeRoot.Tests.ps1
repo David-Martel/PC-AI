@@ -69,4 +69,19 @@ Describe 'Acceleration probe repository discovery' -Tag 'Unit', 'Acceleration', 
         $probe.RepoRoot | Should -Be $script:FixtureRoot
         $probe.AccelerationModule.Available | Should -BeFalse
     }
+
+    # Protects: scalar native checks stay independent of external tool discovery.
+    # Detects: calling the full acceleration probe to locate the core DLL.
+    # Needs: Pester and a synthetic checkout without an admitted native pair.
+    # Breadcrumb: Modules/PC-AI.Common/Module-Common.ps1
+    It 'handles a missing direct core without scanning external tools' {
+        Mock Get-PcaiAccelerationProbe -ModuleName PC-AI.Common { throw 'Full tool probe entered' }
+        Mock Test-Path -ModuleName PC-AI.Common { $false } -ParameterFilter { $LiteralPath -like '*pcai_core_lib.dll' }
+
+        $probe = Get-PcaiDirectCoreProbe
+        $probe.Available | Should -BeFalse
+        $probe.Error | Should -BeExactly 'pcai_core_lib.dll not found'
+        { Get-PcaiDirectTokenEstimate -Text '' } | Should -Throw '*not found for direct token estimate*'
+        Should -Invoke Get-PcaiAccelerationProbe -ModuleName PC-AI.Common -Times 0 -Exactly
+    }
 }

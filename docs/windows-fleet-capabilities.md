@@ -8,6 +8,7 @@ time during a malfunctioning Windows management stack. No stress workload runs.
 
 ```powershell
 pwsh -NoLogo -NoProfile -File .\Tools\Get-PcaiMachineCapabilities.ps1 -AsJson
+pwsh -NoLogo -NoProfile -File .\Tools\Get-PcaiMachineCapabilities.ps1 -IncludeRemoteManagement -AsJson
 pwsh -NoLogo -NoProfile -File .\Tools\Get-PcaiMachineCapabilities.ps1 -OutputPath C:\Temp\machine-capabilities.json
 pwsh -NoLogo -NoProfile -File .\Tools\Get-PcaiMachineCapabilities.ps1 -DryRun
 ```
@@ -18,6 +19,30 @@ explicit `-Force` to replace them. No environment variables, tasks, power plans
 or build configuration are modified. Reports omit instance suffixes, serials,
 GPU UUIDs, IP addresses and MAC addresses; vendor/product IDs remain useful for
 driver matching. The report includes hostname, hardware names and driver versions.
+
+`-IncludeRemoteManagement` adds local Remote Desktop and Intel management evidence.
+The [collector](../Tools/Get-PcaiMachineCapabilities.ps1) reads the Windows RDP policy,
+local listener settings and the configured port. An explicit policy value takes
+precedence. An unreadable policy leaves its settings unknown. The TCP probe compares
+the listener's owning process with the running Remote Desktop Services process.
+Remote reachability and authentication remain `NotTested`. The added fields omit
+account names, certificate subjects, process IDs and listener addresses.
+[Microsoft RDP troubleshooting](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/troubleshoot/rdp-error-general-troubleshooting) · [RDP port settings](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/change-listening-port)
+
+For Intel AMT, the collector records local Intel Local Management Service state.
+Provisioning remains `Unknown` and remote reachability remains `NotTested`. Follow
+the manufacturer's deployment process to qualify a platform and out-of-band access.
+The switch adds at most two bounded CIM operations and three local registry reads.
+Default inventory and dry runs retain their existing scope.
+[Intel AMT control modes](https://software.intel.com/sites/manageability/AMT_Implementation_and_Reference_Guide/WordDocuments/clientcontrolmodeandadmincontrolmode.htm) · [Remote management tests](../Tests/Boot/MachineCapabilities.Tests.ps1)
+
+For a separate remote reachability check, supply a single authorized destination to
+[`Connect-PcaiEndpoint`](../Modules/PC-AI.Network/Public/Connect-PcaiEndpoint.ps1).
+Use the configured RDP port or the AMT TLS port documented for the target platform.
+This reports the TCP connection outcome. Validate the remote service identity,
+TLS trust and authentication with the appropriate client. A working Windows path
+does not establish out-of-band readiness, and an AMT service can answer while
+Windows is unavailable. [Intel AMT TLS guidance](https://www.intel.com/content/www/us/en/support/articles/000102462/technologies.html)
 
 Device presence comes from `Win32_PnPEntity.Present`, with error 45 classified as
 disconnected. An old registered GPU or installed DLL never establishes current

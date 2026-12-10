@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T18:31:00Z",
+  "reviewer": "pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "authorFamily": "codex",
+  "sourceBaseline": "7e33644fa039b04a847f6de605b428ea3bf48d19",
+  "hashConvention": "SHA-256 of UTF-8 LF source text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/SecretBackendUtilities.ps1": "8a8b5e69a278acd4e2562ebe45d9bf4767f4c9582a17f8c24fa1f466c35b6f2d",
+    "Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1": "48fe1a270a0b75b54b16f40acab8979dfaa7568371e694a0a7b3300ba854e1d8"
+  },
+  "selectors": [
+    {
+      "selector": "reads a private file and revalidates its open handle",
+      "source": "Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1",
+      "sha256": "bbe2c6f9eb230fa30f1407e4d65cf1deea87a4c3218419ccbca6cd4c0a4798b6",
+      "codeUnderTest": [
+        "Tools/SystemScripts/Machine/SecretBackendUtilities.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows x64 NTFS and Pester 5.7.1 in Windows PowerShell 5.1 and PowerShell 7. Synthetic local files only.",
+      "detects": "The full backend failing to load, open the protected file or revalidate its live NTFS identity in Desktop or Core.",
+      "reviewScope": "Keep the positive control for both file APIs. The Desktop baseline failed during the backend import, and the revised source reads and validates the fixture on both editions."
+    },
+    {
+      "selector": "rejects an identical replacement at the admitted path",
+      "source": "Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1",
+      "sha256": "9f6d92b49925115e5f2fad62978a8c5c729ef33773e45d4268f40b047fc0a24e",
+      "codeUnderTest": [
+        "Tools/SystemScripts/Machine/SecretBackendUtilities.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows x64 NTFS and Pester 5.7.1 in Windows PowerShell 5.1 and PowerShell 7. Synthetic local files only.",
+      "detects": "An identity check that accepts another file merely because its bytes match.",
+      "reviewScope": "Keep the exact-object control. Both files are independently admissible and contain the same text. Their NTFS identities differ and the retained read must reject the substitution."
+    },
+    {
+      "selector": "refuses a foreign ACL grant and a hardlinked file",
+      "source": "Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1",
+      "sha256": "a01a98c239bdc1b8cdf7e100b2af05f6e34235b5319e16b2bc301d7c82f0a58a",
+      "codeUnderTest": [
+        "Tools/SystemScripts/Machine/SecretBackendUtilities.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows x64 NTFS and Pester 5.7.1 in Windows PowerShell 5.1 and PowerShell 7. Synthetic local files only.",
+      "detects": "Accepting a foreign reader or multiply linked file through the alternate file-open API.",
+      "reviewScope": "Keep both rejection inputs. The first opens a foreign ACL grant and the second creates an actual additional NTFS link. An ordinary private file remains accepted by the positive selector."
+    }
+  ]
+}

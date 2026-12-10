@@ -25,7 +25,9 @@ Three checks, chosen because each has bitten this machine:
                     2026-09-09 that produced a confidently wrong verdict ("no
                     Hello credential enrolled") on a machine where PIN and Face
                     both worked. Enrolment is therefore read from WinBio
-                    AccountInfo\<SID>\EnrolledFactors instead.
+                    AccountInfo\<SID>\EnrolledFactors instead. A missing, unreadable,
+                    or unrecognized mask leaves enrollment unknown. An explicit
+                    zero means no biometric factors for the current user.
 
                     WbioSrvc state is reported as CONTEXT, never as a verdict.
                     It is Start=2 but carries RPC start triggers: LogonUI starts
@@ -244,31 +246,45 @@ if (Test-Path -LiteralPath $ngc) {
 # Face both working). Authoritative, readable sources instead:
 #   WinBio AccountInfo\<SID>\EnrolledFactors - biometric factors, per user
 #   Passport KSP key list                    - PIN (uvkey-*) and FIDO passkeys
-$factors = 0
-$bioAccounts = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinBio\AccountInfo'
-$mySid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
-if (Test-Path -LiteralPath $bioAccounts) {
-    $mine = Get-ItemProperty -Path (Join-Path $bioAccounts $mySid) -ErrorAction SilentlyContinue
-    $factors = if ($mine -and $mine.PSObject.Properties.Name -contains 'EnrolledFactors') { [int]$mine.EnrolledFactors } else { 0 }
-    # WINBIO_TYPE_* bitmask: 2 = FacialFeatures, 8 = Fingerprint.
-    $names = @()
-    if ($factors -band 2) { $names += 'Face' }
-    if ($factors -band 8) { $names += 'Fingerprint' }
+function Write-PcaiBiometricEnrollment {
+    param([Parameter(Mandatory)][string]$AccountPath)
+
+    # WINBIO_TYPE_* bitmask.
+    $knownFactors = [ordered]@{ Face = 2; Voice = 4; Fingerprint = 8; Iris = 16 }
+    $factors = $null
+    try {
+        $mine = Get-ItemProperty -LiteralPath $AccountPath -ErrorAction Stop
+        if ($null -ne $mine) {
+            $mask = $mine.PSObject.Properties['EnrolledFactors']
+            if ($null -ne $mask -and ($mask.Value -is [int] -or $mask.Value -is [uint32]) -and $mask.Value -ge 0) {
+                $factors = $mask.Value
+            }
+        }
+    } catch {
+        # An unavailable registry entry supplies no user enrollment evidence.
+    }
+    $names = @($knownFactors.Keys | Where-Object { $factors -band $knownFactors[$_] })
+    if ($null -eq $factors -or ($factors -ne 0 -and $names.Count -eq 0)) {
+        Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric enrolment' `
+            -Detail 'WinBio enrollment evidence is unavailable. Biometric enrollment for the current user is UNKNOWN.'
+        return
+    }
+
     if ($factors -eq 0) {
         Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric enrolment' `
             -Detail 'No biometric factor enrolled for the current user.' `
             -Remedy 'Settings > Accounts > Sign-in options. Enrolment is interactive by design.'
-    } else {
-        $missing = @()
-        if (-not ($factors -band 2)) { $missing += 'Face' }
-        if (-not ($factors -band 8)) { $missing += 'Fingerprint' }
-        $detail = "Enrolled: $($names -join ', ') (EnrolledFactors=$factors)."
-        if ($missing.Count -gt 0) { $detail += " Not enrolled: $($missing -join ', ')." }
-        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric enrolment' -Detail $detail
+        return
     }
-} else {
-    Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric enrolment' -Detail 'WinBio AccountInfo key absent.'
+
+    $missing = @('Face', 'Fingerprint' | Where-Object { -not ($factors -band $knownFactors[$_]) })
+    $detail = "Enrolled: $($names -join ', ') (EnrolledFactors=$factors)."
+    if ($missing.Count -gt 0) { $detail += " Not enrolled: $($missing -join ', ')." }
+    Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric enrolment' -Detail $detail
 }
+$bioAccounts = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinBio\AccountInfo'
+$mySid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+Write-PcaiBiometricEnrollment -AccountPath (Join-Path $bioAccounts $mySid)
 
 # PIN is the PRIMARY Hello factor - a machine with a PIN and no biometric still
 # has working Hello - so a report that only reads WinBio understates enrolment.

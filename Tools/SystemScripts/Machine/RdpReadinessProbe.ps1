@@ -1,7 +1,7 @@
 # Read-only Remote Desktop readiness probe for one Windows host; prints one JSON object.
 # Test-MachineRdpReadiness (MachineCredentials.psm1) sends this file over SSH as an encoded command and turns the
 # fields into pass/warn/fail verdicts; see docs/windows-fleet-rdp.md. It runs under Windows PowerShell 5.1, so it uses
-# no PowerShell 7 syntax. It changes nothing and returns no addresses, SIDs or account e-mail addresses.
+# no PowerShell 7 syntax. Group checks return membership flags. Console status returns occupancy only.
 $ProgressPreference = 'SilentlyContinue'
 function ConvertTo-ProbeName([string]$Name) {
     # 'HOST\david' -> 'david'; 'MicrosoftAccount\someone@example.com' -> '<msa>' (the whole token, never the local part).
@@ -21,7 +21,15 @@ $fleet = Get-LocalUser -Name fleet-rdp -ErrorAction SilentlyContinue
 $rdu = @(Get-LocalGroupMember -Group 'Remote Desktop Users' -ErrorAction SilentlyContinue | ForEach-Object { ConvertTo-ProbeName $_.Name })
 $adm = @(Get-LocalGroupMember -Group Administrators -ErrorAction SilentlyContinue | ForEach-Object { ConvertTo-ProbeName $_.Name })
 $cert = Get-ChildItem 'Cert:\LocalMachine\Remote Desktop' -ErrorAction SilentlyContinue | Sort-Object NotAfter -Descending | Select-Object -First 1
-$console = (Get-CimInstance Win32_ComputerSystem).UserName
+$consoleOccupied = $null
+try {
+    $computer = Get-CimInstance Win32_ComputerSystem -Property UserName -ErrorAction Stop
+    if ($null -ne $computer -and $null -ne $computer.PSObject.Properties['UserName']) {
+        $consoleOccupied = -not [string]::IsNullOrWhiteSpace($computer.UserName)
+    }
+} catch {
+    $consoleOccupied = $null
+}
 $nlaPolicy = $null; $layerPolicy = $null
 if ($pol) {
     if ($pol.PSObject.Properties['UserAuthentication']) { $nlaPolicy = $pol.UserAuthentication }
@@ -44,10 +52,8 @@ $passwordLess = 'absent'
 if ($pl -and $pl.PSObject.Properties['DevicePasswordLessBuildVersion']) { $passwordLess = [int]$pl.DevicePasswordLessBuildVersion }
 $davidSource = 'absent'
 if ($david) { $davidSource = [string]$david.PrincipalSource }
-$certExpires = $null; $certSubject = $null
-if ($cert) { $certExpires = $cert.NotAfter.ToString('yyyy-MM-dd'); $certSubject = $cert.Subject }
-$consoleUser = ''
-if ($console) { $consoleUser = ConvertTo-ProbeName $console }
+$certExpires = $null
+if ($cert) { $certExpires = $cert.NotAfter.ToString('yyyy-MM-dd') }
 [pscustomobject]@{
     Host                         = $env:COMPUTERNAME
     Edition                      = $os.Caption
@@ -66,11 +72,9 @@ if ($console) { $consoleUser = ConvertTo-ProbeName $console }
     FleetRdpPasswordSet          = $fleetPasswordSet
     FleetRdpInRemoteDesktopUsers = ($rdu -contains 'fleet-rdp')
     FleetRdpInAdministrators     = ($adm -contains 'fleet-rdp')
-    RemoteDesktopUsers           = ($rdu -join ',')
     DisableRestrictedAdmin       = $restricted
     PasswordLessBuildVersion     = $passwordLess
     ClipboardDisabled            = $clipboardDisabled
-    CertSubject                  = $certSubject
     CertExpires                  = $certExpires
-    ConsoleUser                  = $consoleUser
+    ConsoleOccupied              = $consoleOccupied
 } | ConvertTo-Json -Compress

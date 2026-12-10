@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "fb85d9054abd4fdfec1a538c276e126e09b42454",
+  "reviewedAtUtc": "2026-12-10",
+  "reviewer": "/root/ci_recovery",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and each complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/MachineCredentials.psm1": "0b491ddb5209fd1300b009cf7a8c2abe5fc6e21e8b71ef77e0aca95b76fd7a65",
+    "Tools/SystemScripts/Machine/RdpReadinessProbe.ps1": "0168a1d5d7f74b65770cc1780ec49d54add344692549605b7cc149bba76b9520",
+    "Tests/Unit/MachineRdpTooling.Tests.ps1": "d51792ee597e512393e1aa7113513f5ab03c861aa7a17e31f16a650e1f2d7d03",
+    "docs/windows-fleet-rdp.md": "d82a933194273571a74cc066b117acf73404d270fc07a7f003e6b07ed6777c1a"
+  },
+  "selectors": [
+    {
+      "selector": "preserves legacy occupancy warnings without forwarding identity fields",
+      "sha256": "29c6c993f6fb87659e29312f3741a50e3a2e42049a4712934000a58d3bc59df0",
+      "disposition": "keep",
+      "reviewScope": "Checks that the verdict preserves host context and a legacy occupancy warning while excluding the principal, group roster, certificate subject and unexpected probe fields."
+    },
+    {
+      "selector": "honors explicit current occupancy evidence and warns when it is unknown",
+      "sha256": "1a408cf3fe7fd2f69081999217cbab9db8e4832f71a90b5db9f625fc442fdb39",
+      "disposition": "keep",
+      "reviewScope": "Checks precedence of current explicit false and null over a stale legacy principal, and verifies that unknown occupancy still warns."
+    },
+    {
+      "selector": "omits identity fields from the remote probe JSON projection",
+      "sha256": "6238b8d500045f8eb319ffd15d4584413c0c8732ded3d88be4fbd823c4f9c87d",
+      "disposition": "keep",
+      "reviewScope": "Checks the remote projection includes occupancy and expiry without sending the principal, roster or certificate subject."
+    }
+  ],
+  "validation": {
+    "baseline": "The same three new selectors failed with assertion failures against the baseline source in an isolated Windows staging directory.",
+    "candidate": "The full synthetic file passed 50 of 50 on the same Windows host using Pester 5.7.1. Independently verified copied file hashes and exact selector bindings.",
+    "scope": "The suite used fixture data and mocked endpoint operations. Provisioning, credential use and live RDP authentication were outside this validation."
+  }
+}

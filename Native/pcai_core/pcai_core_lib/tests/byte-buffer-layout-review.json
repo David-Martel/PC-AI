@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 LF, selector spans its rationale through closing brace and final newline",
+  "base_commit": "c698d2c6b66bce5c5b7e5e9a4636f5c88795dd3e",
+  "reviews": [
+    {
+      "selector": "byte_buffer_layout::byte_buffer_releases_the_original_allocation_layout",
+      "disposition": "keep",
+      "reviewer": "codex-rust-review",
+      "reviewer_type": "independent agent",
+      "reviewed_utc": "2026-12-10T18:18:04Z",
+      "rationale": "The exact-capacity control passes. The old implementation requests a three-byte deallocation for a 64-byte allocation and skips release for a reserved empty vector. The selector observes each original allocation while the recorder passes the correct layout to the system allocator.",
+      "selector_sha256": "6720553a4178915d051e4d4d2bf655776b7329a8ac825b37209b5cda79df35d3",
+      "source_files": [
+        {
+          "path": "tests/byte_buffer_layout.rs",
+          "sha256": "214bc21a637231f387bdec613fd8c6c3b8f5af813627e444760da6810a84ba91"
+        },
+        {
+          "path": "src/string.rs",
+          "sha256": "0ab942097648c512b4ef12ae5134088b287fea394c55d95a17cfed695a369808"
+        }
+      ]
+    }
+  ]
+}

@@ -184,6 +184,9 @@ PC-AI works with local LLM providers. No cloud APIs required.
 | **LM Studio** | External | CUDA | OpenAI-compatible API |
 | **vLLM** | External (Docker) | CUDA | High-throughput serving |
 
+[Native Ollama runner](Native/pcai_core/pcai_ollama_rs/README.md) documents the
+tool-calling request and response contract.
+
 ### FunctionGemma Router
 
 FunctionGemma acts as a tool-calling router: it analyzes user requests, selects appropriate PC-AI diagnostic tools, executes them, then passes structured results to the main LLM for interpretation.

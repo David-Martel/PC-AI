@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 with CRLF converted to LF. Selector spans include the leading rationale, attributes, closing brace and final LF.",
+  "base_commit": "adbba4ff5fa3e76486cde3aad61919dcc149a2d7",
+  "source": {
+    "path": "../src/main.rs",
+    "sha256": "03cc038bae8755113b13460ba2b813e2363a001d87b7255038f954d2329077e5"
+  },
+  "independent_review": {
+    "reviewer": "/root/pcai_pr_review",
+    "reviewer_type": "independent Codex code-review specialist on Gen9",
+    "reviewed_utc": "2026-12-10",
+    "scope": "Verified all four normalized selector spans and the complete source digest. Reviewed caller response order, overlapping synthetic echo calls, full continuation and response identities, absent optional fields, and Unix private directory creation and cleanup. Verified the production tool catalog loader matches main. The continuation fixture uses a typed synthetic tool catalog and loopback HTTP."
+  },
+  "reviews": [
+    {
+      "selector": "tests::caller_tool_messages_keep_distinct_ids_and_positions",
+      "selector_sha256": "032bb114b0cc8429ac5f2b9d6137f82d0f4f3f6130bfeba36e0c8125a565b1f5",
+      "disposition": "keep",
+      "author_validation": "Ollama 0.3.6 emitted null instead of the first caller ID. Ollama 0.3.7 and the conversion fix preserve both call indices and the two tool response identities."
+    },
+    {
+      "selector": "tests::simultaneous_tool_invocations_return_their_own_arguments",
+      "selector_sha256": "ae46805f0b88f8f6bb538953eb3b8fb3cc0489d381daafbfd73c92f1ea5b9437",
+      "disposition": "keep",
+      "author_validation": "The original runner produced the same echo value for both calls. The candidate returned each echo value to its own invocation."
+    },
+    {
+      "selector": "tests::tool_round_trips_retain_model_identities",
+      "selector_sha256": "b568e5b8ae18af77f6a951e2c065062d6cf661d71306137fca249add23500c69",
+      "disposition": "keep",
+      "author_validation": "The typed fixture reaches both chat rounds and verifies assistant positions, tool response IDs, executed tool results and the legacy ID-less response shape. Suppressing the generated tool response ID failed on null instead of id-first. Restoring the source passed."
+    },
+    {
+      "selector": "tests::tool_arguments_directory_is_private_and_removed_on_drop",
+      "selector_sha256": "ac875d330373742ec96771f8b5cacdecdb16b6134072a24536ca2bd820bd0845",
+      "disposition": "keep",
+      "author_validation": "With umask 022 on Ubuntu under WSL, the runner's temporary directory exists, denies group and other access, and disappears when its owning guard drops. Requesting mode 0777 in the control left nonzero group and other mode bits and failed. Restoring the source passed."
+    }
+  ],
+  "author_validation_date": "2026-12-10",
+  "windows_nextest": {
+    "before": "Against Ollama 0.3.6, the caller metadata and isolated invocation selectors failed. An early continuation fixture also stopped at the original catalog loader.",
+    "after": "12 passed, 0 failed, 0 skipped",
+    "run_id": "47d22a2c-2cf5-4aae-9b01-86037f9ab757"
+  },
+  "linux_wsl": {
+    "umask": "022",
+    "after": "13 passed, 0 failed, 0 ignored"
+  }
+}

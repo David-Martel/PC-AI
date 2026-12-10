@@ -225,6 +225,10 @@ struct ChatRequest {
 struct RequestMessage {
     role: String,
     content: String,
+    #[serde(default, alias = "tool_call_id")]
+    tool_call_id: Option<String>,
+    #[serde(default, alias = "tool_name")]
+    tool_name: Option<String>,
     #[serde(default)]
     tool_calls: Vec<RequestToolCall>,
 }
@@ -234,6 +238,10 @@ struct RequestMessage {
 struct RequestToolCall {
     name: String,
     arguments: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    index: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -252,8 +260,8 @@ struct ChatResponse {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExecutedTool {
-    name: String,
-    arguments: Value,
+    #[serde(flatten)]
+    call: RequestToolCall,
     result: String,
 }
 
@@ -508,13 +516,24 @@ async fn run_chat(
             }
         })
         .unwrap_or_else(|| repo_root.join("Config").join("pcai-tools.json"));
-    let tool_invoker_path = resolve_repo_path(repo_root, &config.ollama.tool_invoker_path);
     let tools = if request.enable_tools && tools_path.exists() {
         load_tools(&tools_path)?
     } else {
         Vec::new()
     };
+    run_chat_with_tools(client, config, repo_root, request, resolved_model, &tools_path, tools).await
+}
 
+async fn run_chat_with_tools(
+    client: &Ollama,
+    config: &RootConfig,
+    repo_root: &Path,
+    request: ChatRequest,
+    resolved_model: String,
+    tools_path: &Path,
+    tools: Vec<ToolInfo>,
+) -> Result<ChatResponse> {
+    let tool_invoker_path = resolve_repo_path(repo_root, &config.ollama.tool_invoker_path);
     let mut messages = convert_messages(request.messages.clone());
     let mut executed_tools = Vec::new();
     let max_tool_rounds = request.max_tool_rounds.max(1);
@@ -539,6 +558,8 @@ async fn run_chat(
             .map(|call| RequestToolCall {
                 name: call.function.name.clone(),
                 arguments: call.function.arguments.clone(),
+                id: call.id.clone(),
+                index: call.function.index,
             })
             .collect::<Vec<_>>();
         let timing = response.final_data.as_ref().map(|data| TimingSummary {
@@ -569,19 +590,13 @@ async fn run_chat(
         messages.push(msg);
 
         for call in tool_calls {
-            let result = invoke_pcai_tool(repo_root, &tool_invoker_path, &tools_path, &call.name, &call.arguments)?;
-            executed_tools.push(ExecutedTool {
-                name: call.name,
-                arguments: call.arguments,
-                result: result.clone(),
-            });
+            let result = invoke_pcai_tool(repo_root, &tool_invoker_path, tools_path, &call.name, &call.arguments)?;
             messages.push(ChatMessage {
-                role: MessageRole::Tool,
-                content: result,
-                tool_calls: Vec::<ToolCall>::new(),
-                images: None,
-                thinking: None,
+                tool_call_id: call.id.clone(),
+                tool_name: Some(call.name.clone()),
+                ..ChatMessage::tool(result.clone())
             });
+            executed_tools.push(ExecutedTool { call, result });
         }
     }
 
@@ -603,14 +618,18 @@ fn convert_messages(messages: Vec<RequestMessage>) -> Vec<ChatMessage> {
                 .tool_calls
                 .into_iter()
                 .map(|call| ToolCall {
+                    id: call.id,
                     function: ToolCallFunction {
                         name: call.name,
                         arguments: call.arguments,
+                        index: call.index,
                     },
                 })
                 .collect(),
             images: None,
             thinking: None,
+            tool_call_id: message.tool_call_id,
+            tool_name: message.tool_name,
         })
         .collect()
 }
@@ -734,6 +753,17 @@ fn load_tools(path: &Path) -> Result<Vec<ToolInfo>> {
     Ok(tools)
 }
 
+fn tool_arguments_directory() -> Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("pcai-tool-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir().context("create tool argument directory")
+}
+
 fn invoke_pcai_tool(
     repo_root: &Path,
     tool_invoker_path: &Path,
@@ -741,10 +771,8 @@ fn invoke_pcai_tool(
     tool_name: &str,
     arguments: &Value,
 ) -> Result<String> {
-    let args_file = std::env::temp_dir().join(format!(
-        "pcai-tool-{}.json",
-        tool_name.replace(|ch: char| !ch.is_ascii_alphanumeric(), "_")
-    ));
+    let args_dir = tool_arguments_directory()?;
+    let args_file = args_dir.path().join("arguments.json");
     fs::write(&args_file, serde_json::to_vec(arguments)?).with_context(|| format!("write {}", args_file.display()))?;
 
     let output = Command::new("pwsh")
@@ -761,8 +789,6 @@ fn invoke_pcai_tool(
         .arg(&args_file)
         .output()
         .with_context(|| format!("run tool invoker for {tool_name}"))?;
-
-    let _ = fs::remove_file(&args_file);
 
     if !output.status.success() {
         bail!(
@@ -804,7 +830,233 @@ fn resolve_repo_path(repo_root: &Path, raw: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::split_base_url;
+    use super::{
+        build_client, convert_messages, invoke_pcai_tool, run_chat_with_tools, split_base_url, RequestMessage,
+        RootConfig, ToolInfo,
+    };
+    use serde_json::{json, Value};
+    use std::{fs, thread};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::{timeout, Duration};
+
+    // Protects: caller-supplied tool identity survives conversion to Ollama JSON.
+    // Detects: a call ID or index disappearing or being assigned to a different result.
+    // Needs: JSON fixtures only.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (convert_messages)
+    #[test]
+    fn caller_tool_messages_keep_distinct_ids_and_positions() {
+        let messages: Vec<RequestMessage> = serde_json::from_value(json!([
+            {"role": "assistant", "content": "", "toolCalls": [
+                {"id": "id-first", "index": 0, "name": "fixture", "arguments": {"value": "first"}},
+                {"id": "id-second", "index": 1, "name": "fixture", "arguments": {"value": "second"}}
+            ]},
+            {"role": "tool", "content": "second", "toolCallId": "id-second", "toolName": "fixture"},
+            {"role": "tool", "content": "first", "tool_call_id": "id-first", "tool_name": "fixture"}
+        ]))
+        .unwrap();
+        let wire = serde_json::to_value(convert_messages(messages)).unwrap();
+        let calls = &wire[0]["tool_calls"];
+        assert_eq!(calls[0]["id"], "id-first");
+        assert_eq!(calls[0]["function"]["index"], 0);
+        assert_eq!(calls[1]["id"], "id-second");
+        assert_eq!(calls[1]["function"]["index"], 1);
+        assert_eq!(wire[1]["tool_call_id"], "id-second");
+        assert_eq!(wire[1]["tool_name"], "fixture");
+        assert_eq!(wire[2]["tool_call_id"], "id-first");
+        assert_eq!(wire[2]["tool_name"], "fixture");
+    }
+
+    // Protects: overlapping benign invocations of the same tool read their own inputs.
+    // Detects: mixed or missing results when two callers submit different arguments.
+    // Needs: pwsh and a private temporary directory with a synthetic echo script.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (invoke_pcai_tool)
+    #[test]
+    fn simultaneous_tool_invocations_return_their_own_arguments() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let first = root.join("first.ps1");
+        let second = root.join("second.ps1");
+        let tools = root.join("tools.json");
+        let invoker = r#"
+param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)
+$ErrorActionPreference = 'Stop'
+$name = [IO.Path]::GetFileNameWithoutExtension($PSCommandPath)
+function Wait-FixturePhase($Phase) {
+    [IO.File]::WriteAllText((Join-Path $RepoRoot "$name.$Phase"), '')
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while (-not ((Test-Path -LiteralPath (Join-Path $RepoRoot "first.$Phase")) -and
+                 (Test-Path -LiteralPath (Join-Path $RepoRoot "second.$Phase")))) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw "Fixture timed out in $Phase" }
+        Start-Sleep -Milliseconds 20
+    }
+}
+Wait-FixturePhase ready
+$value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
+Wait-FixturePhase read
+@{ ok = $true; result = $value } | ConvertTo-Json -Compress
+"#;
+        fs::write(&first, invoker).unwrap();
+        fs::write(&second, invoker).unwrap();
+        let tool_name = format!("fixture_{}", root.file_name().unwrap().to_string_lossy());
+        let (first_result, second_result) = thread::scope(|scope| {
+            let a = scope.spawn(|| invoke_pcai_tool(root, &first, &tools, &tool_name, &json!({"value": "first"})));
+            let b = scope.spawn(|| invoke_pcai_tool(root, &second, &tools, &tool_name, &json!({"value": "second"})));
+            (a.join().unwrap().unwrap(), b.join().unwrap().unwrap())
+        });
+        assert_eq!((first_result.as_str(), second_result.as_str()), ("first", "second"));
+    }
+
+    async fn answer(socket: TcpStream, expected_request: &str, reply: Value) -> Value {
+        let mut reader = BufReader::new(socket);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        assert_eq!(line.trim_end(), expected_request);
+        let mut length = 0;
+        loop {
+            line.clear();
+            assert!(reader.read_line(&mut line).await.unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+        }
+        assert!(length <= 65536);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).await.unwrap();
+        let reply = reply.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            reply.len(),
+            reply
+        );
+        reader.get_mut().write_all(response.as_bytes()).await.unwrap();
+        if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        }
+    }
+
+    // Protects: a runner chat continuation keeps same-name result messages paired by ID
+    // and returns optional model metadata to the caller.
+    // Detects: mislabeled replies, lost indices, or changing the legacy ID-less response shape.
+    // Needs: loopback HTTP, pwsh and a typed synthetic echo tool catalog.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (run_chat_with_tools)
+    #[tokio::test]
+    async fn tool_round_trips_retain_model_identities() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(
+            root.join("echo.ps1"),
+            r#"
+param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)
+$ErrorActionPreference = 'Stop'
+$value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
+@{ ok = $true; result = $value } | ConvertTo-Json -Compress
+"#,
+        )
+        .unwrap();
+        let tools: Vec<ToolInfo> = serde_json::from_value(json!([
+            {"type": "function", "function": {
+                "name": "fixture", "description": "Echo a fixture value", "parameters": {"type": "object"}
+            }}
+        ]))
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": false, "message": {
+                    "role": "assistant", "content": "", "tool_calls": [
+                        {"id": "id-first", "function": {"index": 0, "name": "fixture", "arguments": {"value": "first"}}},
+                        {"id": "id-second", "function": {"index": 1, "name": "fixture", "arguments": {"value": "second"}}}
+                    ]
+                }}),
+            )
+            .await;
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": false, "message": {
+                    "role": "assistant", "content": "terminal", "tool_calls": [
+                        {"id": "id-next", "function": {"index": 0, "name": "fixture", "arguments": {}}},
+                        {"function": {"name": "fixture", "arguments": {}}}
+                    ]
+                }}),
+            )
+            .await
+        });
+        let mut config = RootConfig::default();
+        config.ollama.tool_invoker_path = "echo.ps1".into();
+        let request = serde_json::from_value(json!({
+            "messages": [{"role": "user", "content": "fixture"}],
+            "enableTools": true, "maxToolRounds": 2
+        }))
+        .unwrap();
+        let result = timeout(
+            Duration::from_secs(20),
+            run_chat_with_tools(
+                &client,
+                &config,
+                root,
+                request,
+                "fixture".into(),
+                &root.join("tools.json"),
+                tools,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let result = serde_json::to_value(result).unwrap();
+        let sent = timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+        let assistant_calls = &sent["messages"][1]["tool_calls"];
+        assert_eq!(assistant_calls[0]["id"], "id-first");
+        assert_eq!(assistant_calls[0]["function"]["index"], 0);
+        assert_eq!(assistant_calls[1]["id"], "id-second");
+        assert_eq!(assistant_calls[1]["function"]["index"], 1);
+        assert_eq!(sent["messages"][2]["tool_call_id"], "id-first");
+        assert_eq!(sent["messages"][2]["tool_name"], "fixture");
+        assert_eq!(sent["messages"][2]["content"], "first");
+        assert_eq!(sent["messages"][3]["tool_call_id"], "id-second");
+        assert_eq!(sent["messages"][3]["tool_name"], "fixture");
+        assert_eq!(sent["messages"][3]["content"], "second");
+        assert_eq!(result["toolCalls"][0]["id"], "id-next");
+        assert_eq!(result["toolCalls"][0]["index"], 0);
+        assert_eq!(result["toolCalls"][1], json!({"name": "fixture", "arguments": {}}));
+        assert_eq!(
+            result["executedTools"],
+            json!([
+                {"id": "id-first", "index": 0, "name": "fixture", "arguments": {"value": "first"}, "result": "first"},
+                {"id": "id-second", "index": 1, "name": "fixture", "arguments": {"value": "second"}, "result": "second"}
+            ])
+        );
+    }
+
+    // Protects: temporary tool arguments are inaccessible to other Unix users.
+    // Detects: group or other permissions on the directory, or lost drop cleanup.
+    // Needs: a Unix temporary filesystem supporting permission modes.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (tool_arguments_directory)
+    #[cfg(unix)]
+    #[test]
+    fn tool_arguments_directory_is_private_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = super::tool_arguments_directory().unwrap();
+        let path = directory.path().to_owned();
+        let metadata = fs::metadata(&path).unwrap();
+        assert!(metadata.is_dir());
+        assert_eq!(metadata.permissions().mode() & 0o077, 0);
+        drop(directory);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn splits_ipv4_host_and_explicit_port() {

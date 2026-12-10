@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "40424543bd04396367c8533254129f2dd540938a",
+  "reviewedAtUtc": "2026-12-10",
+  "reviewer": "/root/related_queue",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/Get-PcaiMachineCapabilities.ps1": "c1864df3e059299e49bf12f925866f92739dac119dc49dc061cc2ce35ec9d3f3",
+    "Tests/Boot/MachineCapabilities.Tests.ps1": "3a4ce11bdf14b254a9abb30992e63b9bc20f73dfac7df897f60938d788401e86",
+    "Config/machine-profiles/machine-capabilities.schema.json": "f20ed8be99a7e6c384edba3ada4ff95ff19544d7bc6337c6e092317ba74b1fb0",
+    "docs/windows-fleet-capabilities.md": "97b36420f001696cd34209c253d8822b8efd36684d0d8a7753649705f44c1d62"
+  },
+  "selectors": [
+    {
+      "selector": "collects only opted-in local configuration and matching listener evidence",
+      "sha256": "1f1e59389612059782ca1faffbce564308a62f8a4aa7253c325840f5f1e0f83a",
+      "disposition": "keep",
+      "reviewScope": "Proves policy preference, a nondefault configured port and service process correlation. Provider identity fields stay out of the report. A running Intel LMS service leaves provisioning unknown."
+    },
+    {
+      "selector": "keeps denied policy unknown and attributes a foreign listener separately",
+      "sha256": "2f941a6c1a991b8ee730e5ec0558f0a25dc14efa568f3ea99cc37f466557a3fd",
+      "disposition": "keep",
+      "reviewScope": "Denied policy produces null settings and a port held by another process remains distinct from the RDP service."
+    },
+    {
+      "selector": "avoids remote-management provider reads by default and during dry run",
+      "sha256": "0ee9f9d4d29fe25011edfe44011e49e7b82b7984d06a873696c1af92fc52cc7a",
+      "disposition": "keep",
+      "reviewScope": "Checks that the opt-in registry and CIM paths are absent during ordinary inventory and dry run."
+    }
+  ],
+  "validation": {
+    "baseline": "All three focused controls failed against main at the missing IncludeRemoteManagement entry point.",
+    "windows": "22 capability tests passed. Independent focused run passed all three new selectors. PSScriptAnalyzer reported zero findings.",
+    "live": "The Windows report validated against the updated schema. It identified a listener owned by the service process and reported Intel LMS locally, leaving remote access untested."
+  }
+}

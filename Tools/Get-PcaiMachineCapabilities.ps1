@@ -14,6 +14,9 @@ Optional fleet JSON profile. Defaults to Config/machine-profiles/<hostname>.json
 when present. Profiles describe expectations and conservative build policy only.
 .PARAMETER QueryTimeoutSeconds
 CIM operation timeout per query, between one and ten seconds. Default: three.
+.PARAMETER IncludeRemoteManagement
+Collect local Remote Desktop settings, listener evidence and Intel management service state.
+The report excludes account, certificate and network identity fields from these probes.
 .PARAMETER AsJson
 Return JSON instead of a PowerShell object.
 .PARAMETER OutputPath
@@ -36,6 +39,7 @@ pwsh -NoLogo -NoProfile -File .\Tools\Get-PcaiMachineCapabilities.ps1 -DryRun -O
 param(
     [string]$ProfilePath,
     [ValidateRange(1, 10)] [int]$QueryTimeoutSeconds = 3,
+    [switch]$IncludeRemoteManagement,
     [switch]$AsJson,
     [string]$OutputPath,
     [switch]$Force,
@@ -82,7 +86,7 @@ function Get-MachineValue {
 }
 
 function Invoke-MachineCimQuery {
-    param([string]$ClassName, [string]$Namespace = 'root/cimv2', [string[]]$Property)
+    param([string]$ClassName, [string]$Namespace = 'root/cimv2', [string[]]$Property, [string]$Filter)
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $query = [ordered]@{
         source = $ClassName; namespace = $Namespace; status = 'Unknown'
@@ -92,6 +96,7 @@ function Invoke-MachineCimQuery {
     try {
         $parameters = @{ ClassName = $ClassName; Namespace = $Namespace; OperationTimeoutSec = $QueryTimeoutSeconds; ErrorAction = 'Stop' }
         if ($Property) { $parameters.Property = $Property }
+        if ($Filter) { $parameters.Filter = $Filter }
         $query.data = @(CimCmdlets\Get-CimInstance @parameters)
         $query.instanceCount = $query.data.Count
         $query.status = if ($query.data.Count -gt 0) { 'Supported' } else { 'SupportedNoInstances' }
@@ -109,6 +114,96 @@ function Invoke-MachineCimQuery {
     }
     $query.durationMilliseconds = [math]::Round($timer.Elapsed.TotalMilliseconds, 1)
     return $query
+}
+
+function Read-MachineRegistryKey {
+    param([string]$Path)
+    try {
+        @{ state = 'Read'; values = Microsoft.PowerShell.Management\Get-ItemProperty -LiteralPath $Path -ErrorAction Stop }
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        @{ state = 'Absent'; values = $null }
+    } catch {
+        @{ state = 'Unknown'; values = $null }
+    }
+}
+
+function Get-MachineRdpSetting {
+    param($Local, $Policy, [string]$Name, [int]$Minimum, [int]$Maximum)
+    if ($Policy -and $Policy.state -eq 'Unknown') { return $null }
+    $provider = $Local
+    if ($Policy -and $null -ne $Policy.values -and $null -ne $Policy.values.PSObject.Properties[$Name]) {
+        $provider = $Policy
+    }
+    $number = Get-MachineValue $provider.values $Name
+    if (($number -is [int] -or $number -is [uint32]) -and $number -ge $Minimum -and $number -le $Maximum) {
+        return [int]$number
+    }
+    return $null
+}
+
+function Get-MachineServiceObservation {
+    param($Query, [string]$Name)
+    $matches = @($Query.data | Microsoft.PowerShell.Core\Where-Object { (Get-MachineValue $_ 'Name') -eq $Name })
+    if ($Query.status -notin @('Supported', 'SupportedNoInstances') -or $matches.Count -gt 1) {
+        return @{ state = 'Unknown'; processId = $null }
+    }
+    if ($matches.Count -eq 0) { return @{ state = 'Absent'; processId = $null } }
+    $state = Get-MachineValue $matches[0] 'State'
+    if ($state -notin @('Running', 'Stopped')) { return @{ state = 'Unknown'; processId = $null } }
+    return @{ state = $state; processId = (Get-MachineValue $matches[0] 'ProcessId') }
+}
+
+function Get-MachineRdpListenerState {
+    param($Query, $Service, [int]$Port)
+    if ($Query.status -notin @('Supported', 'SupportedNoInstances')) { return 'Unknown' }
+    if ($Query.data.Count -eq 0) { return 'NotListening' }
+    $owners = @(foreach ($connection in $Query.data) {
+        $owner = Get-MachineValue $connection 'OwningProcess'
+        if ((Get-MachineValue $connection 'LocalPort') -ne $Port -or (Get-MachineValue $connection 'State') -ne 2 -or
+            ($owner -isnot [uint32] -and $owner -isnot [int]) -or $owner -le 0) { return 'Unknown' }
+        $owner
+    })
+    if ($Service.state -eq 'Unknown') { return 'Unknown' }
+    if ($Service.state -eq 'Running') {
+        if (($Service.processId -isnot [uint32] -and $Service.processId -isnot [int]) -or $Service.processId -le 0) { return 'Unknown' }
+        if ($owners -contains $Service.processId) { return 'ServiceProcessListening' }
+    }
+    return 'DifferentProcessListening'
+}
+
+function Get-MachineRemoteManagement {
+    param([System.Collections.Generic.List[object]]$Queries)
+    $server = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $local = Read-MachineRegistryKey $server
+    $rdp = Read-MachineRegistryKey "$server\WinStations\RDP-Tcp"
+    $policy = Read-MachineRegistryKey 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+    $enabled = Get-MachineRdpSetting $local $policy 'fDenyTSConnections' 0 1
+    $nla = Get-MachineRdpSetting $rdp $policy 'UserAuthentication' 0 1
+    $layer = Get-MachineRdpSetting $rdp $policy 'SecurityLayer' 0 2
+    $port = Get-MachineRdpSetting $rdp $null 'PortNumber' 1 65535
+    $services = Invoke-MachineCimQuery Win32_Service -Property Name,State,ProcessId -Filter "Name = 'TermService' OR Name = 'LMS'"
+    $Queries.Add($services)
+    $rdpService = Get-MachineServiceObservation $services 'TermService'
+    $lmsService = Get-MachineServiceObservation $services 'LMS'
+    $listener = 'Unknown'
+    if ($null -ne $port) {
+        $connections = Invoke-MachineCimQuery MSFT_NetTCPConnection -Namespace 'root/StandardCimv2' `
+            -Property LocalPort,State,OwningProcess -Filter "LocalPort = $port AND State = 2"
+        $Queries.Add($connections)
+        $listener = Get-MachineRdpListenerState $connections $rdpService $port
+    }
+    return [ordered]@{
+        rdp = [ordered]@{
+            configuredEnabled = if ($null -ne $enabled) { $enabled -eq 0 } else { $null }
+            configuredNlaRequired = if ($null -ne $nla) { $nla -eq 1 } else { $null }
+            configuredSecurityLayer = $layer; configuredPort = $port; policyKey = $policy.state
+            service = $rdpService.state; listener = $listener
+            remoteReachability = 'NotTested'; remoteAuthentication = 'NotTested'
+        }
+        intelAmt = [ordered]@{
+            localManagementService = $lmsService.state; provisioning = 'Unknown'; remoteReachability = 'NotTested'
+        }
+    }
 }
 
 function Get-MachineHardwareKey {
@@ -269,6 +364,7 @@ if ($null -ne $configuredJobs) {
             [math]::Min([math]::Floor($logical / 4.0), [math]::Floor([double]$freeKiB * 1024 / 4GB))))
     }
 }
+$remoteManagement = if ($IncludeRemoteManagement) { Get-MachineRemoteManagement -Queries $queries }
 $queryProvenance = @($queries | Microsoft.PowerShell.Core\ForEach-Object {
     [ordered]@{ source = $_.source; namespace = $_.namespace; status = $_.status
         operationTimeoutSeconds = $_.operationTimeoutSeconds; durationMilliseconds = $_.durationMilliseconds
@@ -307,6 +403,7 @@ $report = [ordered]@{
     profileSource = $profileSource
     collectionMilliseconds = [math]::Round(([datetimeoffset]::UtcNow - $startedUtc).TotalMilliseconds, 1)
 }
+if ($IncludeRemoteManagement) { $report.remoteManagement = $remoteManagement }
 $json = Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $report -Depth 12
 if ($destination) {
     $parent = [System.IO.Path]::GetDirectoryName($destination)

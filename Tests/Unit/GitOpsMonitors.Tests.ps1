@@ -121,6 +121,27 @@ Describe 'Actual GitOps scripts with external requests stubbed' {
         $r.ExitCode | Should -Be 0; $c.inspection_status | Should -Be Available; $c.upstream_items | Should -Be 0; $c.workflow_problems | Should -Be 0
         $c.publication.status | Should -Be NotAttempted; $r.Calls.Count | Should -Be 6
     }
+
+    # Protects: upstream review reports keep supported reviewers and generic GitHub bots.
+    # Detects: an explicitly retired reviewer alias still admitted by name.
+    # Needs: the child fixture with synthetic GitHub pull request and review replies.
+    # Breadcrumb: Tools/GitOps/Get-UpstreamReviews.ps1.
+    It 'collects supported upstream reviews without a retired reviewer alias' {
+        $reviews = foreach ($login in @('copilot-reviewer', 'gemini-code-assist', 'fixture-bot', 'jules-reviewer', 'human-reviewer')) {
+            @{ user = @{ login = $login }; state = 'APPROVED'; html_url = "https://fixture.example/review/$login" }
+        }
+        $scenario = @{
+            pulls = @{ ExitCode = 0; Stdout = '[{"number":42}]'; Stderr = '' }
+            reviews = @{ ExitCode = 0; Stdout = ($reviews | ConvertTo-Json -Depth 4 -Compress); Stderr = '' }
+        }
+        $result = Complete-Fixture (Start-Fixture -Script 'Get-UpstreamReviews.ps1' -Scenario $scenario)
+        $report = ($result.Reports | Where-Object Name -Like 'upstream-reviews-*').Value
+
+        $result.ExitCode | Should -Be 1
+        $report.inspection_status | Should -BeExactly 'Available'
+        ($report.items.source | Sort-Object) -join '|' | Should -BeExactly 'pr-review:copilot-reviewer|pr-review:fixture-bot|pr-review:gemini-code-assist'
+    }
+
     It 'does not classify missing authentication with empty stdout as healthy' {
         $r = Complete-Fixture (Start-Fixture -Scenario @{ all_gh = @{ ExitCode = 4; Stdout = ''; Stderr = 'fixture-secret-DO-NOT-LOG C:/private/credential-file' } }); $c = Get-Combined $r
         $r.ExitCode | Should -Be 2; $c.inspection_status | Should -Be Unavailable; $c.upstream_items | Should -Be 0

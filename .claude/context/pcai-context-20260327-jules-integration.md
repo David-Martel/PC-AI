@@ -1,5 +1,9 @@
 # PC_AI Context: Jules Integration
 
+> **Archived after Jules retirement.** This document records the earlier integration.
+> The [pre-retirement source](https://github.com/David-Martel/PC-AI/tree/001673d84ba414969a578216762b547d910db4b0)
+> preserves the scripts and workflow for historical reference.
+
 > **Context ID:** ctx-pcai-20260327-jules-integration
 > **Created:** 2026-03-27T13:20:00Z by claude-opus-4.6
 > **Branch:** main @ 8542859

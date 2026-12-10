@@ -34,10 +34,10 @@
 - [ ] Set CUDA_PATH_V13_2 env var for installed v13.2
 - [ ] Run Initialize-NvidiaEnvironment -Scope Process to validate
 
-### 1C: Jules review sessions
-- [ ] Launch Jules on PC-AI.Gpu module for code quality review
-- [ ] Launch Jules on Sync-NvidiaDriverVersion for testing
-- [ ] Launch Jules on gpu/mod.rs for Rust review
+### 1C: Independent review
+- [ ] Review PC-AI.Gpu changes through the PR review route
+- [ ] Verify Sync-NvidiaDriverVersion on Windows
+- [ ] Run the NVML Rust checks for changes in gpu/mod.rs
 
 ## Phase 2: Driver & SDK Modernization (Day 1-2)
 

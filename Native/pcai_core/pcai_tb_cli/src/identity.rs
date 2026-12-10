@@ -79,7 +79,7 @@ impl Default for Usb4LifecyclePolicy {
             withdraw_owned_stale_routes_on_expire_or_disconnect: true,
             require_identity_bound_canary: true,
             allow_always_on_transit_claim_when_selective_suspend: false,
-            ms01_uplink_cap_mbps: Some(1000),
+            ms01_uplink_cap_mbps: Some(10000),
             preserved_active_pairs: vec!["dtm-p1gen7<->dtm-p1gen9".to_string()],
             preserved_bridges: Vec::new(),
         }

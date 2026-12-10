@@ -91,10 +91,47 @@ account is passwordless and autologon is off; an Interactive, logon-only task ne
 (owner decision 2026-12-08: keep the startup auto-unlock on every host). S4U has no Credential Manager or DPAPI user
 secrets, so the unlock reads the private `~/.bwdata/bw_pass.txt` and `secrets.json` pair (see
 `Resolve-BwBootstrapState` in [SecretBackendUtilities.ps1](Machine/SecretBackendUtilities.ps1)). A host that refuses
-S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The delays let `\GPG-Preset-Passphrase`
-(startup +1 min, logon +0) run first: its S4U fallback also runs `bw unlock`, and each unlock invalidates the previous
-session key. The definition is pinned by `Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1`. The GPG preset task and its
-`%APPDATA%\gnupg\Preset-GpgPassphrase.ps1` are not registered by this repo.
+S4U (no "Log on as a batch job" right) gets an Interactive task and a warning. The
+[task definition tests](../../Tests/Unit/Register-BwAutoUnlockTask.Tests.ps1) pin the existing
+startup and logon delays and normal priority (4). At the scheduler's default
+priority of 7, CPU saturation on dtm-p1gen9 delayed unlock past its 290-second
+launcher timeout on 2026-12-08. BW-Auto-Unlock owns Bitwarden authentication,
+vault unlock and publication for these tasks.
+
+## GPG preset task
+
+[Register-GpgPresetTask.ps1](Machine/Register-GpgPresetTask.ps1) registers
+[Preset-GpgPassphrase.ps1](Machine/Preset-GpgPassphrase.ps1) for one unambiguous
+local signing key. Git must use OpenPGP with commit signing enabled, and the
+key must be passphrase-protected. `-DryRun` previews the operation and `-NoStart`
+registers it for its scheduled triggers.
+
+The S4U task runs at normal priority, one minute after startup and at logon.
+When it needs Bitwarden, it waits up to 450 seconds for the protected session
+file published by BW-Auto-Unlock. At startup this covers the 120-second trigger
+gap and the producer's full 300-second budget, with 30 seconds to observe
+publication. At logon the gap is 60 seconds. The GPG launcher runs for up to
+585 seconds, within the scheduler's 600-second limit. The extra time covers
+bounded key discovery, the final vault status and item lookup, and signing.
+The preset uses the [backend's protected read](Machine/SecretBackendUtilities.ps1)
+and a process-scoped `BW_SESSION` to select one exact `GPG Ed25519 Signing Key`
+item. It verifies signing with the expected fingerprint before updating the
+key-specific Credential Manager cache. A signing failure returns nonzero.
+
+Both tasks must use the same Windows user profile. Git must use the same GnuPG
+installation and agent as the preset. If the configured selector identifies
+multiple eligible signing keys, pin the intended signing fingerprint with
+GnuPG's `!` suffix. An Interactive fallback runs at logon and requires a signed-in
+session. Confirm the producer configuration and the agent's
+`allow-preset-passphrase` setting before deployment. If an interactive Credential
+Manager entry is stale, run the preset with `-FromBitwarden` to verify the vault
+value before refreshing the key-specific cache.
+
+Before replacing or removing a task, the registrar saves and reads back a unique
+XML file under `%USERPROFILE%\.local\state\task-backups`. It preserves the
+old task's disabled setting during replacement. The [task tests](../../Tests/Unit/Register-GpgPresetTask.Tests.ps1)
+cover the wait, vault selection, failed signature, preview, and rollback gates
+with synthetic inputs.
 
 ## Credential backend code and custody
 

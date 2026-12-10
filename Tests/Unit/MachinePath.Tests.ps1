@@ -750,15 +750,15 @@ Describe 'Sync-MachineEnvironment.ps1 does not delete command files' {
 
 
 Describe 'Get-MachinePathRevertCommand' {
-    # Why: the printed rollback command put $l inside a double-quoted -Command argument, so the calling PowerShell expanded it before the
-    # child started and the restore failed (codex review of PR 343, round 10, P2). The test pastes the printed line into PowerShell
-    # exactly as an operator would, against a scratch registry key instead of HKCU:\Environment.
     BeforeAll {
         $script:Key = 'HKCU:\Software\PcaiMachinePathTest-' + [guid]::NewGuid().ToString('N')
         New-Item -Path $script:Key -Force | Out-Null
         Set-ItemProperty -LiteralPath $script:Key -Name Path -Value 'C:\before' -Type String
     }
     AfterAll { Remove-Item -LiteralPath $script:Key -Recurse -Force -ErrorAction SilentlyContinue }
+    # Protects the rollback command from Tools/SystemScripts/Machine/MachinePath.psm1.
+    # Both cases detect parent-shell expansion of $l and the second also exercises apostrophe quoting.
+    # Needs PowerShell 7 on Windows and write access to a scratch HKCU:\Software key.
     It 'restores the value when the printed line is pasted into PowerShell' -ForEach @(
         @{ Dir = 'plain' }, @{ Dir = "it's here" }
     ) {
@@ -770,7 +770,9 @@ Describe 'Get-MachinePathRevertCommand' {
         $line = Get-MachinePathRevertCommand -BackupFile $bak -RegistryPath $script:Key
         $line | Should -Match '^pwsh -NoProfile -Command '''
         $line | Should -Not -Match '-Command "'
-        Invoke-Expression $line
+        $pasteScript = Join-Path $d 'paste-revert-command.ps1'
+        Set-Content -LiteralPath $pasteScript -Value $line -NoNewline -Encoding utf8NoBOM
+        & $pasteScript
         $LASTEXITCODE | Should -Be 0
         (Get-Item -LiteralPath $script:Key).GetValue('Path', $null, 'DoNotExpandEnvironmentNames') | Should -Be '%USERPROFILE%\bin;C:\Tools'
     }

@@ -34,6 +34,21 @@ Three checks, chosen because each has bitten this machine:
                     it by hand does not stick. Recent 1609 sensor errors ARE
                     diagnostic and are surfaced instead.
 
+                    PIN presence is read from the Passport KSP key list. Any
+                    Hello container key counts (uvkey-* for local accounts,
+                    login.live.com for Microsoft accounts, login.windows.net for
+                    Entra/workplace accounts). Keying on uvkey-* alone reported
+                    "No PIN" on every Microsoft-account user.
+
+                    Enhanced Sign-in Security context (event 1116), the WinBio
+                    VSM/non-VSM enrolment split, and recent WebAuthn NGC
+                    assertion failures are reported too. A factor enrolled
+                    outside VSM only, on a device with VBS-backed Hello, is the
+                    dtm-carbon-two failure: face unlocked Windows but every
+                    passkey assertion with it failed with
+                    WINBIO_E_INVALID_TICKET (0x80098044). See
+                    docs/windows-hello-passkey-diagnostics.md.
+
   NVIDIA drivers    The fault to look for is a VERSION split, not a "branch"
                     incompatibility. nvlddmkm.sys is one shared kernel driver,
                     so two packages from different releases cannot both load and
@@ -110,6 +125,11 @@ if ($Help) {
 if (@($CliArgs).Count -gt 0) {
     throw "Unknown CLI argument(s): $($CliArgs -join ', ')"
 }
+
+# Pure parsers for the Passport key list, the WinBio ESS-state event, the VSM
+# enrolment gap and WebAuthn HRESULTs. Kept side-effect free so Pester can pin
+# each format with a fixture (Tests/Unit/HelloDiagnostics.Tests.ps1).
+Import-Module (Join-Path $PSScriptRoot 'HelloDiagnostics.psm1') -Force
 
 # CM_PROB_* codes actually seen on this class of machine. Anything unlisted is
 # reported by number rather than guessed at.
@@ -243,13 +263,17 @@ if (Test-Path -LiteralPath $ngc) {
 # 2026-09-09 (reported "no Hello credential enrolled" on a machine with PIN and
 # Face both working). Authoritative, readable sources instead:
 #   WinBio AccountInfo\<SID>\EnrolledFactors - biometric factors, per user
-#   Passport KSP key list                    - PIN (uvkey-*) and FIDO passkeys
+#   Passport KSP key list                    - the Hello container (PIN) and FIDO passkeys
 $factors = 0
+$vsmFactors = $null
+$nonVsmFactors = $null
 $bioAccounts = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinBio\AccountInfo'
 $mySid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
 if (Test-Path -LiteralPath $bioAccounts) {
     $mine = Get-ItemProperty -Path (Join-Path $bioAccounts $mySid) -ErrorAction SilentlyContinue
     $factors = if ($mine -and $mine.PSObject.Properties.Name -contains 'EnrolledFactors') { [int]$mine.EnrolledFactors } else { 0 }
+    if ($mine -and $mine.PSObject.Properties.Name -contains 'VirtualSecureModeFactors') { $vsmFactors = [int]$mine.VirtualSecureModeFactors }
+    if ($mine -and $mine.PSObject.Properties.Name -contains 'NonVsmFactors') { $nonVsmFactors = [int]$mine.NonVsmFactors }
     # WINBIO_TYPE_* bitmask: 2 = FacialFeatures, 8 = Fingerprint.
     $names = @()
     if ($factors -band 2) { $names += 'Face' }
@@ -272,11 +296,20 @@ if (Test-Path -LiteralPath $bioAccounts) {
 
 # PIN is the PRIMARY Hello factor - a machine with a PIN and no biometric still
 # has working Hello - so a report that only reads WinBio understates enrolment.
-# The PIN protector and every FIDO passkey live as Passport KSP keys, which the
-# current user CAN enumerate (unlike the NGC container directory above).
+# The Hello container's keys and every FIDO passkey live as Passport KSP keys,
+# which the current user CAN enumerate (unlike the NGC container directory above).
 #
-#   uvkey-<hex>          the PIN protector
-#   FIDO_AUTHENTICATOR//  a passkey, relying party hex-encoded after the '_'
+#   .../uvkey-<hex>                        LOCAL account Hello key (PIN protector)
+#   .../login.live.com//<cid>              Microsoft-account Hello key
+#   .../login.windows.net/<tenant>/<upn>   Entra / workplace-joined account key
+#   .../FIDO_AUTHENTICATOR//<rpIdHash>_<userHandle>  a passkey
+#
+# A Hello container always carries a PIN protector, so ANY of the first three
+# (or a passkey) proves a PIN is set. Tying "PIN enrolled" to uvkey-* alone made
+# this report "No PIN protector found" on every Microsoft-account user
+# (dtm-carbon-two, 2026-12-10), where no uvkey exists. The passkey name's part
+# BEFORE the '_' is SHA-256(rpId) - it equals the RpIdHash in WebAuthN event
+# 1104 - and the part after is the hex user handle, not the relying party.
 #
 # GOTCHA, and the reason an earlier count of these was wrong: certutil emits
 # LEADING WHITESPACE on every key line, so a '^S-1-5-21' anchor matches nothing
@@ -299,13 +332,100 @@ if (Test-Path -LiteralPath $certutil) {
             -Remedy 'Run: certutil -user -key -csp "Microsoft Passport Key Storage Provider"'
     } else {
         $keys = @($kspLines | Where-Object { $_ -like 'S-1-5-*' })
-        $pin = @($keys | Where-Object { $_ -match 'uvkey-' })
-        $fido = @($keys | Where-Object { $_ -match 'FIDO_AUTHENTICATOR//' })
-        $detail = if ($pin.Count -gt 0) { 'PIN enrolled (uvkey protector present).' }
-                  else { 'No PIN protector found for this user.' }
-        $detail += " $($fido.Count) FIDO passkey(s) registered; $($keys.Count) Passport key(s) total."
+        $classified = @($keys | ForEach-Object { Get-PassportKeyClass -Line $_ } | Where-Object { $_ })
+        $container = Get-HelloContainerSummary -Keys $classified
+        $kinds = @()
+        if ($container.LocalPin) { $kinds += 'local-account uvkey' }
+        if ($container.MicrosoftAccount) { $kinds += 'Microsoft account' }
+        if ($container.EntraAccount) { $kinds += "$($container.EntraAccount) Entra/workplace account(s)" }
+        $detail = if ($container.ContainerPresent) {
+            if ($kinds.Count -gt 0) { "PIN enrolled (Hello container keys: $($kinds -join ', '))." }
+            else { 'PIN enrolled (Hello container present; passkey keys only).' }
+        } else {
+            'No Hello container key for this user - no PIN is set.'
+        }
+        $rps = @($classified | Where-Object { $_.Class -eq 'Passkey' } |
+            ForEach-Object { if ($_.RpId) { $_.RpId } else { 'unrecognised RP' } } | Sort-Object -Unique)
+        $detail += " $($container.Passkey) FIDO passkey(s) registered"
+        if ($rps.Count -gt 0) { $detail += " ($($rps -join ', '))" }
+        $detail += "; $($keys.Count) Passport key(s) total."
         Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'PIN and passkeys' -Detail $detail
     }
+}
+
+# Protector state as Windows last wrote it (HelloForBusiness 5701 read / 5702
+# write). Context only: the bio protectors read 'false' at boot and are written
+# 'true' after the first unlock of a session, which is normal.
+try {
+    $prot = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'Microsoft-Windows-HelloForBusiness/Operational'; Id = 5701, 5702
+        } -MaxEvents 1 -ErrorAction Stop)
+    if ($prot.Count -gt 0) {
+        $p = ($prot[0].Message -replace '\s+', ' ')
+        if ($p -match '(PIN protector = \w+, Bio protector = \w+, Secure Bio Protector = \w+)') {
+            Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Container protectors' `
+                -Detail ("$($Matches[1]) (event $($prot[0].Id), $($prot[0].TimeCreated)).")
+        }
+    }
+} catch { }
+
+# Enhanced Sign-in Security. Event 1116 states which sensors run in the VBS
+# (VSM) secure path. Reported as context; the VSM gap below is the verdict.
+$ess = $null
+try {
+    $essEvent = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'Microsoft-Windows-Biometrics/Operational'; Id = 1116
+        } -MaxEvents 1 -ErrorAction Stop)
+    if ($essEvent.Count -gt 0) {
+        $ess = ConvertFrom-EssStateMessage -Message $essEvent[0].Message
+        if ($ess.Count -gt 0) {
+            $show = foreach ($k in 'VBS Windows Hello', 'ESS face sensor', 'ESS fpr sensor', 'Blocked non ESS camera', 'Blocked non ESS fpr') {
+                if ($ess.Contains($k)) { "$k=$($ess[$k])" }
+            }
+            Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Enhanced Sign-in Security' `
+                -Detail (($show -join ', ') + " (event 1116, $($essEvent[0].TimeCreated)).")
+        }
+    }
+} catch { }
+
+# The carbon-two failure mode: a factor enrolled OUTSIDE VSM only, on a device
+# whose Hello keys are VBS-protected. The biometric match succeeds, then the NGC
+# key rejects the ticket (WINBIO_E_INVALID_TICKET, 0x80098044): sign-in may still
+# work while every passkey assertion with that factor fails.
+if ($null -ne $vsmFactors -and $null -ne $nonVsmFactors -and $factors -ne 0) {
+    $vbsHello = if ($ess -and $ess.Contains('VBS Windows Hello')) { [bool]$ess['VBS Windows Hello'] } else { $null }
+    $gap = Get-WinBioVsmGap -EnrolledFactors $factors -VirtualSecureModeFactors $vsmFactors `
+        -NonVsmFactors $nonVsmFactors -VbsWindowsHello $vbsHello
+    if ($gap.IsFault) {
+        Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric ESS coverage' `
+            -Detail ("$($gap.NonVsmOnlyFactors -join ', ') enrolled outside VSM only (NonVsmFactors=$nonVsmFactors, VirtualSecureModeFactors=$vsmFactors) while VBS Windows Hello is on. " +
+                     'Passkey (WebAuthn) assertions made with that factor can fail with WINBIO_E_INVALID_TICKET (0x80098044) even though it still unlocks Windows.') `
+            -Remedy 'Use an ESS-capable factor (or the PIN) for passkeys. See docs/windows-hello-passkey-diagnostics.md, and reproduce with Tools/Invoke-PasskeyProbe.ps1 -Label <factor>.'
+    } elseif ($gap.NonVsmOnlyMask -ne 0) {
+        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric ESS coverage' `
+            -Detail ("$($gap.NonVsmOnlyFactors -join ', ') enrolled outside VSM only; VBS Windows Hello=$vbsHello, so not a fault by itself.")
+    } else {
+        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric ESS coverage' `
+            -Detail "Every enrolled factor is also VSM-enrolled (VirtualSecureModeFactors=$vsmFactors)."
+    }
+}
+
+# Recent Windows Hello (NGC) passkey assertion failures, decoded. The event log
+# itself prints 0x80098044 as "Unknown HResult Error code".
+try {
+    $ngcFail = @(Get-WinEvent -FilterHashtable @{
+            LogName = 'Microsoft-Windows-WebAuthN/Operational'; Id = 1025; StartTime = (Get-Date).AddDays(-14)
+        } -ErrorAction Stop)
+} catch { $ngcFail = @() }
+if ($ngcFail.Count -gt 0) {
+    $sumNgc = Get-NgcAssertionSummary -Events $ngcFail
+    $byCode = $sumNgc.Failures | Group-Object HResult | Sort-Object Count -Descending | ForEach-Object {
+        $name = @($_.Group)[0].Name
+        if ($name) { "$($_.Count)x $($_.Name) $name" } else { "$($_.Count)x $($_.Name)" }
+    }
+    Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Passkey (NGC) assertion errors' `
+        -Detail ("$($ngcFail.Count) Windows Hello passkey assertion failure(s) in 14 days, newest $($ngcFail[0].TimeCreated): " + ($byCode -join '; ') + '.') `
+        -Remedy 'WINBIO_E_INVALID_TICKET points at the biometric factor (see Biometric ESS coverage); NTE_BAD_KEY_STATE at the key. Reproduce per factor with Tools/Invoke-PasskeyProbe.ps1.'
 }
 
 $wbio = Get-Service -Name WbioSrvc -ErrorAction SilentlyContinue

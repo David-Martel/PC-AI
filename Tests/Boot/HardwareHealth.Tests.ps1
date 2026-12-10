@@ -153,9 +153,26 @@ invocation is read-only, then add its exact text to `$allowedInvocations.
                 return
             }
             $finding.Detail | Should -Match "$($keys.Count) Passport key\(s\) total"
-            if (@($keys | Where-Object { $_ -match 'uvkey-' }).Count -gt 0) {
+            # Any Hello container key proves a PIN: uvkey-* only exists for LOCAL
+            # accounts. Requiring it reported "No PIN" on every Microsoft-account
+            # user (login.live.com key) - the dtm-carbon-two false negative.
+            $containerKeys = @($keys | Where-Object { $_ -match 'uvkey-|/login\.live\.com/|/login\.windows\.net/|/FIDO_AUTHENTICATOR//' })
+            if ($containerKeys.Count -gt 0) {
                 $finding.Detail | Should -Match 'PIN enrolled'
+                $finding.Detail | Should -Not -Match 'no PIN is set'
             }
+        }
+
+        It 'decodes WebAuthn NGC failures instead of echoing "Unknown HResult"' {
+            # The event log prints 0x80098044 as "Unknown HResult Error code"; the
+            # finding must carry the WinBio name that located the carbon-two fault.
+            $f = @($script:Summary.Findings | Where-Object { $_.Item -eq 'Passkey (NGC) assertion errors' })
+            if ($f.Count -eq 0) {
+                Set-ItResult -Skipped -Because 'no WebAuthN 1025 failures in the last 14 days on this machine'
+                return
+            }
+            $f[0].Detail | Should -Not -Match 'Unknown HResult'
+            $f[0].Detail | Should -Match '0x[0-9A-F]{8}'
         }
 
         It 'POSITIVE CONTROL: a device in a non-OK state is reported as an ERROR finding' {

@@ -21,11 +21,8 @@ Related: [TASK_REGISTRY.md](TASK_REGISTRY.md) (what every task is for and how it
 # Build and test (xUnit, 77 tests; CI runs the same through the dotnet-build job)
 dotnet test Native\DtmTaskRun.Tests\DtmTaskRun.Tests.csproj -c Release
 
-# Publish the shipped build (NativeAOT, 3.4 MB, no .NET runtime needed). The script supplies what a plain
-# `dotnet publish -p:PublishAot=true` needs on a fresh checkout and in a normal shell: vswhere.exe on PATH
-# (otherwise the linker step fails with "exited with code 123") and a prior build (otherwise MSB3030 on the
-# XML documentation file). It checks the result is a GUI-subsystem exe and prints its SHA256 for the manifest.
-.\Tools\Build-DtmTaskRun.ps1 -OutputDirectory out        # out must be new or empty; add -RunTests for the xUnit suite first
+# Build the NativeAOT launcher and run its xUnit suite. The output directory must be new or empty.
+.\Tools\Build-DtmTaskRun.ps1 -OutputDirectory out -RunTests
 
 # Deploy to the stable path the migrated tasks use, then register the event-log source once (elevated)
 Copy-Item out\dtm-task-run.exe $env:USERPROFILE\.local\share\pc-ai\deployed\bin\dtm-task-run.exe
@@ -37,6 +34,14 @@ dtm-task-run.exe --name Nightly-Backup --timeout 590 --notify-bus -- "C:\Program
 
 Source: [`Native/DtmTaskRun`](../../Native/DtmTaskRun). Tests: [`Native/DtmTaskRun.Tests`](../../Native/DtmTaskRun.Tests).
 The deployed copy and its SHA256 are recorded in `~\.local\share\pc-ai\deployed\MANIFEST.json`.
+
+The [build script](../../Tools/Build-DtmTaskRun.ps1) uses the x64 tools and SDK libraries from the Visual
+Studio instance selected by `vswhere.exe`. It runs the optional xUnit suite before restoring NativeAOT
+assets, then builds the XML documentation file needed by publish. It checks the GUI subsystem and runs
+`--version` from a fresh staging directory before copying the new files to the output directory. It reports
+the executable's SHA256, SDK and ILCompiler versions. The [Pester build contracts](../../Tests/Unit/Build-DtmTaskRun.Tests.ps1)
+exercise `-RunTests` and verify that a file left in the caller's directory cannot pass as a build result.
+The [test register](../../Tests/Unit/build-dtm-task-run-review.json) binds the selectors to their source.
 
 ## Command line
 

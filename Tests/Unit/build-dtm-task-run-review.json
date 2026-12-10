@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "391cd33988673f0de444568484575c672cabe879",
+  "recordedAtUtc": "2026-12-10T13:23:33.2962703-05:00",
+  "hashConvention": "SHA-256 of UTF-8 LF source files and the exact Pester It command AST extent.",
+  "sourceBindings": {
+    "Tools/Build-DtmTaskRun.ps1": "0cfd5f7070107cbfba719480e00e2a14f7c042ddabf0c7860391a87270c9f09b",
+    "Tests/Unit/Build-DtmTaskRun.Tests.ps1": "fa9c12ad27628a9f135e1866401b56fd0dfe4e25d9fcfb682086738f02d3e8a9"
+  },
+  "validation": "Windows PowerShell 7.6.7 with Pester 5.7.1. The prior Windows RunTests command passed 77 xUnit tests but exited 1 with no published launcher. Three new selectors refused the prior behavior for tool selection, restore planning, and injected caller-directory output. The updated test file passed 16 cases, including a Windows run with vswhere absent from PATH, 77 xUnit tests, and a NativeAOT GUI executable that matched the reported hash. No launcher was deployed.",
+  "selectors": [
+    {
+      "selector": "prints help for <Flag> and starts nothing",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "cb5a25dc2d17d308710f58bce4d985f45a6b708a860ef54dcf770062b2f9927a",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "rejects an explicit -VsWherePath that does not exist, with an actionable message",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "03ee46ea21bcce60b609b510d8f6daf7e5e838a0686fc6fb10bed06f29c28a8a",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "rejects unknown arguments",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "aae272ec7e4c7f7e7d26e1a21aa78eb730961906474c1657899310301624270b",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "previews with <Flag> without starting any process, even vswhere, and writes nothing",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "0b89e87287bdf4e24f955dac62d16d0153d7441874380811730be4457fb15d68",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "attempts to start the same selected executable outside preview and stops before dotnet",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "2a72fbf6821868fbaed5ae2f24fcefba6526c8d4055009492364ad5cd69d17e5",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "selects the explicit vswhere even when a different vswhere is on PATH",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "3258487bb3c582a68e01a7b1b9c1da02db0de7a5d0293d5cc19661a97002b3d4",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "rejects an existing explicit executable with a different basename",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "409b4258973cb18ef40f8cd6bce008437cb253a2134acae2eaf6a081678c7226",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "plans the test before AOT restore and publish into a fresh stage",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "91a9c8a0908ed1b8d9ef24afa84b507115c79ae93bdaf957de83e93004515dbc",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "refuses a non-empty output directory before starting anything, so a stale exe is never reported as new",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "7560e9c41fec14964b6a810bbc23e0482ae1540b8f3ae963e28ad82e3fa1426a",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "accepts an existing empty output directory",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "ceb3083a2835e6b28558f996f2dc074a4a2667d57a296f10333cd429060158e1",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "resolves a relative -OutputDirectory against the PowerShell location, not .NET's current directory",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "42a1cfdc1fdfcee81bbd63cee328144757ad65f680baa791f544a1473757691f",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "refuses a successful publish that only leaves an executable in the caller directory",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "3043820698b07283d9e0e657097a240b903adf0fea28a33aa5c989f1832ba23f",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    },
+    {
+      "selector": "runs the xUnit suite and publishes a verified AOT artifact with vswhere absent from PATH",
+      "source": "Tests/Unit/Build-DtmTaskRun.Tests.ps1",
+      "sha256": "7e025cbf828c0647b76cffa983a1d7d4560e9a6adaf6b47b83867ebb9a25e51c",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "author",
+      "disposition": "unreviewed",
+      "reviewScope": "Author validation of the Windows build contract. An independent technical decision is pending."
+    }
+  ]
+}

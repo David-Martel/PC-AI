@@ -4,25 +4,13 @@
 Builds the shipped NativeAOT dtm-task-run.exe repeatably, whatever shell it is started from.
 
 .DESCRIPTION
-`dotnet publish -p:PublishAot=true` has two traps on a fresh checkout, and this script removes both.
-
-1. The ILCompiler build targets can only run when they can run `vswhere.exe`. They find it on PATH, and a
-   normal shell (an agent session, a scheduled task, CI without a Developer Command Prompt) does not have the
-   Visual Studio Installer folder on PATH. The failure is a linker error, not a missing-tool message:
-
-       error MSB3073: ... 'vswhere.exe' is not recognized ... link.exe ... exited with code 123
-
-2. A publish on a tree that was never built stops with MSB3030, "Could not copy
-   bin\Release\net8.0\win-x64\dtm-task-run.xml because it was not found", because the project writes an XML
-   documentation file and only a normal build puts it under bin\. So the script builds, then publishes.
-
-What the script does: it resolves ONE vswhere (the explicit -VsWherePath, else the first on PATH, else the
-Installer folder), puts that vswhere's folder first on PATH for the whole run so the build uses the same one
-the script checked, requires a C++ x64 toolset from it, restores once, builds and publishes with --no-restore
-into a directory that must not exist or must be empty, and then verifies the new exe: it is a GUI-subsystem
-executable (the point of dtm-task-run is that it never opens a console) and `--version` exits 0 within 20 s.
-It prints the path, size and SHA256 and copies nothing; deployment stays an explicit step
-(docs/scheduled-tasks/LAUNCHER.md).
+The script uses the Visual Studio instance selected by vswhere for the x64 linker and SDK libraries.
+It performs any requested xUnit run before restoring NativeAOT assets, then builds before publishing
+to produce the XML documentation file required by publish. Both AOT commands use --no-restore.
+Publish writes to a new temporary stage. The script verifies the GUI subsystem and runs `--version`
+there with a 20-second deadline. It copies the verified output files to OutputDirectory without
+overwriting existing files and reports the executable's path, size and SHA256.
+See docs/scheduled-tasks/LAUNCHER.md for the separate deployment step.
 
 Reproducibility boundary. The repository does not pin a .NET SDK (no global.json) or a NuGet source, so the
 build uses the `dotnet` first on PATH and the NuGet sources of the machine. The result is therefore repeatable
@@ -35,11 +23,10 @@ not exist or must be empty, so a leftover dtm-task-run.exe can never be mistaken
 new folder under Native\DtmTaskRun\bin (ignored by git).
 
 .PARAMETER VsWherePath
-Use this vswhere.exe instead of searching. An explicit path that does not exist is an error; one that exists
-wins over any vswhere on PATH.
+Use the vswhere.exe at this exact path. An explicit path must name an existing vswhere.exe.
 
 .PARAMETER RunTests
-Also run the xUnit tests (`dotnet test`, about 35 s) before publishing.
+Run the xUnit suite before restoring NativeAOT assets.
 
 .PARAMETER DryRun
 Non-mutating preview that starts no process: resolve vswhere and the paths from the file system, print what
@@ -78,6 +65,7 @@ if ($Help) {
     if ($helpMatch.Success) { $helpMatch.Groups[1].Value.Trim() } else { Get-Help -Detailed $PSCommandPath }
     return
 }
+if (-not $IsWindows) { throw 'The dtm-task-run NativeAOT build requires Windows.' }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repoRoot 'Native\DtmTaskRun\DtmTaskRun.csproj'
@@ -88,17 +76,25 @@ if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { throw "Project not 
 # API or a child process is made absolute here, once.
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repoRoot ('Native\DtmTaskRun\bin\publish-aot-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-if (Test-Path -LiteralPath $OutputDirectory) {
-    if (-not (Test-Path -LiteralPath $OutputDirectory -PathType Container)) { throw "OutputDirectory is a file: $OutputDirectory" }
-    if (Get-ChildItem -LiteralPath $OutputDirectory -Force | Select-Object -First 1) {
-        throw "OutputDirectory is not empty: $OutputDirectory. Pass a new or empty directory so a leftover dtm-task-run.exe cannot be mistaken for the new build."
+function Assert-EmptyOutputDirectory([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if (-not $item.PSIsContainer) { throw "OutputDirectory is a file: $Path" }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "OutputDirectory is redirected: $Path" }
+        if (Get-ChildItem -LiteralPath $Path -Force | Select-Object -First 1) {
+            throw "OutputDirectory is not empty: $Path. Pass a new or empty directory."
+        }
     }
 }
+Assert-EmptyOutputDirectory -Path $OutputDirectory
 
 function Resolve-VsWhere {
     param([string]$Explicit)
     if ($Explicit) {
         $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Explicit)
+        if ([IO.Path]::GetFileName($full) -ine 'vswhere.exe') {
+            throw 'The explicit -VsWherePath must name vswhere.exe.'
+        }
         if (Test-Path -LiteralPath $full -PathType Leaf) { return $full }
         throw "vswhere.exe not found at the given -VsWherePath: $Explicit"
     }
@@ -113,70 +109,178 @@ $vswhere = Resolve-VsWhere -Explicit $VsWherePath
 if (-not $vswhere) {
     throw 'vswhere.exe was not found on PATH or in "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer". Install Visual Studio Build Tools with the "Desktop development with C++" workload (winget install Microsoft.VisualStudio.2022.BuildTools), then rerun.'
 }
-$vswhereDir = Split-Path -Parent $vswhere
-
-# Restore once, then build and publish from that restore: the one place the NuGet sources and SDK matter.
-$commonArgs = @('-c', 'Release', '-r', 'win-x64', '-p:PublishAot=true', '-p:SelfContained=true', '--nologo', '-v', 'q')
-$restoreArgs = @('restore', $project, '-r', 'win-x64', '-p:PublishAot=true', '-p:SelfContained=true', '--nologo', '-v', 'q')
-# Build first, then publish (trap 2 above).
+$testArgs = @('test', $testProject, '-c', 'Release', '--nologo', '-v', 'q')
+# ILCompiler reads MSBuild's OS property, which can be absent in a stripped Windows process environment.
+$aotArgs = @('-r', 'win-x64', '-p:OS=Windows_NT', '-p:PublishAot=true', '-p:SelfContained=true', '--nologo', '-v', 'q')
+$restoreArgs = @('restore', $project) + $aotArgs
+$commonArgs = @('-c', 'Release') + $aotArgs
 $buildArgs = @('build', $project, '--no-restore') + $commonArgs
-$publishArgs = @('publish', $project, '--no-restore') + $commonArgs + @('-o', $OutputDirectory)
+$publishArgs = @('publish', $project, '--no-restore') + $commonArgs
 
 if ($DryRun) {
+    $commands = @()
+    if ($RunTests) { $commands += 'dotnet ' + ($testArgs -join ' ') }
+    $commands += 'dotnet ' + ($restoreArgs -join ' ')
+    $commands += 'dotnet ' + (($buildArgs + '-p:IlcUseEnvironmentalTools=true') -join ' ')
+    $commands += 'dotnet ' + (($publishArgs + @('-p:IlcUseEnvironmentalTools=true', '-o', '<temporary stage>')) -join ' ')
     [pscustomobject]@{
         DryRun          = $true
         VsWhere         = $vswhere
-        PathPrepend     = $vswhereDir
         ToolsetCheck    = 'skipped in a dry run (it starts vswhere)'
         TestsFirst      = [bool]$RunTests
-        Commands        = @($restoreArgs, $buildArgs, $publishArgs | ForEach-Object { 'dotnet ' + ($_ -join ' ') })
+        Commands        = $commands
         OutputDirectory = $OutputDirectory
     }
     return
 }
 
-$savedPath = $env:PATH
-try {
-    # The same vswhere, first on PATH, for the toolset check and for the ILCompiler targets below.
-    $env:PATH = "$vswhereDir;$env:PATH"
-
-    # The linker comes from the C++ toolset, so require that component, not just any Visual Studio.
-    $toolset = @(& $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
-    if ($LASTEXITCODE -ne 0 -or $toolset.Count -eq 0 -or [string]::IsNullOrWhiteSpace($toolset[0])) {
-        throw 'No Visual Studio with the C++ x64 toolset (Microsoft.VisualStudio.Component.VC.Tools.x86.x64) was found. NativeAOT needs link.exe; add the "Desktop development with C++" workload and rerun.'
+function Get-VisualCppEnvironment([string]$Instance) {
+    $vcvars = Join-Path $Instance 'VC\Auxiliary\Build\vcvarsall.bat'
+    if (-not (Test-Path -LiteralPath $vcvars -PathType Leaf)) { throw "Missing Visual C++ environment script: $vcvars" }
+    $savedVcvars = $env:PC_AI_DTM_TASK_RUN_VCVARS
+    try {
+        $env:PC_AI_DTM_TASK_RUN_VCVARS = $vcvars
+        # Keep the batch command fixed and consume only the C++ environment entries below.
+        $variables = & "$env:SystemRoot\System32\cmd.exe" /d /q /s /c '""%PC_AI_DTM_TASK_RUN_VCVARS%" x64 >NUL && set"'
+        if ($LASTEXITCODE -ne 0) { throw "Could not initialize Visual C++ from $vcvars (exit $LASTEXITCODE)." }
     }
+    finally { $env:PC_AI_DTM_TASK_RUN_VCVARS = $savedVcvars }
 
-    $sdkVersion = ((& dotnet --version) -join '').Trim()
-    & dotnet @restoreArgs
-    if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE" }
-    if ($RunTests) {
-        & dotnet test $testProject -c Release --nologo -v q
-        if ($LASTEXITCODE -ne 0) { throw "dotnet test failed with exit code $LASTEXITCODE" }
+    $environment = @{}
+    foreach ($line in $variables) {
+        if ($line -match '^(VCToolsInstallDir|VSCMD_ARG_HOST_ARCH|LIB)=(.+)$') {
+            $environment[$Matches[1]] = $Matches[2]
+        }
     }
-    & dotnet @buildArgs
-    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
-    & dotnet @publishArgs
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+    if (-not ($environment['VCToolsInstallDir'] -and $environment['VSCMD_ARG_HOST_ARCH'] -and $environment['LIB'])) {
+        throw "Visual C++ from $vcvars did not set the x64 compiler and library paths."
+    }
+    $toolsRoot = [IO.Path]::GetFullPath((Join-Path $Instance 'VC\Tools\MSVC'))
+    $selectedTools = [IO.Path]::GetFullPath($environment['VCToolsInstallDir'])
+    if (-not $selectedTools.StartsWith($toolsRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Visual C++ returned tools outside the selected instance: $selectedTools"
+    }
+    $bin = Join-Path $selectedTools "bin\Host$($environment['VSCMD_ARG_HOST_ARCH'])\x64"
+    $linker = Join-Path $bin 'link.exe'
+    $librarian = Join-Path $bin 'lib.exe'
+    if (-not ((Test-Path -LiteralPath $linker -PathType Leaf) -and (Test-Path -LiteralPath $librarian -PathType Leaf))) {
+        throw "Visual C++ x64 tools were not found under $bin"
+    }
+    [pscustomobject]@{ Linker = $linker; Librarian = $librarian; LibraryPath = $environment['LIB'] }
 }
-finally { $env:PATH = $savedPath }
 
+function Test-StagedLauncher([string]$Path, [IO.Stream]$Stream) {
+    $header = [IO.BinaryReader]::new($Stream, [Text.Encoding]::UTF8, $true)
+    try {
+        if ($Stream.Length -lt 64 -or $header.ReadUInt16() -ne 0x5A4D) { throw "Invalid DOS header: $Path" }
+        $Stream.Position = 0x3C
+        $peOffset = $header.ReadUInt32()
+        if ($peOffset -lt 64 -or $peOffset + 94 -gt $Stream.Length) { throw "Invalid PE header offset: $Path" }
+        $Stream.Position = $peOffset
+        if ($header.ReadUInt32() -ne 0x4550) { throw "Invalid PE signature: $Path" }
+        $Stream.Position = $peOffset + 24 + 68
+        if ($header.ReadUInt16() -ne 2) { throw "The launcher must be a Windows GUI-subsystem executable: $Path" }
+    }
+    finally { $header.Dispose() }
+
+    $smoke = Start-Process -FilePath $Path -ArgumentList '--version' -WorkingDirectory (Split-Path -Parent $Path) -PassThru -WindowStyle Hidden
+    try {
+        if (-not $smoke.WaitForExit(20000)) {
+            try { $smoke.Kill() }
+            catch {
+                if (-not $smoke.HasExited) { throw "Could not stop the timed-out launcher PID $($smoke.Id): $($_.Exception.Message)" }
+            }
+            if (-not $smoke.WaitForExit(5000)) { throw "Could not verify exit for the timed-out launcher PID $($smoke.Id)." }
+            throw 'dtm-task-run.exe --version did not exit within 20 s.'
+        }
+        if ($smoke.ExitCode -ne 0) { throw "dtm-task-run.exe --version exited $($smoke.ExitCode)" }
+    }
+    finally { $smoke.Dispose() }
+}
+
+$toolset = @(& $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+if ($LASTEXITCODE -ne 0 -or $toolset.Count -eq 0 -or [string]::IsNullOrWhiteSpace($toolset[0])) {
+    throw 'No Visual Studio with the C++ x64 toolset was found. Install the "Desktop development with C++" workload and rerun.'
+}
+$vc = Get-VisualCppEnvironment -Instance $toolset[0]
+$linkArgs = @('-p:IlcUseEnvironmentalTools=true', "-p:CppLinker=$($vc.Linker)", "-p:CppLibCreator=$($vc.Librarian)")
+$sdkVersion = ((& dotnet --version) -join '').Trim()
+if ($LASTEXITCODE -ne 0 -or -not $sdkVersion) { throw 'Could not determine the .NET SDK version.' }
+
+if ($RunTests) {
+    & dotnet @testArgs | ForEach-Object { Write-Information $_ -InformationAction Continue }
+    if ($LASTEXITCODE -ne 0) { throw "dotnet test failed with exit code $LASTEXITCODE" }
+}
+# The JIT test project restores the launcher as a project reference. Restore AOT assets after it.
+& dotnet @restoreArgs | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE" }
+
+$stageName = 'dtm-task-run-aot-' + [guid]::NewGuid().ToString('N')
+$stage = (New-Item -ItemType Directory -Path ([IO.Path]::GetTempPath()) -Name $stageName -ErrorAction Stop).FullName
+$savedLib = $env:LIB
 $exe = Join-Path $OutputDirectory 'dtm-task-run.exe'
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Publish reported success but $exe does not exist." }
+try {
+    $env:LIB = $vc.LibraryPath
+    & dotnet @buildArgs @linkArgs | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
+    & dotnet @publishArgs @linkArgs -o $stage | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+    $stagedExe = Join-Path $stage 'dtm-task-run.exe'
+    if (-not [IO.File]::Exists($stagedExe)) { throw "Publish did not produce $stagedExe." }
 
-# PE header: Subsystem 2 = Windows GUI (no console is ever allocated), 3 = console.
-$bytes = [IO.File]::ReadAllBytes($exe)
-$peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
-$subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
-if ($subsystem -ne 2) { throw "dtm-task-run.exe has PE subsystem $subsystem; the launcher must be a GUI-subsystem (2) executable or tasks will show a console." }
-
-# A GUI-subsystem exe has no console, so `& $exe` neither waits nor captures output: start it and wait with a
-# limit, then kill only that PID if it does not exit.
-$smoke = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -WindowStyle Hidden
-if (-not $smoke.WaitForExit(20000)) {
-    try { $smoke.Kill() } catch { Write-Verbose "could not stop smoke-test PID $($smoke.Id): $($_.Exception.Message)" }
-    throw 'dtm-task-run.exe --version did not exit within 20 s.'
+    # Publish for this project is flat. Keep unexpected and protected output out of promotion and cleanup.
+    $files = @(Get-ChildItem -LiteralPath $stage -Force)
+    $protected = [IO.FileAttributes]'Directory, ReparsePoint, Hidden, System, ReadOnly'
+    if ($files | Where-Object { $_.Attributes -band $protected }) { throw "Unexpected publish layout or attributes in $stage." }
+    # Keep writes and replacement blocked while checking, running and exporting this exact executable.
+    $image = [IO.File]::Open($stagedExe, 'Open', 'Read', 'Read')
+    try {
+        Test-StagedLauncher -Path $stagedExe -Stream $image
+        $image.Position = 0
+        $hash = (Get-FileHash -InputStream $image -Algorithm SHA256).Hash
+        $length = $image.Length
+        $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($stagedExe).ProductVersion
+        Assert-EmptyOutputDirectory -Path $OutputDirectory
+        $null = [IO.Directory]::CreateDirectory($OutputDirectory)
+        foreach ($file in $files) {
+            if ($file.FullName -ne $stagedExe) {
+                [IO.File]::Copy($file.FullName, (Join-Path $OutputDirectory $file.Name))
+            }
+        }
+        # Place a complete executable at its final name in one no-overwrite rename.
+        $image.Position = 0
+        $transfer = Join-Path $OutputDirectory ('.dtm-task-run-' + [guid]::NewGuid().ToString('N') + '.tmp')
+        $destination = [IO.File]::Open($transfer, 'CreateNew', 'Write', 'None')
+        try {
+            try { $image.CopyTo($destination) }
+            finally { $destination.Dispose() }
+            [IO.File]::Move($transfer, $exe)
+            $transfer = $null
+        }
+        finally {
+            if ($transfer) {
+                try { [IO.File]::Delete($transfer) }
+                catch { Write-Warning "Executable transfer retained at $transfer. $($_.Exception.Message)" }
+            }
+        }
+    }
+    finally { $image.Dispose() }
 }
-if ($smoke.ExitCode -ne 0) { throw "dtm-task-run.exe --version exited $($smoke.ExitCode)" }
+finally {
+    $env:LIB = $savedLib
+    # The staging path was created for this run. It holds only flat publish files.
+    try {
+        $stageItem = Get-Item -LiteralPath $stage -Force
+        if ($stageItem.Attributes -band [IO.FileAttributes]'ReparsePoint, Hidden, System, ReadOnly') { throw 'Unexpected stage attributes.' }
+        $files = @(Get-ChildItem -LiteralPath $stage -Force)
+        if ($files | Where-Object { $_.Attributes -band [IO.FileAttributes]'Directory, ReparsePoint, Hidden, System, ReadOnly' }) {
+            throw 'Unexpected stage contents.'
+        }
+        foreach ($file in $files) { Remove-Item -LiteralPath $file.FullName -ErrorAction Stop }
+        Remove-Item -LiteralPath $stage -ErrorAction Stop
+    }
+    catch { Write-Warning "Build staging retained at $stage. $($_.Exception.Message)" }
+}
 
 # The ILCompiler pack the restore chose, from the restore's own record.
 $ilc = $null
@@ -188,9 +292,9 @@ if (Test-Path -LiteralPath $assets -PathType Leaf) {
 
 [pscustomobject]@{
     Path              = $exe
-    Length            = (Get-Item -LiteralPath $exe).Length
-    Sha256            = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-    Version           = "$((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion)"
+    Length            = $length
+    Sha256            = $hash
+    Version           = "$version"
     Subsystem         = 'WindowsGui'
     SdkVersion        = $sdkVersion
     IlCompilerVersion = $ilc

@@ -25,7 +25,9 @@ Three checks, chosen because each has bitten this machine:
                     2026-09-09 that produced a confidently wrong verdict ("no
                     Hello credential enrolled") on a machine where PIN and Face
                     both worked. Enrolment is therefore read from WinBio
-                    AccountInfo\<SID>\EnrolledFactors instead.
+                    AccountInfo\<SID>\EnrolledFactors instead. A missing, unreadable,
+                    or unrecognized mask leaves enrollment unknown. An explicit
+                    zero means no biometric factors for the current user.
 
                     WbioSrvc state is reported as CONTEXT, never as a verdict.
                     It is Start=2 but carries RPC start triggers: LogonUI starts
@@ -264,35 +266,61 @@ if (Test-Path -LiteralPath $ngc) {
 # Face both working). Authoritative, readable sources instead:
 #   WinBio AccountInfo\<SID>\EnrolledFactors - biometric factors, per user
 #   Passport KSP key list                    - the Hello container (PIN) and FIDO passkeys
-$factors = 0
-$vsmFactors = $null
-$nonVsmFactors = $null
-$bioAccounts = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinBio\AccountInfo'
-$mySid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
-if (Test-Path -LiteralPath $bioAccounts) {
-    $mine = Get-ItemProperty -Path (Join-Path $bioAccounts $mySid) -ErrorAction SilentlyContinue
-    $factors = if ($mine -and $mine.PSObject.Properties.Name -contains 'EnrolledFactors') { [int]$mine.EnrolledFactors } else { 0 }
-    if ($mine -and $mine.PSObject.Properties.Name -contains 'VirtualSecureModeFactors') { $vsmFactors = [int]$mine.VirtualSecureModeFactors }
-    if ($mine -and $mine.PSObject.Properties.Name -contains 'NonVsmFactors') { $nonVsmFactors = [int]$mine.NonVsmFactors }
-    # WINBIO_TYPE_* bitmask: 2 = FacialFeatures, 8 = Fingerprint.
-    $names = @()
-    if ($factors -band 2) { $names += 'Face' }
-    if ($factors -band 8) { $names += 'Fingerprint' }
+function Write-PcaiBiometricEnrollment {
+    param(
+        [Parameter(Mandatory)][string]$AccountPath,
+        [ref]$Evidence
+    )
+
+    function Get-PcaiWinBioDword($Record, [string]$Name) {
+        if ($null -eq $Record) { return $null }
+        $property = $Record.PSObject.Properties[$Name]
+        if ($null -ne $property -and ($property.Value -is [int] -or $property.Value -is [uint32]) -and $property.Value -ge 0) {
+            return [uint32]$property.Value
+        }
+        return $null
+    }
+
+    if ($null -ne $Evidence) { $Evidence.Value = $null }
+
+    # WINBIO_TYPE_* bitmask.
+    $knownFactors = [ordered]@{ Face = 2; Voice = 4; Fingerprint = 8; Iris = 16 }
+    $mine = try { Get-ItemProperty -LiteralPath $AccountPath -ErrorAction Stop } catch {
+        # An unavailable registry entry supplies no user enrollment evidence.
+        $null
+    }
+    $factors = Get-PcaiWinBioDword $mine 'EnrolledFactors'
+    $names = @($knownFactors.Keys | Where-Object { $factors -band $knownFactors[$_] })
+    if ($null -eq $factors -or ($factors -ne 0 -and $names.Count -eq 0)) {
+        Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric enrolment' `
+            -Detail 'WinBio enrollment evidence is unavailable. Biometric enrollment for the current user is UNKNOWN.'
+        return
+    }
+
+    if ($null -ne $Evidence) {
+        $Evidence.Value = [pscustomobject]@{
+            EnrolledFactors          = $factors
+            VirtualSecureModeFactors = Get-PcaiWinBioDword $mine 'VirtualSecureModeFactors'
+            NonVsmFactors            = Get-PcaiWinBioDword $mine 'NonVsmFactors'
+        }
+    }
+
     if ($factors -eq 0) {
         Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric enrolment' `
             -Detail 'No biometric factor enrolled for the current user.' `
             -Remedy 'Settings > Accounts > Sign-in options. Enrolment is interactive by design.'
-    } else {
-        $missing = @()
-        if (-not ($factors -band 2)) { $missing += 'Face' }
-        if (-not ($factors -band 8)) { $missing += 'Fingerprint' }
-        $detail = "Enrolled: $($names -join ', ') (EnrolledFactors=$factors)."
-        if ($missing.Count -gt 0) { $detail += " Not enrolled: $($missing -join ', ')." }
-        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric enrolment' -Detail $detail
+        return
     }
-} else {
-    Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric enrolment' -Detail 'WinBio AccountInfo key absent.'
+
+    $missing = @('Face', 'Fingerprint' | Where-Object { -not ($factors -band $knownFactors[$_]) })
+    $detail = "Enrolled: $($names -join ', ') (EnrolledFactors=$factors)."
+    if ($missing.Count -gt 0) { $detail += " Not enrolled: $($missing -join ', ')." }
+    Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric enrolment' -Detail $detail
 }
+$bioAccounts = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinBio\AccountInfo'
+$mySid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+$bioEvidence = $null
+Write-PcaiBiometricEnrollment -AccountPath (Join-Path $bioAccounts $mySid) -Evidence ([ref]$bioEvidence)
 
 # PIN is the PRIMARY Hello factor - a machine with a PIN and no biometric still
 # has working Hello - so a report that only reads WinBio understates enrolment.
@@ -392,21 +420,31 @@ try {
 # whose Hello keys are VBS-protected. The biometric match succeeds, then the NGC
 # key rejects the ticket (WINBIO_E_INVALID_TICKET, 0x80098044): sign-in may still
 # work while every passkey assertion with that factor fails.
-if ($null -ne $vsmFactors -and $null -ne $nonVsmFactors -and $factors -ne 0) {
-    $vbsHello = if ($ess -and $ess.Contains('VBS Windows Hello')) { [bool]$ess['VBS Windows Hello'] } else { $null }
-    $gap = Get-WinBioVsmGap -EnrolledFactors $factors -VirtualSecureModeFactors $vsmFactors `
-        -NonVsmFactors $nonVsmFactors -VbsWindowsHello $vbsHello
-    if ($gap.IsFault) {
-        Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric ESS coverage' `
-            -Detail ("$($gap.NonVsmOnlyFactors -join ', ') enrolled outside VSM only (NonVsmFactors=$nonVsmFactors, VirtualSecureModeFactors=$vsmFactors) while VBS Windows Hello is on. " +
-                     'Passkey (WebAuthn) assertions made with that factor can fail with WINBIO_E_INVALID_TICKET (0x80098044) even though it still unlocks Windows.') `
-            -Remedy 'Use an ESS-capable factor (or the PIN) for passkeys. See docs/windows-hello-passkey-diagnostics.md, and reproduce with Tools/Invoke-PasskeyProbe.ps1 -Label <factor>.'
-    } elseif ($gap.NonVsmOnlyMask -ne 0) {
+if ($null -ne $bioEvidence -and $bioEvidence.EnrolledFactors -ne 0) {
+    $enrolled = $bioEvidence.EnrolledFactors
+    $vsmFactors = $bioEvidence.VirtualSecureModeFactors
+    $nonVsmFactors = $bioEvidence.NonVsmFactors
+    $knownFactorMask = 2 -bor 4 -bor 8 -bor 16
+    if ($null -eq $vsmFactors -or $null -eq $nonVsmFactors -or ($enrolled -band $knownFactorMask) -ne $enrolled -or
+        ($enrolled -band ($vsmFactors -bor $nonVsmFactors)) -ne $enrolled) {
         Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric ESS coverage' `
-            -Detail ("$($gap.NonVsmOnlyFactors -join ', ') enrolled outside VSM only; VBS Windows Hello=$vbsHello, so not a fault by itself.")
+            -Detail 'WinBio masks do not establish VSM coverage for every enrolled factor. Biometric ESS coverage is UNKNOWN.'
     } else {
-        Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric ESS coverage' `
-            -Detail "Every enrolled factor is also VSM-enrolled (VirtualSecureModeFactors=$vsmFactors)."
+        $vbsHello = if ($ess -and $ess.Contains('VBS Windows Hello')) { [bool]$ess['VBS Windows Hello'] } else { $null }
+        $gap = Get-WinBioVsmGap -EnrolledFactors $enrolled -VirtualSecureModeFactors ($vsmFactors -band $knownFactorMask) `
+            -NonVsmFactors ($nonVsmFactors -band $knownFactorMask) -VbsWindowsHello $vbsHello
+        if ($gap.IsFault) {
+            Add-Finding -Severity 'WARN' -Area 'Hello' -Item 'Biometric ESS coverage' `
+                -Detail ("$($gap.NonVsmOnlyFactors -join ', ') enrolled outside VSM only (NonVsmFactors=$nonVsmFactors, VirtualSecureModeFactors=$vsmFactors) while VBS Windows Hello is on. " +
+                         'Passkey (WebAuthn) assertions made with that factor can fail with WINBIO_E_INVALID_TICKET (0x80098044) even though it still unlocks Windows.') `
+                -Remedy 'Use an ESS-capable factor (or the PIN) for passkeys. See docs/windows-hello-passkey-diagnostics.md, and reproduce with Tools/Invoke-PasskeyProbe.ps1 -Label <factor>.'
+        } elseif ($gap.NonVsmOnlyMask -ne 0) {
+            Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric ESS coverage' `
+                -Detail ("$($gap.NonVsmOnlyFactors -join ', ') enrolled outside VSM only; VBS Windows Hello=$vbsHello, so not a fault by itself.")
+        } else {
+            Add-Finding -Severity 'INFO' -Area 'Hello' -Item 'Biometric ESS coverage' `
+                -Detail "Every enrolled factor is also VSM-enrolled (VirtualSecureModeFactors=$vsmFactors)."
+        }
     }
 }
 

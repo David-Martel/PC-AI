@@ -3,7 +3,115 @@
 
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    $script:ToolPath = Join-Path $script:RepoRoot 'Tools\Test-HardwareHealth.ps1'
+    $script:ToolPath = Join-Path $script:RepoRoot 'Tools' 'Test-HardwareHealth.ps1'
+}
+
+Describe 'WinBio enrollment evidence' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            $script:ToolPath, [ref]$null, [ref]$null)
+        $report = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq 'Write-PcaiBiometricEnrollment'
+        }, $true)
+        if (-not $report) { throw 'The production biometric evidence reporter is missing.' }
+        . ([scriptblock]::Create($report.Extent.Text))
+        function Add-Finding {
+            param($Severity, $Area, $Item, $Detail, $Remedy)
+            [pscustomobject]@{ Severity = $Severity; Area = $Area; Item = $Item; Detail = $Detail; Remedy = $Remedy }
+        }
+        $script:FixtureAccount = 'HKLM:\fixture\WinBio\AccountInfo\fixture-user'
+    }
+
+    # Protects: biometrics remain unknown when the current user's enrollment evidence is unavailable.
+    # Detects: a denied read, a missing value, or unrecognized data becoming a false zero enrollment.
+    # Needs: simulated registry provider responses only.
+    # Breadcrumb: Tools/Test-HardwareHealth.ps1::Write-PcaiBiometricEnrollment.
+    It 'reports <Case> WinBio evidence as unknown' -ForEach @(
+        @{ Case = 'denied'; Data = $null; Denied = $true }
+        @{ Case = 'missing'; Data = [pscustomobject]@{}; Denied = $false }
+        @{ Case = 'malformed'; Data = [pscustomobject]@{ EnrolledFactors = 'unknown' }; Denied = $false }
+        @{ Case = 'unrecognized'; Data = [pscustomobject]@{ EnrolledFactors = 32 }; Denied = $false }
+    ) {
+        Mock Get-ItemProperty {
+            if ($Denied) { throw [UnauthorizedAccessException]::new('fixture denial') }
+            $Data
+        }
+        $finding = Write-PcaiBiometricEnrollment -AccountPath $script:FixtureAccount
+        $finding.Item | Should -BeExactly 'Biometric enrolment'
+        $finding.Severity | Should -BeExactly 'WARN'
+        $finding.Detail | Should -Match 'UNKNOWN'
+        $finding.Detail | Should -Not -Match 'No biometric|Not enrolled'
+        Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter {
+            $LiteralPath -eq $script:FixtureAccount -and $ErrorAction -eq 'Stop'
+        }
+    }
+
+    # Protects: a readable mask remains affirmative evidence for absent or enrolled factors.
+    # Detects: marking an explicit zero as unknown or dropping readable face and fingerprint bits.
+    # Needs: synthetic zero and enrolled WinBio DWORD values.
+    # Breadcrumb: Tools/Test-HardwareHealth.ps1::Write-PcaiBiometricEnrollment.
+    It 'reports <Case> factors from a readable WinBio mask' -ForEach @(
+        @{ Case = 'no'; FixtureValue = 0; DetailPattern = '^No biometric factor enrolled' }
+        @{ Case = 'face and fingerprint'; FixtureValue = 10; DetailPattern = '^Enrolled: Face, Fingerprint' }
+    ) {
+        Mock Get-ItemProperty { [pscustomobject]@{ EnrolledFactors = $FixtureValue } }
+        $finding = Write-PcaiBiometricEnrollment -AccountPath $script:FixtureAccount
+        $finding.Severity | Should -BeExactly 'INFO'
+        $finding.Detail | Should -Match $DetailPattern
+    }
+
+    # Protects: enrollment and ESS coverage use the same current-user provider result.
+    # Detects: losing the VSM split, changing a real zero to unknown, or reading the registry twice.
+    # Needs: a mock WinBio record with a face and fingerprint enrollment and an explicit zero case.
+    # Breadcrumb: Tools/Test-HardwareHealth.ps1::Write-PcaiBiometricEnrollment.
+    It 'captures the <Case> ESS mask from the enrollment read' -ForEach @(
+        @{ Case = 'split'; Vsm = [uint32]8; NonVsm = 10 }
+        @{ Case = 'explicit zero'; Vsm = [uint32]0; NonVsm = 10 }
+    ) {
+        Mock Get-ItemProperty {
+            [pscustomobject]@{ EnrolledFactors = 10; VirtualSecureModeFactors = $Vsm; NonVsmFactors = $NonVsm }
+        }
+        $observed = $null
+        $finding = Write-PcaiBiometricEnrollment -AccountPath $script:FixtureAccount -Evidence ([ref]$observed)
+        $finding.Detail | Should -Match '^Enrolled: Face, Fingerprint'
+        $observed.EnrolledFactors | Should -Be 10
+        $observed.VirtualSecureModeFactors | Should -Be $Vsm
+        $observed.NonVsmFactors | Should -Be $NonVsm
+        Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter {
+            $LiteralPath -eq $script:FixtureAccount -and $ErrorAction -eq 'Stop'
+        }
+    }
+
+    # Protects: unreadable or incomplete provider data remains unknown for ESS coverage.
+    # Detects: stale evidence after denial or coercion of an invalid supplemental mask to a real DWORD.
+    # Needs: mocked denied, partial, and malformed registry replies.
+    # Breadcrumb: Tools/Test-HardwareHealth.ps1::Write-PcaiBiometricEnrollment.
+    It 'keeps unavailable <Case> ESS evidence unknown' -ForEach @(
+        @{ Case = 'denied'; Data = $null; Denied = $true }
+        @{ Case = 'supplemental-only'; Data = [pscustomobject]@{ VirtualSecureModeFactors = 8; NonVsmFactors = 10 }; Denied = $false }
+        @{ Case = 'partial'; Data = [pscustomobject]@{ EnrolledFactors = 10 }; Denied = $false }
+        @{ Case = 'malformed'; Data = [pscustomobject]@{ EnrolledFactors = 10; VirtualSecureModeFactors = '8'; NonVsmFactors = -1 }; Denied = $false }
+    ) {
+        Mock Get-ItemProperty {
+            if ($Denied) { throw [UnauthorizedAccessException]::new('fixture denial') }
+            $Data
+        }
+        $observed = [pscustomobject]@{ EnrolledFactors = 2; VirtualSecureModeFactors = 2; NonVsmFactors = 2 }
+        $finding = Write-PcaiBiometricEnrollment -AccountPath $script:FixtureAccount -Evidence ([ref]$observed)
+        if ($Case -in @('denied', 'supplemental-only')) {
+            [object]::ReferenceEquals($null, $observed) | Should -BeTrue
+            $finding.Detail | Should -Match 'UNKNOWN'
+        } else {
+            [object]::ReferenceEquals($null, $observed.VirtualSecureModeFactors) | Should -BeTrue
+            [object]::ReferenceEquals($null, $observed.NonVsmFactors) | Should -BeTrue
+            $finding.Detail | Should -Match '^Enrolled: Face, Fingerprint'
+        }
+        Should -Invoke Get-ItemProperty -Times 1 -Exactly -ParameterFilter {
+            $LiteralPath -eq $script:FixtureAccount -and $ErrorAction -eq 'Stop'
+        }
+    }
 }
 
 Describe 'Test-HardwareHealth' {

@@ -13,6 +13,8 @@ Windows Insider build 26300). Its findings are recorded below.
 | [`Tools/Invoke-PasskeyProbe.ps1`](../Tools/Invoke-PasskeyProbe.ps1) | Raises a real Windows Hello passkey prompt for an RP id (default `google.com`) and reports every NGC attempt inside it. Signs a random local challenge and sends nothing to the relying party. `-DryRun` shows the request only. |
 | [`Tools/Find-WindowsErrorText.ps1`](../Tools/Find-WindowsErrorText.ps1) | Resolves an HRESULT through DLL message tables when `certutil -error` and the event log cannot (`0x80098044` is defined only in `winbio.dll`). |
 | [`Tools/Get-SecureDeviceState.ps1`](../Tools/Get-SecureDeviceState.ps1) | Firmware-level ESS evidence: the ACPI SDEV table, `CM_DEVCAP_SECUREDEVICE` on the IR camera, the fingerprint reader and their USB controllers, configured versus live lower filters, and (Lenovo only) the BIOS biometric-security settings. Read-only. |
+
+The hardware health probe reads the current user's enrollment and both ESS masks from one WinBio registry result. A readable zero confirms no biometric enrollment. A denied read or an unavailable enrollment mask leaves enrollment unknown. Incomplete ESS masks leave VSM coverage unknown for an enrolled user.
 | [`Tools/Test-TimeSync.ps1`](../Tools/Test-TimeSync.ps1) | Rules clock error in or out: w32tm sync state plus measured offset against the configured peer. Read-only. |
 | [`Tools/HelloDiagnostics.psm1`](../Tools/HelloDiagnostics.psm1) | The parsers all five use, pinned by [`Tests/Unit/HelloDiagnostics.Tests.ps1`](../Tests/Unit/HelloDiagnostics.Tests.ps1). |
 

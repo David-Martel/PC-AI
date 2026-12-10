@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T19:23:23Z",
+  "reviewer": "pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "sourceBaseline": "7ac169debdee11896e13d173c7de7cd837e5000e",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/Test-HardwareHealth.ps1": "adaf3161387203c224cc92f26844d2302218a4b42fe3c6998ad0133c16795e02",
+    "Tests/Boot/HardwareHealth.Tests.ps1": "b49af229abbc487bf348fcae8f153c901dd6c41b4a1a39f9e14d6fdcab53ce91"
+  },
+  "reviewScope": "The reviewer independently ran the extracted production function against a command-shadow registry provider. Denied, missing, malformed and unrecognized inputs stayed unknown. UInt32 zero and Int32 face and fingerprint values gave the corresponding affirmative evidence. Both PowerShell files parsed without errors. These controls inspect no actual credential state.",
+  "failingControl": "Running the original production statements with a simulated unreadable current-user WinBio entry emitted INFO with no biometric factor enrolled.",
+  "selectors": [
+    {
+      "selector": "reports <Case> WinBio evidence as unknown",
+      "source": "Tests/Boot/HardwareHealth.Tests.ps1",
+      "sha256": "f9c25297f299ae65b501d1b3b6d102ffa752ee5fabb9af43bf3d58d00b2968c7",
+      "codeUnderTest": "Tools/Test-HardwareHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "reports <Case> factors from a readable WinBio mask",
+      "source": "Tests/Boot/HardwareHealth.Tests.ps1",
+      "sha256": "05f505be82fb4059e4b6e29f3ccff215da6d5f404501832c27f38f048a866cf5",
+      "codeUnderTest": "Tools/Test-HardwareHealth.ps1",
+      "disposition": "keep"
+    }
+  ]
+}

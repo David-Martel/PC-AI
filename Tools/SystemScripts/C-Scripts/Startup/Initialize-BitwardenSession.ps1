@@ -550,13 +550,14 @@ function Test-BitwardenSession {
 function Invoke-BwStatusProcess {
     <#
     .SYNOPSIS
-        Runs `bw status` for a session key with a hard timeout; returns ExitCode, StdOut and TimedOut.
+        Runs `bw status` with one exit and output deadline.
     .DESCRIPTION
-        A thin seam so tests can replace the native call. The key goes in the child's environment only; it is never
-        printed, logged or placed on a command line. A hung CLI is killed after the timeout.
+        The session travels in the child environment. Standard error drains without being retained.
+        The launcher exit and both pipe closures share one deadline. A timeout discards stdout and
+        terminates the launcher if it is still running.
     #>
     [CmdletBinding()]
-    param([string]$Session, [int]$TimeoutSeconds = 15)
+    param([string]$Session, [ValidateRange(1, 2147483)][int]$TimeoutSeconds = 15)
     $cmd = Get-Command bw -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $cmd) { return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $false } }
     $psi = [Diagnostics.ProcessStartInfo]::new()
@@ -570,16 +571,35 @@ function Invoke-BwStatusProcess {
     }
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.Environment['BW_SESSION'] = $Session
+    $timeoutMilliseconds = $TimeoutSeconds * 1000
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     $proc = [Diagnostics.Process]::Start($psi)
+    $stdout = $null
+    $stderr = $null
     try {
-        $outTask = $proc.StandardOutput.ReadToEndAsync()
-        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $proc.Kill() } catch { Write-Verbose 'Timed-out bw status process was already gone.' }
-            return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $true }
+        $stdout = $proc.StandardOutput
+        $stderr = $proc.StandardError
+        $outTask = $stdout.ReadToEndAsync()
+        $errorTask = $stderr.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $remaining = [int][Math]::Max(0, $timeoutMilliseconds - $watch.ElapsedMilliseconds)
+        if ($proc.WaitForExit($remaining)) {
+            $remaining = [int][Math]::Max(0, $timeoutMilliseconds - $watch.ElapsedMilliseconds)
+            $outputTasks = [Threading.Tasks.Task[]]@($outTask, $errorTask)
+            if ([Threading.Tasks.Task]::WaitAll($outputTasks, $remaining) -and $watch.ElapsedMilliseconds -lt $timeoutMilliseconds) {
+                return [pscustomobject]@{ ExitCode = $proc.ExitCode; StdOut = $outTask.GetAwaiter().GetResult(); TimedOut = $false }
+            }
         }
-        return [pscustomobject]@{ ExitCode = $proc.ExitCode; StdOut = $outTask.GetAwaiter().GetResult(); TimedOut = $false }
+        return [pscustomobject]@{ ExitCode = $null; StdOut = ''; TimedOut = $true }
     }
-    finally { $proc.Dispose() }
+    finally {
+        try {
+            if (-not $proc.HasExited) { $proc.Kill() }
+        }
+        catch { Write-Verbose 'The bw status launcher could not be stopped.' }
+        if ($null -ne $stdout) { $stdout.Dispose() }
+        if ($null -ne $stderr) { $stderr.Dispose() }
+        $proc.Dispose()
+    }
 }
 
 function Get-BwStatusForSession {

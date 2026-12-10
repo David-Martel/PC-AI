@@ -239,9 +239,10 @@ Evidence: `Reports/credential-selection-20260912.md`.
   [credential backend](Tools/SystemScripts/Machine/SecretBackendUtilities.ps1). The
   [startup initializer](Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1)
   falls back to environment candidates when that host cannot load the private reader.
-- [ ] Bound both output streams and process exit on one deadline in the
+- [x] Bound both output streams and process exit on one deadline in the
   [startup status probe](Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1).
-  Include a fixture where the CLI exits but an inherited pipe stays open.
+  The [synthetic controls](Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1)
+  cover an inherited pipe that stays open after the launcher exits on both PowerShell editions.
 
 ## Watchdog window follow-up (2026-09-12)
 

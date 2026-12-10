@@ -61,7 +61,11 @@ The [startup initializer](C-Scripts/Startup/Initialize-BitwardenSession.ps1) use
 content and permissions before accepting the key. If the installed private reader is unavailable or the file fails inspection,
 the initializer checks the User and process variables. Deploy the matching credential backend with the initializer to use the
 cache from Windows PowerShell 5.1. The [private reader tests](../../Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1)
-exercise both PowerShell editions with synthetic NTFS fixtures. A status result must come from a completed exit-0 run within a timeout.
+exercise both PowerShell editions with synthetic NTFS fixtures. The status launcher and both output streams share a 15-second
+deadline. The initializer accepts stdout only after both streams close and the launcher exits with code 0.
+The [deadline tests](C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1) and
+[review record](C-Scripts/Startup/Tests/bitwarden-status-deadline-review.json) cover full stderr, nonzero exit, a stalled launcher
+and a descendant keeping a pipe open. Those fixtures launch synthetic children without accessing Bitwarden.
 Scheduled consumers pass `-ReuseOnly` ([WSL Docker startup](C-Scripts/Startup/Start-WSLDockerServices.ps1) does). This mode never logs in,
 logs out or unlocks, and exits 1 when nothing is unlocked, so the consumer cannot overlap or invalidate the `\BW-Auto-Unlock`
 session. Dot-sourcing the script no longer runs the initialization against the live vault. The

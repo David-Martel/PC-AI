@@ -81,16 +81,17 @@ function Close-PcaiToolingProcess {
 
 function Start-PcaiToolingProcessCapture {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo)
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo, [switch]$ScanGitIndex)
     # Read both streams concurrently until EOF or one UTF-16 code unit beyond the limit.
     # The extra unit distinguishes exactly-at-limit output from overflow, even without newlines.
-    $outBuffer = [char[]]::new($script:PcaiToolingOutputLimit + 1)
+    $outBuffer = [char[]]::new($(if ($ScanGitIndex) { 8KB } else { $script:PcaiToolingOutputLimit + 1 }))
     $errBuffer = [char[]]::new($script:PcaiToolingOutputLimit + 1)
     $process = [Diagnostics.Process]::Start($StartInfo)
     try {
         $process.StandardInput.Close()
         return [pscustomobject]@{
             Process = $process
+            ScanGitIndex = [bool]$ScanGitIndex
             OutputBuffer = $outBuffer
             ErrorBuffer = $errBuffer
             Output = $process.StandardOutput.ReadBlockAsync($outBuffer, 0, $outBuffer.Length)
@@ -109,17 +110,40 @@ function Receive-PcaiToolingProcess {
     $process = $Capture.Process
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $pending = [Collections.Generic.List[System.Threading.Tasks.Task]]::new()
-    $pending.Add($Capture.Output)
     $pending.Add($Capture.ErrorOutput)
+    $pending.Add($Capture.Output)
+    $indexOutputPending = $Capture.ScanGitIndex
+    $hiddenIndexEntries = $false
+    # Treat the start of the stream as a record boundary. Keep enough context for a NUL
+    # and tag split across reads, and consider only the tag before the pathname.
+    $tail = [string][char]0
     try {
         # Inspect each stream as soon as it completes so a full stream can stop a live producer.
         while ($pending.Count -gt 0) {
             $remaining = [int][math]::Max(0, $Milliseconds - $clock.ElapsedMilliseconds)
+            if ($Capture.ScanGitIndex -and $remaining -eq 0) { break }
             $completed = [System.Threading.Tasks.Task]::WaitAny($pending.ToArray(), $remaining)
             if ($completed -lt 0) { break }
-            $length = $pending[$completed].GetAwaiter().GetResult()
-            if ($length -ge $Capture.OutputBuffer.Length) {
-                $limit = $Capture.OutputBuffer.Length - 1
+            $read = $pending[$completed]
+            $length = $read.GetAwaiter().GetResult()
+            # Stdout remains the last pending task until it reaches EOF. Task identity
+            # is not sufficient here because completed small results can be cached.
+            if ($indexOutputPending -and $completed -eq ($pending.Count - 1)) {
+                if ($length -gt 0) {
+                    if (-not $hiddenIndexEntries) {
+                        $sample = $tail + [string]::new($Capture.OutputBuffer, 0, $length)
+                        $hiddenIndexEntries = $sample -cmatch '\x00[a-zS] '
+                        $tail = $sample.Substring([math]::Max(0, $sample.Length - 2))
+                    }
+                    # Drain the stream even after detecting a flag. Only a successful Git exit
+                    # is usable, and stderr is still subject to its capture limit.
+                    $Capture.Output = $process.StandardOutput.ReadBlockAsync($Capture.OutputBuffer, 0, $Capture.OutputBuffer.Length)
+                    $pending[$completed] = $Capture.Output
+                    continue
+                }
+                $indexOutputPending = $false
+            } elseif ($length -ge $Capture.ErrorBuffer.Length) {
+                $limit = $Capture.ErrorBuffer.Length - 1
                 return [pscustomobject]@{ ExitCode = -3; Stdout = ''; Stderr = "Native command exceeded the output limit of ${limit} characters per stream."; TimedOut = $false }
             }
             $pending.RemoveAt($completed)
@@ -130,6 +154,7 @@ function Receive-PcaiToolingProcess {
                 ExitCode = $process.ExitCode
                 Stdout = [string]::new($Capture.OutputBuffer, 0, $Capture.Output.Result)
                 Stderr = [string]::new($Capture.ErrorBuffer, 0, $Capture.ErrorOutput.Result)
+                HiddenIndexEntries = $hiddenIndexEntries
                 TimedOut = $false
             }
         }
@@ -144,7 +169,7 @@ function Receive-PcaiToolingProcess {
 function Invoke-PcaiToolingCommand {
     <# Runs a native command with an output limit and a deadline. Reports nonzero exits. #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [ValidateRange(1, 900)][int]$TimeoutSeconds = 30, [string]$WorkingDirectory, [string[]]$UnsetEnvironment = @(), [hashtable]$Environment = @{})
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$ArgumentList = @(), [ValidateRange(1, 900)][int]$TimeoutSeconds = 30, [string]$WorkingDirectory, [string[]]$UnsetEnvironment = @(), [hashtable]$Environment = @{}, [switch]$ScanGitIndex)
     $psi = [Diagnostics.ProcessStartInfo]::new($FilePath)
     foreach ($a in $ArgumentList) { $psi.ArgumentList.Add($a) }
     $psi.RedirectStandardOutput = $true
@@ -168,7 +193,7 @@ function Invoke-PcaiToolingCommand {
     $psi.Environment['GCM_INTERACTIVE'] = 'never'
     if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    try { $capture = Start-PcaiToolingProcessCapture -StartInfo $psi } catch {
+    try { $capture = Start-PcaiToolingProcessCapture -StartInfo $psi -ScanGitIndex:$ScanGitIndex } catch {
         return [pscustomobject]@{ ExitCode = -1; Stdout = ''; Stderr = $_.Exception.Message; TimedOut = $false; Seconds = 0 }
     }
     $remaining = [int][math]::Max(0, $TimeoutSeconds * 1000 - $sw.ElapsedMilliseconds)
@@ -522,7 +547,7 @@ function Test-PcaiRepoPublishedDefault {
 function Get-PcaiRepoState {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Repo, [switch]$NoFetch)
-    $git = { param([string[]]$a, [int]$t = 30) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $Repo.Path) + $a) -TimeoutSeconds $t }
+    $git = { param([string[]]$a, [int]$t = 30, [switch]$ScanGitIndex) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $Repo.Path) + $a) -TimeoutSeconds $t -ScanGitIndex:$ScanGitIndex }
     # An unsuccessful or mismatched inspection never authorizes a write.
     $failed = [Collections.Generic.List[string]]::new()
     $run = { param([string[]]$a) $r = & $git $a; if ($r.ExitCode -ne 0) { $failed.Add("git $($a[0]) exit $($r.ExitCode)") }; $r }
@@ -553,8 +578,9 @@ function Get-PcaiRepoState {
     $entries = @((& $run @('status', '--porcelain=v1', '--untracked-files=normal')).Stdout -split "`n" | Where-Object { $_.Trim() })
     $tracked = @($entries | Where-Object { -not $_.StartsWith('?? ') }).Count
     $untracked = $entries.Count - $tracked
-    $index = (& $run @('ls-files', '-v', '-z')).Stdout
-    $hiddenChanges = $index -cmatch '(?:\A|\x00)[a-zS] '
+    $index = & $git @('ls-files', '-v', '-z') -ScanGitIndex
+    if ($index.ExitCode -ne 0) { $failed.Add("git ls-files exit $($index.ExitCode)") }
+    $hiddenChanges = $index.ExitCode -eq 0 -and $index.HiddenIndexEntries
     $hasStash = [bool](& $run @('stash', 'list', '--max-count=1', '--format=%H')).Stdout.Trim()
     $ahead = 0; $behind = 0
     if ($head -cmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z' -and $target -cmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z') {
@@ -610,7 +636,7 @@ function Test-PcaiRepoUnchanged {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$State)
-    $git = { param([string[]]$a) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $State.Path) + $a) -TimeoutSeconds 30 }
+    $git = { param([string[]]$a, [switch]$ScanGitIndex) Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList (@('-C', $State.Path) + $a) -TimeoutSeconds 30 -ScanGitIndex:$ScanGitIndex }
     if (-not $State.PSObject.Properties['DefaultBranch'] -or -not $State.PSObject.Properties['Target']) { return 'inspection failed' }
     $top = & $git @('rev-parse', '--show-toplevel')
     if ($top.ExitCode -ne 0 -or -not (Test-PcaiRepoTopLevel -Path $State.Path -Observed $top.Stdout.Trim())) { return 'inspection failed' }
@@ -622,7 +648,7 @@ function Test-PcaiRepoUnchanged {
     $b = & $git @('branch', '--show-current')
     $h = & $git @('rev-parse', 'HEAD')
     $st = & $git @('status', '--porcelain=v1', '--untracked-files=normal')
-    $index = & $git @('ls-files', '-v', '-z')
+    $index = & $git @('ls-files', '-v', '-z') -ScanGitIndex
     $stash = & $git @('stash', 'list', '--max-count=1', '--format=%H')
     $dir = & $git @('rev-parse', '--absolute-git-dir')
     if ($b.ExitCode -ne 0 -or $h.ExitCode -ne 0 -or $st.ExitCode -ne 0 -or $index.ExitCode -ne 0 -or $stash.ExitCode -ne 0 -or $dir.ExitCode -ne 0 -or
@@ -630,7 +656,7 @@ function Test-PcaiRepoUnchanged {
     if ($b.Stdout.Trim() -cne $State.Branch) { return 'branch changed' }
     if ($h.Stdout.Trim() -ne $State.Head) { return 'HEAD moved' }
     if ($st.Stdout.Trim()) { return 'tracked or untracked changes appeared' }
-    if ($index.Stdout -cmatch '(?:\A|\x00)[a-zS] ') { return 'hidden index changes appeared' }
+    if ($index.HiddenIndexEntries) { return 'hidden index changes appeared' }
     if ($stash.Stdout.Trim()) { return 'stash appeared' }
     try { if (Test-PcaiRepoOperation -GitDir $dir.Stdout.Trim()) { return 'operation in progress' } }
     catch { return 'inspection failed' }

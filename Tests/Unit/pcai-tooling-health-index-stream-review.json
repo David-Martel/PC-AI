@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T19:17:19Z",
+  "reviewer": "pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "sourceBaseline": "c55d8e3dfc656e1a8b8079a14a6221595c5b8f46",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1": "0836c7c56b9583f2c173bcd68f2521b8ad89b2f2f71650a6f7ece91f592a513a",
+    "Tests/Unit/PcaiToolingHealth.Tests.ps1": "88c961323cea56f79109d83d42be6186db08dd557a560255e587c9c3ddc31f4d"
+  },
+  "reviewScope": "The reviewer examined the stream slot, split tag parsing, EOF handling and elapsed deadline. Independent synthetic controls verified a completed ordinary probe at zero remaining wait and simultaneous short index stdout and stderr. Existing hidden index flags, probe output and timeout cases remain relevant.",
+  "failingControl": "The published head hit git ls-files exit -3 on the large clean fixture. An initial stream implementation returned -2 for an ordinary finished process at zero remaining wait, which the ordinary probe selector detected.",
+  "selectors": [
+    {
+      "selector": "receives an already finished ordinary probe with no wait remaining",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "0bea63ee550e005abea1ee75ddd8ae00bdf6316d910fa61d9b9056e084a6385a",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "scans split index tags and ignores tag-like text inside a path",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "44ba1618c028d2676fb398bdda482e17c981166b892ae8f2635659f21eba2732",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "keeps the stderr bound and native exit during index scanning",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "d30efce471ec5c30cf7de60c41ec973bb1858f3b670ca557bee2a55a6d6a9cfd",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    },
+    {
+      "selector": "samples and revalidates a large index without truncating the hidden-entry check",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "913e1185d4cf14904388a1c6704c7892b24b0a1d7d2949ffc2c14d4a6fbb981d",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep"
+    }
+  ]
+}

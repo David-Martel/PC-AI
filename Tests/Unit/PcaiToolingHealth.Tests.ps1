@@ -155,6 +155,65 @@ Describe 'Native tooling probe output' -Tag 'Unit', 'Portable' {
         ($result.Stderr -ceq ('e' * 65536)) | Should -BeTrue
     }
 
+    # Protects: already finished ordinary probes keep their result under a shared deadline.
+    # Detects: treating a zero remaining wait budget as a failure before checking completed tasks.
+    # Needs: the current PowerShell binary and an already reaped native process.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Receive-PcaiToolingProcess.
+    It 'receives an already finished ordinary probe with no wait remaining' {
+        $start = [Diagnostics.ProcessStartInfo]::new($pwsh)
+        $start.UseShellExecute = $false
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($argument in ($childArguments + '[Console]::Out.Write("done"); exit 7')) {
+            $start.ArgumentList.Add($argument)
+        }
+        $capture = Start-PcaiToolingProcessCapture -StartInfo $start
+        try {
+            $capture.Process.WaitForExit(15000) | Should -BeTrue
+            [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($capture.Output, $capture.ErrorOutput), 15000) | Should -BeTrue
+        } catch {
+            Close-PcaiToolingProcess -Process $capture.Process
+            throw
+        }
+        $result = Receive-PcaiToolingProcess -Capture $capture -Milliseconds 0
+        $result.ExitCode | Should -Be 7
+        $result.Stdout | Should -BeExactly 'done'
+    }
+
+    # Protects: hidden index tags are recognized at record boundaries across capture reads.
+    # Detects: matching a flag-shaped substring inside a filename or missing a split tag.
+    # Needs: the current PowerShell binary and synthetic NUL-delimited output.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Receive-PcaiToolingProcess.
+    It 'scans split index tags and ignores tag-like text inside a path' {
+        $common = '[Console]::Out.Write("H " + ("x" * 8188) + "S " + [char]0 + "H file" + [char]10 + "h fake" + [char]0)'
+        $clean = Invoke-PcaiToolingCommand -FilePath $pwsh -ArgumentList ($childArguments + $common) -ScanGitIndex
+        $clean.ExitCode | Should -Be 0
+        $clean.HiddenIndexEntries | Should -BeFalse
+        $clean.Stdout | Should -BeExactly ''
+
+        $split = '[Console]::Out.Write("H " + ("x" * 8188) + [char]0 + "h flagged" + [char]0)'
+        $flagged = Invoke-PcaiToolingCommand -FilePath $pwsh -ArgumentList ($childArguments + $split) -ScanGitIndex
+        $flagged.ExitCode | Should -Be 0
+        $flagged.HiddenIndexEntries | Should -BeTrue
+        $flagged.Stdout | Should -BeExactly ''
+    }
+
+    # Protects: streamed index inspection still rejects excess stderr and failed native exits.
+    # Detects: treating a detected flag as a successful result before the process exits.
+    # Needs: the current PowerShell binary and synthetic stdin-independent output.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Receive-PcaiToolingProcess.
+    It 'keeps the stderr bound and native exit during index scanning' {
+        $flagThenFail = '[Console]::Out.Write("S flagged" + [char]0); exit 7'
+        $failed = Invoke-PcaiToolingCommand -FilePath $pwsh -ArgumentList ($childArguments + $flagThenFail) -ScanGitIndex
+        $failed.ExitCode | Should -Be 7
+        $failed.Stdout | Should -BeExactly ''
+        $overflow = '[Console]::Out.Write("S flagged" + [char]0); [Console]::Error.Write("e" * 300000); exit 7'
+        $bounded = Invoke-PcaiToolingCommand -FilePath $pwsh -ArgumentList ($childArguments + $overflow) -ScanGitIndex
+        $bounded.ExitCode | Should -Be -3
+        $bounded.Stdout | Should -BeExactly ''
+    }
+
     # Protects: the --help health verdict and visible banner for ordinary tools.
     # Detects: lost output when the shim path captures help with the shared probe reader.
     # Needs: the current PowerShell binary with its standard --help output.
@@ -347,12 +406,20 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
         # origin: c1 one, c2 two (the clone's main), c3 three (the target, fetched but not merged).
         # feat sits at c2 (same HEAD as main), featOld at c1 (an older ancestor), featNew at c3 (the target).
         function New-BehindCheckout {
-            param([string]$Name)
+            param([string]$Name, [switch]$LargeIndex)
             $root = Join-Path $TestDrive $Name
             $src = Join-Path $root 'src'
             $work = Join-Path $root 'work'
             $null = New-Item -ItemType Directory -Path $src
             Invoke-TestGit $src @('init', '-q', '-b', 'main') | Out-Null
+            if ($LargeIndex) {
+                foreach ($number in 1..2400) {
+                    $path = Join-Path $src ('p{0:D4}-{1}.txt' -f $number, ('x' * 110))
+                    [IO.File]::WriteAllText($path, 'fixture')
+                }
+                [IO.File]::WriteAllText((Join-Path $src 'zz-hidden.txt'), 'fixture')
+                Invoke-TestGit $src @('add', '--all') | Out-Null
+            }
             foreach ($word in 'one', 'two') {
                 Set-Content -LiteralPath (Join-Path $src 'a.txt') -Value $word
                 Invoke-TestGit $src @('add', 'a.txt') | Out-Null
@@ -405,6 +472,29 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
         $r.Action | Should -Be 'FastForwarded'
         Invoke-TestGit $c.Work @('rev-parse', 'main') | Should -Be $c.State.Target
         (Get-Content -LiteralPath (Join-Path $c.Work 'a.txt')) | Should -Be 'three'
+    }
+
+    # Protects: clean large indexes remain eligible for repair without hiding masked entries.
+    # Detects: applying the captured-output cap to the listing or missing a late hidden index flag.
+    # Needs: Git and a disposable behind checkout whose NUL-delimited index listing exceeds 256 KiB.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState, Test-PcaiRepoUnchanged.
+    It 'samples and revalidates a large index without truncating the hidden-entry check' {
+        $c = New-BehindCheckout 'large-index' -LargeIndex
+        $raw = Invoke-PcaiToolingCommand -FilePath git -ArgumentList @('-C', $c.Work, 'ls-files', '-v', '-z')
+        $raw.ExitCode | Should -Be -3
+        $c.State.InspectOk | Should -BeTrue -Because ($c.State.InspectErrors -join ', ')
+        Get-PcaiRepoAction -State $c.State | Should -Be 'FastForward'
+
+        Invoke-TestGit $c.Work @('update-index', '--skip-worktree', 'zz-hidden.txt') | Out-Null
+        Test-PcaiRepoUnchanged -State $c.State | Should -BeExactly 'hidden index changes appeared'
+        $repo = [pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }
+        $state = Get-PcaiRepoState -Repo $repo -NoFetch
+        Get-PcaiRepoAction -State $state | Should -Be 'HiddenChanges'
+        Invoke-TestGit $c.Work @('rev-parse', 'HEAD') | Should -Be $c.State.Head
+
+        Invoke-TestGit $c.Work @('update-index', '--no-skip-worktree', 'zz-hidden.txt') | Out-Null
+        (Invoke-PcaiFastForward -State $c.State).Action | Should -Be 'FastForwarded'
+        Invoke-TestGit $c.Work @('rev-parse', 'main') | Should -Be $c.State.Target
     }
 
     # Protects: identifiable failure when the current local origin cannot be fetched.

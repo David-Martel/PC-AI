@@ -27,14 +27,25 @@ The [repository discovery tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1)
 exercise both cases. The [review record](../../Tests/Unit/pcai-tooling-health-checkout-review.json)
 binds the new fixture to its source.
 
+Every installed copy uses the [fleet checkout preflight](../../Tools/GitOps/README.md#fleet-checkout-preflight).
+Its configuration can keep a deployment checkout report-only while regular
+developer checkouts receive the same verified fast-forward on each host. The
+installer publishes versioned bytes, so a source update reaches a scheduled
+monitor through the normal payload publication procedure below.
+
 The tooling check reads native subprocess stdout and stderr concurrently.
-Each stream can hold 262,144 UTF-16 code units. A larger response yields an
-output-limit failure, discards partial output and stops a still-running probe.
-The existing deadline also covers streams held open after the parent exits.
+Captured output can hold 262,144 UTF-16 code units per stream. A larger response
+yields an output-limit failure, discards partial output and stops a still-running
+probe. For Git index visibility, stdout is scanned in 8,192-code-unit chunks
+for hidden-entry tags and discarded as it is read. This supports clean checkouts
+with large indexes while keeping stderr bounded. The same deadline covers both
+streams, including streams held open after the parent exits.
 The [output tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1) exercise each
 stream, the exact boundary and ordinary tool help. The
 [output review](../../Tests/Unit/pcai-tooling-health-output-review.json)
-binds those checks to the source.
+binds those checks to the source. The
+[index stream review](../../Tests/Unit/pcai-tooling-health-index-stream-review.json)
+records the large clean checkout, hidden flag, and shared deadline controls.
 
 ## Install, run, remove
 

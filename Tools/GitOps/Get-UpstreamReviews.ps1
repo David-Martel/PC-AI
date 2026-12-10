@@ -47,7 +47,7 @@ if ($pulls.status -eq 'Available') {
         if ($reviews.status -eq 'Available') {
             foreach ($review in $reviews.value) {
                 if (-not $review.user.login -or -not $review.state) { $reviews.status = 'Unavailable'; $reviews.reason = 'Review metadata is incomplete.'; break }
-                if ($review.user.login -match 'copilot|gemini|jules|bot') { $items.Add(@{ source = "pr-review:$($review.user.login)"; severity = 'review'; title = "PR #$($pull.number) $($review.state)"; ref = $review.html_url }) }
+                if ($review.user.login -match 'copilot|gemini|bot') { $items.Add(@{ source = "pr-review:$($review.user.login)"; severity = 'review'; title = "PR #$($pull.number) $($review.state)"; ref = $review.html_url }) }
             }
         }
     }

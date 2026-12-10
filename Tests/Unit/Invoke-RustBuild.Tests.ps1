@@ -342,6 +342,32 @@ function Get-Command {
         }
     }
 
+    # Protects: format checks run through the build wrapper under dependency lock policies.
+    # Detects: cargo-fmt rejecting dependency flags, or the policy being disabled for dependency checks.
+    # Needs: pwsh, Pester and the staged inert Cargo recorder.
+    # Breadcrumb: Build.ps1 Invoke-RustInferenceQuality, Invoke-RustBuildCommand and Add-CargoDependencyFlags.
+    It 'keeps <Policy> dependency flags on checks and out of Cargo fmt' -ForEach @(
+        @{ Policy = 'locked'; Flag = '--locked' }, @{ Policy = 'frozen'; Flag = '--frozen' }
+    ) {
+        $oldDependency = $script:DependencyStrategy
+        $oldDisableCache = $env:PCAI_DISABLE_CACHE
+        try {
+            $script:DependencyStrategy = $Policy
+            $env:PCAI_DISABLE_CACHE = '0'
+            $log = Join-Path $TestDrive "cargo-fmt-$Policy.log"
+            $succeeded = Invoke-RustBuildCommand -Path $script:FixtureProject -CargoArgs @('fmt', '--all', '--check') -LogFile $log
+            $actual = @(Get-Content -LiteralPath $log | Where-Object { $_.StartsWith('PCAI_ARGV=') })
+            $succeeded | Should -BeTrue
+            $actual.Count | Should -Be 1
+            $actual[0] | Should -BeExactly 'PCAI_ARGV=["fmt","--all","--check"]'
+            $checkArgs = Add-CargoDependencyFlags -CargoArgs @('check', '--lib')
+            ($checkArgs -join ' ') | Should -BeExactly "check --lib $Flag"
+        } finally {
+            $script:DependencyStrategy = $oldDependency
+            $env:PCAI_DISABLE_CACHE = $oldDisableCache
+        }
+    }
+
     # Protects: existing direct -File callers can mix a bound subcommand with trailing flags.
     # Detects: silently accepting a command whose invalid feature flag never reaches Cargo.
     # Needs: profile-free pwsh child and the staged inert Cargo recorder.

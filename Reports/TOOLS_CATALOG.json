@@ -108,12 +108,6 @@
     "Description": ""
   },
   {
-    "Name": "Get-JulesPRStatus.ps1",
-    "Path": "C:\\codedev\\PC_AI\\Tools\\Get-JulesPRStatus.ps1",
-    "Synopsis": "",
-    "Description": ""
-  },
-  {
     "Name": "Get-PcaiDataServicesStatus.ps1",
     "Path": "C:\\codedev\\PC_AI\\Tools\\Get-PcaiDataServicesStatus.ps1",
     "Synopsis": "",
@@ -206,24 +200,6 @@
   {
     "Name": "Invoke-JanusGpuSmoke.ps1",
     "Path": "C:\\codedev\\PC_AI\\Tools\\Invoke-JanusGpuSmoke.ps1",
-    "Synopsis": "",
-    "Description": ""
-  },
-  {
-    "Name": "Invoke-JulesBatchReview.ps1",
-    "Path": "C:\\codedev\\PC_AI\\Tools\\Invoke-JulesBatchReview.ps1",
-    "Synopsis": "",
-    "Description": ""
-  },
-  {
-    "Name": "Invoke-JulesOrchestrator.ps1",
-    "Path": "C:\\codedev\\PC_AI\\Tools\\Invoke-JulesOrchestrator.ps1",
-    "Synopsis": "",
-    "Description": ""
-  },
-  {
-    "Name": "Invoke-JulesSession.ps1",
-    "Path": "C:\\codedev\\PC_AI\\Tools\\Invoke-JulesSession.ps1",
     "Synopsis": "",
     "Description": ""
   },

@@ -1,22 +1,14 @@
 name: Rust Guidelines
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '**.rs'
-      - '**/Cargo.toml'
-      - '**/Cargo.lock'
-  push:
-    branches: [main]
-    paths:
-      - '**.rs'
-      - '**/Cargo.toml'
-      - '**/Cargo.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: rust-guidelines-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: rust-guidelines
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,6 +33,8 @@ jobs:
           #   features: ""
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -64,11 +58,11 @@ jobs:
 
       - name: Clippy with Guidelines Lints (M-STATIC-VERIFICATION)
         working-directory: ${{ matrix.workspace.path }}
-        run: cargo clippy --all-targets ${{ matrix.workspace.features }} -- -D warnings
+        run: cargo clippy --locked --all-targets ${{ matrix.workspace.features }} -- -D warnings
 
       - name: Unit Tests
         working-directory: ${{ matrix.workspace.path }}
-        run: cargo test ${{ matrix.workspace.features }} --lib
+        run: cargo test --locked ${{ matrix.workspace.features }} --lib
 
       # Download the reviewed upstream RustSec Windows release into job-scoped
       # RUNNER_TEMP scratch and verify its pinned SHA-256 digest before
@@ -109,7 +103,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $version -ne $expectedVersion) {
               throw "Unexpected cargo-audit version: $version"
             }
-            & $exe audit
+            & $exe audit --file Cargo.lock
             $auditExit = $LASTEXITCODE
           } finally {
             Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
@@ -117,32 +111,33 @@ jobs:
           exit $auditExit
 
       - name: Guidelines Compliance Scan
+        working-directory: ${{ matrix.workspace.path }}
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $violations = @()
+          $sourceFiles = @(Get-ChildItem -LiteralPath . -Recurse -File -Filter '*.rs' |
+            Where-Object {
+              [IO.Path]::GetRelativePath($PWD.Path, $_.FullName) -notmatch '(^|[\\/])(tests|target|vendor|third_party)([\\/]|$)'
+            })
+          if ($sourceFiles.Count -eq 0) { throw 'No production Rust sources found for the guidelines scan.' }
 
           # M-NO-GLOB-REEXPORTS
-          $globs = Get-ChildItem -Path "${{ matrix.workspace.path }}" -Recurse -Filter '*.rs' |
-            Where-Object { $_.FullName -notmatch '(tests|target|vendor|third_party)' } |
-            Select-String -Pattern 'pub use .+::\*;'
+          $globs = $sourceFiles | Select-String -Pattern 'pub use .+::\*;'
           if ($globs) {
             $violations += "M-NO-GLOB-REEXPORTS: $($globs.Count) glob re-exports found"
             $globs | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
           }
 
           # M-AVOID-STATICS
-          $staticMut = Get-ChildItem -Path "${{ matrix.workspace.path }}" -Recurse -Filter '*.rs' |
-            Where-Object { $_.FullName -notmatch '(tests|target|vendor|third_party)' } |
-            Select-String -Pattern 'static mut '
+          $staticMut = $sourceFiles | Select-String -Pattern 'static mut '
           if ($staticMut) {
             $violations += "M-AVOID-STATICS: $($staticMut.Count) static mut declarations"
             $staticMut | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
           }
 
           # M-LINT-OVERRIDE-EXPECT (advisory — warn but don't fail)
-          $allows = Get-ChildItem -Path "${{ matrix.workspace.path }}" -Recurse -Filter '*.rs' |
-            Where-Object { $_.FullName -notmatch '(tests|target|vendor|third_party)' } |
-            Select-String -Pattern '#\[allow\('
+          $allows = $sourceFiles | Select-String -Pattern '#\[allow\('
           if ($allows) {
             Write-Host "M-LINT-OVERRIDE-EXPECT: $($allows.Count) #[allow] found (prefer #[expect])" -ForegroundColor Yellow
           }

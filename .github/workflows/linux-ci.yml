@@ -116,7 +116,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Module Pester -MinimumVersion 5.6.1
+          Import-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99
+          . ./Tests/Helpers/Get-PesterRunVerdict.ps1
           $files = Get-Content Tests/linux-ci-pester.txt |
             Where-Object { $_.Trim() -and -not $_.TrimStart().StartsWith('#') } |
             ForEach-Object { Join-Path 'Tests/Unit' $_.Trim() }
@@ -129,8 +130,11 @@ jobs:
           $config.TestResult.Enabled = $true
           $config.TestResult.OutputFormat = 'NUnit3'
           $config.TestResult.OutputPath = Join-Path $env:RUNNER_TEMP 'pester-linux.xml'
-          $config.Run.Exit = $true
-          Invoke-Pester -Configuration $config
+          # Pester's native exit can be zero for an entirely filtered or skipped run.
+          $config.Run.PassThru = $true
+          $result = Invoke-Pester -Configuration $config
+          $verdict = Get-PesterRunVerdict -Result $result
+          if (-not $verdict.Passed) { throw ($verdict.Violations -join "`n") }
 
       - name: PSScriptAnalyzer (errors fail the job)
         shell: pwsh

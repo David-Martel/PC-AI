@@ -384,45 +384,11 @@ For workstation hardening changes, update `boot.TODO.md`, the relevant
 `Reports\*.md` evidence summary, and any script comment-based help or Pester
 coverage in the same workstream.
 
-## Jules agent guidance
+## Code review
 
-Jules runs in a short-lived Ubuntu VM. Adapt accordingly:
-
-### Environment constraints
-- Use `pwsh` (not `powershell`) for PowerShell commands
-- Windows-only CIM/WMI cmdlets (`Get-CimInstance`, `Get-PnpDevice`) will fail — skip integration tests that require them
-- Rust builds work natively; C# builds require `dotnet` (pre-installed)
-- CUDA is not available in the VM — use `--no-default-features` for Rust crates that default to CUDA
-- The `bin/pcai_inference.dll` FFI DLL is Windows-only — skip FFI integration tests
-
-### What Jules should focus on
-- Rust code quality: clippy compliance, Microsoft Pragmatic Rust Guidelines, error handling
-- Unit test coverage: Rust `#[test]` and PowerShell Pester tests that don't require hardware
-- Code review: dead code, unnecessary clones, unsafe blocks, missing docs
-- Security: hardcoded values, Invoke-Expression usage, credential exposure
-- Performance: unnecessary allocations in hot paths, benchmark suggestions
-
-### What Jules should avoid
-- Modifying CUDA/GPU-specific code without understanding SM 89/120 constraints
-- Running full integration test suites (require Windows + GPU hardware)
-- Changing FFI function signatures (breaks C# P/Invoke + PowerShell bindings)
-- Refactoring the media pipeline tensor operations without benchmark data
-
-### Plan approval expectations
-Sessions dispatched by `Tools/Invoke-JulesBatchReview.ps1` use `requirePlanApproval: true` (opt out only with `-SkipPlanApproval`). `Tools/Invoke-JulesOrchestrator.ps1` runs a **keyword pre-screen** over plan step titles and descriptions — scope paths, test steps, `unwrap`/`unsafe` wording — and sends feedback when it fails. It does not read the plan's reasoning, so it never approves on its own: a passing plan waits for a deliberate approval (`Tools/Invoke-JulesSession.ps1 -Action Approve -SessionId <id>`) unless the orchestrator is run with `-AutoApprove`. A reviewer approving a plan should check:
-1. Does the plan modify files consistent with its stated goal?
-2. Does it add or update tests?
-3. Does it follow the benchmark-first principle (AGENTS.md section 1)?
-4. Are file modifications scoped (no unnecessary drive-by refactors)?
-
-Jules expires sessions whose plans wait too long (about 10 minutes), so review promptly or re-dispatch.
-
-The [Jules Review workflow](.github/workflows/jules-review.yml) starts on manual
-dispatch or when the repository owner applies the `jules` label. Issue text is
-fenced as untrusted data. Removing the former weekly sweep avoids three automatic
-Jules sessions and their review queue entries each week. The
-[workflow contract](Tests/Unit/Invoke-JulesOrchestrator.Tests.ps1) checks both
-supported launch routes and rejects a recurring trigger.
+Use the fleet merge autopilot and the repository CI checks for independent review.
+On Linux, use the documented portable test selectors and qualify Windows and GPU
+behavior on the appropriate fleet host.
 
 ### Code conventions
 - Rust: edition 2021, `cargo fmt` + `cargo clippy -- -D warnings`, see `[lints]` in Cargo.toml
@@ -432,4 +398,4 @@ supported launch routes and rejects a recurring trigger.
 - PR titles: under 70 characters, imperative mood
 
 ### File ownership (parallel sessions)
-When multiple Jules sessions run in parallel, each session owns specific files. Do not modify files outside your assigned scope. The orchestrator manages the File Ownership Matrix.
+Coordinate parallel changes through the agent bus and keep file ownership explicit.

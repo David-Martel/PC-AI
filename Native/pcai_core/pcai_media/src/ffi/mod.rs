@@ -1395,7 +1395,7 @@ fn discard_owned_staging(staged: &StagedFile) -> Option<io::Result<()>> {
     if !matches!(identity_of_file(&file), Ok(found) if found == staged.identity) {
         return None;
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: `file` keeps the validated handle live and the buffer is the
     // FILE_DISPOSITION_INFO required by the FileDispositionInfo class.
     let removed = unsafe {

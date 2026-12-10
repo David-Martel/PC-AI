@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "450540d1a2326f83bff8deaf9f8a55a8db54f251",
+  "hashConvention": "SHA-256 of UTF-8 LF file text. Each selector includes its leading rationale, the complete Pester It AST extent and the trailing LF.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1": "ea46e4603570fe0ad928f20a563c873f9a17b8bc1fb4c252f051315173f53fe9",
+    "Tests/Unit/PcaiLinkHealth.Tests.ps1": "d7294724a7b445d332840caaf74e32ad56ff71454810b17166511ca368153397",
+    "docs/usb4/link-health.md": "fd9137f43c0995dfb1d0f83f47d7a15e62ffddea3f6d3a8f870bcf3583a32380"
+  },
+  "reviewer": "/root/fleet_inventory",
+  "reviewerType": "independent Codex technical source reviewer",
+  "reviewedAtUtc": "2026-12-10",
+  "selectors": [
+    {
+      "selector": "registers the user task least-privileged with logon, USB4, network, resume and periodic triggers",
+      "sha256": "77983060365a315be97ab9f53ef5716bbdff691f78d135f50b8b96427a046176",
+      "codeUnderTest": "Get-PcaiTaskSpec",
+      "disposition": "keep",
+      "reviewScope": "The exact per-user LinkHealth definition keeps its existing least-privilege, trigger and action assertions and emits priority 6."
+    },
+    {
+      "selector": "can build the interactive-token fallback for hosts without the batch logon right",
+      "sha256": "b6dbb82fd924a7be2260835a5a183c172adc55e9598c94ad61c7171301a297c5",
+      "codeUnderTest": "Get-PcaiTaskSpec",
+      "disposition": "keep",
+      "reviewScope": "The ToolingHealth fallback definition uses the requested interactive token and emits priority 6."
+    },
+    {
+      "selector": "gives only the owner's SYSTEM task a boot trigger and Apply mode",
+      "sha256": "74cc81011462d855670c87d84164547c8bf34730e34137a123d53fda472ce509",
+      "codeUnderTest": "Get-PcaiTaskSpec",
+      "disposition": "keep",
+      "reviewScope": "The opt-in LinkHealthSystem definition retains its SYSTEM identity, boot delay and Apply action with priority 6."
+    },
+    {
+      "selector": "keeps priority 7 for task XML without an explicit priority",
+      "sha256": "7abb955c80a6916fb910dd63e2d2050ef98de74cc6e5c52001debb4479729136",
+      "codeUnderTest": "New-PcaiTaskXml",
+      "disposition": "keep",
+      "reviewScope": "Positive control for the existing default in a synthetic generic task definition."
+    },
+    {
+      "selector": "rejects a scheduler priority outside the XML range",
+      "sha256": "f223461d092db7aecf22a94ae9a145d2d18cc35530db5cb3a841dbd6547727fe",
+      "codeUnderTest": "New-PcaiTaskXml",
+      "disposition": "keep",
+      "reviewScope": "Priority 11 fails parameter validation before emitting XML. The fixture distinguishes invalid priority from a missing Priority parameter."
+    }
+  ],
+  "authorValidation": {
+    "dateUtc": "2026-12-10",
+    "before": "The three installed definitions emitted priority 7. The out-of-range selector saw NamedParameterNotFound instead of ParameterArgumentValidationError. The generic default-priority control passed.",
+    "afterWindows": "8 passed, 0 failed, 0 skipped in Trigger definitions, including all five priority controls.",
+    "afterUbuntuWsl": "8 passed, 0 failed, 0 skipped in Trigger definitions, including all five priority controls.",
+    "scope": "Pure task XML and neighboring portable fixtures. Native-bound scheduler mutation stubs recorded zero calls."
+  }
+}

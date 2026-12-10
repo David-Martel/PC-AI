@@ -1473,7 +1473,10 @@ function Invoke-PcaiLinkHealth {
             mode         = $RunMode
             dryRun       = [bool]$IsDryRun
             state        = $comparison.State
-            severity     = if ($rereg.State -in @('NeedsReregistration', 'ReregistrationFailed', 'ReregistrationIncomplete', 'Error') -or $planError -or $untrustedRoot -or $planWindow.State -notin @('Fresh', 'Missing') -or ($auto.Outcome -and -not $auto.Applied)) { 'warn' } else { Get-PcaiLinkHealthSeverity -State $comparison.State -Reachability $reach }
+            # A plan expires minutes after it is made (300 s cap), so an Expired window alone must not
+            # warn on an InSync link: expiry only blocks a new apply script and auto-apply
+            # (docs/usb4/link-health.md). Every other state, and a Future window, still warns.
+            severity     = if ($rereg.State -in @('NeedsReregistration', 'ReregistrationFailed', 'ReregistrationIncomplete', 'Error') -or $planError -or $untrustedRoot -or ($planWindow.State -notin @('Fresh', 'Missing') -and -not ($planWindow.State -eq 'Expired' -and $comparison.State -eq 'InSync')) -or ($auto.Outcome -and -not $auto.Applied)) { 'warn' } else { Get-PcaiLinkHealthSeverity -State $comparison.State -Reachability $reach }
             adapters     = $adapters
             plan         = [ordered]@{
                 path = $cfg.planPath; planId = $planId

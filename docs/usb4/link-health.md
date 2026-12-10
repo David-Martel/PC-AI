@@ -249,7 +249,10 @@ change creates a new adapter instance, re-applies it (Apply mode, same gates) or
 - Expired, future or malformed plan windows appear in `status.json` under `plan.validity`.
   Read-only comparison remains available for diagnosis. The watcher neither emits a fresh
   apply script nor attempts auto-apply until a current plan is supplied. The existing
-  journal and identity checks still govern owned rollback.
+  journal and identity checks still govern owned rollback. Plans expire within 300 s of
+  planning, so an `Expired` window alone does not raise severity when the link is `InSync`; it
+  still warns with any other state. A `Future` or malformed window always warns
+  ([test](../../Tests/Unit/PcaiLinkHealth.Tests.ps1), "reports … plan with … as severity").
 - The probe checks local egress and transport reachability. Use a pinned SSH host key
   and verify both directions for authenticated peer readiness.
 - The [Linux Pester allowlist](../../Tests/linux-ci-pester.txt) covers portable watcher

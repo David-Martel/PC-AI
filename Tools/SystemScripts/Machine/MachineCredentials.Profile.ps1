@@ -89,6 +89,19 @@ function global:Test-FleetRdpReadiness {
     MachineCredentials\Test-MachineRdpReadiness @PSBoundParameters
 }
 
+function global:Test-FleetMsaVerifier {
+    <#
+    .SYNOPSIS
+    Profile wrapper for MachineCredentials\Test-MachineMsaCachedVerifier (NTLM network logon with a negative control).
+    .EXAMPLE
+    Test-FleetMsaVerifier dtm-work-msa
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory, Position = 0)][Alias('Machine')][string]$Profile, [string[]]$ComputerName)
+    Import-Module (Join-Path $env:USERPROFILE '.machine\MachineCredentials.psm1') -Global -ErrorAction Stop
+    MachineCredentials\Test-MachineMsaCachedVerifier @PSBoundParameters
+}
+
 function global:Start-MinisforumDesktop {
     <#
     .SYNOPSIS

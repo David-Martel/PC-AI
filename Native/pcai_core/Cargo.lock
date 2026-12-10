@@ -4266,13 +4266,13 @@ dependencies = [
 
 [[package]]
 name = "ollama-rs"
-version = "0.3.6"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fed8739c37da731774bd5b39209bbd9b770f0c1d9a000c4b859c824badac3e8e"
+checksum = "c48d27d57d199f328c3c0a3c6c69aaec327d1b8437eabfa82e9262ab2276d3a9"
 dependencies = [
  "async-stream",
  "log",
- "reqwest 0.12.28",
+ "reqwest 0.13.1",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -4609,6 +4609,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
 ]

@@ -100,7 +100,7 @@ llm = { git = "https://github.com/rustformers/llama-rs.git", rev = "b11ffb14fde0
 mistralrs = "0.8.1"
 mistralrs-core = "0.8.1"
 rand = "0.10.2"
-ollama-rs = { version = "0.3.4", features = ["stream"] }
+ollama-rs = { version = "0.3.7", features = ["stream"] }
 schemars = "1.2.2"
 url = "2.5"
 

@@ -9,7 +9,7 @@
     "Tools/SystemScripts/Machine/MachineCredentials.psm1": "0b491ddb5209fd1300b009cf7a8c2abe5fc6e21e8b71ef77e0aca95b76fd7a65",
     "Tools/SystemScripts/Machine/RdpReadinessProbe.ps1": "0168a1d5d7f74b65770cc1780ec49d54add344692549605b7cc149bba76b9520",
     "Tests/Unit/MachineRdpTooling.Tests.ps1": "d51792ee597e512393e1aa7113513f5ab03c861aa7a17e31f16a650e1f2d7d03",
-    "docs/windows-fleet-rdp.md": "d82a933194273571a74cc066b117acf73404d270fc07a7f003e6b07ed6777c1a"
+    "docs/windows-fleet-capabilities.md": "ac516ff15e1a7cd0e6b4201a84c447c1a9f9a74ead38e603ea45876f8d5da461"
   },
   "selectors": [
     {

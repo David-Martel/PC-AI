@@ -24,7 +24,7 @@ Start-FleetDesktop dtm-work-msa
 |---|---|
 | [MachineCredentials.psm1](../Tools/SystemScripts/Machine/MachineCredentials.psm1) | Bitwarden credential helpers and the RDP functions below |
 | [MachineCredentials.Profile.ps1](../Tools/SystemScripts/Machine/MachineCredentials.Profile.ps1) | Profile wrappers (`Start-FleetDesktop`, `Test-FleetRdpReadiness`, `Test-FleetMsaVerifier`, ...) that import the module only when called |
-| [RdpReadinessProbe.ps1](../Tools/SystemScripts/Machine/RdpReadinessProbe.ps1) | Read-only host probe with membership flags, certificate expiry and console occupancy |
+| [RdpReadinessProbe.ps1](../Tools/SystemScripts/Machine/RdpReadinessProbe.ps1) | Read-only probe that runs on the host and prints one JSON object |
 | [rdp-credentials.example.json](../Tools/SystemScripts/Machine/rdp-credentials.example.json) | Manifest example with placeholder IDs and `<msa-email>` |
 | [Unlock-BwVault.ps1](../Tools/SystemScripts/Machine/Unlock-BwVault.ps1) | Vault unlock that `Invoke-MachineBwCommand` dot-sources |
 | [MachineRdpTooling.Tests.ps1](../Tests/Unit/MachineRdpTooling.Tests.ps1) | Unit tests; vault, Credential Manager, SSH and mstsc are mocked |
@@ -172,10 +172,8 @@ still works with `Get-MachineRdpCredential`.
    checks are RDP enabled, an enabled inbound RDP firewall rule, NLA, an MSA-linked `david`,
    `david` in Remote Desktop Users or Administrators, `fleet-rdp` enabled where it exists,
    `DisableRestrictedAdmin = 0` for MSA use, certificate expiry more than 30 days away, and
-   no one signed in at the console. An occupied or unknown console is a warning. Confirm
-   before connecting because a new session can lock or disconnect the current session.
-   The report returns occupancy and membership checks. It omits the console principal,
-   group member roster, and certificate subject.
+   no one signed in at the console. A console user is a warning: ask before connecting,
+   because the new session can lock or disconnect theirs.
 2. **Restricted Admin, with owner approval.** Run
    `Set-MachineRdpRestrictedAdmin -SshAlias <alias> -Enable -WhatIf`, then run it without
    `-WhatIf`. Keep the output: it records the previous value. `-Disable` removes the value

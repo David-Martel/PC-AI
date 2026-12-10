@@ -165,6 +165,12 @@ The acceleration layer follows a tiered fallback strategy:
 3. **PS7+ parallel** (ForEach-Object -Parallel) -- no external deps
 4. **Sequential PowerShell** -- universal compatibility
 
+The [compact native byte buffer](Native/pcai_core/pcai_core_lib/src/string.rs)
+owns its payload until `pcai_free_byte_buffer` releases it. Pass the original
+pointer and length back to that function. The
+[allocation layout test](Native/pcai_core/pcai_core_lib/tests/byte_buffer_layout.rs)
+covers buffers built from vectors with spare capacity, including empty ones.
+
 ## LLM Integration
 
 PC-AI works with local LLM providers. No cloud APIs required.
@@ -177,6 +183,9 @@ PC-AI works with local LLM providers. No cloud APIs required.
 | **Ollama** | External | CUDA/ROCm | Drop-in, auto-detected |
 | **LM Studio** | External | CUDA | OpenAI-compatible API |
 | **vLLM** | External (Docker) | CUDA | High-throughput serving |
+
+[Native Ollama runner](Native/pcai_core/pcai_ollama_rs/README.md) documents the
+tool-calling request and response contract.
 
 ### FunctionGemma Router
 

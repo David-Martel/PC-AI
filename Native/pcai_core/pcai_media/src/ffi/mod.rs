@@ -1395,7 +1395,7 @@ fn discard_owned_staging(staged: &StagedFile) -> Option<io::Result<()>> {
     if !matches!(identity_of_file(&file), Ok(found) if found == staged.identity) {
         return None;
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: `file` keeps the validated handle live and the buffer is the
     // FILE_DISPOSITION_INFO required by the FileDispositionInfo class.
     let removed = unsafe {
@@ -4270,16 +4270,118 @@ mod tests {
             .to_string()
     }
 
+    /// Establish an inheritable DACL without depending on the runner's temp directory.
+    #[cfg(windows)]
+    fn inherited_acl_fixture() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().expect("create Windows ACL fixture");
+        // An explicit inheritable ACE must be removed along with inherited ones.
+        let seed = std::process::Command::new("icacls")
+            .arg(directory.path())
+            .args(["/grant:r", "*S-1-5-11:(OI)(IO)(RX)"])
+            .output()
+            .expect("seed an extra explicit ACE in the Windows ACL fixture");
+        assert!(seed.status.success(), "could not seed the fixture ACL: {seed:?}");
+        replace_fixture_dacl(directory.path());
+        directory
+    }
+
+    #[cfg(windows)]
+    fn replace_fixture_dacl(directory: &Path) {
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW, SDDL_REVISION_1,
+            SE_FILE_OBJECT,
+        };
+        use windows_sys::Win32::Security::{
+            GetSecurityDescriptorDacl, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        };
+
+        // Owner and SYSTEM retain full control. Builtin Users gets a distinct read
+        // ACE only on fixture files. Install the entire protected DACL because
+        // icacls /grant:r preserves explicit entries for other principals.
+        let sddl: Vec<u16> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)(A;OIIO;FR;;;BU)"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated and `descriptor` receives a LocalAlloc buffer on success.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(converted, 0, "convert fixture DACL: {}", io::Error::last_os_error());
+
+        let mut name = wide_path(directory);
+        // SAFETY: `descriptor` remains valid through the call that uses its DACL, and `name`
+        // is NUL-terminated. The descriptor is freed exactly once before handling the result.
+        let result = unsafe {
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut acl = std::ptr::null_mut();
+            let read = GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted);
+            let result = if read == 0 {
+                Err(io::Error::last_os_error())
+            } else if present == 0 || acl.is_null() {
+                Err(io::Error::other("missing fixture DACL"))
+            } else {
+                let status = SetNamedSecurityInfoW(
+                    name.as_mut_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    acl,
+                    std::ptr::null_mut(),
+                );
+                if status == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::from_raw_os_error(status as i32))
+                }
+            };
+            LocalFree(descriptor);
+            result
+        };
+        result.expect("replace the Windows ACL fixture's complete DACL");
+    }
+
+    #[cfg(windows)]
+    fn inherited_acl_control(directory: &Path) -> Vec<String> {
+        let control = directory.join("control.bin");
+        fs::write(&control, ORIGINAL).unwrap();
+        let entries = acl_entries(&acl_listing(&control));
+        assert_eq!(
+            entries.len(),
+            3,
+            "the sibling inherited all three fixture grants: {entries:?}"
+        );
+        assert_eq!(
+            entries.iter().filter(|entry| entry.ends_with(":(I)(F)")).count(),
+            2,
+            "the sibling inherited both full control grants: {entries:?}"
+        );
+        assert_eq!(
+            entries.iter().filter(|entry| entry.ends_with(":(I)(R)")).count(),
+            1,
+            "the sibling inherited the fixture's read grant: {entries:?}"
+        );
+        entries
+    }
+
     // Protects: replacing an existing file whose ACL was explicitly restricted keeps that
     //   ACL (ReplaceFileW merges it) instead of leaving the new file with the directory's
     //   inherited ACL.
     // Detects: a plain rename of the staged file over the destination.
-    // Needs: Windows with icacls on PATH; the test restricts its own temp file only.
+    // Needs: Windows with icacls on PATH; the test sets ACLs inside its own temp directory.
     #[cfg(windows)]
     #[test]
     fn test_publish_keeps_the_existing_destinations_explicit_acl() {
         let _serial = serialize_global_state();
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = inherited_acl_fixture();
         let dest = tmp.path().join("private.png");
         fs::write(&dest, ORIGINAL).unwrap();
         let user = std::env::var("USERNAME").expect("USERNAME is set");
@@ -4294,9 +4396,7 @@ mod tests {
 
         // Positive control: a fresh file in the same directory inherits the directory ACL,
         // so a plain rename of a staged file would differ from `before`.
-        let control = tmp.path().join("control.png");
-        fs::write(&control, ORIGINAL).unwrap();
-        assert!(acl_listing(&control).contains("(I)"), "control must inherit");
+        assert_ne!(acl_entries(&before), inherited_acl_control(tmp.path()));
 
         write_image_atomically(&image::RgbImage::new(2, 2), &dest).expect("publish");
         assert_eq!(image::open(&dest).unwrap().width(), 2, "the file was replaced");
@@ -4439,12 +4539,13 @@ mod tests {
     //   DACL is protected (no inherited entries) and names only the owner and SYSTEM.
     // Detects: a staging file that inherits the directory's ACL, which would expose a
     //   half-written image during encoding even when the destination is restricted.
-    // Needs: Windows with icacls on PATH; reads the staging ACL before any publish.
+    // Needs: Windows with icacls on PATH and an inheritable fixture DACL; reads
+    //   the staging ACL before any publish.
     #[cfg(windows)]
     #[test]
     fn test_staging_file_acl_is_private_before_publish() {
         let _serial = serialize_global_state();
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = inherited_acl_fixture();
         let dest = tmp.path().join("out.png");
         let staged = stage_image(&image::RgbImage::new(1, 1), &dest, encode_for(&dest)).expect("stage");
         let listing = acl_listing(&staged);
@@ -4461,9 +4562,7 @@ mod tests {
         );
 
         // Positive control: an ordinary new file in the same directory inherits entries.
-        let control = tmp.path().join("control.bin");
-        fs::write(&control, ORIGINAL).unwrap();
-        assert!(acl_listing(&control).contains("(I)"), "control must inherit");
+        assert_ne!(acl_entries(&listing), inherited_acl_control(tmp.path()));
         fs::remove_file(&staged).unwrap();
     }
 
@@ -4506,18 +4605,17 @@ mod tests {
     // Protects: a brand-new output gets the directory's inherited ACL, exactly what a plain
     //   File::create would have produced, not the private staging ACL.
     // Detects: a new file left owner/SYSTEM-only after the rename.
-    // Needs: Windows with icacls on PATH.
+    // Needs: Windows with icacls on PATH and an inheritable fixture DACL.
     #[cfg(windows)]
     #[test]
     fn test_new_destination_gets_the_directorys_inherited_acl() {
         let _serial = serialize_global_state();
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let control = tmp.path().join("control.png");
-        fs::write(&control, ORIGINAL).unwrap();
+        let tmp = inherited_acl_fixture();
+        let control_acl = inherited_acl_control(tmp.path());
         let dest = tmp.path().join("new.png");
         write_image_atomically(&image::RgbImage::new(2, 2), &dest).expect("publish");
         assert_eq!(image::open(&dest).unwrap().width(), 2);
-        assert_eq!(acl_entries(&acl_listing(&dest)), acl_entries(&acl_listing(&control)));
+        assert_eq!(acl_entries(&acl_listing(&dest)), control_acl);
     }
 
     // Protects: when the replace step fails (for example the merge of the destination's

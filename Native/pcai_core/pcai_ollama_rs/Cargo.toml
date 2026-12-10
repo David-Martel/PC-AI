@@ -17,6 +17,7 @@ ollama-rs.workspace = true
 schemars.workspace = true
 url.workspace = true
 mimalloc = "0.1"
+tempfile = "3.27"
 
 
 [lints]

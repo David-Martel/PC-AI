@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "c698d2c6b66bce5c5b7e5e9a4636f5c88795dd3e",
+  "hashConvention": "SHA-256 of UTF-8 LF source files and exact Pester It command AST extent.",
+  "sourceBindings": {
+    "Modules/PC-AI.Common/Module-Common.ps1": "3f40fc0264cce873f4d4a91c09541e65f2697c662e6c735d161187e92275eab5",
+    "Tests/Unit/AccelerationProbeRoot.Tests.ps1": "1fc236beadf87c7a41e7f06b5a27a1ad23e8cbdedd245a9bc5788facd66ea729"
+  },
+  "selectors": [
+    {
+      "selector": "handles a missing direct core without scanning external tools",
+      "source": "Tests/Unit/AccelerationProbeRoot.Tests.ps1",
+      "sha256": "c8363cbc1613bdc157f4e60582e25eb28bc4efd902bc78765d607ab03f50a1ba",
+      "reviewer": "codex-p1gen9-pcai-aot",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-10T18:31:12.2801918Z",
+      "disposition": "keep",
+      "reviewScope": "Verified unchanged discovery path and both direct missing-DLL outcomes. Counting the full probe call catches a regression to external tool enumeration."
+    }
+  ]
+}

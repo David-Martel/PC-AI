@@ -142,7 +142,7 @@ function Get-BioDbStamp {
 $sid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
 $acct = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WinBio\AccountInfo\$sid"
 $bioBefore = @(Get-BioDbStamp)
-$lastBioBefore = (Get-ItemProperty $acct -ErrorAction SilentlyContinue).LastBioUseTime
+$lastBioBefore = Get-RegistryValueOrNull -Path $acct -Name 'LastBioUseTime'   # absent for PIN-only users
 
 $uvpaa = $false
 [void][PcaiHello.WebAuthnProbe]::WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable([ref]$uvpaa)
@@ -194,7 +194,7 @@ $bioWrites = @(foreach ($b in $bioAfter) {
         $prev = $bioBefore | Where-Object Name -eq $b.Name
         if (-not $prev -or $prev.Written -ne $b.Written) { "$($b.Name) written $($b.Written.ToString('HH:mm:ss'))" }
     })
-$lastBioAfter = (Get-ItemProperty $acct -ErrorAction SilentlyContinue).LastBioUseTime
+$lastBioAfter = Get-RegistryValueOrNull -Path $acct -Name 'LastBioUseTime'
 $bioUsed = ($null -ne $lastBioAfter -and $lastBioAfter -ne $lastBioBefore)
 
 Start-Sleep -Seconds 2   # let the services flush the completion events

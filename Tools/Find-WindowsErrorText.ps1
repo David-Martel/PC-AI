@@ -12,7 +12,7 @@ passkey fault. This tool points FormatMessage at DLL message tables directly:
 
   1. the known Hello/WebAuthn table in Tools\HelloDiagnostics.psm1;
   2. a fast path over winbio, webauthn, ngcsvc, cryptngc, ncrypt and kernelbase;
-  3. only if both miss (or -Full is given), every DLL in System32 (about a minute).
+  3. only if both miss (or -Full is given), every DLL in System32 (about 4,000 files; a few seconds).
 
 DLLs are loaded as data files (LOAD_LIBRARY_AS_DATAFILE | AS_IMAGE_RESOURCE), so
 no DLL code runs. Read-only; writes nothing.
@@ -76,8 +76,10 @@ if ($known) { $results.Add([pscustomobject]@{ HResult = $known.HResult; Dll = "(
 $fast = @(Find-WindowsErrorText -HResult $HResult -FastOnly)
 foreach ($r in $fast) { $results.Add($r) }
 if ($Full -or $results.Count -eq 0) {
-    Write-Host 'Scanning every System32 DLL message table (about a minute)...' -ForegroundColor DarkGray
-    foreach ($r in @(Find-WindowsErrorText -HResult $HResult)) {
+    Write-Host 'Scanning every System32 DLL message table...' -ForegroundColor DarkGray
+    # -Full: without it the module returns at the first fast-path hit, which is
+    # exactly what -Full is meant to look past.
+    foreach ($r in @(Find-WindowsErrorText -HResult $HResult -Full)) {
         if (-not ($results | Where-Object { $_.Dll -eq $r.Dll })) { $results.Add($r) }
     }
 }

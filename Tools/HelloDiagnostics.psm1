@@ -129,16 +129,20 @@ function Find-WindowsErrorText {
     facilities. Component codes such as WinBio's 0x8009804x live only in the
     owning DLL's message table, so FormatMessage has to be pointed at that DLL.
     The fast path tries the DLLs that own the Hello/WebAuthn/crypto ranges; the
-    full scan (every System32 DLL, about a minute) runs only when that misses.
-    Each hit is returned with the DLL that defined it, because the same number
-    can mean different things in different tables.
+    full scan (every System32 DLL, a few seconds) runs only when that misses,
+    or always with -Full. Each hit is returned with the DLL that defined it,
+    because the same number can mean different things in different tables.
     .PARAMETER FastOnly
     Search only the known Hello/WebAuthn/crypto DLLs.
+    .PARAMETER Full
+    Scan every DLL even when the fast path already found text, to list every
+    table that defines the code.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$HResult,
         [switch]$FastOnly,
+        [switch]$Full,
         [string[]]$FastDll = @('winbio.dll', 'webauthn.dll', 'ngcsvc.dll', 'cryptngc.dll', 'ncrypt.dll', 'kernelbase.dll'),
         [string]$SystemDirectory = [Environment]::SystemDirectory
     )
@@ -176,10 +180,10 @@ public static class MessageTable {
         }
     }
     $fast = @(& $search ($FastDll | ForEach-Object { Join-Path $SystemDirectory $_ }))
-    if ($fast.Count -gt 0 -or $FastOnly) { return $fast }
+    if ($FastOnly -or ($fast.Count -gt 0 -and -not $Full)) { return $fast }
     $all = Get-ChildItem -LiteralPath $SystemDirectory -Filter '*.dll' -File -ErrorAction SilentlyContinue |
         Where-Object { $FastDll -notcontains $_.Name } | Select-Object -ExpandProperty FullName
-    @(& $search $all) | Sort-Object Dll, Text -Unique
+    @($fast) + @(& $search $all) | Sort-Object Dll, Text -Unique
 }
 
 function Get-RpIdHashName {
@@ -488,7 +492,14 @@ function ConvertFrom-SdevTable {
     $result.Revision = $Bytes[8]
     $result.OemId = [Text.Encoding]::ASCII.GetString($Bytes, 10, 6).Trim([char]0, ' ')
     $result.OemTableId = [Text.Encoding]::ASCII.GetString($Bytes, 16, 8).Trim([char]0, ' ')
-    $end = [Math]::Min([int]$result.Length, $Bytes.Length)
+    # The header Length is a firmware-controlled uint32: compare it as [long] so
+    # 0xFFFFFFFF cannot overflow, and refuse a Length shorter than the header or
+    # longer than the buffer instead of quietly clamping it.
+    if ([long]$result.Length -lt 36 -or [long]$result.Length -gt [long]$Bytes.Length) {
+        $result.Malformed = $true
+        return [pscustomobject]$result
+    }
+    $end = [int]$result.Length
     $entries = [System.Collections.Generic.List[object]]::new()
     $off = 36
     while ($off + 4 -le $end) {
@@ -520,6 +531,9 @@ function ConvertFrom-SdevTable {
         $entries.Add([pscustomobject]$entry)
         $off += $len
     }
+    # Bytes inside Length that no entry header covers mean the table and the
+    # parser disagree about the layout.
+    if ($off -lt $end) { $result.Malformed = $true }
     $result.Entries = @($entries)
     [pscustomobject]$result
 }
@@ -646,7 +660,30 @@ function Get-EssCameraReadiness {
     [pscustomobject]@{ IsFault = $isFault; Reasons = @($reasons); LikelyFix = $fix }
 }
 
-Export-ModuleMember -Function ConvertTo-HResult, Format-HResult, Get-KnownHResult, Find-WindowsErrorText,
+function Get-RegistryValueOrNull {
+    <#
+    .SYNOPSIS
+    Reads one registry value, or returns $null when the key or the value is absent.
+    .DESCRIPTION
+    Why: `(Get-ItemProperty $key).Name` throws PropertyNotFoundStrict under
+    Set-StrictMode -Version Latest when either is missing, even with
+    -ErrorAction SilentlyContinue. Invoke-PasskeyProbe read WinBio's
+    LastBioUseTime that way and died for PIN-only users and before the first
+    biometric use.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Name)
+    try {
+        $item = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop
+    } catch {
+        return $null
+    }
+    $prop = $item.PSObject.Properties[$Name]
+    if ($null -eq $prop) { return $null }
+    return $prop.Value
+}
+
+Export-ModuleMember -Function ConvertTo-HResult, Format-HResult, Get-KnownHResult, Find-WindowsErrorText, Get-RegistryValueOrNull,
     Get-RpIdHashName, Get-PassportKeyClass, Get-HelloContainerSummary, ConvertFrom-EssStateMessage,
     Get-WinBioFactorName, Get-WinBioVsmGap, ConvertFrom-W32tmStatus, ConvertFrom-W32tmStripchart,
     Get-NgcAssertionSummary, Test-DevCapSecureDevice, ConvertFrom-SdevTable, Get-SystemFirmwareTableBytes,

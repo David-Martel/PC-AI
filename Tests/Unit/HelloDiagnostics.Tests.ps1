@@ -12,7 +12,7 @@ is SHA-256("google.com"), which is public.
 
 BeforeAll {
     $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-    Import-Module (Join-Path $script:RepoRoot 'Tools\HelloDiagnostics.psm1') -Force
+    Import-Module (Join-Path $script:RepoRoot 'Tools' 'HelloDiagnostics.psm1') -Force
 
     $script:Sid = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
     $script:Container = '00000000-0000-0000-0000-00000000c0de'
@@ -317,6 +317,46 @@ Describe 'ESS readiness: SDEV, SECUREDEVICE, BIOS and filter binding' -Tag 'Unit
         (ConvertFrom-SdevTable -Bytes ([Text.Encoding]::ASCII.GetBytes('XXXX' + ('0' * 40)))).Malformed | Should -BeTrue
     }
 
+    Context 'header Length that disagrees with the buffer' {
+        # Why: the header Length is a uint32 the firmware controls. A cast to [int]
+        # overflowed on 0xFFFFFFFF, and a Length shorter than the header, longer
+        # than the buffer, or leaving bytes no entry accounts for was accepted
+        # silently. Each must read as Malformed so the report says UNKNOWN
+        # instead of a confident secure-device list (review on PR #524).
+        BeforeAll {
+            function Set-SdevLength([byte[]]$Bytes, [uint32]$Length) {
+                $copy = [byte[]]$Bytes.Clone()
+                [BitConverter]::GetBytes($Length).CopyTo($copy, 4)
+                , $copy
+            }
+        }
+
+        It 'the well-formed fixture is not malformed (positive control)' {
+            (ConvertFrom-SdevTable -Bytes $script:SdevBytes).Malformed | Should -BeFalse
+        }
+
+        It 'flags Length 0xFFFFFFFF without throwing' {
+            $b = Set-SdevLength $script:SdevBytes ([uint32]::MaxValue)
+            { ConvertFrom-SdevTable -Bytes $b } | Should -Not -Throw
+            (ConvertFrom-SdevTable -Bytes $b).Malformed | Should -BeTrue
+        }
+
+        It 'flags a Length shorter than the 36-byte header' {
+            (ConvertFrom-SdevTable -Bytes (Set-SdevLength $script:SdevBytes 20)).Malformed | Should -BeTrue
+        }
+
+        It 'flags a Length longer than the buffer' {
+            $b = Set-SdevLength $script:SdevBytes ([uint32]($script:SdevBytes.Length + 10))
+            (ConvertFrom-SdevTable -Bytes $b).Malformed | Should -BeTrue
+        }
+
+        It 'flags trailing bytes inside Length that no entry accounts for' {
+            $b = [byte[]]($script:SdevBytes + [byte[]](0xAA, 0xBB))
+            $b = Set-SdevLength $b ([uint32]$b.Length)
+            (ConvertFrom-SdevTable -Bytes $b).Malformed | Should -BeTrue
+        }
+    }
+
     It 'tests the CM_DEVCAP_SECUREDEVICE bit (0x400) and nothing else' {
         # 0xA4 is the IR camera's real capability value with EWBS=Disable.
         Test-DevCapSecureDevice -Capabilities 0xA4 | Should -BeFalse
@@ -379,29 +419,94 @@ Describe 'Find-WindowsErrorText' -Tag 'Unit' -Skip:(-not $IsWindows) {
         $r = @(Find-WindowsErrorText -HResult '0x80098044' -FastOnly)
         ($r | Where-Object Dll -eq 'winbio.dll').Text | Should -Match 'ticket'
     }
+
+    It '-Full scans every DLL even when the fast path already matched' {
+        # Why: -Full used to return as soon as a fast-path DLL matched, so the
+        # promised full scan never ran (review on PR #524). Two copies of
+        # winbio.dll in a private directory keep this to seconds, not a minute:
+        # the fast list names one, and only a real full scan finds the other.
+        $sys = Join-Path ([Environment]::SystemDirectory) 'winbio.dll'
+        $dir = Join-Path $TestDrive 'sys'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        Copy-Item -LiteralPath $sys -Destination (Join-Path $dir 'winbio.dll')
+        Copy-Item -LiteralPath $sys -Destination (Join-Path $dir 'winbio-copy.dll')
+        $culture = [Globalization.CultureInfo]::CurrentUICulture.Name
+        $mui = Join-Path ([Environment]::SystemDirectory) $culture 'winbio.dll.mui'
+        if (Test-Path -LiteralPath $mui) {
+            $muiDir = Join-Path $dir $culture
+            New-Item -ItemType Directory -Path $muiDir | Out-Null
+            Copy-Item -LiteralPath $mui -Destination (Join-Path $muiDir 'winbio.dll.mui')
+            Copy-Item -LiteralPath $mui -Destination (Join-Path $muiDir 'winbio-copy.dll.mui')
+        }
+
+        $fast = @(Find-WindowsErrorText -HResult '0x80098044' -FastDll 'winbio.dll' -SystemDirectory $dir)
+        @($fast.Dll) | Should -Be @('winbio.dll') -Because 'without -Full a fast-path hit ends the search (positive control)'
+        $full = @(Find-WindowsErrorText -HResult '0x80098044' -FastDll 'winbio.dll' -SystemDirectory $dir -Full)
+        @($full.Dll | Sort-Object) | Should -Be @('winbio-copy.dll', 'winbio.dll')
+    }
+
+    It 'the script passes -Full through to the module function' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'Tools' 'Find-WindowsErrorText.ps1'), [ref]$null, [ref]$null)
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Find-WindowsErrorText' }, $true))
+        $calls.Count | Should -BeGreaterThan 0 -Because 'positive control: the module calls must be visible'
+        $withFull = @($calls | Where-Object { @($_.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Full' }).Count -gt 0 })
+        $withFull.Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Get-RegistryValueOrNull' -Tag 'Unit' -Skip:(-not $IsWindows) {
+    # Why: the probe read WinBio's LastBioUseTime as
+    # (Get-ItemProperty $key).LastBioUseTime. Under Set-StrictMode -Version Latest
+    # that throws PropertyNotFoundStrict when the AccountInfo key or the value is
+    # absent: PIN-only users, or before the first biometric use (review on PR #524).
+    BeforeAll {
+        New-Item -Path 'TestRegistry:\acct' | Out-Null
+        New-ItemProperty -Path 'TestRegistry:\acct' -Name 'Present' -Value 42 -PropertyType DWord | Out-Null
+    }
+
+    It 'returns the value when it exists (positive control)' {
+        Set-StrictMode -Version Latest
+        Get-RegistryValueOrNull -Path 'TestRegistry:\acct' -Name 'Present' | Should -Be 42
+    }
+
+    It 'returns $null for a missing value under StrictMode' {
+        Set-StrictMode -Version Latest
+        Get-RegistryValueOrNull -Path 'TestRegistry:\acct' -Name 'LastBioUseTime' | Should -BeNullOrEmpty
+    }
+
+    It 'returns $null for a missing key under StrictMode' {
+        Set-StrictMode -Version Latest
+        Get-RegistryValueOrNull -Path 'TestRegistry:\no-such-key' -Name 'LastBioUseTime' | Should -BeNullOrEmpty
+    }
+
+    It 'Invoke-PasskeyProbe reads LastBioUseTime only through the safe helper' {
+        $text = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'Tools' 'Invoke-PasskeyProbe.ps1') -Raw
+        $text | Should -Match "Get-RegistryValueOrNull[^\r\n]*-Name 'LastBioUseTime'" -Because 'positive control: the safe read must be present'
+        $text | Should -Not -Match '\)\.LastBioUseTime\b'
+    }
 }
 
 Describe 'Hello/passkey tool scripts' -Tag 'Unit' {
     BeforeAll {
         $script:Tools = 'Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1', 'Test-HardwareHealth.ps1' |
-            ForEach-Object { Join-Path $script:RepoRoot "Tools\$_" }
+            ForEach-Object { Join-Path $script:RepoRoot 'Tools' $_ }
     }
 
     It 'parses without error: <_>' -ForEach @('Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1', 'Test-HardwareHealth.ps1', 'Get-SecureDeviceState.ps1', 'HelloDiagnostics.psm1') {
         $errors = $null
-        [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot "Tools\$_"), [ref]$null, [ref]$errors)
+        [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'Tools' $_), [ref]$null, [ref]$errors)
         @($errors) | Should -BeNullOrEmpty
     }
 
     It 'prints help for --help without side effects: <_>' -ForEach @('Invoke-PasskeyProbe.ps1', 'Find-WindowsErrorText.ps1', 'Test-TimeSync.ps1', 'Get-SecureDeviceState.ps1') {
-        $out = & pwsh -NoLogo -NoProfile -File (Join-Path $script:RepoRoot "Tools\$_") '--help' 2>&1
+        $out = & pwsh -NoLogo -NoProfile -File (Join-Path $script:RepoRoot 'Tools' $_) '--help' 2>&1
         ($out | Out-String) | Should -Match 'SYNOPSIS'
     }
 
     It 'Invoke-PasskeyProbe -DryRun shows no prompt and writes nothing' {
         # The probe raises an interactive Windows Security prompt; DryRun must not.
         $dir = Join-Path $TestDrive 'probe-out'
-        $out = & pwsh -NoLogo -NoProfile -File (Join-Path $script:RepoRoot 'Tools\Invoke-PasskeyProbe.ps1') -Label t -OutDir $dir -DryRun 2>&1
+        $out = & pwsh -NoLogo -NoProfile -File (Join-Path $script:RepoRoot 'Tools' 'Invoke-PasskeyProbe.ps1') -Label t -OutDir $dir -DryRun 2>&1
         $LASTEXITCODE | Should -Be 0
         ($out | Out-String) | Should -Match 'DRY RUN'
         Test-Path -LiteralPath $dir | Should -BeFalse
@@ -409,7 +514,7 @@ Describe 'Hello/passkey tool scripts' -Tag 'Unit' {
 
     It 'Test-TimeSync only queries w32tm - never configures or resyncs it' {
         # The remedy text tells a human to run /config and /resync; the tool itself must not.
-        $path = Join-Path $script:RepoRoot 'Tools\Test-TimeSync.ps1'
+        $path = Join-Path $script:RepoRoot 'Tools' 'Test-TimeSync.ps1'
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
         $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and
                     $n.CommandElements[0].Extent.Text -eq '$w32tm' }, $true))
@@ -427,13 +532,13 @@ Describe 'Hello/passkey tool scripts' -Tag 'Unit' {
         # EWBS is reported, and named as the likely fix, but flipping it is a human
         # decision in F1 setup. Lenovo exposes SetBiosSetting/SaveBiosSettings via
         # WMI methods, so any WMI/CIM method call is forbidden here.
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot "Tools\$_"), [ref]$null, [ref]$null)
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:RepoRoot 'Tools' $_), [ref]$null, [ref]$null)
         $invoked = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
             ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
         $invoked | Should -Contain 'Get-CimInstance' -Because 'positive control: the BIOS read must be visible to this check'
         foreach ($f in 'Invoke-CimMethod', 'Invoke-WmiMethod', 'Set-CimInstance', 'Set-WmiInstance') {
             $invoked | Should -Not -Contain $f
         }
-        (Get-Content -LiteralPath (Join-Path $script:RepoRoot "Tools\$_") -Raw) | Should -Not -Match '\.(SetBiosSetting|SaveBiosSettings)\('
+        (Get-Content -LiteralPath (Join-Path $script:RepoRoot 'Tools' $_) -Raw) | Should -Not -Match '\.(SetBiosSetting|SaveBiosSettings)\('
     }
 }

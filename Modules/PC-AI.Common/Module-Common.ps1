@@ -112,13 +112,7 @@ function Get-PcaiNonEmptyCandidates {
     )
 }
 
-function Get-PcaiAccelerationProbe {
-    [CmdletBinding()]
-    [OutputType([PSCustomObject])]
-    param(
-        [switch]$IncludeToolPaths
-    )
-
+function Get-PcaiNativeProbeLocation {
     $manifestPath = Resolve-PcaiAccelerationManifestPath
     $moduleRoot = if ($manifestPath) { Split-Path -Parent $manifestPath } else { $null }
     $repoRoot = $null
@@ -166,6 +160,22 @@ function Get-PcaiAccelerationProbe {
         }
     }
 
+    [PSCustomObject]@{
+        ManifestPath = $manifestPath
+        RepoRoot     = $repoRoot
+        NativeRoot   = $nativeRoot
+    }
+}
+
+function Get-PcaiAccelerationProbe {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [switch]$IncludeToolPaths
+    )
+
+    $location = Get-PcaiNativeProbeLocation
+    $nativeRoot = $location.NativeRoot
     $toolSearchRoots = @(
         (Join-Path $env:USERPROFILE '.cargo\bin'),
         (Join-Path $env:USERPROFILE 'bin'),
@@ -209,11 +219,11 @@ function Get-PcaiAccelerationProbe {
 
     [PSCustomObject]@{
         Timestamp          = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-        RepoRoot           = $repoRoot
+        RepoRoot           = $location.RepoRoot
         PowerShell7OrNewer = [bool]($PSVersionTable.PSVersion.Major -ge 7)
         AccelerationModule = [PSCustomObject]@{
-            ManifestPath = $manifestPath
-            Available    = [bool]$manifestPath
+            ManifestPath = $location.ManifestPath
+            Available    = [bool]$location.ManifestPath
         }
         Native             = [PSCustomObject]@{
             Root          = $nativeRoot
@@ -278,8 +288,7 @@ function Get-PcaiDirectCoreProbe {
         [string]$SampleText = 'The quick brown fox jumps over the lazy dog.'
     )
 
-    $probe = Get-PcaiAccelerationProbe
-    $nativeRoot = $probe.Native.Root
+    $nativeRoot = (Get-PcaiNativeProbeLocation).NativeRoot
     $coreDllPath = if ($nativeRoot) { Join-Path $nativeRoot 'pcai_core_lib.dll' } else { $null }
 
     if (-not $coreDllPath -or -not (Test-Path -LiteralPath $coreDllPath)) {
@@ -335,8 +344,7 @@ function Get-PcaiDirectTokenEstimate {
         [string]$Text
     )
 
-    $probe = Get-PcaiAccelerationProbe
-    $nativeRoot = $probe.Native.Root
+    $nativeRoot = (Get-PcaiNativeProbeLocation).NativeRoot
     $coreDllPath = if ($nativeRoot) { Join-Path $nativeRoot 'pcai_core_lib.dll' } else { $null }
 
     if (-not $coreDllPath -or -not (Test-Path -LiteralPath $coreDllPath)) {

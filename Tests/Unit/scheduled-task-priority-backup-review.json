@@ -6,7 +6,7 @@
     "source": { "path": "Tools/Set-ScheduledTaskPriority.ps1", "sha256": "5230b17c587c41841f896f6ce15b42969210fab9b7b47740d1ff69dccfa7d0b3" },
     "installer": { "path": "Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1", "sha256": "9964a3a23e3c27a9cd210d4ec98249d3476a8d5921776384f0e0387ebe742bcd" },
     "policy": { "path": "Config/scheduled-tasks/priority-policy.json", "sha256": "a96a53a7b88bce03b1c552c729ece168e44c419fec362e2224bd311f6c2fbea3" },
-    "priority_tests": { "path": "Tests/Unit/ScheduledTaskPriority.Tests.ps1", "sha256": "8519312b0d020c922a77754dbf18492d47b7a72645343d7254e37263e3c3618d" },
+    "priority_tests": { "path": "Tests/Unit/ScheduledTaskPriority.Tests.ps1", "sha256": "a622a535e1b19491e07fada83de19ed4dcb96f85d9a9bd62b2e10138380ca48a" },
     "backup_tests": { "path": "Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1", "sha256": "2c0ab0741faad567d7eb1f97955e98194f40c984e297d3fbbd09cac99340ef58" }
   },
   "independent_review": {
@@ -15,27 +15,37 @@
     "reviewed_utc": "2026-12-10",
     "scope": "Compared the exact reviewed source and fixture files. Verified the backup controls for exact task binding, immutable first publication, old-name collisions, refusal of unrelated or legacy XML, and retained rollback custody. The HostLocal disposition covers the default discovery gate only. No Windows scheduler was used for review."
   },
+  "portable_priority_review": {
+    "reviewer": "/root/fleet_inventory",
+    "reviewer_type": "independent Codex technical source review",
+    "reviewed_utc": "2026-12-10",
+    "reviewed_base_commit": "c6d6d3134bcdddb7c82b41da6c0c76a184e76afa",
+    "scope": "Verified the named installer XML priority fixtures, the exact policy names and priority/schema/rationale/uniqueness/path-syntax checks, and the disposable input/help controls. Scheduler calls were outside the review scope."
+  },
   "reviews": [
     {
       "path_key": "priority_tests",
       "selector": "Installer task definitions carry the watchdog priority",
       "selector_sha256": "bbbe4aad9ad344fa35469a9eacea8776d8af3dd47f70a62dcbd7c04285ccce7e",
-      "disposition": "unreviewed",
+      "disposition": "keep",
+      "review_ref": "portable_priority_review",
       "author_validation": "All six installer XML fixtures passed on Windows and Ubuntu under WSL."
     },
     {
       "path_key": "priority_tests",
       "selector": "Priority policy file",
       "selector_sha256": "7a0136d3825e2dadfb80d0a88e36c6afc328558cb4362491e5257b34cfe03acd",
-      "disposition": "unreviewed",
+      "disposition": "keep",
+      "review_ref": "portable_priority_review",
       "author_validation": "All three policy definitions passed on Windows and Ubuntu under WSL."
     },
     {
       "path_key": "priority_tests",
       "selector": "Set-ScheduledTaskPriority.ps1 input checks",
-      "selector_sha256": "c96481ca6921f1204f074b64aa0bc66278c254937b0e66a35ce71930f688b471",
-      "disposition": "unreviewed",
-      "author_validation": "All five input and help cases passed on Windows and Ubuntu under WSL."
+      "selector_sha256": "a7b1762edce611161496c245df1871d544b955d29967f15a8d88f6598ec3a072",
+      "disposition": "keep",
+      "review_ref": "portable_priority_review",
+      "author_validation": "All five input and help cases passed on Windows and Ubuntu under WSL. Removing the mutual-exclusion check made only the conflicting-flags assertion fail. The disposable backup sentinel retained its hash, and the control recorded zero scheduler fallback calls. The unchanged production source passed again."
     },
     {
       "path_key": "priority_tests",

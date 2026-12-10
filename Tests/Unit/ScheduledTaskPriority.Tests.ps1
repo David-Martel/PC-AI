@@ -72,8 +72,14 @@ Describe 'Set-ScheduledTaskPriority.ps1 input checks' -Tag 'Unit', 'Portable' {
     # Selectors: every input and help case in this group.
     # Protects: rejecting invalid invocation or policy inputs before scheduler access.
     # Detects: an unsupported schema, invalid priority, absent rationale, conflicting mode, or broken help.
-    # Needs: PowerShell 7 and Pester TestDrive.
+    # Needs: PowerShell 7, scheduler command stubs and Pester TestDrive.
     # Breadcrumb: Tools/Set-ScheduledTaskPriority.ps1 CLI and policy validation.
+    BeforeAll {
+        function Get-ScheduledTask { throw 'Unexpected scheduler lookup in an input validation test' }
+        function Export-ScheduledTask { throw 'Unexpected scheduler export in an input validation test' }
+        function Set-ScheduledTask { throw 'Unexpected scheduler mutation in an input validation test' }
+    }
+
     It 'rejects a priority above 10' {
         $p = Join-Path $TestDrive 'bad.json'
         '{"schemaVersion":1,"tasks":[{"path":"\\","name":"X","priority":11,"reason":"r"}]}' | Set-Content $p
@@ -90,7 +96,20 @@ Describe 'Set-ScheduledTaskPriority.ps1 input checks' -Tag 'Unit', 'Portable' {
         { & $script:Tool -PolicyPath $p } | Should -Throw '*schemaVersion*'
     }
     It 'refuses -Apply together with -Revert' {
-        { & $script:Tool -Apply -Revert } | Should -Throw '*mutually exclusive*'
+        $p = Join-Path $TestDrive 'conflicting-modes.json'
+        '{"schemaVersion":1,"tasks":[]}' | Set-Content -LiteralPath $p
+        $backups = Join-Path $TestDrive 'conflicting-modes-backups'
+        $null = New-Item -ItemType Directory -Path $backups
+        $sentinel = Join-Path $backups 'fixture.txt'
+        Set-Content -LiteralPath $sentinel -Value 'preserve this fixture'
+        $original = (Get-FileHash -LiteralPath $sentinel).Hash
+
+        try {
+            { & $script:Tool -PolicyPath $p -BackupDir $backups -Apply -Revert } | Should -Throw '*mutually exclusive*'
+        } finally {
+            @(Get-ChildItem -LiteralPath $backups -Force).Count | Should -Be 1
+            (Get-FileHash -LiteralPath $sentinel).Hash | Should -Be $original
+        }
     }
     It 'prints help for --help without touching any task' {
         (& $script:Tool '--help' | Out-String) | Should -Match 'Applies \(or reverts\)'

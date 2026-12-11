@@ -184,7 +184,7 @@ Each is a separate change so it can be reviewed and rolled back alone:
 
 1. `pcai-tb resolve <host> [--service]` and `connect` read the inventory: candidates come from the host's routes for the detected location, in priority order, each gated by its probe. This replaces the path classes hard-wired in `ssh_connect.rs` and implements the `Resolve-FleetPath -Host -Service` shape sketched in the private `ROAMING_ACCESS_RESEARCH_PLAN.md`.
 2. `ssh-config` renders from the inventory, reproducing the LAN-first stopgap (`config.lan-first`) as generated output.
-3. The RDP, SMB and Wake-on-LAN launchers read ports and MACs from the inventory.
+3. The RDP, SMB and Wake-on-LAN launchers read ports and MACs from the inventory. Every SMB drive mapping on the fleet is currently pinned to an IP address; [fleet SMB shares](fleet-smb-shares.md) lists them.
 4. The other host tables are generated from, or checked against, the inventory and then removed.
 
 ## Limits

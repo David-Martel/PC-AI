@@ -159,9 +159,9 @@ use the NUC scratch share for disposable transfers.
 
 | Item | Setting | Revert |
 | --- | --- | --- |
-| Share on dtm-super-nuc | `fleet-bulk` at `C:\fleet-bulk` (Samsung 990 PRO 2 TB, about 380 GB free), full access for `dtm-super-nuc\david` only, caching off | `Remove-SmbShare fleet-bulk` (the folder and its data stay) |
+| Share on dtm-super-nuc | `fleet-bulk` at `C:\fleet-bulk` (Samsung 990 PRO 2 TB, about 380 GB free), full access for `dtm-super-nuc\david`, caching off. A Read grant for `dtm-super-nuc\fleet-rdp` was added on 2026-12-10 to restore SMB access, since dtm-p1gen9's saved credential for this host is `fleet-rdp` | `Remove-SmbShare fleet-bulk` (the folder and its data stay); `Revoke-SmbShareAccess -Name fleet-bulk -AccountName 'DTM-SUPER-NUC\fleet-rdp' -Force` removes only the Read grant |
 | Firewall on dtm-super-nuc | `PCAI-FleetBulk-SMB-USB4`: TCP 445 on Ethernet 3 from the dtm-p1gen9 /30 only; `PCAI-FleetBulk-SMB-Tailnet`: TCP 445 on Tailscale from the tailnet range | `Remove-NetFirewallRule -Name PCAI-FleetBulk-SMB-*` |
-| Mapping on dtm-p1gen9 | `net use N: \\dtm-super-nuc\fleet-bulk /persistent:yes`, using the stored `dtm-super-nuc` credential | `net use N: /delete` |
+| Mapping on dtm-p1gen9 | `net use N: \\dtm-super-nuc\fleet-bulk /persistent:yes`, using the stored `dtm-super-nuc` credential. The mapping was absent on 2026-12-11 (no drive and no persistent entry); see [fleet SMB shares](../networking/fleet-smb-shares.md) | `net use N: /delete` |
 | Route pinning on dtm-p1gen9 | `New-SmbMultichannelConstraint -ServerName dtm-super-nuc -InterfaceAlias <USB4 adapter>` | `Remove-SmbMultichannelConstraint -ServerName dtm-super-nuc` |
 | Address on dtm-p1gen9 | dtm-p1gen9's half of the /30, on the USB4 adapter | `Get-NetIPAddress -InterfaceAlias <USB4 adapter> -PrefixOrigin Manual -PrefixLength 30 \| Remove-NetIPAddress` |
 | Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `~/.machine/Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |

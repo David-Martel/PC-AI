@@ -1,0 +1,52 @@
+{
+  "schema": "pcai.fleet-paths/1",
+  "notes": "Synthetic fixture for the fleet-inventory importer tests. Documentation ranges and example.invalid names only; 100.127.254.0/24 stands in for tailnet addresses because RFC 5737 has no CGNAT block.",
+  "gateways": [
+    {
+      "name": "example-home-gateway",
+      "ip": "192.0.2.1",
+      "mac": "00-00-5E-00-53-01",
+      "probePorts": [443],
+      "notes": "Synthetic."
+    }
+  ],
+  "hosts": {
+    "example-desktop": {
+      "tailnet": "100.127.254.1",
+      "magicDns": "example-desktop.tailnet.example.invalid",
+      "lan": ["192.0.2.10"],
+      "services": { "ssh": { "ports": [22] }, "rdp": { "ports": [3389] } }
+    },
+    "example-server": {
+      "tailnet": "100.127.254.2",
+      "magicDns": "example-server.tailnet.example.invalid",
+      "lan": ["192.0.2.20"],
+      "services": { "ssh": { "ports": [22] } },
+      "notes": "Matches a thunderbolt-peers entry named example-srv through its alias."
+    },
+    "example-gated": {
+      "tailnet": "100.127.254.3",
+      "magicDns": "example-gated.tailnet.example.invalid",
+      "preferredLan": "192.0.2.30",
+      "lan": ["198.51.100.133", "192.0.2.30"],
+      "services": {
+        "ssh": { "ports": [31415, 22] },
+        "agentbus": { "ports": [8400], "via": ["tailnet"] }
+      }
+    },
+    "example-nas": {
+      "tailnet": null,
+      "magicDns": null,
+      "lan": ["192.0.2.202"],
+      "services": { "ssh": { "ports": [22] }, "https": { "ports": [443, 8080] } },
+      "notes": "Only in fleet-paths."
+    },
+    "example-roamer": {
+      "tailnet": "100.127.254.5",
+      "magicDns": "example-roamer.tailnet.example.invalid",
+      "lan": [],
+      "services": { "ssh": { "ports": [22] } },
+      "notes": "Empty lan is a statement: no LAN route."
+    }
+  }
+}

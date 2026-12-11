@@ -1,0 +1,26 @@
+# Synthetic nodes.yml in the shape of headscale-ops inventory/nodes.yml. Example names only.
+nodes:
+  - name: example-desktop
+    role: operator
+    os: windows
+    tailnet_name: example-desktop.tailnet.example.invalid
+  - name: example-server
+    role: server
+    os: linux
+    tailnet_name: example-server.tailnet.example.invalid
+  - name: example-gated
+    role: operator
+    os: windows
+    tailnet_name: example-gated.tailnet.example.invalid
+  # The NAS node is named after its appliance hostname, not the inventory name.
+  - name: nas-example-node
+    role: subnet-router
+    expected_accept_routes: false
+    advertised_routes:
+      - 192.0.2.0/24
+    os: linux
+    tailnet_name: example-nas.tailnet.example.invalid
+  - name: example-roamer
+    role: operator
+    os: windows
+    tailnet_name: example-roamer.tailnet.example.invalid

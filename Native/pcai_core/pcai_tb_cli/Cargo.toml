@@ -24,6 +24,8 @@ path = "src/lib.rs"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# JSON Schema for the fleet inventory is generated from the Rust types.
+schemars.workspace = true
 sha2.workspace = true
 # HMAC-SHA1 for hashed known_hosts names (same digest 0.10 family as sha2).
 sha1 = "0.11"

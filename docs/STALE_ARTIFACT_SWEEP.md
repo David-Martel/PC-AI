@@ -63,6 +63,8 @@ Docker is report-only (`-Category Docker`): it lists dangling images and anonymo
 
 Apply takes its policy from the command line and the host, never from the report file (the codex review of the first version found that it trusted the report's roots and ages). The allowed roots (`-Roots`, default the host's dev folders), the temp folders and both age thresholds are fixed by the caller. For every item Apply checks, in order: the path lies under an allowed root (or is a direct child of an allowed temp folder); no reparse point lies between the root and the item; a fresh scan of the allowed locations finds the item again and still classes it `regenerable`; the directory's file ID equals the one the report recorded; the owner is this user, Administrators or SYSTEM; the rename succeeds (no open handle) and the renamed object still has that file ID, otherwise it is renamed back. Inside the tree it clears only the read-only bit, keeps anything with the SYSTEM attribute, keeps a hardlinked file that has a name outside the tree, and removes junctions as links. Kept entries make the item `partial` and the exit code 3, as does any entry refused for being outside the roots. `-WhatIf` runs every check and the scan but renames, deletes, logs and creates nothing, in both modes.
 
+Apply requires the report item to carry a hexadecimal `DirKey` that matches the identity from the fresh scan. An item with a missing or malformed key is skipped. Generate a fresh report before applying a candidate whose identity was unavailable. The [Windows regression](../Tests/Unit/StaleArtifactSweep.Tests.ps1) exercises these checks in preview mode with a matching identity as its positive control.
+
 ## What it does not do
 
 * It does not touch `rustup` toolchains, .NET SDKs or uv Pythons. The first sweep checked the candidates and every one was pinned by a `rust-toolchain.toml`, a runner document or a manifest. Use each tool's own uninstall after reading its pins.
@@ -78,6 +80,6 @@ On a volume with VSS, deleting converts used space into shadow storage, so a fre
 
 ## Output contract
 
-Report JSON, schema `pcai.stale-sweep/1`: `host`, `generatedUtc`, `minAgeDays`, `tempMinAgeDays`, `roots`, `categories`, `totals`, `docker`, `items[]` (each with `Category`, `Kind`, `Path`, `Class`, `ReclaimGB`, `SharedGB`, `IdleDays`, `Score`).
+Report JSON, schema `pcai.stale-sweep/1`: `host`, `generatedUtc`, `minAgeDays`, `tempMinAgeDays`, `roots`, `categories`, `totals`, `docker`, `items[]` (each with `Category`, `Kind`, `Path`, `DirKey`, `Class`, `ReclaimGB`, `SharedGB`, `IdleDays`, `Score`).
 Exit codes: 0 success, 2 invalid usage (no report, report older than 14 days, wrong schema, report from another host), 3 Apply finished with a failed or partial item.
 Apply writes one JSON line per item to `apply-<host>-<id>.jsonl` next to the reports.

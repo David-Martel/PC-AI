@@ -671,7 +671,8 @@ function Remove-StaleArtifact {
         elseif (-not $isTemp -and -not (Test-SweepAncestry -Path $it.Path -Roots $Roots)) { $row.Result = 'refused: a reparse point lies between the root and the item' }
         elseif (-not $cur) { $row.Result = 'skipped: no longer a candidate' }
         elseif ($cur.Class -ne 'regenerable') { $row.Result = "skipped: class is now $($cur.Class)" }
-        elseif ($it.PSObject.Properties['DirKey'] -and $it.DirKey -and $cur.DirKey -ne $it.DirKey) { $row.Result = 'skipped: not the object the report named (identity changed)' }
+        elseif (-not $it.PSObject.Properties['DirKey'] -or $it.DirKey -isnot [string] -or $it.DirKey -notmatch '\A[0-9a-f]{1,16}\z') { $row.Result = 'skipped: report object identity is missing or invalid' }
+        elseif ($cur.DirKey -ne $it.DirKey) { $row.Result = 'skipped: not the object the report named (identity changed)' }
         elseif (-not (Test-SweepOwner -Path $it.Path)) { $row.Result = 'skipped: owner is not this user or an administrator group' }
         elseif (-not $PSCmdlet.ShouldProcess($it.Path, 'Remove')) { $row.Result = 'whatif' }
         else {

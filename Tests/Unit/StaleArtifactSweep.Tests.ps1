@@ -17,13 +17,13 @@
 #>
 
 BeforeDiscovery {
-    $script:OnWindows = ($env:OS -eq 'Windows_NT')
+    $script:OnWindows = ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT)
 }
 
 BeforeAll {
     $script:MachineDir = Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine'
     if (-not (Test-Path (Join-Path $script:MachineDir 'StaleArtifactSweep.psm1'))) { $script:MachineDir = $PSScriptRoot }
-    if ($env:OS -eq 'Windows_NT') {
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         Import-Module (Join-Path $script:MachineDir 'StaleArtifactSweep.psm1') -Force
         $script:Git = (Get-Command git -ErrorAction Stop).Source
         $script:Pwsh = (Get-Process -Id $PID).Path
@@ -61,7 +61,7 @@ BeforeAll {
 }
 
 AfterAll {
-    if ($env:OS -eq 'Windows_NT') {
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         # Remove junctions first so nothing is deleted through them.
         Get-ChildItem $script:Root -Recurse -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Attributes -band 'ReparsePoint' } | ForEach-Object { cmd /c rmdir "`"$($_.FullName)`"" | Out-Null }
         Remove-Item $script:Root -Recurse -Force -ErrorAction SilentlyContinue
@@ -390,6 +390,26 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$rootWithLink\hop\behind-link\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
         $res = @(Remove-StaleArtifact -Items $forged -Roots $rootWithLink -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
         $res[0].Result | Should -BeLike 'refused: a reparse point*'
+        Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'requires a recorded object identity even when the candidate still qualifies' {
+        # Why: a missing, empty or non-string key cannot bind the report to the filesystem object.
+        # Use WhatIf so the negative control can detect an accepted item without deleting it.
+        $dir = Join-Path $script:Root 'unbound-area'; New-Item -ItemType Directory $dir | Out-Null
+        $repo = New-FixtureRepo -Name 'unbound' -IgnoreTarget -Under $dir
+        $params = @{ Roots = $dir; MinAgeDays = 30; Now = $script:Now; ProcessCommandLine = @() }
+        $items = @(Find-StaleBuildOutput @params | Where-Object Class -eq 'regenerable')
+        $items.Count | Should -Be 1
+        $item = $items[0]
+        $item.DirKey | Should -Not -BeNullOrEmpty
+        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'whatif'
+
+        $item.DirKey = ''
+        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
+        $item.DirKey = @('123', '456')
+        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
+        $item.PSObject.Properties.Remove('DirKey')
+        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
         Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
     }
     It 'skips when the path now names a different object than the report saw' {

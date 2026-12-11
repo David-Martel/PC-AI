@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "5f498d6f34f0c76093ab1cc3fbe49d9ef181296a",
+  "reviewedAtUtc": "2026-12-11",
+  "reviewer": "/root/pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1": "1ec895981e61cef32729c0577c7b7085c5bdc1daf0eb7b226614e85e7a3603e1",
+    "Tests/Unit/StaleArtifactSweep.Tests.ps1": "0f25332b15b5ac2c44af0190db46c32f482b4eeb5475ba84579ded64b6e3d33b",
+    "docs/STALE_ARTIFACT_SWEEP.md": "9043306c9921b3661aa4139a303a17f0fb5378d98f2021c665f41bc18625c936"
+  },
+  "selectors": [
+    {
+      "selector": "requires a recorded object identity even when the candidate still qualifies",
+      "sha256": "912bf5e2b2100abf3658918b94f75759e34058d3656641f3b49af3e4e6579779",
+      "protects": "The report item's binding to the object identified by the current scan.",
+      "detects": "The removal path accepts an empty, non-string, or missing DirKey from a report.",
+      "needs": "Windows, PowerShell, Pester, Git, and an isolated fixture with a scannable file identity.",
+      "breadcrumb": "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1",
+      "disposition": "keep",
+      "reviewScope": "The input admits a hexadecimal string in the scanner's format and requires equality with the fresh scan before ShouldProcess or rename. The fixture confirms a matching identity reaches WhatIf and rejects the other inputs in preview. This review covers report-key admission."
+    }
+  ],
+  "validation": {
+    "baseline": "On Windows the published module returned whatif for an empty report key and failed the expected refusal assertion.",
+    "candidate": "On Windows with PowerShell 7.6.7 and Pester 5.9.2, the identity selector and the existing different-object selector passed with zero skips. The Windows gate uses the runtime platform and both selectors ran with the OS environment variable absent.",
+    "positiveControl": "The original report item with the key from the fresh scan returns whatif and its fixture file remains present."
+  }
+}

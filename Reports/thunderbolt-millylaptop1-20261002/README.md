@@ -70,11 +70,11 @@ its service is inactive and port 5201 has no listener. Python, NetworkManager
 and bolt were already available. Windows iperf3 3.21 is available. LAN
 SSH worked before the firmware reboot and has recovered afterward.
 No owned Thunderbolt NetworkManager profile or
-172.31.240.* address has been activated while peer hardware is missing.
+enrolled Thunderbolt address has been activated while peer hardware is missing.
 
 Maintained entrypoint: `Tools/Invoke-ThunderboltNetworking.ps1 -Mode LinuxPeer`.
 The helper lives in `Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1`.
-`Config/thunderbolt-peers.json` contains separate isolated /30 profiles:
+At the time, the peer registry listed two isolated /30 profiles:
 
 | Peer | Windows endpoint | Linux endpoint | MTU | Current status |
 | --- | --- | --- | --- | --- |

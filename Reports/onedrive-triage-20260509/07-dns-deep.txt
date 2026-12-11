@@ -61,7 +61,7 @@ Server:  unifi.dtmventures.com
 Address:  192.0.2.14
 
 Name:    ln-0001.ln-msedge.net
-Addresses:  2001:db8:3::1
+Addresses:  2620:1ec:50::11
 	  150.171.22.11
 Aliases:  d.docs.live.net
 	  common-afdrk.fe.1drv.com
@@ -115,7 +115,7 @@ Merged configuration:
   240.0.0.0/4
   255.255.255.255/32 (DHCP Broadcast)
   fe80::/10 (IPv6 Link Local)
-  fd00:db8:1::1/8
+  fd00::/8
   ff01::/16
   ff02::/16
   ff03::/16

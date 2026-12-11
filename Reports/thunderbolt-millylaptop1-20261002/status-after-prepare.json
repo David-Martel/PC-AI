@@ -72,9 +72,9 @@
         "addr_info": [
           {
             "family": "inet",
-            "local": "35.3.41.148",
-            "prefixlen": 16,
-            "broadcast": "35.3.255.255",
+            "local": "198.51.100.148",
+            "prefixlen": 24,
+            "broadcast": "198.51.100.255",
             "scope": "global",
             "dynamic": true,
             "noprefixroute": true,
@@ -125,18 +125,18 @@
       },
       {
         "dst": "default",
-        "gateway": "35.3.0.1",
+        "gateway": "198.51.100.129",
         "dev": "wlp0s20f3",
         "protocol": "dhcp",
         "metric": 600,
         "flags": []
       },
       {
-        "dst": "35.3.0.0/16",
+        "dst": "198.51.100.0/24",
         "dev": "wlp0s20f3",
         "protocol": "kernel",
         "scope": "link",
-        "prefsrc": "35.3.41.148",
+        "prefsrc": "198.51.100.148",
         "metric": 600,
         "flags": []
       },
@@ -158,22 +158,22 @@
       },
       {
         "type": "local",
-        "dst": "35.3.41.148",
+        "dst": "198.51.100.148",
         "dev": "wlp0s20f3",
         "table": "local",
         "protocol": "kernel",
         "scope": "host",
-        "prefsrc": "35.3.41.148",
+        "prefsrc": "198.51.100.148",
         "flags": []
       },
       {
         "type": "broadcast",
-        "dst": "35.3.255.255",
+        "dst": "198.51.100.255",
         "dev": "wlp0s20f3",
         "table": "local",
         "protocol": "kernel",
         "scope": "link",
-        "prefsrc": "35.3.41.148",
+        "prefsrc": "198.51.100.148",
         "flags": []
       },
       {

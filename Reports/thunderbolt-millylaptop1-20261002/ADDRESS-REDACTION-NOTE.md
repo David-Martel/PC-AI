@@ -4,6 +4,7 @@ On 2026-12-10 the host addresses in this report were replaced with documentation
 (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), IPv6 from RFC 3849 (2001:db8::/32, plus fd00:db8::/32 and
 fe80::5e:53:N for ULA and link-local roles) and MAC addresses from RFC 7042 (00:00:5E:00:53:xx). One real address
 maps to one placeholder across every report changed in that commit, so a flow that crosses two files still reads as
-one flow. Findings, timings, counters and structure are as captured; only the address values differ, so do not use
+one flow. The Wi-Fi example uses a /24 so its addresses, route and broadcast fit one documentation block.
+Findings, timings and counters are as captured. Do not use
 them as real endpoints. Real host addresses live in local configuration, not in this repository; see
 [`docs/usb4/peer-networking.md`](../../docs/usb4/peer-networking.md) for where the peer registry is read from.

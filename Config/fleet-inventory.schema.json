@@ -231,11 +231,8 @@
           "type": "integer"
         },
         "routeOrderDefault": {
-          "description": "Default order of route kinds, first dialled first. The tailnet is a fallback only (owner\nruling 2026-12-10), so it must come after every LAN-family kind and after `usb4`.",
-          "items": {
-            "$ref": "#/$defs/RouteKind"
-          },
-          "type": "array"
+          "$ref": "#/$defs/RouteOrder",
+          "description": "Default route order per location. Used to give routes their priorities (the importer does);\neach route's own `priority` is what resolution follows."
         }
       },
       "required": [
@@ -343,6 +340,31 @@
           "type": "string"
         }
       ]
+    },
+    "RouteOrder": {
+      "additionalProperties": false,
+      "description": "Default order of route kinds per location, first dialled first (owner ruling 2026-12-10).",
+      "properties": {
+        "away": {
+          "description": "Away: `usb4` if cabled, then the direct tailnet first, then `jump` and `cloudflare-tunnel`.\nBare LAN names are not tried away from home, so no LAN kind may appear here.",
+          "items": {
+            "$ref": "#/$defs/RouteKind"
+          },
+          "type": "array"
+        },
+        "home": {
+          "description": "At home: `usb4`, the same-segment LAN (`lan10g` before `lan`), the routed LAN (`iot`), `jump`,\nand the tailnet last, a fallback only.",
+          "items": {
+            "$ref": "#/$defs/RouteKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "home",
+        "away"
+      ],
+      "type": "object"
     },
     "Service": {
       "additionalProperties": false,

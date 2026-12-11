@@ -15,23 +15,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -54,23 +54,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -93,23 +93,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -132,23 +132,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -171,23 +171,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -210,23 +210,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -249,23 +249,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -288,23 +288,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -327,23 +327,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -366,23 +366,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -405,23 +405,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -444,23 +444,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -483,23 +483,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -522,23 +522,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -561,23 +561,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -600,23 +600,23 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -643,23 +643,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -686,23 +686,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -729,23 +729,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -772,23 +772,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -815,23 +815,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -858,23 +858,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -901,23 +901,23 @@
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",

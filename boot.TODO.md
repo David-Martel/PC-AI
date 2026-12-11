@@ -1425,6 +1425,9 @@ pwsh -File Tools\Test-ScheduledTaskHealth.ps1 -LocalOnly -FailOnIssue -OutputJso
 - [x] `CloudCache-MountWatchdog` — its 15-minute repetition never armed, because
   a repetition pattern arms only when its trigger fires and the task was
   registered after boot. Now armed at install time.
+- [ ] Qualify the [watchdog priority policy](docs/scheduled-tasks/PRIORITY.md) on a
+  Windows host using a throwaway task. Check priority readback and rollback before
+  applying it to the tasks named in the policy.
 - [ ] **`AgentHubRunner` has no trigger and cannot self-start** (dead since
   2026-08-04, `0x41306`). Decide whether it should run as a Windows service or
   carry a boot trigger. Note `agent-bus health` passing refers to the AgentHub

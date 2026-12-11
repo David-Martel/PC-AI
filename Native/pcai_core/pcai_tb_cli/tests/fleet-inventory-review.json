@@ -1,0 +1,933 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 bytes with CRLF converted to LF",
+  "author": "claude-fleet-inventory",
+  "guide": "docs/networking/fleet-inventory.md",
+  "reviews": [
+    {
+      "selector": "inventory::tests::example_is_valid_and_round_trips",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::committed_schema_matches_the_types",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::each_invalid_case_is_rejected_with_its_code",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::tailnet_ahead_of_lan_is_allowed_only_with_an_override_or_disjoint_locations",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::parse_rejects_unknown_kinds_and_fields_and_accepts_a_bom",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::load_fails_closed_for_missing_directory_and_oversized_input",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::retired_names_match_by_first_label_and_suffix",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::name_and_mac_syntax",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_reports_every_conflict_and_writes_nothing_without_a_preference",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_prefer_resolves_each_conflict_and_yields_a_valid_inventory",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_preserves_gateways_priorities_services_and_node_ids",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_ambiguous_match_is_never_resolved_by_preference",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_refuses_retired_hosts_in_either_input",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_rejects_wrong_schema_and_unreadable_inputs",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::committed_synthetic_files_contain_only_documentation_values",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::import_names_an_address_claimed_by_another_host",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "6bc8962526d88f44d0c5d7cb65fc41b03ed81cae9b020c48f64d0ae859479032"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::validate_accepts_the_example_with_a_stable_result_shape",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::validate_rejects_broken_files_with_exit_1_and_a_code",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::show_prints_a_host_by_alias_and_fails_cleanly",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::usage_errors_exit_2_with_empty_stdout",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::schema_subcommand_matches_the_committed_schema",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::import_reports_conflicts_then_writes_only_when_a_side_is_chosen",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::import_refuses_a_retired_host_and_writes_nothing",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "6cf9b84ccecf7bebe34f3a79c87de75b99c253ddac6a50cc75ed2ba42525f13d"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "c126c4364af0648715ee9969760e6768b0b325a5a60f585bf759b102ab591e63"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "dfe5a2691584a7e483826bc772ff85e641aacbe1a0819f33eb0fc44d0aed7d20"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "0835369a13c9a23d62de04b90d513068c39e1f205b3c1cf3a78460b04f13fe1e"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "bcf63a84f37cda178dffabc4bc4167178c2856d082f8c4160a774b40674eaab6"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+        }
+      ]
+    }
+  ]
+}

@@ -65,6 +65,8 @@ Apply takes its policy from the command line and the host, never from the report
 
 Apply requires the report item to carry a hexadecimal `DirKey` that matches the identity from the fresh scan. An item with a missing or malformed key is skipped. Generate a fresh report before applying a candidate whose identity was unavailable. The [Windows regression](../Tests/Unit/StaleArtifactSweep.Tests.ps1) exercises these checks in preview mode with a matching identity as its positive control.
 
+Apply takes one Windows process inventory after the read-only build and temp scans, before checking candidates for removal. It skips eligible items named in process command lines or executable paths. A failed query or a snapshot with no usable command lines or executable paths causes every candidate to be refused with exit code 3. The CLI accepts `-SkipProcessScan` only in Report mode. The [Windows process inventory fixtures](../Tests/Unit/StaleArtifactSweep.Tests.ps1) cover query errors, empty results, a successful preview, a process appearing during discovery, and rejection of the Report-only switch.
+
 ## What it does not do
 
 * It does not touch `rustup` toolchains, .NET SDKs or uv Pythons. The first sweep checked the candidates and every one was pinned by a `rust-toolchain.toml`, a runner document or a manifest. Use each tool's own uninstall after reading its pins.

@@ -25,6 +25,9 @@ BeforeAll {
     if (-not (Test-Path (Join-Path $script:MachineDir 'StaleArtifactSweep.psm1'))) { $script:MachineDir = $PSScriptRoot }
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         Import-Module (Join-Path $script:MachineDir 'StaleArtifactSweep.psm1') -Force
+        Mock Get-CimInstance -ModuleName StaleArtifactSweep {
+            [pscustomobject]@{ CommandLine = 'unrelated.exe'; ExecutablePath = $null }
+        }
         $script:Git = (Get-Command git -ErrorAction Stop).Source
         $script:Pwsh = (Get-Process -Id $PID).Path
         $script:Root = Join-Path ([IO.Path]::GetTempPath()) ('sweep-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -58,6 +61,41 @@ BeforeAll {
         $repo
     }
     function Find-One { param($Repo) @(Find-StaleBuildOutput -Roots $Repo -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Path -eq (Join-Path $Repo 'target') })[0] }
+
+    function Invoke-Sweep {
+        param([string[]]$Arguments)
+
+        # Keep the child away from host temp roots and use a stable process snapshot.
+        $parameters = @{}
+        for ($index = 0; $index -lt $Arguments.Count; $index++) {
+            $name = $Arguments[$index].Substring(1)
+            if ($name -in @('SkipProcessScan', 'WhatIf')) { $parameters[$name] = $true }
+            else { $parameters[$name] = $Arguments[++$index] }
+        }
+        $fixture = @{
+            Root = $script:Root
+            EntryPoint = Join-Path $script:MachineDir 'Invoke-StaleArtifactSweep.ps1'
+            Parameters = $parameters
+        }
+        $payload = [System.Management.Automation.PSSerializer]::Serialize($fixture)
+        $encodedPayload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+        $command = @"
+`$fixture = [System.Management.Automation.PSSerializer]::Deserialize([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$encodedPayload')))
+`$env:TEMP = Join-Path `$fixture.Root 'isolated-temp'
+`$env:LOCALAPPDATA = Join-Path `$fixture.Root 'isolated-appdata'
+function Get-CimInstance {
+    [CmdletBinding()]
+    param([string]`$ClassName)
+    [pscustomobject]@{ CommandLine = 'unrelated.exe'; ExecutablePath = `$null }
+}
+`$parameters = `$fixture.Parameters
+& `$fixture.EntryPoint @parameters
+exit `$LASTEXITCODE
+"@
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        $out = & $script:Pwsh -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1
+        [pscustomobject]@{ Exit = $LASTEXITCODE; Out = ($out | Out-String) }
+    }
 }
 
 AfterAll {
@@ -171,7 +209,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         $gone = New-FixtureRepo -Name 'del-target' -IgnoreTarget -Under $dir
         $items = @(Find-StaleBuildOutput -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         $items.Count | Should -Be 1
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -Be 'deleted'
         Test-Path "$gone\target" | Should -BeFalse
         Test-Path "$gone\src\lib.rs" | Should -BeTrue
@@ -189,7 +227,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         Set-Age -Path $r -When $script:Old
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         $items.Count | Should -Be 1
-        (Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())[0].Result | Should -Be 'deleted'
+        (Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)[0].Result | Should -Be 'deleted'
         Test-Path "$r\target" | Should -BeFalse
         Get-Content "$sentinelDir\keep.txt" | Should -Be 'must survive'
     }
@@ -198,7 +236,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         $r = New-FixtureRepo -Name 'in-use' -IgnoreTarget
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         $fs = [IO.File]::Open("$r\target\debug\big.bin", 'Open', 'Read', 'None')
-        try { $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @()) }
+        try { $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now) }
         finally { $fs.Dispose() }
         $res[0].Result | Should -BeLike 'skipped*'
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
@@ -208,9 +246,67 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         $r = New-FixtureRepo -Name 'went-active' -IgnoreTarget
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         Set-Content "$r\src\lib.rs" '// edited just now'
-        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30)
         $res[0].Result | Should -BeLike 'skipped: class is now active'
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
+    }
+}
+
+Describe 'Stale artifact Apply process inventory' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        $script:InventoryRepo = New-FixtureRepo -Name 'process-inventory' -IgnoreTarget
+        $script:InventoryItem = Find-One $script:InventoryRepo
+    }
+
+    # Protects: a failed or unusable Windows process inventory cannot authorize Apply.
+    # Detects: a failed query falling through to an eligible removal decision.
+    # Needs: Windows native scanner, Pester, a disposable Git fixture, and a stubbed CIM response.
+    # Breadcrumb: Tools/SystemScripts/Machine/StaleArtifactSweep.psm1
+    It 'refuses a valid candidate without a usable process inventory (<Scenario>)' -ForEach @(
+        @{ Scenario = 'query failure'; Inventory = { throw 'fixture process provider failure' } }
+        @{ Scenario = 'no rows'; Inventory = { } }
+        @{ Scenario = 'blank fields'; Inventory = { [pscustomobject]@{ CommandLine = $null; ExecutablePath = $null } } }
+    ) {
+        Mock Get-CimInstance -ModuleName StaleArtifactSweep -MockWith $Inventory
+        $result = Remove-StaleArtifact -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
+        $result.Result | Should -Be 'refused: running process inventory unavailable'
+        $result.FreedGB | Should -Be 0
+        Test-Path (Join-Path $script:InventoryItem.Path 'debug/big.bin') | Should -BeTrue
+    }
+
+    # Protects: the same candidate reaches the removal gate after a usable inventory succeeds.
+    # Detects: a refusal that also blocks valid scans with an unrelated running process.
+    # Needs: Windows native scanner, Pester, a disposable Git fixture, and a stubbed CIM response.
+    # Breadcrumb: Tools/SystemScripts/Machine/StaleArtifactSweep.psm1
+    It 'previews an eligible candidate with a usable process inventory' {
+        Mock Get-CimInstance -ModuleName StaleArtifactSweep {
+            [pscustomobject]@{ CommandLine = 'unrelated.exe'; ExecutablePath = $null }
+        }
+        $result = Remove-StaleArtifact -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
+        $result.Result | Should -Be 'whatif'
+        $result.FreedGB | Should -Be 0
+        Test-Path (Join-Path $script:InventoryItem.Path 'debug/big.bin') | Should -BeTrue
+    }
+
+    # Protects: a process appearing during candidate discovery still protects its build output.
+    # Detects: Apply snapshots before discovering candidates or drops executable-path matches.
+    # Needs: Windows Pester, a disposable Git fixture, and controlled discovery and CIM timing.
+    # Breadcrumb: Tools/SystemScripts/Machine/StaleArtifactSweep.psm1
+    It 'protects a build tree named by an executable only after discovery' {
+        $script:InventoryScanFinished = $false
+        Mock Find-StaleBuildOutput -ModuleName StaleArtifactSweep {
+            $script:InventoryScanFinished = $true
+            $script:InventoryItem
+        }
+        Mock Get-CimInstance -ModuleName StaleArtifactSweep {
+            $executable = if ($script:InventoryScanFinished) {
+                Join-Path $script:InventoryItem.Path 'debug/fixture.exe'
+            } else { 'unrelated.exe' }
+            [pscustomobject]@{ CommandLine = $null; ExecutablePath = $executable }
+        }
+        $result = Remove-StaleArtifact -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
+        $result.Result | Should -Be 'skipped: class is now active'
+        Test-Path (Join-Path $script:InventoryItem.Path 'debug/big.bin') | Should -BeTrue
     }
 }
 
@@ -253,7 +349,7 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
     It 'deletes only the regenerable entries and never follows the junction' {
         $items = @($script:TEntries | Where-Object Class -eq 'regenerable')
         $items.Count | Should -Be 2
-        $res = @(Remove-StaleArtifact -Items $items -TempPaths $script:Tmp -TempMinAgeDays 7 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -TempPaths $script:Tmp -TempMinAgeDays 7 -Now $script:Now)
         ($res.Result | Sort-Object -Unique) | Should -Be 'deleted'
         Test-Path $script:TOld | Should -BeFalse
         Test-Path $script:TFile | Should -BeFalse
@@ -308,9 +404,7 @@ exit /b 0
 
 Describe 'Invoke-StaleArtifactSweep.ps1 (black box)' -Skip:(-not $script:OnWindows) {
     BeforeAll {
-        $script:Script = Join-Path $script:MachineDir 'Invoke-StaleArtifactSweep.ps1'
         $script:BB = Join-Path $script:Root 'bb'; New-Item -ItemType Directory $script:BB | Out-Null
-        function Invoke-Sweep { param([string[]]$Args1) $out = & $script:Pwsh -NoProfile -NonInteractive -File $script:Script @Args1 2>&1; [pscustomobject]@{ Exit = $LASTEXITCODE; Out = ($out | Out-String) } }
     }
     It 'Report writes a schema-checked report, finds the item and deletes nothing' {
         # Why: "Report never deletes" is the safety contract of the monthly task; the tree must still be there afterwards.
@@ -328,12 +422,28 @@ Describe 'Invoke-StaleArtifactSweep.ps1 (black box)' -Skip:(-not $script:OnWindo
         $rep.totals.regenerableItems | Should -BeGreaterOrEqual 1
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
     }
+
+    # Protects: the report-only process-scan override is refused by the Apply CLI.
+    # Detects: the CLI accepting a switch that bypasses fresh process inventory.
+    # Needs: Windows pwsh, a disposable Git fixture, and an isolated child process.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1
+    It 'rejects the process scan override in Apply' {
+        $repo = New-FixtureRepo -Name 'bb-process-override' -IgnoreTarget -Under $script:BB
+        $report = Join-Path $script:Root 'process-override.json'
+        (Invoke-Sweep @('-Mode', 'Report', '-Roots', $repo, '-Category', 'BuildOutput', '-ReportPath', $report, '-SkipProcessScan')).Exit | Should -Be 0
+        $logs = Join-Path $script:Root 'process-override-logs'
+        $result = Invoke-Sweep @('-Mode', 'Apply', '-Roots', $repo, '-Category', 'BuildOutput', '-ReportPath', $report, '-ReportDir', $logs, '-SkipProcessScan', '-WhatIf')
+        $result.Exit | Should -Be 2 -Because $result.Out
+        $result.Out | Should -Match '-SkipProcessScan is only supported in Report mode'
+        Test-Path -LiteralPath $logs | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $repo 'target/debug/big.bin') | Should -BeTrue
+    }
     It 'Apply removes the regenerable item from the report and keeps the active one' {
         $old = New-FixtureRepo -Name 'bb-apply-old' -IgnoreTarget -Under $script:BB
         $new = New-FixtureRepo -Name 'bb-apply-new' -IgnoreTarget -When $script:Now.AddDays(-1) -Under $script:BB
         $rp = Join-Path $script:Root 'report-2.json'
         (Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:BB, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
-        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', $script:BB, '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'logs'), '-SkipProcessScan')
+        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', $script:BB, '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'logs'))
         $res.Exit | Should -Be 0
         $res.Out | Should -Match 'freed:'
         Test-Path "$old\target" | Should -BeFalse
@@ -344,14 +454,14 @@ Describe 'Invoke-StaleArtifactSweep.ps1 (black box)' -Skip:(-not $script:OnWindo
         $r = New-FixtureRepo -Name 'bb-refuse' -IgnoreTarget -Under $script:BB
         $rp = Join-Path $script:Root 'report-3.json'
         (Invoke-Sweep @('-Mode', 'Report', '-Roots', "$script:BB\bb-refuse", '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
-        (Invoke-Sweep @('-Mode', 'Apply', '-SkipProcessScan')).Exit | Should -Be 2
+        (Invoke-Sweep @('-Mode', 'Apply')).Exit | Should -Be 2
         $rep = Get-Content $rp -Raw | ConvertFrom-Json
         $rep.generatedUtc = [datetime]::UtcNow.AddDays(-30).ToString('o')
         $rep | ConvertTo-Json -Depth 8 | Set-Content $rp
-        (Invoke-Sweep @('-Mode', 'Apply', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 2
+        (Invoke-Sweep @('-Mode', 'Apply', '-ReportPath', $rp)).Exit | Should -Be 2
         $rep.generatedUtc = [datetime]::UtcNow.ToString('o'); $rep.host = 'SOME-OTHER-HOST'
         $rep | ConvertTo-Json -Depth 8 | Set-Content $rp
-        (Invoke-Sweep @('-Mode', 'Apply', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 2
+        (Invoke-Sweep @('-Mode', 'Apply', '-ReportPath', $rp)).Exit | Should -Be 2
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
     }
 }
@@ -377,7 +487,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $in = Join-Path $script:Root 'allowed-area'; New-Item -ItemType Directory $in | Out-Null
         $out = New-FixtureRepo -Name 'outside-the-roots' -IgnoreTarget
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$out\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots $in -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $forged -Roots $in -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'refused: outside*'
         Test-Path "$out\target\debug\big.bin" | Should -BeTrue
     }
@@ -388,7 +498,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $rootWithLink = Join-Path $script:Root 'root-with-link'; New-Item -ItemType Directory $rootWithLink | Out-Null
         cmd /c mklink /J "`"$rootWithLink\hop`"" "`"$real`"" | Out-Null
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$rootWithLink\hop\behind-link\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots $rootWithLink -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $forged -Roots $rootWithLink -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'refused: a reparse point*'
         Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
     }
@@ -397,8 +507,8 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         # Use WhatIf so the negative control can detect an accepted item without deleting it.
         $dir = Join-Path $script:Root 'unbound-area'; New-Item -ItemType Directory $dir | Out-Null
         $repo = New-FixtureRepo -Name 'unbound' -IgnoreTarget -Under $dir
-        $params = @{ Roots = $dir; MinAgeDays = 30; Now = $script:Now; ProcessCommandLine = @() }
-        $items = @(Find-StaleBuildOutput @params | Where-Object Class -eq 'regenerable')
+        $params = @{ Roots = $dir; MinAgeDays = 30; Now = $script:Now }
+        $items = @(Find-StaleBuildOutput @params -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
         $items.Count | Should -Be 1
         $item = $items[0]
         $item.DirKey | Should -Not -BeNullOrEmpty
@@ -424,7 +534,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         Set-Content "$r\target\CACHEDIR.TAG" 'Signature: 8a477f597d28d172789f06886806bc55'
         [IO.File]::WriteAllBytes("$r\target\debug\replacement.bin", (New-Object byte[] (2MB)))
         Set-Age -Path "$r\target" -When $script:Old
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'skipped: not the object*'
         Test-Path "$r\target\debug\replacement.bin" | Should -BeTrue
     }
@@ -435,7 +545,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $sentinel = Join-Path $script:Root 'relink-sentinel'; New-Item -ItemType Directory $sentinel | Out-Null; Set-Content "$sentinel\keep.txt" 'x'
         Rename-Item "$r\target" 'target-old'
         cmd /c mklink /J "`"$r\target`"" "`"$sentinel`"" | Out-Null
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'skipped*'
         Get-Content "$sentinel\keep.txt" | Should -Be 'x'
     }
@@ -448,7 +558,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $sys = Join-Path $r 'target\debug\sys.bin'; [IO.File]::WriteAllBytes($sys, (New-Object byte[] 4096)); (Get-Item $sys -Force).Attributes = 'System'
         Set-Age -Path $r -When $script:Old
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
-        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @())
+        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'partial*'
         Test-Path $linked | Should -BeTrue          # in-tree name of the shared file is kept
         Test-Path $outside | Should -BeTrue
@@ -460,7 +570,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $r = New-FixtureRepo -Name 'preview' -IgnoreTarget -Under $dir
         $items = @(Find-StaleBuildOutput -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
         $log = Join-Path $script:Root 'whatif.jsonl'
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() -LogPath $log -WhatIf)
+        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now -LogPath $log -WhatIf)
         $res[0].Result | Should -Be 'whatif'
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
         Test-Path $log | Should -BeFalse
@@ -469,14 +579,12 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
 
 Describe 'Invoke-StaleArtifactSweep.ps1 policy and preview (black box)' -Skip:(-not $script:OnWindows) {
     BeforeAll {
-        $script:Script2 = Join-Path $script:MachineDir 'Invoke-StaleArtifactSweep.ps1'
         $script:BB2 = Join-Path $script:Root 'bb2'; New-Item -ItemType Directory $script:BB2 | Out-Null
-        function Invoke-Sweep2 { param([string[]]$Args1) $out = & $script:Pwsh -NoProfile -NonInteractive -File $script:Script2 @Args1 2>&1; [pscustomobject]@{ Exit = $LASTEXITCODE; Out = ($out | Out-String) } }
     }
     It 'Report -WhatIf scans and prints but writes no report and creates no directory' {
         $r = New-FixtureRepo -Name 'preview-report' -IgnoreTarget -Under $script:BB2
         $rd = Join-Path $script:Root 'never-created'
-        $res = Invoke-Sweep2 @('-Mode', 'Report', '-Roots', "$script:BB2\preview-report", '-Category', 'BuildOutput', '-ReportDir', $rd, '-SkipProcessScan', '-WhatIf')
+        $res = Invoke-Sweep @('-Mode', 'Report', '-Roots', "$script:BB2\preview-report", '-Category', 'BuildOutput', '-ReportDir', $rd, '-SkipProcessScan', '-WhatIf')
         $res.Exit | Should -Be 0
         $res.Out | Should -Match 'regenerable:'
         Test-Path $rd | Should -BeFalse
@@ -484,9 +592,9 @@ Describe 'Invoke-StaleArtifactSweep.ps1 policy and preview (black box)' -Skip:(-
     It 'Apply -WhatIf deletes nothing and creates no log directory' {
         $r = New-FixtureRepo -Name 'preview-apply' -IgnoreTarget -Under $script:BB2
         $rp = Join-Path $script:Root 'report-pa.json'
-        (Invoke-Sweep2 @('-Mode', 'Report', '-Roots', "$script:BB2\preview-apply", '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        (Invoke-Sweep @('-Mode', 'Report', '-Roots', "$script:BB2\preview-apply", '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
         $ld = Join-Path $script:Root 'apply-whatif-logs'
-        $res = Invoke-Sweep2 @('-Mode', 'Apply', '-Roots', "$script:BB2\preview-apply", '-ReportPath', $rp, '-ReportDir', $ld, '-SkipProcessScan', '-WhatIf')
+        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', "$script:BB2\preview-apply", '-ReportPath', $rp, '-ReportDir', $ld, '-WhatIf')
         $res.Exit | Should -Be 0
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
         Test-Path $ld | Should -BeFalse
@@ -497,13 +605,13 @@ Describe 'Invoke-StaleArtifactSweep.ps1 policy and preview (black box)' -Skip:(-
         $foreign = New-FixtureRepo -Name 'forge-foreign' -IgnoreTarget -Under $script:Root
         $recent = New-FixtureRepo -Name 'forge-recent' -IgnoreTarget -When $script:Now.AddDays(-1) -Under $script:BB2
         $rp = Join-Path $script:Root 'report-forge.json'
-        (Invoke-Sweep2 @('-Mode', 'Report', '-Roots', $script:BB2, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        (Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:BB2, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
         $rep = Get-Content $rp -Raw | ConvertFrom-Json
         $rep.roots = @($script:Root); $rep.minAgeDays = 0
         $rep.items = @($rep.items) + [pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$foreign\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' }
         foreach ($i in $rep.items) { if ($i.Path -eq "$recent\target") { $i.Class = 'regenerable' } }
         $rep | ConvertTo-Json -Depth 8 | Set-Content $rp
-        $res = Invoke-Sweep2 @('-Mode', 'Apply', '-Roots', $script:BB2, '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'forge-logs'), '-SkipProcessScan')
+        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', $script:BB2, '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'forge-logs'))
         $res.Exit | Should -Be 3                                  # the foreign entry was refused loudly
         Test-Path "$foreign\target\debug\big.bin" | Should -BeTrue   # outside the allowed roots
         Test-Path "$recent\target\debug\big.bin" | Should -BeTrue    # age policy is the command line's, not the report's
@@ -515,9 +623,9 @@ Describe 'Invoke-StaleArtifactSweep.ps1 policy and preview (black box)' -Skip:(-
         Set-Content "$f\calls.log" ''
         "@echo off`r`necho %*>>`"%~dp0calls.log`"`r`nif `"%1`"==`"ps`" (echo redis & exit /b 0)`r`nexit /b 0`r`n" | Set-Content "$f\docker.cmd" -Encoding ASCII
         $rp = Join-Path $script:Root 'report-docker.json'
-        (Invoke-Sweep2 @('-Mode', 'Report', '-Roots', "$script:BB2\docker-skip", '-Category', 'BuildOutput,Docker', '-DockerPath', "$f\docker.cmd", '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        (Invoke-Sweep @('-Mode', 'Report', '-Roots', "$script:BB2\docker-skip", '-Category', 'BuildOutput,Docker', '-DockerPath', "$f\docker.cmd", '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
         $before = (Get-Content "$f\calls.log" -Raw)
-        $res = Invoke-Sweep2 @('-Mode', 'Apply', '-Roots', "$script:BB2\docker-skip", '-Category', 'BuildOutput,Docker', '-DockerPath', "$f\docker.cmd", '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'docker-logs'), '-SkipProcessScan')
+        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', "$script:BB2\docker-skip", '-Category', 'BuildOutput,Docker', '-DockerPath', "$f\docker.cmd", '-ReportPath', $rp, '-ReportDir', (Join-Path $script:Root 'docker-logs'))
         $res.Exit | Should -Be 0
         (Get-Content "$f\calls.log" -Raw) | Should -Be $before     # no docker command ran during Apply
         Test-Path "$r\target" | Should -BeFalse

@@ -14,7 +14,8 @@
                         the same object (file ID), be owned by this user or an administrator group, and rename without an
                         open handle. Inside a tree, SYSTEM-attribute entries and hardlinks with a name outside the tree are
                         kept and reported, and junctions are removed as links, never followed. -WhatIf does all checks and
-                        scans, then renames, deletes and logs nothing.
+                        scans, then renames, deletes and logs nothing. Apply refuses every candidate when the Windows
+                        process inventory is unavailable.
 
     Categories (-Category):
       BuildOutput  target/, node_modules/, venvs, bin/obj, vcpkg buildtrees and similar, in repositories with no commit,
@@ -36,8 +37,7 @@
 .PARAMETER ReportPath
     Report mode: where to write the report (default: a new file in -ReportDir). Apply mode: the report to apply.
 .PARAMETER SkipProcessScan
-    Do not read running process command lines (they are used to refuse deleting a tree a process names). Test seam: the
-    CIM query takes seconds, and the tests must not depend on what is running on the machine.
+    Report-only test switch. Omit running process command lines from classification.
 .EXAMPLE
     pwsh -File Invoke-StaleArtifactSweep.ps1 -Mode Report -WhatIf
     pwsh -File Invoke-StaleArtifactSweep.ps1 -Mode Report
@@ -60,6 +60,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($Mode -eq 'Apply' -and $SkipProcessScan) {
+    Write-Error '-SkipProcessScan is only supported in Report mode.' -ErrorAction Continue
+    exit 2
+}
 Import-Module (Join-Path $PSScriptRoot 'StaleArtifactSweep.psm1') -Force
 
 # `pwsh -File` hands a comma list to an array parameter as ONE string, so split here instead of relying on binding.
@@ -68,8 +72,6 @@ $badCategory = @($Category | Where-Object { $_ -notin @('BuildOutput', 'Temp', '
 if ($badCategory.Count -gt 0) { Write-Error "Unknown -Category: $($badCategory -join ', '). Use BuildOutput, Temp, Docker." -ErrorAction Continue; exit 2 }
 if ($Roots) { $Roots = @($Roots | ForEach-Object { if (Test-Path -LiteralPath $_) { $_ } else { $_ -split ',' } } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 $schema = 'pcai.stale-sweep/1'
-$procArgs = @{}
-if ($SkipProcessScan) { $procArgs.ProcessCommandLine = @() }
 
 function Get-DefaultSweepRoot {
     $home1 = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
@@ -89,6 +91,8 @@ function Write-SweepSummary {
 }
 
 if ($Mode -eq 'Report') {
+    $procArgs = @{}
+    if ($SkipProcessScan) { $procArgs.ProcessCommandLine = @() }
     if (-not $Roots) { $Roots = @(Get-DefaultSweepRoot) }
     $items = New-Object System.Collections.Generic.List[object]
     if ($Category -contains 'BuildOutput') {
@@ -145,7 +149,7 @@ if ($todo.Count -gt 0) {
     $removeArgs.Confirm = [bool]$PSBoundParameters['Confirm']
     $removeArgs.WhatIf = [bool]$WhatIfPreference
     if ($logPath) { $removeArgs.LogPath = $logPath }
-    foreach ($r in (Remove-StaleArtifact @removeArgs @procArgs)) { $results.Add($r) }
+    foreach ($r in (Remove-StaleArtifact @removeArgs)) { $results.Add($r) }
 }
 $freed = ($results | Measure-Object FreedGB -Sum).Sum
 $bad = @($results | Where-Object { $_.Result -like 'partial*' -or $_.Result -like 'refused*' })

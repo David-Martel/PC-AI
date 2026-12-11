@@ -496,6 +496,15 @@ function Test-SweepReproducible {
     }
 }
 
+function Test-SweepProcessMention {
+    param([string]$Path, [string[]]$CommandLines)
+
+    foreach ($line in $CommandLines) {
+        if ($line -and $line.IndexOf($Path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    return $false
+}
+
 function Find-StaleBuildOutput {
     <#
     .SYNOPSIS
@@ -560,9 +569,7 @@ function Find-StaleBuildOutput {
         # Index mtime is deliberately not an input: tools that merely read a repo refresh it.
         $lastActivity = @($newestOut, $lastCommit, $srcWrite | Sort-Object)[-1]
         $reproducible = Test-SweepReproducible -Kind $c.Kind -Parent $c.Parent
-        $inUse = $false
-        $needle = $c.Parent
-        foreach ($cl in $cmdlines) { if ($cl -and $cl.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $inUse = $true; break } }
+        $inUse = Test-SweepProcessMention -Path $c.Parent -CommandLines $cmdlines
         $protectedPath = $c.Path -match '(?i)(evidence|preserv|backup|custody|offload|archive|bundle|quarantine|retired|snapshot|acquisition|\.codex|\.claude|actions-runner|[\\/]_work[\\/])|\.sweep-[0-9a-f]{8}$'
         $class =
         if ($protectedPath) { 'protected' }
@@ -637,6 +644,7 @@ function Remove-StaleArtifact {
         same object the report named (file ID), (4) be owned by this user or an administrator group, and (5) rename without an
         open handle. The rename is checked against the file ID again. Inside the tree, SYSTEM-attribute entries and hardlinks
         that have a name outside the tree are kept and reported, and junctions are removed as links, never followed.
+        Every item is refused if the current Windows process inventory fails or supplies no usable command lines or paths.
         -WhatIf performs every check and the scan but renames, deletes and logs nothing.
     #>
     [CmdletBinding(SupportsShouldProcess)]
@@ -647,30 +655,45 @@ function Remove-StaleArtifact {
         [int]$MinAgeDays = 30,
         [int]$TempMinAgeDays = 7,
         [string]$LogPath,
-        [datetime]$Now = [datetime]::UtcNow,
-        [string[]]$ProcessCommandLine
+        [datetime]$Now = [datetime]::UtcNow
     )
-    Initialize-SweepNative
     $fresh = @{}
-    $extra = @{}
-    if ($PSBoundParameters.ContainsKey('ProcessCommandLine')) { $extra.ProcessCommandLine = $ProcessCommandLine }
     if ($Roots.Count -gt 0) {
-        foreach ($f in (Find-StaleBuildOutput -Roots $Roots -MinAgeDays $MinAgeDays -Now $Now @extra)) { $fresh[$f.Path.ToLowerInvariant()] = $f }
+        foreach ($f in (Find-StaleBuildOutput -Roots $Roots -MinAgeDays $MinAgeDays -Now $Now -ProcessCommandLine @())) { $fresh[$f.Path.ToLowerInvariant()] = $f }
     }
     if ($TempPaths.Count -gt 0) {
-        foreach ($f in (Find-StaleTempEntry -Paths $TempPaths -MinAgeDays $TempMinAgeDays -Now $Now @extra)) { $fresh[$f.Path.ToLowerInvariant()] = $f }
+        foreach ($f in (Find-StaleTempEntry -Paths $TempPaths -MinAgeDays $TempMinAgeDays -Now $Now -ProcessCommandLine @())) { $fresh[$f.Path.ToLowerInvariant()] = $f }
     }
+
+    # Query after the read-only scans, so processes started during discovery can protect their files.
+    try {
+        $processCommandLines = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object {
+                ("$($_.CommandLine) $($_.ExecutablePath)").Trim()
+            } | Where-Object { $_ })
+    } catch {
+        $processCommandLines = @()
+        Write-Verbose "Windows process inventory failed: $($_.Exception.Message)"
+    }
+    $processInventoryAvailable = $processCommandLines.Count -gt 0
     foreach ($it in $Items) {
         $row = [ordered]@{ Path = $it.Path; Kind = $it.Kind; ReportedGB = $it.ReclaimGB; Result = ''; FreedGB = 0 }
-        $isTemp = $it.PSObject.Properties['Category'] -and $it.Category -eq 'Temp'
-        $parent = Split-Path -Parent $it.Path
-        $locationOk = if ($isTemp) { @($TempPaths | Where-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') -ieq [IO.Path]::GetFullPath($parent).TrimEnd('\') }).Count -gt 0 }
-        else { Test-SweepUnderRoot -Path $it.Path -Roots $Roots }
-        $cur = $fresh[$it.Path.ToLowerInvariant()]
-        if (-not $locationOk) { $row.Result = 'refused: outside the allowed roots' }
+        if ($processInventoryAvailable) {
+            $isTemp = $it.PSObject.Properties['Category'] -and $it.Category -eq 'Temp'
+            $parent = Split-Path -Parent $it.Path
+            $locationOk = if ($isTemp) { @($TempPaths | Where-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') -ieq [IO.Path]::GetFullPath($parent).TrimEnd('\') }).Count -gt 0 }
+            else { Test-SweepUnderRoot -Path $it.Path -Roots $Roots }
+            $cur = $fresh[$it.Path.ToLowerInvariant()]
+            if ($cur) {
+                $processPath = if ($cur.Category -eq 'Temp') { $cur.Path }
+                else { [IO.Path]::GetDirectoryName($cur.Path) }
+            }
+        }
+        if (-not $processInventoryAvailable) { $row.Result = 'refused: running process inventory unavailable' }
+        elseif (-not $locationOk) { $row.Result = 'refused: outside the allowed roots' }
         elseif (-not $isTemp -and -not (Test-SweepAncestry -Path $it.Path -Roots $Roots)) { $row.Result = 'refused: a reparse point lies between the root and the item' }
         elseif (-not $cur) { $row.Result = 'skipped: no longer a candidate' }
         elseif ($cur.Class -ne 'regenerable') { $row.Result = "skipped: class is now $($cur.Class)" }
+        elseif (Test-SweepProcessMention -Path $processPath -CommandLines $processCommandLines) { $row.Result = 'skipped: class is now active' }
         elseif (-not $it.PSObject.Properties['DirKey'] -or $it.DirKey -isnot [string] -or $it.DirKey -notmatch '\A[0-9a-f]{1,16}\z') { $row.Result = 'skipped: report object identity is missing or invalid' }
         elseif ($cur.DirKey -ne $it.DirKey) { $row.Result = 'skipped: not the object the report named (identity changed)' }
         elseif (-not (Test-SweepOwner -Path $it.Path)) { $row.Result = 'skipped: owner is not this user or an administrator group' }
@@ -736,8 +759,7 @@ function Find-StaleTempEntry {
                     $hasGit = ([StaleSweep.Scanner]::Scan([string[]]@($e.FullName), 8)).Repos.Count -gt 0
                 } else { $bytes = $e.Length }
             }
-            $inUse = $false
-            foreach ($cl in $cmdlines) { if ($cl -and $cl.IndexOf($e.FullName, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $inUse = $true; break } }
+            $inUse = Test-SweepProcessMention -Path $e.FullName -CommandLines $cmdlines
             $class =
             if ($isLink) { 'link' }
             elseif ($isCloud) { 'cloud' }

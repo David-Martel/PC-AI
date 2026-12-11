@@ -13,16 +13,22 @@ Every check below is read-only. Run it in an elevated PowerShell 7 on the host, 
 
 | Question | Command | Trap |
 | --- | --- | --- |
-| Shares and their ACLs | `Get-SmbShare`, `Get-SmbShareAccess -Name <share>`, `(Get-Acl <path>).Access` | Exclude names ending in `$`; those are administrative shares. Read the share ACL and the NTFS ACL together: the effective right is the narrower of the two. |
+| Shares and their ACLs | `Get-SmbShare`, `Get-SmbShareAccess -Name <share>`, `(Get-Acl <path>).Access` | Keep custom hidden shares such as `Backups$` and `Public$` in the review. Read the share ACL and the NTFS ACL together to determine effective access. |
 | Server signing, SMB1, multichannel | `Get-SmbServerConfiguration` | `EnableSecuritySignature` is ignored for SMB2 and later; only `RequireSecuritySignature` matters. |
 | Client policy | `Get-SmbClientConfiguration` | |
 | Who is connected to this server, as whom | `Get-SmbSession` | This is the authoritative account for a session. |
 | What this client is connected to | `Get-SmbConnection` | See [the account a session uses](#the-account-a-session-uses). |
 | Which channels carry the data | `Get-SmbMultichannelConnection` | See [routes](#routes-and-the-location-aware-order). |
-| Drive letters | `Get-SmbMapping`, `net use`, `HKEY_USERS\<sid>\Network` | All three show only the calling logon session; see [hidden mappings](#a-mapping-you-cannot-see-is-not-necessarily-gone). |
+| Drive letters | `Get-SmbMapping`, `net use`; `HKEY_USERS\<sid>\Network` for saved mappings | The commands show drive-letter mappings visible in the caller's session. The registry key records persistent mappings for the loaded user hive. See [mappings across logon sessions](#a-mapping-you-cannot-see-is-not-necessarily-gone). |
 | Inbound TCP 445 rules | `Get-NetFirewallPortFilter -Protocol TCP -PolicyStore ActiveStore \| Where-Object LocalPort -contains 445`, then `Get-NetFirewallRule -AssociatedNetFirewallPortFilter` on each match | Piping every rule through `Get-NetFirewallPortFilter` took 190 to 230 seconds on two hosts, while filtering on the port first takes about 2 seconds. The port filter misses allow rules that cover any port, so treat its result as a lower bound. |
 | Local accounts that could sign in | `net user`, `net localgroup Administrators` | `Get-LocalUser` did not return within 5 minutes over SSH on one host. |
 | NAS shares | `testparm -s` on the NAS | `smbstatus` needs root, so per-session signing on the NAS side has to be read from the clients. |
+
+Start with the full share inventory. When the review explicitly excludes special shares, filter on the `Special` property reported by Windows. This preserves custom hidden shares and excludes shares marked special, such as `C$`, `ADMIN$`, and `IPC$`. [Microsoft Get-SmbShare reference](https://learn.microsoft.com/en-us/powershell/module/smbshare/get-smbshare)
+
+```powershell
+Get-SmbShare | Where-Object Special -NE $true
+```
 
 dtm-carbon's sshd shell is `cmd.exe`, which caps a command line at 8191 characters. Send a short `-EncodedCommand` bootstrap that reads the script from standard input.
 
@@ -34,7 +40,9 @@ Credential Manager entries are matched by the exact name or address in the UNC p
 
 ## A mapping you cannot see is not necessarily gone
 
-A scheduled task that runs with logon type Interactive and run level Limited maps its drive letters into the non-elevated half of the console logon. Unless `EnableLinkedConnections` is set, an elevated shell, including every SSH session, sees none of those letters. `Get-SmbConnection` still lists the connections, because connections belong to the machine while drive letters belong to a logon session. Before calling a mapping stale, check the server's `Get-SmbSession` and the owning task's own status output.
+A scheduled task that runs with logon type Interactive and run level Limited maps its drive letters into the non-elevated half of the console logon. An elevated or separately authenticated SSH shell can have a different drive-letter view. `EnableLinkedConnections` copies mappings between the paired UAC sessions only. [Microsoft guidance on mapped drives in elevated sessions](https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/mapped-drives-not-available-from-elevated-command)
+
+An elevated or SSH shell with permission to read the user's loaded hive can inspect `HKEY_USERS\<sid>\Network`. Entries there describe persistent mappings that Windows can restore for that user. Use `Get-SmbMapping` or `net use` in the owning logon session to check which drives are active, including temporary mappings. Check the owning task's status and the server's `Get-SmbSession` before calling a mapping stale. [Windows registry hives](https://learn.microsoft.com/en-us/windows/desktop/SysInfo/registry-hives) and [Windows persistent networking connections](https://learn.microsoft.com/en-us/windows/win32/wnet/windows-networking-operations).
 
 ## Routes and the location-aware order
 

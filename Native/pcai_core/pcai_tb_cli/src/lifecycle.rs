@@ -2,8 +2,8 @@ use crate::configure::{plan_and_apply_adapter_actions, CommandRunner, PlannedAct
 use crate::handshake::{discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
     canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, load_peer_registry_checked,
-    local_hostname, resolve_peer_identity, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
-    Usb4LifecycleState,
+    local_hostname, registry_ula_prefix, resolve_peer_identity, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass,
+    Usb4LifecyclePolicy, Usb4LifecycleState, DEFAULT_ULA_PREFIX,
 };
 use crate::platform::{collect_platform_snapshot, PlatformThunderboltSnapshot, ThunderboltAdapterState};
 use anyhow::Result;
@@ -788,8 +788,16 @@ fn reapply_admitted_links(links: &[PeerLinkLifecycleStatus], mut reapply: impl F
 }
 
 /// Returns true if a route prefix is a default route (`0.0.0.0/0`, `::/0`) or outside PC-AI's
-/// deterministic P2P pools (`fd00:7462:7032::/48` and `172.31.240.0/20`).
+/// deterministic P2P pools (the built-in ULA prefix [`DEFAULT_ULA_PREFIX`] and `172.31.240.0/20`).
+///
+/// Use [`is_protected_default_or_non_owned_route_in`] when a registry may set its own `ulaPrefix`.
 pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
+    is_protected_default_or_non_owned_route_in(prefix, DEFAULT_ULA_PREFIX)
+}
+
+/// Like [`is_protected_default_or_non_owned_route`], with PC-AI's ULA space given as `ula_prefix`
+/// (three hextets, for example the registry's `ulaPrefix`).
+pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str) -> bool {
     let norm = prefix.trim().to_ascii_lowercase();
     if norm.is_empty()
         || norm == "0.0.0.0/0"
@@ -803,7 +811,7 @@ pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
     {
         return true;
     }
-    let owned_v6 = norm.starts_with("fd00:7462:7032:");
+    let owned_v6 = norm.starts_with(&format!("{}:", ula_prefix.to_ascii_lowercase()));
     let owned_v4 = norm.starts_with("172.31.24") || norm.starts_with("172.31.25");
     !(owned_v6 || owned_v4)
 }
@@ -956,7 +964,7 @@ fn bound_route_adapter<'a>(
     Ok(adapter)
 }
 
-/// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in `fd00:7462:7032::/48`
+/// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in the registry's ULA prefix
 /// and pairwise `/30` or `/32` in `172.31.240.0/20`) for peers whose lifecycle state is not `Ready`,
 /// while preserving configured bridge custody, active pairs such as `dtm-p1gen7<->dtm-p1gen9`,
 /// and default routes (`0.0.0.0/0`, `::/0`).
@@ -970,6 +978,12 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 ) -> Vec<StaleRouteWithdrawalAction> {
     let mut actions = Vec::new();
     let mut active_ready_scopes: HashSet<(String, u32)> = HashSet::new();
+    let ula_prefix = registry_ula_prefix(
+        load_peer_registry_checked(registry_path)
+            .ok()
+            .and_then(|(r, _)| r)
+            .as_ref(),
+    );
 
     for pl in peer_links {
         if pl.lifecycle_state == Usb4LifecycleState::Ready && pl.canary.canary_passed && !pl.evidence.expired {
@@ -1065,7 +1079,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         for ula in &peer_id.all_ula_addresses {
             let prefix = format!("{ula}/128");
-            if is_protected_default_or_non_owned_route(&prefix) {
+            if is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
                 continue;
             }
             let cmd_summary =
@@ -1125,7 +1139,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         if let Ok(pair_v4) = compute_commutative_pairwise_ipv4(local_host_canon, &pl.peer_host) {
             let prefix = format!("{}/32", pair_v4.peer_ipv4_address);
-            if !is_protected_default_or_non_owned_route(&prefix) {
+            if !is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
                 // Only withdraw if the local adapter actually holds the stale pairwise /30 IPv4 for this disconnected peer
                 let has_stale_v4 = target_if_idx > 0
                     && adapters
@@ -1591,6 +1605,7 @@ pub async fn run_usb4_lifecycle_evaluation(
     let now = Utc::now();
     let raw_host = local_hostname();
     let (reg_opt, _) = load_peer_registry_checked(registry_path)?;
+    let route_ula_prefix = registry_ula_prefix(reg_opt.as_ref());
     let reg = reg_opt.unwrap_or(PeerRegistryFile {
         schema_version: Some(serde_json::Value::from(1)),
         ula_prefix: None,
@@ -1899,7 +1914,7 @@ pub async fn run_usb4_lifecycle_evaluation(
         && stale_route_withdrawals
             .iter()
             .filter(|w| !w.preserved)
-            .all(|w| !is_protected_default_or_non_owned_route(&w.route_prefix));
+            .all(|w| !is_protected_default_or_non_owned_route_in(&w.route_prefix, &route_ula_prefix));
 
     if let Some(error) = svc_telemetry.collection_error {
         warnings.push(error);

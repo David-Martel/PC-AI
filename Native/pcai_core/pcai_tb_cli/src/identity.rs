@@ -1150,6 +1150,18 @@ pub fn operating_system_hostname() -> Option<String> {
     }
 }
 
+/// Three-hextet ULA prefix that deterministic addresses use when a registry sets no `ulaPrefix`.
+pub const DEFAULT_ULA_PREFIX: &str = "fd00:7462:7032";
+
+/// Returns the ULA prefix a registry assigns to PC-AI, or [`DEFAULT_ULA_PREFIX`] when it sets none.
+#[must_use]
+pub fn registry_ula_prefix(registry: Option<&PeerRegistryFile>) -> String {
+    registry
+        .and_then(|r| r.ula_prefix.as_deref())
+        .unwrap_or(DEFAULT_ULA_PREFIX)
+        .to_string()
+}
+
 /// Environment variable that points at the peer registry file.
 ///
 /// It sits between the `--registry` flag and the per-OS default path in [`resolve_registry_location`].
@@ -1446,7 +1458,7 @@ pub fn resolve_peer_identity(
     let ula_prefix = reg_opt
         .as_ref()
         .and_then(|r| r.ula_prefix.as_deref())
-        .unwrap_or("fd00:7462:7032");
+        .unwrap_or(DEFAULT_ULA_PREFIX);
 
     let canonical_name = canonicalize_peer_name(&raw_input, known_peers);
     let matched_peer = known_peers

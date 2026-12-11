@@ -209,7 +209,7 @@ fn seed_maps_gen7_and_nuc_addresses_to_their_owners() {
     std::fs::write(&fleet_paths, r#"{"hosts":{}}"#).unwrap();
     let key = "AAAAC3NzaC1lZDI1NTE5AAAAIKcqBcL2QRda5FZNlrf/HPmsqqc4IduxylOm4LQww5+A";
 
-    for (address, owner) in [("10.10.15.38", "dtm-p1gen7"), ("192.168.1.169", "dtm-super-nuc")] {
+    for (address, owner) in [("192.0.2.2", "dtm-p1gen7"), ("192.0.2.6", "dtm-super-nuc")] {
         let original = format!("{address} ssh-ed25519 {key}\n");
         std::fs::write(&target, &original).unwrap();
         let output = pcai_tb(&[

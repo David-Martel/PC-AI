@@ -1761,7 +1761,7 @@ mod tests {
             fail_category_substring: if cfg!(target_os = "windows") {
                 "metric=5".to_string()
             } else {
-                "fd00:7462:7032::9/128".to_string()
+                "fd00:db8:1::9/128".to_string()
             },
             invocations: Mutex::new(Vec::new()),
         };
@@ -2075,9 +2075,9 @@ mod tests {
             &[
                 ("fe80::d700:9058:d9e:d2a7", 64),
                 ("fe80::b:19", 64),
-                ("fe80::d700:50", 64),
-                ("fd00:7462:7032:d700:0:9058:d9e:d2a7", 128),
-                ("fd00:7462:7032::50", 128),
+                ("fe80::5e:53:50", 64),
+                ("fd00:db8:1:d700:0:9058:d9e:d2a7", 128),
+                ("fd00:db8:1::50", 128),
                 ("172.31.255.22", 30),
             ],
             &["fe80::9:28"],
@@ -2194,13 +2194,13 @@ mod tests {
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let gen7 = resolve_peer_identity(Some("dtm-p1gen7"), None, Some(&reg)).unwrap();
-        for recorded in ["fe80::d700:9058:d9e:d2a7", "fe80::d700:50"] {
+        for recorded in ["fe80::d700:9058:d9e:d2a7", "fe80::5e:53:50"] {
             assert!(nuc
                 .all_link_local_addresses
                 .iter()
                 .any(|a| ipv6_addrs_equal(a, recorded)));
         }
-        for recorded in ["fd00:7462:7032:d700:0:9058:d9e:d2a7", "fd00:7462:7032::50"] {
+        for recorded in ["fd00:db8:1:d700:0:9058:d9e:d2a7", "fd00:db8:1::50"] {
             assert!(nuc.all_ula_addresses.iter().any(|a| ipv6_addrs_equal(a, recorded)));
         }
         // The NUC's recorded route table held both Gen9 ULAs on ifIndex 19 at metric 5.

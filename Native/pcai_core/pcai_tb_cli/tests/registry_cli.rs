@@ -356,14 +356,8 @@ fn cli_switch_subcommand_parses_ipam_and_sfp_topologies() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json output");
-    assert_eq!(
-        json["IpamAllocations"]["p2pThunderboltUlaPrefix"],
-        "fd00:7462:7032::/48"
-    );
-    assert_eq!(
-        json["IpamAllocations"]["bridgedLanCanaryUlaPrefix"],
-        "fd5f:743d:6f55:50::/64"
-    );
+    assert_eq!(json["IpamAllocations"]["p2pThunderboltUlaPrefix"], "fd00:db8:1::/48");
+    assert_eq!(json["IpamAllocations"]["bridgedLanCanaryUlaPrefix"], "fd00:db8:2::/64");
     assert_eq!(json["IpamAllocations"]["bridgedLanPolicyTable"], 6150);
     assert!(
         json["TopologyLinks"].as_array().map(|a| a.len() >= 4).unwrap_or(false),
@@ -635,7 +629,7 @@ fn cli_lifecycle_subcommand_evaluates_usb4_states_and_never_claims_always_on_tra
     assert_eq!(plugable["RequiredTopologyQualified"], false);
     assert_eq!(plugable["LocalRootRouterFw"], "67.67");
     assert_eq!(plugable["DockModel"], "40BA");
-    assert_eq!(plugable["DockSerial"], "1S40BAYJ0019GD");
+    assert_eq!(plugable["DockSerial"], "EXAMPLE-DOCK-SERIAL");
     assert_eq!(plugable["DockFwPackage"], "1.0.07");
     assert_eq!(plugable["DockFwTarget"], "1.2.99");
     assert_eq!(plugable["DockPdFw"], "0.0.47");

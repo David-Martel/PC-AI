@@ -42,6 +42,7 @@ The fleet's route order at home is USB4, then same-VLAN LAN (10 GbE before 1 GbE
 
 - **Multichannel changes what a pinned address means.** A mapping made to a tailnet address still moves its data over the LAN channels the server advertises (IPv4 or IPv6), as long as both ends have them. The tailnet then carries only session setup and reconnects, so pinning to it is a reliability risk at home, not a throughput one.
 - **A 1 GbE "LAN" address is not the best LAN route** when both hosts also share a 10 GbE VLAN. Name the 10 GbE address, or let multichannel find it.
+- **Check which segment the client is on before calling an address "same-VLAN".** A client whose adapters are all on another VLAN reaches the server's 10 GbE VLAN address only through the router, and `Find-NetRoute -RemoteIPAddress <address>` shows which adapter and source address Windows will use. When a client has a 1 GbE and a 10 GbE adapter on the same subnet, the lower interface metric wins: `Get-NetIPInterface -AddressFamily IPv4` shows the metrics.
 - **Mappings by IP address break when the address moves.** Prefer a name with a matching Credential Manager entry once [fleet host inventory](fleet-inventory.md) feeds the launchers.
 - **Jumbo frames need the same MTU across the VLAN.** A 1500-byte host on a 9000-byte VLAN still works, because TCP negotiates the segment size per connection, but that host gets no jumbo benefit.
 - **Multichannel uses one connection per adapter that lacks receive-side scaling (RSS),** so a USB 10 GbE adapter without RSS is limited to one core for receive.
@@ -56,3 +57,47 @@ Each change applies to new sessions only. Each host keeps a before-and-after rec
 | dtm-work | SMB client `EnableInsecureGuestLogons` set to `$false`, which also cleared `AllowInsecureGuestAuth` | Guest sessions cannot be signed, so they are open to tampering in transit. The host's backups use SFTP and the NAS rejects guest sessions, so no dependency was found. An *allowed* guest logon writes no event, so past logs cannot prove that nothing used guest access. Watch `Microsoft-Windows-SmbClient/Security` for event 31017 (insecure guest logon rejected) instead. | `Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -Force` |
 
 After the dtm-work change, an authenticated listing of its NAS drive still succeeded, and an existing inbound session from another host was unaffected.
+
+## Mappings and tasks retired on 2026-12-11
+
+The owner approved removing items that only served the retired university lab fleet or that could no longer connect. Each removal first checked for open files and running mount processes, then exported the item. The record and exports are in `C:\ProgramData\dtm-maint\smb-review\` on the host.
+
+| Host | Item | Why | Rollback |
+| --- | --- | --- | --- |
+| dtm-p1gen7 | Persistent `N:` (NFS export on a retired lab host) | The host is retired and the mapping was `Unavailable`. | `reg import` the exported `HKU\<sid>\Network\N` key, then sign out and in |
+| dtm-work | Persistent `S:` (NAS share by an address the host cannot reach) | `Unavailable`; `Q:` already maps the same share by a reachable address. | `reg import` the exported `Network\S` key |
+| dtm-p1gen7 | Task `\Rclone-VIGIL-Team` disabled, not deleted | Read-only cloud mount of the retired lab team's Dropbox. It had not run since 2026-12-01. | `Enable-ScheduledTask -TaskPath '\' -TaskName 'Rclone-VIGIL-Team'` |
+| dtm-p1gen7 | Task `\Pcai-CloudMount-V-AfterVHDX` disabled | Its only job is to admit the task above at logon, and it pins that task's XML hash, so it would fail at every logon once the task changed. | `Enable-ScheduledTask` on both tasks. Re-run the gate with `-DryRun` afterwards: re-enabling should restore the pinned hash, but this has not been proven. |
+
+The rclone remotes and the on-disk cache for that team share were left in place, because they may still be the route to a preserved study corpus.
+
+## Proposed permission model (not applied)
+
+On 2026-12-11 the owner chose to think through permission management and centralization before restricting any access. Nothing in this section has been changed. It records the patterns the review found, the options, and the questions the owner needs to answer. The per-host evidence is in the machine-local review record.
+
+### Patterns that need a decision
+
+- **Broad grants at a volume root reach service accounts.** A volume root that grants `Authenticated Users` Modify, with everything below it inheriting, gives write access to every local account. That includes `NETWORK SERVICE`, the identity that self-hosted GitHub Actions runner services use by default. A pull-request job on such a runner can therefore write any inheriting folder on that volume, including backup and evidence stores.
+- **Share ACLs of `Everyone: Full` put all the control on NTFS.** That is valid, but it makes a broad NTFS grant immediately reachable over the network.
+- **Accounts are per host and per address.** Each server has its own local accounts. Each client picks one through Credential Manager entries keyed on the exact host string. The same person can arrive as different accounts depending on which address a launcher used.
+- **Auditing that cannot answer "who used this share".** File-share auditing (events 5140 and 5145) can be enabled and still useless when connection auditing from the Windows Filtering Platform (events 5152 to 5158) fills a 20 MB Security log in minutes. Check `Get-WinEvent -ListLog Security` and the oldest event before relying on the log.
+- **Unused accounts that still hold rights.** A local account created for CI that no service, task or group uses still receives every `Authenticated Users` grant.
+
+### Options
+
+| Option | What it is | Gains | Costs and risks |
+| --- | --- | --- | --- |
+| A. Per-host groups | On each server, local groups per share and right (for example `smb-net-share-rw`, `smb-net-share-ro`). Share and NTFS ACLs name only those groups and the owner; broad root grants are removed; CI runners get Modify only on their own work folders. | No new infrastructure. Each step is small and reversible from an exported ACL (`icacls /save`). | Membership is maintained on every host. Local passwords for shared service accounts must be kept in step by hand or by script. |
+| B. Provisioned per-purpose accounts | Option A, plus one SMB account per purpose (for example a storage-reader and a storage-writer) whose secrets live in the password vault. A provisioning script writes each client's Credential Manager entries for every name and address in the fleet inventory, and the server accounts are denied interactive and RDP logon. | The account a session uses becomes deterministic, whatever address a launcher picks. Rotation is one script run. | It is still local accounts. The script becomes a dependency that needs its own tests and a dry-run mode. |
+| C. A small directory (AD DS or Samba AD) | One domain for the Windows hosts, with Kerberos instead of NTLM, group-based ACLs, and Group Policy for signing, auditing and drive maps. | One identity per person and service. Policy is applied centrally and audited centrally. | A domain controller to run, back up and keep reachable over the tailnet. Joining changes logon on every host. Microsoft-account sign-ins and roaming laptops need care. This is the largest change and the hardest to reverse. |
+| D. Leave identity as is, narrow exposure | Keep today's accounts. Require SMB signing on every server, scope inbound 445 to the home LAN, USB4 and tailnet ranges, and remove broad root grants only where CI or other service identities can reach them. | Closes the largest risks fastest, with the least change. | Does not fix the account-per-address confusion. |
+
+Options A, B and D can be combined, and A and D are prerequisites for C anyway. A staged path is: first D, then the runner and backup folder grants from A, then B for the clients. Revisit C only if the number of hosts or people grows.
+
+### Questions for the owner
+
+1. Should CI runners lose write access to everything outside their own work folders now, or only once option A is in place?
+2. Which identity should a person's interactive session use for SMB: the owner's Microsoft account, a per-purpose local account (option B), or a domain account (option C)?
+3. Is NTLM acceptable on the tailnet long term, or is Kerberos (option C) a goal?
+4. Should SMB signing be required on every server now, rather than only on the hosts that already require it?
+5. Should Security-log retention be fixed (larger log, or less WFP connection auditing) before file-share auditing is relied on?

@@ -250,6 +250,19 @@ mod tests {
         ));
     }
 
+    /// Why: `ms01-milly` was the control veth of a USB4 bridge to a laptop peer that left the
+    /// fleet (owner, 2026-12-08). Classifying that alias as USB4 by name alone would admit any
+    /// interface still carrying it. An adapter now qualifies only by description or a generic
+    /// USB4/Thunderbolt alias, never by a retired host's name.
+    #[test]
+    fn retired_peer_alias_is_not_a_usb4_adapter_by_name() {
+        assert!(!is_thunderbolt_or_usb4_adapter(
+            "ms01-milly",
+            "Virtual Ethernet Adapter"
+        ));
+        assert!(!is_thunderbolt_or_usb4_adapter("ms01-milly-old", "veth"));
+    }
+
     #[test]
     fn unknown_speed_never_becomes_twenty_gigabit() {
         for raw in [

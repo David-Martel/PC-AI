@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "c4d8fd9aa53182e84da70e32c4a9be576a439042",
+  "reviewedAtUtc": "2026-12-11",
+  "reviewer": "/root/pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1": "e20d8a8c98e7f73d088b7e6e05d8dfec9032e72ca4dc5a4ae1d5d028a09fa99d",
+    "Tests/Unit/StaleArtifactSweepCliPreview.Tests.ps1": "b1e05c620ce38a53b445e5447ed59e735bfb7471b95d1903a6219248d657950e",
+    "Tests/linux-ci-pester.txt": "eb1f1ced04c1f4a2c7c08ca9557c6ac35e1f41d207ec0f5019f0101fd70c4125",
+    "docs/STALE_ARTIFACT_SWEEP.md": "b720e7a361ebbe7fad3dec064dde0e34d0ed89d690fb9d036944bd3c38067b58"
+  },
+  "selectors": [
+    {
+      "selector": "forwards Apply WhatIf across the module boundary without creating logs",
+      "sha256": "40504ce83003df2e6618931934e7cba2f54d966594bb043ce5643b3850d9f525",
+      "protects": "Apply preview across module scopes.",
+      "detects": "The CLI omits an explicit WhatIf argument or creates a log directory while previewing an eligible item.",
+      "needs": "PowerShell 7, Pester, and a TestDrive report and non-mutating removal module fixture.",
+      "breadcrumb": "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1",
+      "disposition": "keep",
+      "reviewScope": "The fixture derives its module preference from the bound argument and distinguishes a preview from the ordinary positive control. Its gate records the attempted action without removing any file."
+    }
+  ],
+  "validation": {
+    "baseline": "The fixture emitted would-mutate in preview mode with the published CLI and failed the expected whatif assertion.",
+    "candidate": "The isolated Portable selector passed without skips on Windows and Ubuntu WSL. Both focused Windows preview selectors passed.",
+    "positiveControl": "Ordinary Apply reaches the same synthetic gate and reports would-mutate."
+  }
+}

@@ -69,6 +69,8 @@ Apply takes its policy from the command line and the host, never from the report
 * Deleting inside a VHDX-backed volume (T: on dtm-p1gen9) does not return space to the host drive; the report cannot see that, so read the volume before acting.
 * It does not decide on custody trees, evidence, models or user documents. Those stay with their owners.
 
+The Apply entry point passes `-WhatIf` directly to the removal module. The [CLI preview test](../Tests/Unit/StaleArtifactSweepCliPreview.Tests.ps1) checks that an eligible fixture reaches the module's `ShouldProcess` gate and produces a preview result without creating a log directory. Its ordinary Apply control reaches the same gate and emits `would-mutate` without removing files.
+
 ## Reconciling free space
 
 On a volume with VSS, deleting converts used space into shadow storage, so a free-space delta undercounts. Record `vssadmin list shadowstorage` before and after

@@ -142,6 +142,7 @@ $todo = @($rep.items | Where-Object { $_.Class -eq 'regenerable' -and $_.Categor
 $results = New-Object System.Collections.Generic.List[object]
 if ($todo.Count -gt 0) {
     $removeArgs = @{ Items = $todo; Roots = $Roots; TempPaths = $tempPaths; MinAgeDays = $MinAgeDays; TempMinAgeDays = $TempMinAgeDays; Confirm = $false }
+    $removeArgs.WhatIf = [bool]$WhatIfPreference
     if ($logPath) { $removeArgs.LogPath = $logPath }
     foreach ($r in (Remove-StaleArtifact @removeArgs @procArgs)) { $results.Add($r) }
 }

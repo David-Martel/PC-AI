@@ -1807,7 +1807,7 @@ mod tests {
         let reg_path = example_registry_path();
         let adapter = ThunderboltAdapterState {
             interface_index: 9,
-            interface_alias: "ms01-milly".to_string(),
+            interface_alias: "ms01-peer".to_string(),
             interface_description: "USB4/Thunderbolt P2P (veth)".to_string(),
             adapter_guid: "00000009-0000-0000-0000-000000000000".to_string(),
             mac_address: "AA-BB-CC-DD-EE-09".to_string(),
@@ -1821,7 +1821,7 @@ mod tests {
             metric_known: true,
             ipv4_metric: 10,
             ipv6_metric: 10,
-            xdomain_peer_device_name: Some("millylaptop1".to_string()),
+            xdomain_peer_device_name: Some("example-peer".to_string()),
             xdomain_peer_unique_id: Some("bab38780-0019-a9b4-ffff-ffffffffffff".to_string()),
             external_owner: Some("ms01-usb4-extension (ifalias=ms01-usb4:owner)".to_string()),
             addresses: vec![],
@@ -1829,7 +1829,7 @@ mod tests {
         };
 
         let local_id =
-            resolve_peer_identity(Some("minisforum"), Some("millylaptop1"), Some(&reg_path)).expect("resolve local_id");
+            resolve_peer_identity(Some("minisforum"), Some("example-peer"), Some(&reg_path)).expect("resolve local_id");
         let runner = MockFailingCommandRunner {
             fail_category_substring: "never".to_string(),
             invocations: Mutex::new(Vec::new()),
@@ -1839,7 +1839,7 @@ mod tests {
             &runner,
             &adapter,
             &local_id,
-            Some("millylaptop1"),
+            Some("example-peer"),
             true,
             false,
             62000,

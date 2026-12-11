@@ -3143,12 +3143,12 @@ mod tests {
                 speed_gbps: Some(10),
             }],
             usb4_extensions: vec![Usb4BridgeExtensionSpec {
-                interface: "usb4-milly".to_string(),
-                root_veth: "ms01-milly".to_string(),
-                bridge_veth: "milly-host".to_string(),
+                interface: "usb4-peer".to_string(),
+                root_veth: "ms01-peer".to_string(),
+                bridge_veth: "peer-host".to_string(),
                 sysfs_path: "/sys/devices/pci0000:00/0000:00:0d.2/domain0/0-0/0-1/0-1.0".to_string(),
                 peer_uuid: "bab38780-0019-a9b4-ffff-ffffffffffff".to_string(),
-                peer_name: "millylaptop1".to_string(),
+                peer_name: "example-peer".to_string(),
                 driver: "thunderbolt-net".to_string(),
                 control_subnet: "10.254.253.0/30".to_string(),
                 local_control_ipv4: "10.254.253.1".to_string(),
@@ -3175,7 +3175,7 @@ mod tests {
             },
             {
                 "ifindex": 9,
-                "ifname": "usb4-milly",
+                "ifname": "usb4-peer",
                 "address": "02:11:22:33:44:55",
                 "master": "sw0",
                 "mtu": 1500,
@@ -3185,7 +3185,7 @@ mod tests {
             {
                 "ifindex": 11,
                 "link_index": 10,
-                "ifname": "milly-host",
+                "ifname": "peer-host",
                 "master": "sw0",
                 "mtu": 1500,
                 "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
@@ -3194,14 +3194,14 @@ mod tests {
         ]);
         let ns_addrs: serde_json::Value = serde_json::json!([
             { "ifname": "enp2s0f0np0", "addr_info": [] },
-            { "ifname": "usb4-milly", "addr_info": [] },
-            { "ifname": "milly-host", "addr_info": [] }
+            { "ifname": "usb4-peer", "addr_info": [] },
+            { "ifname": "peer-host", "addr_info": [] }
         ]);
         let root_links: serde_json::Value = serde_json::json!([
             {
                 "ifindex": 10,
                 "link_index": 11,
-                "ifname": "ms01-milly",
+                "ifname": "ms01-peer",
                 "mtu": 1500,
                 "flags": ["BROADCAST", "MULTICAST", "UP", "LOWER_UP"],
                 "ifalias": "ms01-usb4:def"
@@ -3209,7 +3209,7 @@ mod tests {
         ]);
         let root_addrs: serde_json::Value = serde_json::json!([
             {
-                "ifname": "ms01-milly",
+                "ifname": "ms01-peer",
                 "addr_info": [{ "local": "10.254.253.1", "prefixlen": 30 }]
             }
         ]);
@@ -3451,8 +3451,8 @@ DAD State          : Preferred
             "status": "CUSTODY_VERIFIED",
             "namespace": "ms01-switch",
             "bridge": "sw0",
-            "control_veth": "ms01-milly",
-            "interface": "usb4-milly",
+            "control_veth": "ms01-peer",
+            "interface": "usb4-peer",
             "peer_uuid": "bab38780-0019-a9b4-ffff-ffffffffffff",
             "boot": "boot-123",
             "parent_owner": "abc",
@@ -3550,12 +3550,12 @@ Idx     Met         MTU          State                Name
             usb4_enrollment_path: None,
             sfp_ports: Vec::new(),
             usb4_extensions: vec![Usb4BridgeExtensionSpec {
-                interface: "usb4-milly".to_string(),
-                root_veth: "ms01-milly".to_string(),
-                bridge_veth: "milly-host".to_string(),
+                interface: "usb4-peer".to_string(),
+                root_veth: "ms01-peer".to_string(),
+                bridge_veth: "peer-host".to_string(),
                 sysfs_path: "/sys/devices/pci0000:00/0000:00:0d.2/domain0/0-0/0-1/0-1.0".to_string(),
                 peer_uuid: "bab38780-0019-a9b4-ffff-ffffffffffff".to_string(),
-                peer_name: "millylaptop1".to_string(),
+                peer_name: "example-peer".to_string(),
                 driver: "thunderbolt-net".to_string(),
                 control_subnet: "10.254.253.0/30".to_string(),
                 local_control_ipv4: "10.254.253.1".to_string(),
@@ -3573,8 +3573,8 @@ Idx     Met         MTU          State                Name
             "status": "CUSTODY_VERIFIED",
             "namespace": "ms01-switch",
             "bridge": "sw0",
-            "control_veth": "ms01-milly",
-            "interface": "usb4-milly",
+            "control_veth": "ms01-peer",
+            "interface": "usb4-peer",
             "peer_uuid": "bab38780-0019-a9b4-ffff-ffffffffffff",
             "boot": "boot-123",
             "parent_owner": "abc",

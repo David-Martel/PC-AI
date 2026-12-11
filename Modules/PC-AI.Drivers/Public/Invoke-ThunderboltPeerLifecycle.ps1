@@ -17,7 +17,7 @@
         before promoting a link to 'ready'
       - Stale route withdrawal: identifies and optionally withdraws stale PC-AI owned ULA
         (/128) and pairwise IPv4 (172.31.240.0/20) routes for disconnected/asleep peers
-        while strictly preserving the millylaptop1 bridge and active dtm-p1gen7<->dtm-p1gen9 pair
+        while strictly preserving configured bridge custody and the active dtm-p1gen7<->dtm-p1gen9 pair
       - Bounded resume reprobe/reapply: enforces strict attempt and total-time budgets on
         S0 Modern Standby resume (Event 507)
 
@@ -940,7 +940,7 @@ function Invoke-ThunderboltPeerLifecycle {
         }
     }
 
-    # Evaluate PC-AI owned routes for stale route withdrawal while preserving active pairs, foreign interfaces, and Milly bridge
+    # Evaluate PC-AI owned routes for stale route withdrawal while preserving active pairs, foreign interfaces, and configured bridge custody
     $routeActions = [System.Collections.Generic.List[object]]::new()
     $netRoutes = @(Get-SafeCimRows -ClassName 'MSFT_NetRoute')
     $evaluatedUsb4IfIndices = @($p2pAdapters | ForEach-Object { [int]$_.InterfaceIndex } | Where-Object { $_ -gt 0 } | Select-Object -Unique)

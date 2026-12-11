@@ -1,6 +1,6 @@
 # USB4 TCP hardware testing
 
-Use the [HIL coordinator](../../Tests/Hardware/usb4_tcp_hil.py) from a trusted PC-AI checkout to qualify Windows USB4NET cables for simultaneous bidirectional TCP. CI runs the [receipt controls](../../Tests/Portable/test_usb4_tcp_hil.py) and [endpoint controls](../../Tests/Portable/Test-Usb4TcpEndpoint.ps1) on Windows and Linux. The physical run needs Python 3.10+, Git, OpenSSH for remote management, and PowerShell 7 and iperf3 3.11+ on each endpoint. The examples use uv to select Python.
+Use the [HIL coordinator](../../Tests/Hardware/usb4_tcp_hil.py) from a trusted PC-AI checkout to qualify Windows USB4NET cables for simultaneous bidirectional TCP and to isolate one-way throughput. CI runs the [receipt controls](../../Tests/Portable/test_usb4_tcp_hil.py) and [endpoint controls](../../Tests/Portable/Test-Usb4TcpEndpoint.ps1) on Windows and Linux. The physical run needs Python 3.10+, Git, OpenSSH for remote management, and PowerShell 7 and iperf3 3.11+ on each endpoint. The examples use uv to select Python.
 
 The [custody controls](../../Tests/Portable/usb4-tcp-hil-custody-review.json) check listener contention and the cleanup time available within the SSH deadline.
 The [observation controls](../../Tests/Portable/usb4-tcp-hil-observation-review.json) cover neighbor rediscovery and directional rate sampling.
@@ -33,6 +33,12 @@ Keep the site profile and run receipts on an access-controlled local path. Use t
 In a hub or mesh, describe each cable as a separate edge. Use a measured baseline for each edge's floor. The sample floor detects connectivity failure and is too low to qualify a 40 Gbps-class link for a throughput release. Run from a host with a stable management route and schedule the trial to avoid contention with active transfers.
 
 If one direction misses the floor, repeat with the same ports, MTU and tool versions, then swap the `client` and `server` definitions. Record whether the slower direction follows the physical sender or the benchmark role. Keep a separate one-way native baseline to help isolate transport and benchmark effects. A combined rate can hide a failing direction.
+
+## Isolate TCP direction and write size
+
+Make separate private profiles for each trial on the same enrolled edge. Set the edge's `direction` to `forward` for a client send or `reverse` for a server send over the same client-initiated connection. The default `bidir` runs both directions concurrently. One-way receipts put `null` in the unmeasured direction and apply the profile floor to the measured direction. Release verification requires `bidir` on every edge.
+
+For a write-size comparison, keep duration, stream count, endpoints, and tool hashes fixed. Compare the normal iperf3 default with one explicit `write_bytes` value per profile, such as 4096 or 16384. The admitted range is 512 to 131072 bytes. Both endpoint receipts must confirm the requested transfer direction and write size. The receipt keeps the IP MTU and, when reported, the iPerf TCP default MSS separate from the application write size. Windows may segment or offload each write into several TCP segments. Changing `write_bytes` leaves the interface and USB4 configuration intact. [iperf3 options](https://software.es.net/iperf/invoking.html)
 
 ## Run and review
 

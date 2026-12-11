@@ -122,6 +122,21 @@ Use the [USB4 TCP hardware test](hardware-testing.md) to qualify the direct Wind
 
 Measure fixed-source sequential upload/download, simultaneous directions, latency/jitter, CPU, reconnect/resume time and observer overhead. Retain payload size, duration, exact endpoints/interfaces, software/build identity and before/after configuration. Nominal link speed and a TCP handshake are not authenticated file-transfer throughput. Preserve MTU/offloads until measured evidence justifies a reversible tuning change. Bound traffic, output and runtime; keep benchmarks opt-in and outside active HIL sessions. Use NTTTCP/iperf-style transport tools as qualified on each host, actual authenticated copy separately, and ETW/perf only for a concrete question.
 
+### Windows native TCP baseline
+
+Use the same verified Microsoft NTTTCP build on both Windows endpoints when the [iPerf hardware test](hardware-testing.md) stalls before reporting receiver bytes. Check the selected direct route and peer adapter at both endpoints before and after each trial. Give the receiver a dedicated port and verify that only the expected process listens on the enrolled address. If the trial needs an inbound exception, restrict it to the receiver address, sender address, adapter, executable, and port. Verify the rule and listener are gone after the run. [Microsoft USB4NET throughput procedure](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/usb4-interdomain-connections#throughput-testing)
+
+For a short single-stream baseline, set `$receiverIp`, `$senderIp`, and `$port` to the approved IPv4 pair and test port. Start the receiver first. Use an outer deadline that covers startup, data transfer, and verified cleanup.
+
+```powershell
+ntttcp -r -ns -p $port -m "1,*,$receiverIp" -l 4096 -n 1000000 -t 10 -to 40000
+ntttcp -s -nic $senderIp -ns -p $port -m "1,*,$receiverIp" -l 4096 -n 8789 -t 8 -to 5000
+```
+
+The sender offers exactly 35,999,744 bytes. Give the receiver enough completions to drain the sender. A single TCP receive can include bytes from several writes. Use the receiver total and its reported elapsed time for goodput. NTTTCP can return zero exit status for an incomplete transfer, so also check the byte budget, reported errors, and adapter counters. Mark a clipped or incomplete trial separately from the completed samples. Adapter counters include headers and any other traffic on that interface. [NTTTCP options](https://github.com/microsoft/NetPerfTest/blob/master/ntttcp/ntttcp.HELP.txt)
+
+Change one variable at a time. Repeat the baseline and an otherwise identical sender run with `-sb -1` to compare NTTTCP's default against Windows' dynamic send buffering. Alternate the order to expose load or link variability. Vary the application write length in a separate trial and keep the payload budget comparable. The write length, TCP MSS, IP MTU, and USB4 ring frame size describe different layers. Keep the adapter configuration fixed during these comparisons. [Winsock send buffering](https://learn.microsoft.com/en-us/windows/win32/winsock/sio-ideal-send-backlog-query) · [Linux USB4NET implementation](https://github.com/torvalds/linux/blob/master/drivers/net/thunderbolt/main.c)
+
 Execution boundary: this design was reviewed during a Gen9/Gen7 HIL hold prohibiting local builds, tests, heavy jobs, device scans/connections, app starts and network/runtime changes. Check current fleet ownership before validation. While such a hold is active, source review/editing and permitted remote CI may progress; publication does not qualify installed behavior.
 
 Delivery order: (1) truthful Linux operational exit/evidence contract, (2) Windows release binding and release-safe source integration, (3) per-edge task/state identity and verified upgrade/rollback, (4) explicit architecture compile coverage, (5) event-driven observation with missed-event recovery, (6) controlled bilateral Peer installation and physical reconnect/resume/reboot qualification, (7) user-session capabilities and accessible UI. Each PR is narrow, reviewed at its exact head, and merges only through the existing autopilot. Installed-service/hardware gates remain distinct from portable fixture success. Active foreign worktrees/WIP remain held until exact source equivalence, owner disposition and ignored-data custody are established.

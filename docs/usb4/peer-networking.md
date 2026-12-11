@@ -354,3 +354,54 @@ For a Public-profile peer whose existing SSH rule covers only Private networks,
 use the separately reviewed [scoped peer SSH access](peer-ssh-access.md) helper.
 It preserves network categories and constrains access to the declared peer,
 interface, addresses, application and service.
+
+### Onboard SSH for the installed Peer policy
+
+After controller installation and reconciliation, run the
+[installer's separate SSH mode](../../Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1)
+on each host that should accept inbound SSH. It verifies the protected installed
+manifest and task, the approved installed policy bytes, and one Up USB4NET
+adapter with the policy's MAC. It then passes the installed Peer IPv4 pair,
+selected adapter identity, and explicit SSH program and binding to the
+[private peer SSH helper](private-peer-ssh-access.md). The helper checks the
+running `sshd` image, exact `/30`, and reachable enrolled peer MAC before Add.
+Obtain recent peer reachability on the enrolled path before applying.
+
+Supply the SHA-256 of the policy approved for installation and the SHA-256 of
+the helper from your separately reviewed source revision. Choose `Service`
+for a supported configured SID or explicitly choose `Executable` according to
+the [binding requirements](peer-ssh-access.md#select-the-binding-explicitly).
+
+```powershell
+$installer = './Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1'
+$sshOnboarding = @{
+    PeerSshAccess = $true
+    ExpectedSshPolicySha256 = '<approved policy SHA-256>'
+    ExpectedSshHelperSha256 = '<approved helper SHA-256>'
+    SshProgramPath = 'C:\Windows\System32\OpenSSH\sshd.exe'
+    SshServiceBinding = 'Service'
+}
+& $installer @sshOnboarding -DryRun
+```
+
+Save the JSON plan before Apply. Inside an elevated endpoint process with an
+[external deadline](peer-ssh-access.md#apply-and-retain-the-original-scope),
+invoke `& $installer @sshOnboarding -Apply` and capture stdout, stderr and exit
+status. The installer returns the helper's receipt, including `Added`, `NoOp`,
+or a reported refusal or uncertain mutation. The default, `-DryRun` and
+`-WhatIf` read local installation and adapter evidence without firewall
+mutation. The Peer controller, its scheduled task, existing firewall rules and
+the OpenSSH service stay under their current owners. Verify a source-bound SSH
+session with the pinned peer key after the firewall change.
+
+Retain the original receipt's `plan.scope` fields and use them with the
+[helper's exact Remove operation](peer-ssh-access.md#apply-and-retain-the-original-scope).
+For private IPv4, also pass `privateEnrollment` as `EnrolledPrivatePolicy` and
+its `peerMac` as `ExpectedPeerMac`. Exact removal works after disconnect or
+later controller replacement. An ambiguous Apply outcome needs fresh rule
+readback against the saved scope before any cleanup.
+
+The [installer controls](../../Tests/Portable/Test-Usb4PeerNetworkInstall.ps1)
+check opt-in, hash pinning, and exact delegation with inert operating-system
+boundaries. The [review record](../../Tests/Portable/usb4-install-peer-access-review.json)
+binds the selector and the reviewed source.

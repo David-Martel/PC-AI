@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "36c88e04accb26729f5003a177930adc0bd27c61",
+  "reviewedAtUtc": "2026-12-11T21:43:59Z",
+  "reviewer": "codex-p1gen9-pcai",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF text. The selector extent starts at its four-space Selector comment and ends at its exact PASS line, with no final LF.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1": "4e47641091788ef9a578379e5bb37aeefee94ad5ca6bc87776fb9ae25c6702f3",
+    "Tools/SystemScripts/Networking/Set-Usb4PeerSshAccess.ps1": "e7040d25df2d8747d97fcdd8e3a42135535724ab6133970ab34964d1411d0c00",
+    "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1": "5677d59ffb114e89248f505ef679f53deaa750ddd1ce67fc73a5f07b5c0c0d2a",
+    "docs/usb4/peer-networking.md": "d3ef8bec57b7634d78ce6ddd2a124e7950ce120d034386565b1e91cd4da8e9cc"
+  },
+  "selectors": [
+    {
+      "selector": "InstalledPeerSshAccessRequiresExactOptIn",
+      "source": "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1",
+      "sha256": "f14f832b6590f980d53dbdf310aa81ca7b9e92a5a3291e32fe17b3a3e11c3aeb",
+      "disposition": "keep",
+      "reviewScope": "The reviewer checked the platform and mutation gates, the shared installer mutex, protected installed revision and approved hash, and delegation to the existing adapter, peer and running OpenSSH checks. The selector detects default, DryRun or WhatIf mutation, changed policy or helper bytes, ambiguous adapter, and Provider acceptance. It runs the pinned production helper in DryRun and preserves the returned receipt from an inert approved Apply."
+    }
+  ],
+  "validation": {
+    "baseline": "The unmodified installer passed its first 15 controls, then failed at the new selector because the installed-peer SSH entry point was missing.",
+    "windows": "19 installer selectors passed, both SSH suites passed 239 plus 64 assertions, the controller passed 130 assertions, and repository PSScriptAnalyzer reported zero findings on the installer.",
+    "ubuntuWsl": "17 portable installer selectors passed. The Windows scheduler schema and elevated Windows ACL selectors reported NOT_RUN.",
+    "qualification": "No real firewall rule, installed policy, or system controller task changed. The positive Apply used an inert approved helper."
+  }
+}

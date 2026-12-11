@@ -156,6 +156,7 @@ Describe 'Invoke-SharedMcpRegistration' {
         $script:Calls = [Collections.Generic.List[string]]::new()
         Mock Stop-ScheduledTask { $script:Calls.Add('Stop') }
         Mock Disable-ScheduledTask { $script:Calls.Add('Disable') }
+        Mock Enable-ScheduledTask { $script:Calls.Add('Enable') }
         Mock Unregister-ScheduledTask {}
         Mock Export-ScheduledTask { $script:TaskXml }
         Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'SharedMcp-t' } }
@@ -207,11 +208,51 @@ Describe 'Invoke-SharedMcpRegistration' {
         Should -Invoke Register-ScheduledTask -Times 1 -Exactly
     }
 
-    It 'refuses a port still held after our task stopped, even by the same binary' {
+    It 'refuses a port still held after our task stopped, even by the same binary, and re-enables the old task' {
+        # Why: the old definition was disabled to stop its tick; leaving it disabled after a refusal would take the
+        # running service down for good instead of keeping the previous version.
         Mock Get-PortListener { @(4242) }
         { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
             Should -Throw '*in use by PID 4242*'
         Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+        ($script:Calls -join ',') | Should -Be 'Disable,Stop,Enable'
+    }
+
+    It 're-enables the old task when registration itself fails' {
+        Mock Register-ScheduledTask { throw 'registration refused' }
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
+            Should -Throw '*registration refused*'
+        ($script:Calls -join ',') | Should -Be 'Disable,Stop,Enable'
+    }
+
+    It 'enables nothing when there was no old task to disable' {
+        Mock Get-ScheduledTask { $null }
+        Mock Get-PortListener { @(4242) }
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
+            Should -Throw '*in use*'
+        Should -Invoke Enable-ScheduledTask -Times 0 -Exactly
+    }
+
+    It 'waits for this task''s own listener even without a health path' {
+        # Why: on 2026-12-11 a run with -HealthPath '' returned before any ownership check, so a stale instance of
+        # the task on the previous binary went unnoticed.
+        $script:Started = $false
+        Mock Get-ScheduledTask { $null }
+        Mock Start-ScheduledTask { $script:Started = $true }
+        Mock Get-PortListener { if ($script:Started) { @(7) } else { @() } }
+        Mock Test-SharedMcpListenerOwner { $Executable -eq $script:Self }
+        Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -HealthPath '' -LauncherPath $script:Launcher -BackupDirectory $script:Backups -HealthTimeoutSeconds 3 6>$null
+        Should -Invoke Test-SharedMcpListenerOwner -ParameterFilter { $ProcessId -eq 7 -and $TaskName -eq 'SharedMcp-t' -and $Executable -eq $script:Self }
+    }
+
+    It 'warns when only a stale instance answers on the port' {
+        $script:Started = $false
+        Mock Get-ScheduledTask { $null }
+        Mock Start-ScheduledTask { $script:Started = $true }
+        Mock Get-PortListener { if ($script:Started) { @(7) } else { @() } }
+        Mock Test-SharedMcpListenerOwner { $false }
+        Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -HealthPath '' -LauncherPath $script:Launcher -BackupDirectory $script:Backups -HealthTimeoutSeconds 1 -WarningVariable w -WarningAction SilentlyContinue 6>$null
+        ($w -join "`n") | Should -Match 'did not become ready'
     }
 }
 

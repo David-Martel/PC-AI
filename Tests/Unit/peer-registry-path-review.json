@@ -10,12 +10,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -41,12 +41,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -72,12 +72,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -103,12 +103,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -134,12 +134,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -165,12 +165,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -196,12 +196,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -227,12 +227,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -258,12 +258,43 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+        }
+      ]
+    },
+    {
+      "selector": "Default registry search order shared with pcai-tb::<Name> (<Copy>)",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -289,12 +320,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -320,12 +351,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -351,12 +382,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -382,12 +413,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -413,12 +444,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -444,12 +475,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -475,12 +506,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -506,12 +537,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -537,12 +568,12 @@
       "reviewer": null,
       "reviewer_type": null,
       "reviewed_utc": null,
-      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
       "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "d5b80d3eff7968457cba697ac1c2b77fe0ad949a94afbe0fd41cfe8be682a804"
+          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",

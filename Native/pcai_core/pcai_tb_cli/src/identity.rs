@@ -1297,6 +1297,14 @@ pub fn default_registry_candidates_for(
     out
 }
 
+/// Picks the registry to read from the default search order: the first candidate that is a regular file.
+///
+/// `None` means no default exists; writers such as `register` then use the first candidate as the place to create it.
+#[must_use]
+pub fn select_default_registry(candidates: &[PathBuf]) -> Option<&PathBuf> {
+    candidates.iter().find(|p| p.is_file())
+}
+
 /// The per-OS default registry paths for this process, in search order.
 #[must_use]
 pub fn default_registry_candidates() -> Vec<PathBuf> {
@@ -1440,7 +1448,7 @@ pub fn load_peer_registry(explicit_path: Option<&Path>) -> Result<(Option<PeerRe
         }
         RegistryOrigin::Default => {
             let candidates = default_registry_candidates();
-            let Some(found) = candidates.iter().find(|p| p.is_file()) else {
+            let Some(found) = select_default_registry(&candidates) else {
                 warn_no_registry_once(&candidates);
                 return Ok((None, None));
             };
@@ -1824,6 +1832,56 @@ mod tests {
         );
         assert!(!default_registry_candidates_for(None, Some(&xdg_dir), false).is_empty());
         assert!(default_registry_candidates_for(None, None, true).is_empty());
+    }
+
+    // Protects the default search order and file selection against the shared fixture that the Pester resolver
+    // tests also read: Linux searches XDG then ~/.machine and takes the first file that exists (both present means
+    // XDG; only ~/.machine means ~/.machine; neither means the first path, with a warning), Windows only ~/.machine.
+    // Detects either language drifting from the other. Needs private temporary directories; breadcrumb:
+    // default_registry_candidates_for, select_default_registry, tests/fixtures/registry-default-order.json.
+    #[test]
+    fn default_registry_order_matches_the_shared_fixture() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/registry-default-order.json")).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(cases.len() >= 8);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().join("home");
+            let xdg = root.path().join("xdg");
+            let candidates = default_registry_candidates_for(
+                Some(&home),
+                case["xdg"].as_bool().unwrap().then_some(xdg.as_path()),
+                case["windows"].as_bool().unwrap(),
+            );
+            let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
+            let expand = |t: &str| t.replace("{HOME}", &norm(&home)).replace("{XDG}", &norm(&xdg));
+            let expected: Vec<String> = case["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| expand(c.as_str().unwrap()))
+                .collect();
+            let got: Vec<String> = candidates.iter().map(|c| norm(c)).collect();
+            assert_eq!(got, expected, "{name}");
+            for index in case["present"].as_array().unwrap() {
+                let file = &candidates[index.as_u64().unwrap() as usize];
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, "{}").unwrap();
+            }
+            let selected = select_default_registry(&candidates);
+            let want = case["selected"].as_u64().unwrap() as usize;
+            if case["warns"].as_bool().unwrap() {
+                assert!(selected.is_none(), "{name}: nothing present means no default file");
+            } else {
+                assert_eq!(selected, Some(&candidates[want]), "{name}");
+            }
+            // Writers use the first candidate when nothing exists.
+            if selected.is_none() {
+                assert_eq!(want, 0, "{name}");
+            }
+        }
     }
 
     // Protects the missing-registry warning: it must name every searched path and the fix. Detects a warning

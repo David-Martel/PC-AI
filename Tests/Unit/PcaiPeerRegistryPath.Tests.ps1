@@ -191,6 +191,44 @@ Describe 'Shipped example files' -Tag 'Unit', 'Portable' {
     }
 }
 
+Describe 'Default registry search order shared with pcai-tb' -Tag 'Unit', 'Portable' {
+    BeforeDiscovery {
+        $fixturePath = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path 'Native/pcai_core/pcai_tb_cli/tests/fixtures/registry-default-order.json'
+        $script:OrderCases = foreach ($c in (Get-Content -LiteralPath $fixturePath -Raw | ConvertFrom-Json).cases) {
+            foreach ($copy in @('Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1', 'Modules/PC-AI.Network/Private/Endpoint-Helpers.ps1', 'Tools/SystemScripts/Networking/Resolve-PcaiPeerRegistryPath.ps1', 'Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1')) {
+                @{ Case = $c; Name = $c.name; Copy = $copy }
+            }
+        }
+    }
+
+    # Protects: that the PowerShell resolvers and pcai-tb search the same default paths in the same order and pick
+    # the same file. The cases live in one fixture that Rust (identity.rs default_registry_order_matches_the_shared_fixture)
+    # reads too: Linux with only ~/.machine resolves to it, with both present resolves to XDG, with neither it keeps the
+    # first path (where a writer creates the registry) and reports nothing found. Detects either language drifting.
+    # Needs: temporary directories. Breadcrumb: Native/pcai_core/pcai_tb_cli/tests/fixtures/registry-default-order.json.
+    It '<Name> (<Copy>)' -ForEach $script:OrderCases {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $fakeHome = Join-Path $root 'home'; $xdg = Join-Path $root 'xdg'
+        New-Item -ItemType Directory -Force $fakeHome, $xdg | Out-Null
+        $norm = { param($t) ($t -replace '\\', '/') }
+        $expand = { param($t) $t.Replace('{HOME}', (& $norm $fakeHome)).Replace('{XDG}', (& $norm $xdg)) }
+        $expected = @($Case.candidates | ForEach-Object { & $expand $_ })
+        $args1 = @{ EnvironmentValue = ''; HomePath = $fakeHome; OnWindows = [bool]$Case.windows }
+        if ($Case.xdg) { $args1.XdgConfigHome = $xdg } else { $args1.XdgConfigHome = '' }
+        $probe = Invoke-ResolverCopy (Join-Path $script:RepoRoot $Copy) $args1
+        @($probe.Searched | ForEach-Object { & $norm $_ }) | Should -Be $expected
+        foreach ($i in @($Case.present)) {
+            $file = $probe.Searched[[int]$i]
+            New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
+            Set-Content -LiteralPath $file -Value '{}'
+        }
+        $r = Invoke-ResolverCopy (Join-Path $script:RepoRoot $Copy) $args1
+        & $norm $r.Path | Should -Be $expected[[int]$Case.selected]
+        # "Nothing found" is the case where the chosen path does not exist.
+        (-not (Test-Path -LiteralPath $r.Path -PathType Leaf)) | Should -Be ([bool]$Case.warns)
+    }
+}
+
 Describe 'Get-ThunderboltPeerIdentity registry warning' -Tag 'Unit', 'Portable' {
     # Protects: that a missing default registry is announced once and names where it looked, while an explicit path
     # stays quiet. Detects a silent fall-back to built-in defaults. Needs: a temporary empty home, no environment

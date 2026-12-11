@@ -57,8 +57,8 @@ root router. Three things prevented traffic between Gen7 and Gen9:
    every plug. It is also what `register --assign-pairwise-ipv4` uses. In the
    November 21 observation, the NUC's `172.31.255.22` matched the derivation for
    `dtm-p1gen9 <-> dtm-super-nuc`.
-3. It finds the shortest host path for each ordered pair. Only hosts listed in
-   `transit_hosts` may appear between the two ends; adjacency never makes a
+3. It starts with a shortest host path for each ordered pair. Only hosts listed
+   in `transit_hosts` may appear between the two ends; adjacency never makes a
    host a router.
 4. For a routed pair, it adds a `/32` host route on each hop that does not share
    the destination's /30, and enables IPv4 forwarding on both USB4 interfaces
@@ -69,8 +69,16 @@ root router. Three things prevented traffic between Gen7 and Gen9:
    through the interface that owns their source address. If the sending host of
    either direction already routes that destination through another interface,
    the pair is reported `Blocked` with the conflicting route named, rather than
-   `Routed` one way. A transit host forwards on any route, so a different next
-   hop there is only dropped with a warning.
+   `Routed` one way. If two paths need different next hops at a transit host,
+   the planner keeps the route already selected for that destination and warns
+   about the conflict. The reported hops follow the routes the plan emits.
+   The planner checks both directions, including the source adapter and ingress
+   forwarding. Disconnected pairs still appear as `Blocked`. If the final
+   commands fail to support a pair marked `Routed`, the command emits no plan.
+   The route commands are shared across pairs, so suppressing one result row
+   would leave its commands in the plan.
+   The [effective-hop review](../../Native/pcai_core/pcai_tb_cli/tests/route-effective-hops-review.json)
+   records the synthetic mesh that checks this behavior.
 5. Each host's commands begin with a guard. The guard checks that every planned
    ifIndex still carries the observed MAC and interface GUID, and stops if the
    adapter has been replaced. The plan expires with the oldest observation's TTL.

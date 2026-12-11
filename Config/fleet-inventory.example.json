@@ -1,0 +1,411 @@
+{
+  "$schema": "./fleet-inventory.schema.json",
+  "schema": "pcai.fleet-inventory/1",
+  "policy": {
+    "routeOrderDefault": {
+      "home": [
+        "usb4",
+        "lan10g",
+        "lan",
+        "iot",
+        "jump",
+        "tailnet",
+        "cloudflare-tunnel"
+      ],
+      "away": [
+        "usb4",
+        "tailnet",
+        "jump",
+        "cloudflare-tunnel"
+      ]
+    },
+    "probeBudgetMs": 500,
+    "location": {
+      "method": "gateway-mac",
+      "gateways": [
+        {
+          "name": "example-home-gateway",
+          "address": "192.0.2.1",
+          "mac": "00:00:5E:00:53:01",
+          "probePorts": [
+            443,
+            80
+          ],
+          "notes": "Synthetic. Home is detected when the on-link default gateway has this MAC; the subnet alone never proves home."
+        },
+        {
+          "name": "example-wifi-gateway",
+          "address": "198.51.100.1",
+          "mac": "00:00:5E:00:53:01",
+          "probePorts": [
+            443
+          ],
+          "notes": "Synthetic. A second VLAN served by the same router, so the same MAC."
+        }
+      ]
+    }
+  },
+  "hosts": [
+    {
+      "name": "example-desktop",
+      "aliases": [
+        "desk",
+        "example-desktop.local"
+      ],
+      "os": "windows",
+      "user": "tester",
+      "identity": {
+        "hostKeyAlias": "example-desktop",
+        "hostKeyFingerprints": [
+          "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        ],
+        "rdpCertThumbprint": "0123456789ABCDEF0123456789ABCDEF01234567",
+        "usb4NodeId": "7"
+      },
+      "routes": [
+        {
+          "kind": "usb4",
+          "priority": 10,
+          "locations": [
+            "any"
+          ],
+          "notes": "No address: it derives from the Thunderbolt registry node id."
+        },
+        {
+          "kind": "lan",
+          "address": "192.0.2.10",
+          "priority": 30,
+          "locations": [
+            "home"
+          ]
+        },
+        {
+          "kind": "tailnet",
+          "address": "example-desktop.tailnet.example.invalid",
+          "priority": 60,
+          "locations": [
+            "any"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            22
+          ]
+        },
+        "smb": {
+          "ports": [
+            445
+          ]
+        },
+        "rdp": {
+          "ports": [
+            3389
+          ],
+          "username": "tester"
+        },
+        "winrm": {
+          "ports": [
+            5985
+          ]
+        }
+      },
+      "hostKind": "baremetal",
+      "shell": "pwsh",
+      "wake": {
+        "macs": [
+          "00:00:5E:00:53:10"
+        ],
+        "broadcastCidrs": [
+          "192.0.2.255/24"
+        ]
+      }
+    },
+    {
+      "name": "example-server",
+      "aliases": [
+        "srv"
+      ],
+      "os": "linux",
+      "user": "tester",
+      "identity": {
+        "hostKeyAlias": "example-server",
+        "usb4NodeId": "19"
+      },
+      "routes": [
+        {
+          "kind": "usb4",
+          "priority": 10,
+          "locations": [
+            "any"
+          ],
+          "notes": "Other end of the declared peer link."
+        },
+        {
+          "kind": "lan10g",
+          "address": "example-server-10g.lan.example.invalid",
+          "priority": 20,
+          "locations": [
+            "home"
+          ],
+          "notes": "The 10 GbE segment, tried before the ordinary LAN.",
+          "vlan": "vlan15-example",
+          "l2Domain": "example-switch-a",
+          "bandwidthMbps": 10000
+        },
+        {
+          "kind": "iot",
+          "address": "example-server.iot.example.invalid",
+          "priority": 40,
+          "locations": [
+            "home"
+          ],
+          "notes": "The IoT VLAN, ahead of the tailnet.",
+          "vlan": "vlan55-example"
+        },
+        {
+          "kind": "tailnet",
+          "address": "example-server.tailnet.example.invalid",
+          "priority": 60,
+          "locations": [
+            "any"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            22
+          ]
+        },
+        "iperf": {
+          "ports": [
+            5201
+          ]
+        }
+      },
+      "hostKind": "baremetal",
+      "shell": "bash"
+    },
+    {
+      "name": "example-gated",
+      "os": "windows",
+      "user": "tester",
+      "identity": {
+        "hostKeyAlias": "example-gated"
+      },
+      "routes": [
+        {
+          "kind": "lan",
+          "address": "198.51.100.133",
+          "probe": "example-gated.lan.example.invalid",
+          "priority": 30,
+          "locations": [
+            "home"
+          ],
+          "notes": "A literal address on another subnet. It is used only while the host's own LAN name answers, so a stranger's host on a lookalike network is never dialled.",
+          "services": {
+            "ssh": {
+              "ports": [
+                31415
+              ],
+              "notes": "Over this route only the Windows sshd answers."
+            }
+          }
+        },
+        {
+          "kind": "tailnet",
+          "address": "example-gated.tailnet.example.invalid",
+          "priority": 60,
+          "locations": [
+            "any"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            31415,
+            22
+          ],
+          "notes": "31415 is the Windows sshd, 22 is a WSL sshd."
+        },
+        "agentbus": {
+          "ports": [
+            8400
+          ],
+          "via": [
+            "tailnet"
+          ],
+          "notes": "The hub listens on the tailnet only.",
+          "scheme": "http",
+          "expectedHubIdentity": "example-hub",
+          "healthPath": "/health"
+        }
+      },
+      "notes": "Shows a probe-gated route, a per-route port override, a service restricted to one route kind, and status degraded (a failing disk).",
+      "hostKind": "baremetal",
+      "shell": "pwsh",
+      "status": "degraded"
+    },
+    {
+      "name": "example-nas",
+      "os": "other",
+      "identity": {
+        "hostKeyAlias": "example-nas"
+      },
+      "routes": [
+        {
+          "kind": "lan",
+          "address": "192.0.2.202",
+          "priority": 30,
+          "locations": [
+            "home"
+          ]
+        },
+        {
+          "kind": "tailnet",
+          "address": "example-nas.tailnet.example.invalid",
+          "priority": 60
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            22
+          ]
+        },
+        "smb": {
+          "ports": [
+            445
+          ]
+        },
+        "https": {
+          "ports": [
+            443,
+            8080
+          ],
+          "serverName": "example-nas.lan.example.invalid",
+          "pin": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "hostKind": "nas"
+    },
+    {
+      "name": "example-roamer",
+      "os": "windows",
+      "user": "tester",
+      "identity": {
+        "hostKeyAlias": "example-roamer"
+      },
+      "routes": [
+        {
+          "kind": "tailnet",
+          "address": "example-roamer.tailnet.example.invalid",
+          "priority": 20,
+          "locations": [
+            "any"
+          ],
+          "tailnetFirstReason": "Its LAN address is a DHCP lease that changes weekly, so the LAN route is a last resort."
+        },
+        {
+          "kind": "lan",
+          "address": "192.0.2.52",
+          "priority": 30,
+          "locations": [
+            "home"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            22
+          ]
+        }
+      }
+    },
+    {
+      "name": "example-lab",
+      "os": "linux",
+      "identity": {
+        "hostKeyAlias": "example-lab"
+      },
+      "routes": [
+        {
+          "kind": "jump",
+          "address": "example-lab.lan.example.invalid",
+          "priority": 50,
+          "locations": [
+            "away"
+          ],
+          "notes": "Reach this host through another inventory host; address and port are as seen from the jump host.",
+          "viaHost": "example-server",
+          "targetPort": 22,
+          "allowedServices": [
+            "ssh"
+          ]
+        },
+        {
+          "kind": "cloudflare-tunnel",
+          "address": "example-lab.tunnel.example.invalid",
+          "priority": 70,
+          "locations": [
+            "away"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            22
+          ]
+        }
+      },
+      "notes": "Shows the jump and cloudflare-tunnel kinds.",
+      "hostKind": "vm",
+      "parentHost": "example-server",
+      "shell": "bash"
+    },
+    {
+      "name": "example-wsl",
+      "os": "linux",
+      "hostKind": "wsl",
+      "parentHost": "example-desktop",
+      "wslDistro": "Ubuntu-example",
+      "user": "tester",
+      "shell": "bash",
+      "identity": {
+        "hostKeyAlias": "example-wsl"
+      },
+      "routes": [
+        {
+          "kind": "lan",
+          "address": "192.0.2.11",
+          "priority": 30,
+          "locations": [
+            "home"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            2222
+          ]
+        }
+      },
+      "notes": "A WSL distribution on example-desktop with its own sshd and host key."
+    }
+  ],
+  "peerLinks": [
+    {
+      "id": "example-desktop-example-server-usb4",
+      "kind": "usb4",
+      "a": "example-desktop",
+      "b": "example-server",
+      "notes": "Windows to Linux; both ends keyed by identity.usb4NodeId."
+    }
+  ]
+}

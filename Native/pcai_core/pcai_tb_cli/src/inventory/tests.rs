@@ -308,6 +308,14 @@ fn each_invalid_case_is_rejected_with_its_code() {
         ("one address listed for two hosts", IssueCode::DuplicateAddress, |i| {
             i.hosts[1].routes[0].address = i.hosts[0].routes[1].address.clone();
         }),
+        (
+            "one IPv6 address in two spellings on two hosts",
+            IssueCode::DuplicateAddress,
+            |i| {
+                i.hosts[0].routes[1].address = Some("2001:db8::1".into());
+                i.hosts[1].routes[0].address = Some("2001:0DB8:0:0:0:0:0:1".into());
+            },
+        ),
         ("Wake-on-LAN MAC shared by two hosts", IssueCode::DuplicateMac, |i| {
             i.hosts[1].wake = i.hosts[0].wake.clone();
         }),
@@ -1206,5 +1214,94 @@ fn headscale_cross_check_reports_each_kind_of_mismatch() {
     assert!(
         parse_nodes("nodes:\n  - name: a\n    role: operator\n").is_err(),
         "node without tailnet_name"
+    );
+}
+
+// Protects: legacy fleet-paths `via` values import. Test-FleetPath.ps1 accepts `magicdns` as a service
+// restriction and its tests exercise it, so a valid pcai.fleet-paths/1 file with `via: ["magicdns"]` or
+// `["tailnet", "magicdns"]` must produce an inventory, with `magicdns` read as the tailnet and the
+// result de-duplicated. Detects: an import that drops `magicdns` with a parse error and emits nothing.
+// Positive control: an unknown value (`carrier-pigeon`) is still an error, so the mapping is not a
+// blanket accept. Uses the synthetic fixtures only.
+#[test]
+fn import_reads_legacy_magicdns_service_restrictions_as_the_tailnet() {
+    let dir = tempfile::tempdir().unwrap();
+    let fp_text = std::fs::read_to_string(fixture("fleet-paths.synthetic.json"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let original = "\"via\": [\"tailnet\"]";
+    assert!(fp_text.contains(original), "the fixture must carry the restriction");
+    for (via, label) in [
+        ("\"via\": [\"magicdns\"]", "magicdns alone"),
+        ("\"via\": [\"tailnet\", \"magicdns\"]", "tailnet and magicdns"),
+        ("\"via\": [\"MagicDNS\", \"tailnet\"]", "mixed case"),
+    ] {
+        let fp = write(dir.path(), "fp.json", &fp_text.replace(original, via));
+        let outcome = import_files(
+            &fp,
+            &fixture("thunderbolt-peers.synthetic.json"),
+            Some(Source::FleetPaths),
+        );
+        assert!(outcome.errors.is_empty(), "{label}: {:?}", outcome.errors);
+        let inv = outcome.inventory.unwrap_or_else(|| panic!("{label}: no inventory"));
+        assert_eq!(
+            inv.find_host("example-gated")
+                .unwrap()
+                .services
+                .agentbus
+                .as_ref()
+                .unwrap()
+                .via,
+            vec![RouteKind::Tailnet],
+            "{label}"
+        );
+    }
+    let fp = write(
+        dir.path(),
+        "fp.json",
+        &fp_text.replace(original, "\"via\": [\"carrier-pigeon\"]"),
+    );
+    let outcome = import_files(
+        &fp,
+        &fixture("thunderbolt-peers.synthetic.json"),
+        Some(Source::FleetPaths),
+    );
+    assert!(outcome.inventory.is_none(), "an unknown restriction must still fail");
+    assert!(
+        outcome.errors.iter().any(|e| e.message.contains("via")),
+        "{:?}",
+        outcome.errors
+    );
+}
+
+// Protects: address ownership compares addresses, not spellings. The same IPv6 address written as
+// `2001:db8::1` and `2001:0DB8:0:0:0:0:0:1` is one address, so the second host is a duplicate. Detects: a
+// string comparison that lets one machine be listed under two hosts. Positive control: two different
+// addresses do not collide.
+#[test]
+fn duplicate_address_check_canonicalizes_ip_literals() {
+    let mut inv = example();
+    inv.hosts[0].routes[1].address = Some("2001:db8::1".into());
+    inv.hosts[1].routes[0].address = Some("2001:db8::2".into());
+    assert!(
+        !codes(&inv).contains(&IssueCode::DuplicateAddress),
+        "different addresses"
+    );
+    inv.hosts[1].routes[0].address = Some("2001:0DB8:0:0:0:0:0:1".into());
+    assert!(
+        codes(&inv).contains(&IssueCode::DuplicateAddress),
+        "same address, other spelling"
+    );
+    inv.hosts[1].routes[0].address = Some("2001:db8:0::1".into());
+    assert!(
+        codes(&inv).contains(&IssueCode::DuplicateAddress),
+        "same address, zero compression"
+    );
+    // Host names still compare case-insensitively.
+    inv.hosts[0].routes[1].address = Some("Shared.Example.Invalid".into());
+    inv.hosts[1].routes[0].address = Some("shared.example.invalid".into());
+    assert!(
+        codes(&inv).contains(&IssueCode::DuplicateAddress),
+        "names compare ignoring case"
     );
 }

@@ -3,3 +3,23 @@
 # src/inventory/tests.rs::crate_files_hold_no_unlisted_real_looking_addresses fails when a file has more findings
 # than listed (a new hardcoded address) and when it has fewer (lower the count). Real values belong in local
 # config, never in the repository; older code is cleaned up one concern per change.
+src/configure.rs 4 0 0
+src/fabric_plan.rs 0 3 0
+src/handshake.rs 9 0 0
+src/identity.rs 11 2 0
+src/inventory/import.rs 1 0 0
+src/inventory/mod.rs 0 0 4
+src/inventory/tests.rs 3 3 3
+src/known_hosts.rs 2 0 0
+src/lifecycle.rs 9 7 0
+src/platform/windows.rs 0 1 0
+src/route_plan.rs 8 0 0
+src/ssh_config.rs 5 0 0
+src/ssh_connect.rs 6 0 1
+src/ssh_wire.rs 0 0 4
+src/switch.rs 27 8 0
+tests/client_plan_contract.rs 1 0 0
+tests/fixtures/usb4-hub-chain-observation.json 2 0 0
+tests/registry_cli.rs 2 0 0
+tests/ssh_resolver_cli.rs 2 0 0
+tests/stream-preflight-review.json 1 0 0

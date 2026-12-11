@@ -1,5 +1,19 @@
 {
   "$defs": {
+    "AllowedService": {
+      "description": "A service a jump route may carry. `wake` is listed only so the validator can reject it: a\nWake-on-LAN packet is layer 2 and cannot cross a jump host.",
+      "enum": [
+        "ssh",
+        "smb",
+        "rdp",
+        "winrm",
+        "agentbus",
+        "iperf",
+        "https",
+        "wake"
+      ],
+      "type": "string"
+    },
     "Gateway": {
       "additionalProperties": false,
       "description": "A gateway whose MAC proves the host is on a home network.",
@@ -52,6 +66,17 @@
           },
           "type": "array"
         },
+        "hostKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the host is. `wsl` needs `parentHost`."
+        },
         "identity": {
           "$ref": "#/$defs/Identity",
           "description": "Host-key and certificate identity."
@@ -78,6 +103,13 @@
           ],
           "description": "Operating-system family."
         },
+        "parentHost": {
+          "description": "The inventory host that runs this VM or WSL distribution.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "routes": {
           "description": "Routes, resolved in ascending `priority` for the current location.",
           "items": {
@@ -90,6 +122,28 @@
           "default": {},
           "description": "Service ports."
         },
+        "shell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shell"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Login shell."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Operational state; `active` when omitted."
+        },
         "user": {
           "description": "Default login user.",
           "type": [
@@ -97,12 +151,23 @@
             "null"
           ]
         },
-        "wakeOnLan": {
-          "description": "MACs to send a Wake-on-LAN magic packet to.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+        "wake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wake"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Wake-on-LAN: the MACs to wake and the broadcast networks to send from."
+        },
+        "wslDistro": {
+          "description": "WSL distribution name, for `hostKind: wsl` only.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -111,6 +176,51 @@
         "routes"
       ],
       "type": "object"
+    },
+    "HostKind": {
+      "description": "What a host is.",
+      "oneOf": [
+        {
+          "const": "baremetal",
+          "description": "A physical machine.",
+          "type": "string"
+        },
+        {
+          "const": "vm",
+          "description": "A virtual machine; give `parentHost`.",
+          "type": "string"
+        },
+        {
+          "const": "wsl",
+          "description": "A WSL distribution; requires `parentHost`, may give `wslDistro`.",
+          "type": "string"
+        },
+        {
+          "const": "nas",
+          "description": "A storage appliance.",
+          "type": "string"
+        }
+      ]
+    },
+    "HostStatus": {
+      "description": "Operational state of a host.",
+      "oneOf": [
+        {
+          "const": "active",
+          "description": "In normal use (the default when `status` is omitted).",
+          "type": "string"
+        },
+        {
+          "const": "degraded",
+          "description": "Usable but unreliable, for example a failing disk.",
+          "type": "string"
+        },
+        {
+          "const": "retiring",
+          "description": "Being taken out of the fleet.",
+          "type": "string"
+        }
+      ]
     },
     "Identity": {
       "additionalProperties": false,
@@ -216,6 +326,52 @@
         }
       ]
     },
+    "PeerLink": {
+      "additionalProperties": false,
+      "description": "A cabled point-to-point link between two hosts. USB4 is a mesh, not a bus: a host may probe a\n`usb4` route only when it is an end of a declared link. Ends are canonical host names, and each\nhost must carry `identity.usb4NodeId`, so a link never depends on an adapter index or interface name.\nMulti-hop paths through the mesh are not inferred; declare each link.",
+      "properties": {
+        "a": {
+          "description": "One end: a host name or alias.",
+          "type": "string"
+        },
+        "b": {
+          "description": "The other end: a host name or alias.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Label of the link, unique in the file.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PeerLinkKind",
+          "description": "Link kind."
+        },
+        "notes": {
+          "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "a",
+        "b"
+      ],
+      "type": "object"
+    },
+    "PeerLinkKind": {
+      "description": "Kind of a point-to-point link between two hosts.",
+      "oneOf": [
+        {
+          "const": "usb4",
+          "description": "A cabled USB4/Thunderbolt link. Windows and Linux hosts may be on either end.",
+          "type": "string"
+        }
+      ]
+    },
     "Policy": {
       "additionalProperties": false,
       "description": "File-wide policy.",
@@ -247,15 +403,38 @@
       "description": "One way to reach a host.",
       "properties": {
         "address": {
-          "description": "DNS name or IP literal. For `jump`, the name of the host to go through. May be omitted for `usb4` only.",
+          "description": "DNS name or IP literal. For `jump`, the target as seen from the jump host. May be omitted for `usb4` only.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "allowedServices": {
+          "description": "Jump routes only: services that may use this route. Empty means `ssh` only. `wake` is rejected.",
+          "items": {
+            "$ref": "#/$defs/AllowedService"
+          },
+          "type": "array"
+        },
+        "bandwidthMbps": {
+          "description": "Expected bandwidth of the path in Mbit/s, for tools that choose by throughput rather than latency.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
         "kind": {
           "$ref": "#/$defs/RouteKind",
           "description": "Kind of path."
+        },
+        "l2Domain": {
+          "description": "Layer-2 domain (switch or bridge) label; two routes with the same label share a switch.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "locations": {
           "default": [
@@ -287,8 +466,43 @@
             "null"
           ]
         },
+        "services": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Services"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-route service ports that replace the host's own when this route is used."
+        },
         "tailnetFirstReason": {
           "description": "Explicit override that lets a tailnet route outrank a LAN-family route. Present and non-blank,\nor the tailnet may not rank ahead of the LAN.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetPort": {
+          "description": "Jump routes only: the target port as seen from the jump host, when it is not the service's own.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "viaHost": {
+          "description": "Jump routes only: the inventory host to go through. It is the identity of the hop; `address` is\nwhere the target sits from that host. The chain must be acyclic and at most 3 hops deep.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vlan": {
+          "description": "VLAN or network segment label, so a resolver can prefer the same segment over a routed path.",
           "type": [
             "string",
             "null"
@@ -370,8 +584,29 @@
       "additionalProperties": false,
       "description": "Ports of one service.",
       "properties": {
+        "expectedHubIdentity": {
+          "description": "`agentbus` only: the hub identity `/health` must report before the route is used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "healthPath": {
+          "description": "`agentbus` only: health path, starting with `/`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "notes": {
           "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pin": {
+          "description": "`https` only: pinned certificate or key digest (`sha256:` plus 64 hex digits).",
           "type": [
             "string",
             "null"
@@ -386,6 +621,27 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "scheme": {
+          "description": "`agentbus` only: `http` or `https`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serverName": {
+          "description": "`https` only: TLS server name to verify.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "description": "`rdp` only: login user for the launcher.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "via": {
           "description": "When set, the service is reachable only over these route kinds (the agent-bus hub is tailnet-only).",
@@ -476,6 +732,39 @@
         }
       },
       "type": "object"
+    },
+    "Shell": {
+      "description": "Login shell of a host, for launchers that build command lines.",
+      "enum": [
+        "pwsh",
+        "bash",
+        "sh"
+      ],
+      "type": "string"
+    },
+    "Wake": {
+      "additionalProperties": false,
+      "description": "Wake-on-LAN settings. The packet is layer 2, so it is sent on the segment the target is on and can\nnever be relayed through a jump host.",
+      "properties": {
+        "broadcastCidrs": {
+          "description": "Broadcast networks (CIDR) to send the magic packet on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "macs": {
+          "description": "MACs to wake, six hex octets separated by `:` or `-`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "macs"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -493,6 +782,13 @@
       "description": "The hosts.",
       "items": {
         "$ref": "#/$defs/Host"
+      },
+      "type": "array"
+    },
+    "peerLinks": {
+      "description": "Cabled point-to-point links (USB4). A host with a `usb4` route must be an end of one.",
+      "items": {
+        "$ref": "#/$defs/PeerLink"
       },
       "type": "array"
     },

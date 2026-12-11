@@ -15,23 +15,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -39,7 +47,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -54,23 +66,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -78,7 +98,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -93,23 +117,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -117,7 +149,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -132,23 +168,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -156,7 +200,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -171,23 +219,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -195,7 +251,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -210,23 +270,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -234,7 +302,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -249,23 +321,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -273,7 +353,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -288,23 +372,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -312,7 +404,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -327,23 +423,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -351,7 +455,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -366,23 +474,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -390,7 +506,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -405,23 +525,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -429,7 +557,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -444,23 +576,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -468,7 +608,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -483,23 +627,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -507,7 +659,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -522,23 +678,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -546,7 +710,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -561,23 +729,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -585,7 +761,113 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::crate_files_hold_no_unlisted_real_looking_addresses",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::address_scanner_counts_what_it_should",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -600,23 +882,31 @@
       "source_files": [
         {
           "path": "src/inventory/tests.rs",
-          "sha256": "45246a954c34f2526667c1b088dcfd2231f42dc7c4877773ba5b20a81945fe6a"
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -624,7 +914,113 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::inventory_path_resolution_order",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
+        }
+      ]
+    },
+    {
+      "selector": "inventory::tests::headscale_cross_check_reports_each_kind_of_mismatch",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/inventory/tests.rs",
+          "sha256": "c1d660a7936c1123bd58366ddd7a68249717f9353b168fc759583dbe6defd415"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "tests/address-allowlist.txt",
+          "sha256": "7d9e0cfaabfc8d3d5aa2f4cbfa20a3e502f020b17a66d256441ddb411f400b68"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -639,27 +1035,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -667,7 +1067,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -682,27 +1086,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -710,7 +1118,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -725,27 +1137,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -753,7 +1169,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -768,27 +1188,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -796,7 +1220,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -811,27 +1239,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -839,7 +1271,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -854,27 +1290,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -882,7 +1322,11 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     },
@@ -897,27 +1341,31 @@
       "source_files": [
         {
           "path": "tests/inventory_cli.rs",
-          "sha256": "69d4d25f5c80556ea57f071f0745dbf363025a0ab96ffe9d9c8ad90b893b1688"
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
         },
         {
           "path": "src/inventory/cli.rs",
-          "sha256": "f08fe9d7d91111455f8c4f94d42345eca49d652c0555bd19243dbb44f0db6ae5"
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
         },
         {
           "path": "src/inventory/mod.rs",
-          "sha256": "cce4c48371104395c3946d263ee7ec096084a41f1d0c8f0ec1840c260aa5d5dc"
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
         },
         {
           "path": "src/inventory/import.rs",
-          "sha256": "0491ef26d1f67c067ce2a5860f70d754a5b5e38228d3844601953abe42f88d4b"
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
-          "sha256": "1ae092979132e1baff7d3d270fab3b11de39fec8c3c0f8089bde1fb4ac6ee761"
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
         },
         {
           "path": "../../../Config/fleet-inventory.schema.json",
-          "sha256": "dda2b18070121019239c3d3eb380007eb13ddbf6c481b2fce6a3385bf95554da"
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
         },
         {
           "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
@@ -925,7 +1373,113 @@
         },
         {
           "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
-          "sha256": "058f0646c73975c1e8e8963f5ca9d75263807ec740c5f4deca2a743e3c218518"
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::inventory_location_comes_from_flag_env_or_default_and_never_from_built_in_data",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
+        }
+      ]
+    },
+    {
+      "selector": "inventory_cli::validate_cross_checks_tailnet_names_against_headscale_nodes",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4669a22904139770c5902b4f7029c6d5f3856aea",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/inventory_cli.rs",
+          "sha256": "d209ba99d019692a6febadd5af83511e6fd8084c88a217a0b5d08fb9bc2f5072"
+        },
+        {
+          "path": "src/inventory/cli.rs",
+          "sha256": "e48e5f655f1252944de45bbe80798f1aac3de98564aa61fa2117c3a0eb39213c"
+        },
+        {
+          "path": "src/inventory/mod.rs",
+          "sha256": "07bce0641ddeeae21b0c7fa3e5284baef0549fa295a5b124a6bfe1ac4bda8221"
+        },
+        {
+          "path": "src/inventory/import.rs",
+          "sha256": "6cdb803590a7a3b2b0b8b90d738569cd09bec7c344a320738109987d6c717026"
+        },
+        {
+          "path": "src/inventory/headscale.rs",
+          "sha256": "67efb3fea43e8b0244236ac14aa033c0bb65d4613002aef93ceeb760d34ee84d"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.example.json",
+          "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        },
+        {
+          "path": "../../../Config/fleet-inventory.schema.json",
+          "sha256": "122d4797e80141483666e0b72807e1542da957a8fd8f3a4754d6ed15913dddd7"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
+          "sha256": "3fb91ae313b747cbf918b66aa7766db8fa15d4d18a5f96755e92532b162faa63"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+          "sha256": "bc80237a7bb8491e0f8097272a059ddb769a3029ca5e1207e66c1dde2951e807"
+        },
+        {
+          "path": "tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
+          "sha256": "4c327218df1a54eae61519c05f4266ace41267f87a51138a7ffc64bbd4c1ecf2"
         }
       ]
     }

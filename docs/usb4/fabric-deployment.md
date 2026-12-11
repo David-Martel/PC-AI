@@ -129,11 +129,11 @@ Use the same verified Microsoft NTTTCP build on both Windows endpoints when the 
 For a short single-stream baseline, set `$receiverIp`, `$senderIp`, and `$port` to the approved IPv4 pair and test port. Start the receiver first. Use an outer deadline that covers startup, data transfer, and verified cleanup.
 
 ```powershell
-ntttcp -r -ns -p $port -m "1,*,$receiverIp" -l 4096 -n 1000000 -t 10 -to 40000
-ntttcp -s -nic $senderIp -ns -p $port -m "1,*,$receiverIp" -l 4096 -n 8789 -t 8 -to 5000
+ntttcp -r -ns -p $port -m "1,*,$receiverIp" -l 60000 -wa -n 600 -t 10 -to 40000
+ntttcp -s -nic $senderIp -ns -p $port -m "1,*,$receiverIp" -l 60000 -n 600 -t 8 -to 5000
 ```
 
-The sender offers exactly 35,999,744 bytes. Give the receiver enough completions to drain the sender. A single TCP receive can include bytes from several writes. Use the receiver total and its reported elapsed time for goodput. NTTTCP can return zero exit status for an incomplete transfer, so also check the byte budget, reported errors, and adapter counters. Mark a clipped or incomplete trial separately from the completed samples. Adapter counters include headers and any other traffic on that interface. [NTTTCP options](https://github.com/microsoft/NetPerfTest/blob/master/ntttcp/ntttcp.HELP.txt)
+The sender offers exactly 36,000,000 bytes. Receiver `-wa` waits for each full buffer, so the same count on both endpoints has a defined byte budget. A receiver without `-wa` can exhaust the requested completions early, and an oversized count can report an unexpected disconnect after receiving all the bytes. Use the receiver total and its reported elapsed time for goodput. NTTTCP can return zero exit status even with an error in stdout. Check both outputs for `ERROR:` and compare the receiver total with the byte budget. Mark clipped, incomplete, or errored trials separately. Adapter counters include headers and any other traffic on that interface. [NTTTCP options](https://github.com/microsoft/NetPerfTest/blob/master/ntttcp/ntttcp.HELP.txt)
 
 Change one variable at a time. Repeat the baseline and an otherwise identical sender run with `-sb -1` to compare NTTTCP's default against Windows' dynamic send buffering. Alternate the order to expose load or link variability. Vary the application write length in a separate trial and keep the payload budget comparable. The write length, TCP MSS, IP MTU, and USB4 ring frame size describe different layers. Keep the adapter configuration fixed during these comparisons. [Winsock send buffering](https://learn.microsoft.com/en-us/windows/win32/winsock/sio-ideal-send-backlog-query) · [Linux USB4NET implementation](https://github.com/torvalds/linux/blob/master/drivers/net/thunderbolt/main.c)
 

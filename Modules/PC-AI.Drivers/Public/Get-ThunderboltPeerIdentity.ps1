@@ -10,7 +10,10 @@
     (fd00:7462:7032:d700:<h0>:<h1>:<h2>) algorithmically from the canonical hostname
     via SHA-256, while optionally overlaying human-readable short aliases (e.g.,
     fe80::d700:7 / fd00:7462:7032::7) and SSH/WinRM port metadata from
-    Config/thunderbolt-peers.json or ~/.machine/thunderbolt-peers.json.
+    -RegistryPath, then the PCAI_TB_REGISTRY environment variable, then the per-OS default (Windows
+    ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then
+    ~/.machine/thunderbolt-peers.json). With no registry anywhere it warns once and uses built-in defaults. The
+    repository ships only Config/thunderbolt-peers.example.json.
 
     When -PeerComputerName is supplied, also computes a commutative, deterministic
     pairwise IPv4 /30 point-to-point subnet from 172.31.240.0/20 so any two machines
@@ -27,7 +30,7 @@
     link subnet and deterministic .1 / .2 endpoint assignment.
 
 .PARAMETER RegistryPath
-    Optional path to thunderbolt-peers.json.
+    Optional path to thunderbolt-peers.json. Takes precedence over PCAI_TB_REGISTRY and the per-OS default.
 
 .OUTPUTS
     PSCustomObject representing the deterministic identity and addressing contract.
@@ -135,16 +138,11 @@ function Get-ThunderboltPeerIdentity {
             }
         }
 
+        # -RegistryPath, then PCAI_TB_REGISTRY, then the per-OS default. No repository or module-root fallback:
+        # the registry holds real fleet addressing and the repository ships only Config/thunderbolt-peers.example.json.
         $candidatePaths = [System.Collections.Generic.List[string]]::new()
-        if (-not [string]::IsNullOrWhiteSpace($RegistryPath)) {
-            $candidatePaths.Add($RegistryPath)
-        } else {
-            $moduleRoot = Split-Path $PSScriptRoot -Parent
-            $repoRoot   = Split-Path (Split-Path $moduleRoot -Parent) -Parent
-            $candidatePaths.Add((Join-Path $repoRoot 'Config\thunderbolt-peers.json'))
-            $candidatePaths.Add((Join-Path $moduleRoot 'Config\thunderbolt-peers.json'))
-            $candidatePaths.Add((Join-Path $HOME '.machine\thunderbolt-peers.json'))
-        }
+        $resolvedRegistry = Resolve-PcaiPeerRegistryPath -ExplicitPath $RegistryPath
+        if ($resolvedRegistry.Path) { $candidatePaths.Add($resolvedRegistry.Path) }
 
         $registryData = $null
         $loadedRegistryPath = $null
@@ -158,6 +156,13 @@ function Get-ThunderboltPeerIdentity {
                     Write-Verbose "Failed to parse thunderbolt-peers.json at '$p': $($_.Exception.Message)"
                 }
             }
+        }
+
+        # A missing default registry is not an error (built-in defaults apply), but the operator must be told once.
+        if (-not $registryData -and $resolvedRegistry.Origin -eq 'Default' -and -not (Get-Variable -Name PcaiNoRegistryWarned -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+            $script:PcaiNoRegistryWarned = $true
+            $searched = if (@($resolvedRegistry.Searched).Count) { @($resolvedRegistry.Searched) -join ', ' } else { 'none (no home directory)' }
+            Write-Warning "No peer registry found, using built-in defaults. Searched: $searched. Pass -RegistryPath, set PCAI_TB_REGISTRY, or create the file (Config/thunderbolt-peers.example.json shows the shape)."
         }
 
         $knownPeers = if ($registryData -and $registryData.PSObject.Properties['fleetPeers']) {
@@ -179,13 +184,7 @@ function Get-ThunderboltPeerIdentity {
         } else {
             @()
         }
-        $ulaPrefix = if ($registryData -and $registryData.PSObject.Properties['ulaPrefix'] -and $registryData.ulaPrefix) {
-            [string]$registryData.ulaPrefix
-        } elseif ($registryData -and $registryData.PSObject.Properties['ipam'] -and $registryData.ipam.PSObject.Properties['ulaPrefix'] -and $registryData.ipam.ulaPrefix) {
-            [string]$registryData.ipam.ulaPrefix
-        } else {
-            'fd00:7462:7032'
-        }
+        $ulaPrefix = Get-PcaiOwnedUlaPrefix -Registry $registryData
     }
 
     process {

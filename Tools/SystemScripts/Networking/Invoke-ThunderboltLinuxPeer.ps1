@@ -6,6 +6,10 @@ Inspect, prepare, configure or benchmark an isolated Linux Thunderbolt peer.
 Uses existing key-authenticated LAN SSH with strict host-key checking. Specify a
 reviewed -Peer profile. Status is read-only. Mutations require -Apply and ShouldProcess approval. No gateway, DNS,
 WinRM, global firewall or Thunderbolt security changes are made.
+.PARAMETER ConfigPath
+Peer registry holding the reviewed `peers` profiles. When omitted: PCAI_TB_REGISTRY, then the per-OS default
+(Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json). The repository
+ships only Config/thunderbolt-peers.example.json.
 .PARAMETER FullDuplex
 Runs one simultaneous TCP test. Both endpoints need iperf3 3.11 or newer.
 .EXAMPLE
@@ -15,7 +19,7 @@ Runs one simultaneous TCP test. Both endpoints need iperf3 3.11 or newer.
 param(
     [ValidateSet('Status', 'Prepare', 'Configure', 'Benchmark')][string]$Action = 'Status',
     [string]$Peer,
-    [string]$ConfigPath = (Join-Path $PSScriptRoot '../../../Config/thunderbolt-peers.json'),
+    [string]$ConfigPath,
     [string]$InterfaceAlias,
     [string]$LinuxInterface,
     [switch]$Apply,
@@ -573,7 +577,12 @@ fi
 if ($MyInvocation.InvocationName -ne '.') {
     if ($ShowHelp) { Get-Help $PSCommandPath -Detailed; return }
     if ([string]::IsNullOrWhiteSpace($Peer)) { throw 'Specify -Peer with a reviewed Linux peer profile from -ConfigPath.' }
-    Invoke-ThunderboltLinuxPeerMain -SelectedAction $Action -SelectedPeer $Peer -ProfilePath $ConfigPath `
+    . (Join-Path $PSScriptRoot 'Resolve-PcaiPeerRegistryPath.ps1')
+    $profilePath = (Resolve-PcaiPeerRegistryPath -ExplicitPath $ConfigPath).Path
+    if (-not $profilePath -or -not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
+        throw 'No peer registry found: pass -ConfigPath, set PCAI_TB_REGISTRY, or create the per-OS default (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json). Config/thunderbolt-peers.example.json shows the shape.'
+    }
+    Invoke-ThunderboltLinuxPeerMain -SelectedAction $Action -SelectedPeer $Peer -ProfilePath $profilePath `
         -WindowsAlias $InterfaceAlias -RemoteInterface $LinuxInterface -EnableApply:$Apply -IsDryRun:$DryRun `
         -Seconds $DurationSeconds -ServerPort $Port -Executable $IperfPath -FullDuplex:$FullDuplex -WhatIf:$WhatIfPreference
 }

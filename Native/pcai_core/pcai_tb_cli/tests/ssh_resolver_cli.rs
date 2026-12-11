@@ -12,7 +12,7 @@ fn pcai_tb(args: &[&str]) -> Output {
 }
 
 fn registry() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.json")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.example.json")
 }
 
 // Protects: `connect` never writes anything but the SSH stream to stdout, even for --help, and
@@ -200,7 +200,7 @@ fn seed_dry_run_changes_nothing_and_apply_appends_with_backup() {
 // Protects: a key trusted for a fleet LAN address is attributed to its registered owner.
 // Detects: stale registry ownership transferring the Gen7 or NUC key to the wrong canonical alias.
 // Needs: the built binary, the shipped registry, and a synthetic key in a temporary known_hosts.
-// Breadcrumb: Config/thunderbolt-peers.json fleetPeers, src/ssh_config.rs run_ssh_known_hosts.
+// Breadcrumb: Config/thunderbolt-peers.example.json fleetPeers, src/ssh_config.rs run_ssh_known_hosts.
 #[test]
 fn seed_maps_gen7_and_nuc_addresses_to_their_owners() {
     let dir = tempfile::tempdir().unwrap();
@@ -209,7 +209,7 @@ fn seed_maps_gen7_and_nuc_addresses_to_their_owners() {
     std::fs::write(&fleet_paths, r#"{"hosts":{}}"#).unwrap();
     let key = "AAAAC3NzaC1lZDI1NTE5AAAAIKcqBcL2QRda5FZNlrf/HPmsqqc4IduxylOm4LQww5+A";
 
-    for (address, owner) in [("10.10.15.38", "dtm-p1gen7"), ("192.168.1.169", "dtm-super-nuc")] {
+    for (address, owner) in [("192.0.2.2", "dtm-p1gen7"), ("192.0.2.6", "dtm-super-nuc")] {
         let original = format!("{address} ssh-ed25519 {key}\n");
         std::fs::write(&target, &original).unwrap();
         let output = pcai_tb(&[

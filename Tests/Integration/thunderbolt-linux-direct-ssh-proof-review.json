@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
-  "base_commit": "2cfc27fa50078f0d940112f2a8393dfe11e86b97",
+  "base_commit": "36c88e04accb26729f5003a177930adc0bd27c61",
   "hash_normalization": "SHA-256 of UTF-8 with CRLF converted to LF. Selector hashes cover complete Pester It command extents.",
   "source_files": {
-    "Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1": "4bf33e406a8349339bbac61ea29c2389de52910c21a7a5d38baa4c2ee6d08c3c",
+    "Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1": "71d749014aae6487c8ad5050da89c291ac1c6ce8d5b088d7664cb191b2693aaf",
     "Tests/Unit/ThunderboltLinuxPeer.Tests.ps1": "ab71eee723b297d3ebd31bf8b4df81c2b3e40de4de5978f1ac5dd9e26bf12c43",
-    "Tools/SystemScripts/Networking/README.md": "7c9c1cf2e81afab9e7a02e18fffa275eac8db16547b0f2a46d8218478b36f839"
+    "Tools/SystemScripts/Networking/README.md": "f33aba74e4516a448182fbdde66b3c03a4fe3efc944aae982748d496c987a40e"
   },
   "independent_review": {
     "reviewer": "codex-p1gen9-pcai",
     "reviewer_type": "agent",
     "reviewed_utc": "2026-12-11",
-    "scope": "Reviewed the direct transport versus bootstrap path, actual socket pair and route validation, and the Windows and Linux POSIX fixture process custody. No live peer was contacted."
+    "scope": "Reviewed the direct transport versus bootstrap path, actual socket pair and route validation, and the Windows and Linux POSIX fixture process custody. Review covers the same source, selector and documentation changes after merging current main, verified by stable patch ID 09a6331c8fdc20052438a03424a4801c99ce0d68. No live peer was contacted."
   },
   "reviews": [
     {
@@ -46,7 +46,7 @@
     }
   ],
   "validation": {
-    "baseline_windows": "Before the source change the nine selected cases had eight failures. The management-alias positive control passed.",
+    "baseline_windows": "Before the source change on 2cfc27fa the nine selected cases had eight failures. The management-alias positive control passed.",
     "candidate_windows": "The Windows suite passed 83 cases. After the fixture-only portable process change, all 13 focused cases passed with no skips.",
     "candidate_linux": "The final 13 focused cases passed on Ubuntu with POSIX sh and PowerShell using Pester 5.9.2. The shell ran only synthetic hostname and ip functions."
   }

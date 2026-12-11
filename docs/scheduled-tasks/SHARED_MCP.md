@@ -84,10 +84,23 @@ by name, so tool names (`mcp__memory_mcp_rs__*`) do not change. Each new session
 sessions keep their stdio copies until they end. The exact commands, the token handling and the rollback are in the
 pilot report (agent-bus thread `shared-mcp-pilot`).
 
+- **Claude Code.** Use a user-scope HTTP server with a `headersHelper`. The helper is a command that prints the
+  headers as JSON on each connect, so the token stays in its file and never enters `~/.claude.json`. Add it at
+  user scope: a helper in a project `.mcp.json` runs only in a folder whose trust dialog was accepted. The
+  helper `~\.config\shared-mcp\shared-mcp-header.ps1 <name>` prints `{"Authorization":"Bearer <token>"}` from
+  `<name>.token`, and exits 1 without printing anything when the file is missing or short.
+
+  ```powershell
+  claude mcp remove --scope user memory_mcp_rs
+  claude mcp add-json --scope user memory_mcp_rs '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"pwsh -NoLogo -NoProfile -File C:/Users/<you>/.config/shared-mcp/shared-mcp-header.ps1 memory_mcp_rs"}'
+  ```
+
+  A literal `--header "Authorization: Bearer ..."` works too, but it stores the token in `~/.claude.json`.
 - **Codex.** `codex mcp add <name> --url http://127.0.0.1:<port>/mcp --bearer-token-env-var <ENV>`. The token
-  comes from an environment variable, not from the config file.
-- **Claude Code.** `claude mcp add --transport http --scope user <name> http://127.0.0.1:<port>/mcp` with an
-  `Authorization` header. See the pilot report for keeping the token out of `~/.claude.json`.
+  comes from an environment variable, not from the config file. Codex must start with that variable set. A
+  persistent user variable keeps the token in `HKCU\Environment`, a tradeoff for the owner to decide.
+- **Rollback.** Re-add the stdio definitions, kept on the host at `~\.config\shared-mcp\rollback-stdio-definitions.txt`
+  (owner-only, no secrets). The services can keep running or be removed with `-Unregister`.
 
 ## Which servers stay per session
 

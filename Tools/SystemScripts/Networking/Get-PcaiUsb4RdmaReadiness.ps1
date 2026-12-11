@@ -4,9 +4,9 @@
 .SYNOPSIS
 Inspect a Windows USB4 NetworkDirect preview host and an optional direct link.
 .DESCRIPTION
-Reports Windows build, Secure Boot, the preview feature flag and the local
-path selected for one peer. The operator supplies the exact Microsoft-published
-preview build once available and can pass a fresh USB4 route plan for the peer.
+Reports Windows build and enrollment hints, Secure Boot, the preview feature
+flag and the local path selected for one peer. It recognizes Microsoft's documented
+launch build. Supply PublishedBuild to pin a later published build for a lab pair.
 This command does not change firmware, registry, BCD, provider or network state,
 run nd tools, or establish that the peer has the same build or working RDMA.
 See docs/usb4/rdma-preview.md.
@@ -120,11 +120,24 @@ function Test-PcaiUsb4RdmaDirectRoute {
         $egress.DestinationPrefix -eq $Pair.Subnet)
 }
 
+function Get-PcaiUsb4RdmaPublishedFloor {
+    # Microsoft USB team's December 4, 2026 setup guide for Experimental (Future Platforms).
+    [version]'29716.1001'
+}
+
 function Get-PcaiUsb4RdmaBlocker {
     [CmdletBinding()]
     param([string]$Build, [string]$PublishedBuild, [string]$SecureBoot, [bool]$FeatureEnabled, [string]$RouteStatus)
-    if (-not $PublishedBuild) { 'PublishedBuildRequired' }
-    elseif ($PublishedBuild -ne $Build) { 'BuildMismatch' }
+    $version = $null
+    if ($Build -notmatch '^[0-9]{5}\.[0-9]{1,6}$' -or -not [version]::TryParse($Build, [ref]$version)) {
+        'BuildUnknown'
+    } elseif ($version -lt (Get-PcaiUsb4RdmaPublishedFloor)) {
+        'BelowPublishedBuild'
+    } elseif (-not $PublishedBuild -and $version -ne (Get-PcaiUsb4RdmaPublishedFloor)) {
+        'PublishedBuildRequired'
+    } elseif ($PublishedBuild -and $PublishedBuild -ne $Build) {
+        'BuildMismatch'
+    }
     if ($SecureBoot -eq 'Enabled') { 'SecureBootEnabled' }
     elseif ($SecureBoot -ne 'Disabled') { 'SecureBootUnknown' }
     if (-not $FeatureEnabled) { 'InterDomainRdmaDisabledOrUnknown' }
@@ -147,7 +160,13 @@ $report = [ordered]@{
 if (-not $IsWindows) { [pscustomobject]$report; return }
 
 $os = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+$report.edition = $os.EditionID
+$report.displayVersion = $os.DisplayVersion
 $report.build = "$($os.CurrentBuild).$($os.UBR)"
+$report.insiderBranchHint = try {
+    Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\WindowsSelfHost\Applicability' -Name BranchName -ErrorAction Stop
+} catch { $null }
+$report.minimumPublishedBuild = (Get-PcaiUsb4RdmaPublishedFloor).ToString()
 $report.publishedBuild = $PublishedBuild
 $report.secureBoot = try { if (Confirm-SecureBootUEFI -ErrorAction Stop) { 'Enabled' } else { 'Disabled' } } catch { 'Unknown' }
 $report.interDomainRdmaEnabled = try {

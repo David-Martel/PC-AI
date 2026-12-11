@@ -69,15 +69,22 @@ Describe 'USB4 NetworkDirect preview preflight' -Tag 'Unit', 'Portable' {
         Test-PcaiUsb4RdmaDirectRoute -Pair $pair -Adapter @($replacement) -RouteSelection @($address, $route) | Should -BeFalse
     }
 
-    # Protects: a capability flag or ordinary Windows build never implies preview availability.
-    # Detects: promoting unsigned or undeclared fleet prerequisites to a live RDMA result.
+    # Protects: ordinary Windows builds never pass the documented Experimental preview floor.
+    # Detects: lexical revisions, unknown versions or an older pinned build passing the floor.
     # Needs: Windows or Linux pwsh and typed mock evidence. Breadcrumb: Get-PcaiUsb4RdmaReadiness.ps1::Get-PcaiUsb4RdmaBlocker.
-    It 'keeps undeclared builds and Secure Boot visible as blockers' {
+    It 'compares the published preview floor numerically and keeps Secure Boot visible' {
         $blocked = Get-PcaiUsb4RdmaBlocker -Build '26300.10075' -PublishedBuild '' -SecureBoot Enabled -FeatureEnabled $false -RouteStatus Matched
-        $blocked | Should -Contain 'PublishedBuildRequired'
+        $blocked | Should -Contain 'BelowPublishedBuild'
         $blocked | Should -Contain 'SecureBootEnabled'
         $blocked | Should -Contain 'InterDomainRdmaDisabledOrUnknown'
-        $eligible = Get-PcaiUsb4RdmaBlocker -Build '30000.1' -PublishedBuild '30000.1' -SecureBoot Disabled -FeatureEnabled $true -RouteStatus Matched
-        @($eligible).Count | Should -Be 0
+        $ready = @{ SecureBoot = 'Disabled'; FeatureEnabled = $true; RouteStatus = 'Matched' }
+        Get-PcaiUsb4RdmaBlocker @ready -Build '29716.999' | Should -Contain 'BelowPublishedBuild'
+        Get-PcaiUsb4RdmaBlocker @ready -Build '29704.1002' -PublishedBuild '29704.1002' | Should -Contain 'BelowPublishedBuild'
+        Get-PcaiUsb4RdmaBlocker @ready -Build 'Unavailable' | Should -Contain 'BuildUnknown'
+        @(Get-PcaiUsb4RdmaBlocker @ready -Build '29716.1001').Count | Should -Be 0
+        Get-PcaiUsb4RdmaBlocker @ready -Build '29716.1100' | Should -Contain 'PublishedBuildRequired'
+        @(Get-PcaiUsb4RdmaBlocker @ready -Build '29716.1100' -PublishedBuild '29716.1100').Count | Should -Be 0
+        @(Get-PcaiUsb4RdmaBlocker @ready -Build '30000.1' -PublishedBuild '30000.1').Count | Should -Be 0
+        Get-PcaiUsb4RdmaBlocker @ready -Build '29716.1100' -PublishedBuild '29716.1001' | Should -Contain 'BuildMismatch'
     }
 }

@@ -2,7 +2,7 @@
 
 The fleet has at least eight hand-maintained host tables that disagree about addresses: `fleet-paths.json`, the repository's `Config/thunderbolt-peers.json`, a private copy of it, the ssh configuration, the LAN-first stopgap, the RDP launchers and others. `pcai-tb connect` can express three path classes (USB4, LAN name, tailnet name) and nothing else, so a host with a 10 GbE name, an IoT VLAN name or a LAN address that is only valid while another name answers has to be special-cased by hand.
 
-This page describes the replacement: one versioned file, `pcai.fleet-inventory/1`, that holds every host, its ordered routes and its service ports. This change adds only the schema, the Rust types, the loader, the validator and an importer. `pcai-tb connect`, `ssh-config` and the launchers do not read the inventory yet; later changes feed them from it (see [What comes next](#what-comes-next)). It sits beside [fleet SSH resolution](ssh-resolution.md), which stays authoritative for `connect` until then.
+The design, with its reviewer comments, is [FLEET_FABRIC_ROUTING_DESIGN.md](../design/FLEET_FABRIC_ROUTING_DESIGN.md); this page is what PR 1 built. This page describes the replacement: one versioned file, `pcai.fleet-inventory/1`, that holds every host, its ordered routes and its service ports. This change adds only the schema, the Rust types, the loader, the validator and an importer. `pcai-tb connect`, `ssh-config` and the launchers do not read the inventory yet; later changes feed them from it (see [What comes next](#what-comes-next)). It sits beside [fleet SSH resolution](ssh-resolution.md), which stays authoritative for `connect` until then.
 
 ## Install, build, test, run
 
@@ -29,9 +29,9 @@ The unit tests are in [`src/inventory/tests.rs`](../../Native/pcai_core/pcai_tb_
 |---|---|---|
 | [`Config/fleet-inventory.schema.json`](../../Config/fleet-inventory.schema.json) | JSON Schema, generated from the Rust types | yes |
 | [`Config/fleet-inventory.example.json`](../../Config/fleet-inventory.example.json) | fully synthetic example that exercises every route kind | yes |
-| `~/.machine/fleet-inventory.json` | the real addresses, MACs and fingerprints | never |
+|  `~/.machine/fleet-inventory.json` | the real addresses, MACs and fingerprints | never |
 
-The example uses RFC 5737 documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`), the example MAC prefix `00:00:5E:00:53`, `example.invalid` names and, for tailnet addresses in importer fixtures only, `100.127.254.0/24` (RFC 5737 has no CGNAT block and no real node uses that range). A test scans the example and both importer fixtures for anything else and has a positive control, so a pasted real address, MAC or fingerprint fails the build. `--file` defaults to the private path.
+The example uses RFC 5737 documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`), the example MAC prefix `00:00:5E:00:53`, `example.invalid` names and, for tailnet addresses in importer fixtures only, `100.127.254.0/24` (RFC 5737 has no CGNAT block and no real node uses that range). A test scans the example and both importer fixtures for anything else and has a positive control, so a pasted real address, MAC or fingerprint fails the build. Where the code looks for it is under [Where the file lives](#where-the-file-lives).
 
 The committed schema is checked against the types by a test, so editors that read it (the example carries a `$schema` hint) and the code cannot drift apart. JSON Schema cannot express the cross-field rules below, so the validator, not the schema, is authoritative for them.
 
@@ -44,13 +44,18 @@ inventory
 │   ├── routeOrderDefault   home[] and away[]: kinds, first dialled first
 │   ├── probeBudgetMs       time budget for one reachability probe, 50..10000
 │   └── location            method gateway-mac; gateways[] {name, address, mac, probePorts, notes}
-└── hosts[]
-    ├── name, aliases[], os (windows|linux|other), user
-    ├── identity   hostKeyAlias, hostKeyFingerprints[] (SHA256:...), rdpCertThumbprint, usb4NodeId
-    ├── routes[]   kind, address, probe, priority, locations[], tailnetFirstReason, notes
-    ├── services   ssh, smb, rdp, winrm, agentbus, iperf, https: {ports[], via[], notes}
-    ├── wakeOnLan[]  MACs
-    └── notes
+├── hosts[]
+│   ├── name, aliases[], os (windows|linux|other), user, shell (pwsh|bash|sh)
+│   ├── hostKind (baremetal|vm|wsl|nas), parentHost, wslDistro, status (active|degraded|retiring)
+│   ├── identity   hostKeyAlias, hostKeyFingerprints[] (SHA256:...), rdpCertThumbprint, usb4NodeId
+│   ├── routes[]   kind, address, probe, priority, locations[], tailnetFirstReason,
+│   │              vlan, l2Domain, bandwidthMbps, services (per-route port overrides),
+│   │              jump only: viaHost, targetPort, allowedServices[]
+│   ├── services   ssh, smb, rdp, winrm, agentbus, iperf, https: {ports[], via[], notes}
+│   │              rdp.username; agentbus.scheme/expectedHubIdentity/healthPath; https.serverName/pin
+│   ├── wake       macs[], broadcastCidrs[]
+│   └── notes
+└── peerLinks[]    id, kind (usb4), a, b, notes
 ```
 
 Unknown fields are rejected (`deny_unknown_fields`, `additionalProperties: false`), so a typo cannot silently drop a setting.
@@ -59,8 +64,12 @@ Unknown fields are rejected (`deny_unknown_fields`, `additionalProperties: false
 
 - `usb4` may omit `address`: the deterministic link-local and ULA addresses derive from `identity.usb4NodeId` in the Thunderbolt registry, as `connect` does today.
 - `lan10g` and `iot` are the cases `connect` cannot express: the 10 GbE VLAN name and the IoT VLAN name that sit ahead of the tailnet.
-- `jump` names another inventory host in `address`; the validator rejects an unknown target, a jump through itself and a cycle.
+- `jump` carries `viaHost` (the inventory host to go through, its identity), `address` and `targetPort` (the target as seen from that host) and `allowedServices` (empty means `ssh` only). The validator rejects a missing or unknown `viaHost`, a jump through itself, a cycle, a chain deeper than 3 hops, and `wake` in `allowedServices`: a Wake-on-LAN packet is layer 2 and cannot cross a jump host.
 - `probe` is the name whose reachability gates the route when it differs from `address`. The example is a LAN route to a literal address that is dialled only while the host's own LAN name answers, so a stranger's host on a lookalike network is never contacted.
+
+**USB4 is point to point.** `peerLinks` declares each cabled pair, Windows or Linux on either end (ms01 is a Linux USB4 peer). Both ends are canonical host names and both hosts must carry `identity.usb4NodeId`, so a link depends on a stable identity and never on a Windows ifIndex or a Linux interface name. A host with a `usb4` route must be an end of some link, so hosts without the cable never probe it. The importer derives links from `topologyLinks` entries with `linkIntent: routed-p2p`; bridged links are layer 2 and are not USB4 peer links. Multi-hop paths through the mesh are not inferred: declare each link.
+
+**Topology.** `vlan` and `l2Domain` label a route's segment and switch so a resolver can prefer the same L2 domain over a routed path; `bandwidthMbps` lets tools such as a bandwidth-first copy choose by throughput. A route's `services` block replaces the host's ports while that route is used. `status` marks a host `degraded` (a failing disk) or `retiring`. A VM or WSL distribution names its `parentHost`.
 
 **Locations.** `home`, `away` or `any` (the default), per route. Home is decided from the MAC of the on-link default gateway (`policy.location`), because a hotel LAN can reuse a home subnet and the subnet alone proves nothing. A route limited to `home` or `away` needs at least one gateway in the policy, or the file is rejected.
 
@@ -69,7 +78,7 @@ Unknown fields are rejected (`deny_unknown_fields`, `additionalProperties: false
 **Route order is location-aware** (owner decision 2026-12-10; the private design note is `~/.machine/FLEET_FABRIC_ROUTING_DESIGN.md`, section "Configuration and policy"):
 
 - **Home:** `usb4`, then the same-segment LAN (`lan10g` before `lan`), then the routed LAN (`iot`), then `jump`, then the tailnet **last**, a fallback only. A tailnet route may not outrank a LAN-family route, or a `jump` route that also applies at home, unless the tailnet route carries a non-blank `tailnetFirstReason`. The override is per route and carries its reason, so it shows up in review.
-- **Away:** `usb4` if cabled, then the **direct tailnet first**, then `jump` and `cloudflare-tunnel`. Bare LAN names are not tried away from home. A `jump` or `cloudflare-tunnel` route that applies away may not outrank a tailnet route that applies away (no override). To use a jump host ahead of the tailnet at home and after it away, write two jump routes: one limited to `home` with a low priority, one limited to `away` with a higher one.
+- **Away:** `usb4` if cabled, then the **direct tailnet first**, then `jump` and `cloudflare-tunnel`. Bare LAN names are not tried away from home: a `lan`, `lan10g` or `iot` route may not apply away (`lan-route-away`). A `jump` or `cloudflare-tunnel` route that applies away may not outrank a tailnet route that applies away (no override). To use a jump host ahead of the tailnet at home and after it away, write two jump routes: one limited to `home` with a low priority, one limited to `away` with a higher one.
 
 `policy.routeOrderDefault` holds both default orders and is validated by matching rules (no LAN kind in `away`; the tailnet after `usb4`, the LAN kinds and `jump` at home; the tailnet before `jump` and `cloudflare-tunnel` away). Each route's own `priority` is what resolution follows; the importer derives priorities from the home order.
 
@@ -98,6 +107,12 @@ Unknown fields are rejected (`deny_unknown_fields`, `additionalProperties: false
 | `jump-target-unknown`, `jump-self`, `jump-cycle` | bad jump chain | would never terminate |
 | `invalid-port` | port 0, a service with no ports, or a repeated port | |
 | `invalid-mac`, `invalid-fingerprint`, `invalid-identity` | malformed MAC, fingerprint (`SHA256:` plus 43 base64 characters), RDP thumbprint (40 or 64 hex) or node id | |
+| `lan-route-away` | a LAN-family route whose locations include `away` or `any` | LAN names are tried at home only |
+| `jump-too-deep`, `jump-wake`, `jump-field-misplaced` | chain over 3 hops; `wake` allowed through a jump; `viaHost`/`targetPort`/`allowedServices` on a non-jump route | |
+| `usb4-without-peer-link`, `invalid-peer-link` | a `usb4` route on a host that is not an end of a link; a link with an unknown host, a repeated or self pair, a repeated id or an end without `usb4NodeId` | USB4 is point to point |
+| `invalid-host-kind` | `wsl` without `parentHost`; unknown or self parent; `wslDistro` on a non-WSL host; a parent on a baremetal or NAS host | |
+| `service-field-misplaced`, `invalid-wake`, `invalid-bandwidth` | a service-specific field on the wrong service or a malformed scheme, health path or pin; a bad broadcast CIDR; bandwidth 0 | |
+| `tailnet-name-unknown`, `tailnet-node-unmatched`, `tailnet-route-missing` | only with `--headscale-nodes`: see [Tailnet names](#tailnet-names-come-from-headscale-ops) | |
 | `invalid-policy` | empty or repeated `routeOrderDefault.home` or `.away`; tailnet ahead of `usb4`, a LAN kind or `jump` at home; a LAN kind, or `jump`/`cloudflare-tunnel` ahead of the tailnet, in `away`; probe budget outside 50..10000; bad gateway | |
 
 ## Commands
@@ -106,10 +121,22 @@ All commands print JSON on stdout (`--compact` for one line) and diagnostics on 
 
 | Command | Result |
 |---|---|
-| `inventory validate [--file]` | `{"schema":"pcai.fleet-inventory-validation/1","file","valid","hosts","errors":[{code,host?,message}]}` |
-| `inventory show [--file] [--host name-or-alias] [--json]` | text by default, or the inventory (one host with `--host`) as JSON; exit 1 and empty stdout if the file is invalid |
+| `inventory validate [--inventory F] [--headscale-nodes nodes.yml]` | `{"schema":"pcai.fleet-inventory-validation/1","file","valid","hosts","errors":[{code,host?,message}]}` |
+| `inventory show [--inventory F] [--host name-or-alias] [--json]` | text by default, or the inventory (one host with `--host`) as JSON; exit 1 and empty stdout if the file is invalid |
 | `inventory import --from-fleet-paths F --from-thunderbolt-peers T [--out O] [--prefer fleet-paths\|thunderbolt-peers]` | `{"schema":"pcai.fleet-inventory-import/1","ok","hosts","conflicts","notes","refused","errors","written","backup"}` |
 | `inventory schema` | the JSON Schema generated from the types |
+
+## Where the file lives
+
+The code never carries host data. The inventory is, in order: `--inventory <file>` (alias `--file`), the `PCAI_FLEET_INVENTORY` environment variable, then the first existing of `%LOCALAPPDATA%\PC-AI\fleet-inventory.json` and  `~/.machine/fleet-inventory.json` on Windows, or `$XDG_CONFIG_HOME/pcai/fleet-inventory.json` (`~/.config/pcai/...`) and `~/.machine/fleet-inventory.json` elsewhere. With none of them the command exits 2 and lists every place it looked. A test pins this order with injected lookups, and a binary-level test runs it against an empty home.
+
+A second test walks every file of this crate and fails on any IPv4 literal, MAC or `SHA256:` fingerprint outside the documentation ranges and a short list of generic values (loopback, netmasks, link-local, the benchmark range). Older code and tests that predate the policy still hold some; they are recorded as per-file counts in [`tests/address-allowlist.txt`](../../Native/pcai_core/pcai_tb_cli/tests/address-allowlist.txt) (counts, so the file does not repeat the values). A file may not exceed its count, and a count that is too high fails too, so cleanup shrinks the list. Removing those literals is a separate change per concern.
+
+## Tailnet names come from headscale-ops
+
+The tailnet's node list is [headscale-ops `inventory/nodes.yml`](https://github.com/DTMVentures/headscale-ops) (name, role, os, `tailnet_name`). The inventory does not retype those names; `validate --headscale-nodes <nodes.yml>` cross-checks them and reports a tailnet name the tailnet does not know, a node no inventory host accounts for (matched by host name or alias, or by a tailnet route to its `tailnet_name`), and a host with a node but no tailnet route. IP-literal tailnet routes cannot be matched to a name and are skipped.
+
+This is a cross-check in `validate`, not an importer input, because it keeps the change small and keeps the importer to the two files it already reads. The reader understands only the `- name:` and `tailnet_name:` lines of that file and skips everything else, so the crate gains no YAML dependency; if the file stops being line oriented, replace it with a real parser. The `routes.yml` and `desired-state.yml` files of that repository are not read.
 
 ## The importer
 
@@ -131,9 +158,11 @@ Every conflict is printed with both sides' values. **Without `--prefer` the impo
 
 **Refusals.** A retired host in either input (as a host key, name, alias, `tbHostAlias`, DNS name or LAN entry) stops the import: it is listed under `refused`, nothing is written, exit 1.
 
-**What it generates.** `usb4` (priority 10, no address) for every Thunderbolt registry host; one `lan` route per LAN address (priority 30, 31, ..., `home` only); one `tailnet` route (priority 60, any location, the MagicDNS name when `fleet-paths` has one, else the address); services from `fleet-paths` plus `sshPort`, and `winRmPort` for Windows hosts only (the registry carries a default for every peer); the gateways from `fleet-paths` with MACs normalised to upper-case colon form; `hostKeyAlias` defaulting to the canonical name; `usb4NodeId` from `nodeIdHex`. Priorities follow the home order in the policy, so the generated file passes the tailnet rules by construction (it generates no `jump` or `cloudflare-tunnel` routes, and its LAN routes are `home`-only, so away the tailnet is already first).
+**What it generates.** `peerLinks` from `topologyLinks` entries with `linkIntent: routed-p2p` (one link per pair of hosts; an end that matches no imported host is skipped with a note) and a `usb4` route (priority 10, no address) for each host that is an end of a link; one `lan` route per LAN address (priority 30, 31, ..., `home` only); one `tailnet` route (priority 60, any location, the MagicDNS name when `fleet-paths` has one, else the address); services from `fleet-paths` plus `sshPort`, and `winRmPort` for Windows hosts only (the registry carries a default for every peer); the gateways from `fleet-paths` with MACs normalised to upper-case colon form; `hostKeyAlias` defaulting to the canonical name; `usb4NodeId` from `nodeIdHex`. Priorities follow the home order in the policy, so the generated file passes the tailnet rules by construction (it generates no `jump` or `cloudflare-tunnel` routes, and its LAN routes are `home`-only, so away the tailnet is already first).
 
-**What it cannot know.** The two sources contain no 10 GbE names, IoT VLAN names, probe gates, `hostKeyAlias` exceptions, fingerprints, RDP thumbprints or Wake-on-LAN MACs. The stopgap in `~/.ssh/config.lan-first` holds the first three. After importing, add those by hand to the private file and run `inventory validate`. `preferredLan` in `fleet-paths` is kept as a note on the route, not as an order change, because the file's own rule is "listed order".
+A host for which neither file yields any route (no LAN or tailnet address and no USB4 link) is skipped with a note, not imported empty.
+
+**What it cannot know.** The two sources contain no 10 GbE names, IoT VLAN names, probe gates, `hostKeyAlias` exceptions, fingerprints, RDP thumbprints, Wake-on-LAN MACs, host kinds or `status` (a degraded host is marked by hand). The stopgap in `~/.ssh/config.lan-first` holds the first three. After importing, add those by hand to the private file and run `inventory validate`. `preferredLan` in `fleet-paths` is kept as a note on the route, not as an order change, because the file's own rule is "listed order".
 
 ## Producing your private inventory
 

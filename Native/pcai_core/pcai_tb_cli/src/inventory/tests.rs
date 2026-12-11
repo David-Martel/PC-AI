@@ -1153,8 +1153,9 @@ fn inventory_path_resolution_order() {
     );
 
     let err = resolve_inventory_path(None, false, &no_xdg, &nothing_exists).unwrap_err();
+    assert!(err.contains(INVENTORY_ENV), "{err}");
     assert!(
-        err.contains(INVENTORY_ENV) && err.contains(".config/pcai/fleet-inventory.json"),
+        err.replace('\\', "/").contains(".config/pcai/fleet-inventory.json"),
         "{err}"
     );
     let err = resolve_inventory_path(None, false, &env_with(&[]), &nothing_exists).unwrap_err();
@@ -1181,9 +1182,19 @@ fn headscale_cross_check_reports_each_kind_of_mismatch() {
     renamed.hosts[0].routes[2].address = Some("example-desktop.tailnet.example.test".into());
     let codes: Vec<_> = cross_check(&renamed, &nodes).into_iter().map(|i| i.code).collect();
     assert!(codes.contains(&IssueCode::TailnetNameUnknown), "{codes:?}");
-    assert!(
-        codes.contains(&IssueCode::TailnetNodeUnmatched),
-        "the node no longer has a route: {codes:?}"
+    let mut with_ghost = nodes.clone();
+    with_ghost.push(super::headscale::Node {
+        name: "ghost".into(),
+        tailnet_name: "ghost.tailnet.example.invalid".into(),
+    });
+    let codes: Vec<_> = cross_check(&example(), &with_ghost)
+        .into_iter()
+        .map(|i| i.code)
+        .collect();
+    assert_eq!(
+        codes,
+        vec![IssueCode::TailnetNodeUnmatched],
+        "a node nobody accounts for"
     );
 
     let mut no_route = example();

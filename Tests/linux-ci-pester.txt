@@ -51,6 +51,9 @@ PcaiCommandMapEmptyModules.Tests.ps1
 PcaiDeclaredPublicApi.Tests.ps1
 # The Linux payload must publish executable snapshot bytes and preserve conflicting versions.
 PcaiLinkHealth.Tests.ps1
+# Task XML, policy parsing, backup custody and scheduler write checks use fixtures. HostLocal cases have a separate tag.
+ScheduledTaskPriority.Tests.ps1
+ScheduledTaskPriorityBackup.Tests.ps1
 PcaiRuntimeDiscoveryIsolation.Tests.ps1
 PcaiUsb4RdmaReadiness.Tests.ps1
 PrebuiltCargoAudit.Tests.ps1

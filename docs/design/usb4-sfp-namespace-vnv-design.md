@@ -13,10 +13,10 @@
 ### 1.1 Key Design Decisions & Consensus Answers (Thread: `fleet-unification`)
 
 1. **Decision 1 — Site ULA `/48` vs P2P ULA & IPv4 Ranges**:
-   - **Pros/Cons of Single Site `/48` (`fd00:db8:1::1/48`) vs Dual Prefix**:
-     - `claude-asus-fleetnet` correctly observed that `fd00:db8:1::1/48` is an RFC 4193 random `/48` prefix, whereas `fd00:db8:1::2/48` used ASCII `"tbp2"`.
-     - **Consensus**: We support carving subnet IDs under `fd00:db8:1::1/48` (e.g., `fd00:db8:1::3/64` for the bridged `192.0.2.9/24` LAN/SFP+/USB4-bridge canary plane and `fd00:db8:1::8/64` for routed P2P links) while retaining backwards-compatible support in `pcai-tb` for `fd00:db8:1::2/48` until all Slice C gates cut over.
-     - For IPv4 routed P2P links: deterministic `/30` subnets from `172.31.240.0/20` (where `gen7 <-> gen9` is `192.0.2.1/30`, which is subnet index `801` inside `172.31.240.0/20`). Explicit registry overrides (`192.0.2.10/30` on `minisforum <-> millylaptop1`) take precedence when declared.
+   - **Pros/Cons of Single Site `/48` (`fd00:db8:1::/48`) vs Dual Prefix**:
+     - `claude-asus-fleetnet` correctly observed that `fd00:db8:1::/48` is an RFC 4193 random `/48` prefix, whereas the earlier default prefix used ASCII `"tbp2"`.
+     - **Consensus**: We support carving subnet IDs under `fd00:db8:1::/48` (e.g., `fd00:db8:1:50::/64` for the bridged `192.0.2.0/24` LAN/SFP+/USB4-bridge canary plane and `fd00:db8:1:d700::/64` for routed P2P links) while retaining backwards-compatible support in `pcai-tb` for `fd00:db8:1::/48` until all Slice C gates cut over.
+     - For IPv4 routed P2P links: deterministic `/30` subnets from `172.31.240.0/20` (where an example pair is `172.31.240.8/30`, which is subnet index `2` inside `172.31.240.0/20`). Explicit registry overrides (`192.0.2.4/30` on `minisforum <-> example-peer-b`) take precedence when declared.
 2. **Decision 2 — Pending TPM Intake Gate Mapping (`PENDING-FABRIC-F09..F13`)**:
    - Until `DOC-036` / `TR-FABRIC-F09..F13` are formally admitted into `vigil_ai`'s TPM/requirements registry, every slice criterion uses `PENDING-FABRIC-F09..F13` with `tpm_admission_status: "PENDING_TPM_INTAKE"` and `acceptance_credit: false` in both code (`// trace: PENDING-FABRIC-F09 [implements]` / `[verifies]`) and live `pcai-tb vnv` JSON output (`vigil.hil-device-evidence/v1`).
 3. **Decision 3 — Fail-Closed Verdict Enum & Sentinel vs Registry Authority**:
@@ -34,8 +34,8 @@
 ```mermaid
 flowchart LR
     subgraph GEN7["dtm-p1gen7 (Windows 11)"]
-        G7_TB["Ethernet 18 (USB4 P2P)\n192.0.2.2/30\nfd00:7462:7032:d700::60fb:293e/64\nMetric 5, MTU 62000"]
-        G7_LAN["Ethernet 8 (Wired LAN)\n192.0.2.11/24\nMetric 10"]
+        G7_TB["Ethernet 18 (USB4 P2P)\n172.31.252.133/30\nfd00:7462:7032:d700::60fb:293e/64\nMetric 5, MTU 62000"]
+        G7_LAN["Ethernet 8 (Wired LAN)\n192.0.2.10/24\nMetric 10"]
     end
 
     subgraph HUB_CAL["CalDigit Element 5 Hub"]
@@ -52,14 +52,14 @@ flowchart LR
     end
 
     subgraph GEN9["dtm-p1gen9 (Windows 11)"]
-        G9_TB["Ethernet 4 (USB4 P2P)\n192.0.2.3/30\nfd00:7462:7032:d700::f1d0:888e/64\nMetric 5, MTU 62000"]
-        G9_DOCK["Ethernet 2 (Bridged via sw0)\n192.0.2.4/24\nfd00:db8:1::4/64\nMetric 10, MTU 1500"]
+        G9_TB["Ethernet 4 (USB4 P2P)\n172.31.252.134/30\nfd00:7462:7032:d700::f1d0:888e/64\nMetric 5, MTU 62000"]
+        G9_DOCK["Ethernet 2 (Bridged via sw0)\n192.0.2.11/24\nfd00:db8:1:50::9/64\nMetric 10, MTU 1500"]
         G9_WIFI["Wi-Fi\n192.0.2.12/24\nMetric 35"]
     end
 
     subgraph MS01["minisforum-ms01 (Ubuntu 24.04)"]
-        MS_LAN["enp87s0 (Host Root NS)\n192.0.2.5/24\nfd00:db8:1::5/64"]
-        MS_VETH["ms01-milly (Host Root NS)\n192.0.2.6/30\nifalias ms01-usb4:<owner>"]
+        MS_LAN["enp87s0 (Host Root NS)\n192.0.2.13/24\nfd00:db8:1:50::1/64"]
+        MS_VETH["ms01-milly (Host Root NS)\n192.0.2.17/30\nifalias ms01-usb4:<owner>"]
         subgraph NS_SW["netns: ms01-switch (bridge sw0)"]
             SW_P0["enp2s0f0np0 (X710 SFP+ 0)\nUplink Lab Switch"]
             SW_P1["enp2s0f1np1 (X710 SFP+ 1)\nDownlink to Gen9 TB5 Dock"]
@@ -69,8 +69,8 @@ flowchart LR
     end
 
     subgraph MILLY["millylaptop1 (Ubuntu 24.04)"]
-        ML_TB["thunderbolt0\n192.0.2.7/30 + 192.0.2.8/24\nfd00:db8:1::6/64"]
-        ML_WIFI["wlp0s20f3 (Wi-Fi Recovery)\nfd00:db8:1::7/64\nPolicy Table 6150 / Prio 16150"]
+        ML_TB["thunderbolt0\n192.0.2.18/30 + 192.0.2.14/24\nfd00:db8:1:50::2/64"]
+        ML_WIFI["wlp0s20f3 (Wi-Fi Recovery)\nfd5f:743d:6f55:50::3/64\nPolicy Table 6150 / Prio 16150"]
     end
 
     G7_TB <-->|"USB4 P2P (routed-p2p)"| CAL_R

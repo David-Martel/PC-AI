@@ -77,7 +77,7 @@ it that way.
    - up to four link-local neighbours already resolved on that interface (for example the peer's
      EUI-64 address). These are leads, not identities; the key check decides who they are. They
      matter after a replug, before the peer has re-applied its deterministic addresses;
-   - the peer's ULAs (`fd00:db8:1::2<id>` and the hash form), **only with egress proof**: a
+   - the peer's ULAs (`<ula-prefix>::<id>` and the hash form), **only with egress proof**: a
      connected UDP socket (which sends nothing) shows the source address the OS picks, and it must
      belong to a live USB4 interface. Windows uses the strong host model, so that source is on the
      egress interface. Without the proof a network that routes the same prefix could answer.
@@ -214,7 +214,7 @@ pins a different key. On
 dtm-carbon-two it found Gen9's ed25519, ECDSA and RSA keys and MS01's ed25519 key. It also
 reported conflicting ed25519 keys under addresses belonging to Super NUC and DTM-WORK.
 The fleet registry (your local `thunderbolt-peers.json`) assigns the wired reservation
-`192.0.2.13` to Gen7 and the verified LAN address `192.0.2.14` to Super NUC.
+`192.0.2.9` to Gen7 and the verified LAN address `192.0.2.10` to Super NUC.
 These entries describe ownership and do not establish current reachability. The
 [seeding contract](../../Native/pcai_core/pcai_tb_cli/tests/ssh_resolver_cli.rs)
 checks the canonical owner for both addresses with synthetic pins.
@@ -282,8 +282,8 @@ the session), so session times are mostly gen9's sshd.
 
 | Path class | Winner | TCP connect | Key probe | Selection total |
 | --- | --- | ---: | ---: | ---: |
-| usb4 | `[fe80::5e:53:3%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
-| lan | `[2001:db8:3::1]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
+| usb4 | `[fe80::5e:53:2%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
+| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
 | tailnet | `198.51.100.1:22` | 8–40 ms | 159–765 ms | 199–786 ms |
 | all | USB4 short link-local | 2–11 ms | 138–664 ms | 178–679 ms |
 

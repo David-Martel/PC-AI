@@ -12,9 +12,11 @@ $script:productionLoop=[scriptblock]::Create($loops[0].Extent.Text)
 function Invoke-OwnershipFixture {
     [CmdletBinding(SupportsShouldProcess)]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Fixture forwards -WhatIf/-Confirm semantics to the planner under test.')]
-    param([int[]]$EvaluatedInterfaces,[string]$Prefix='fd00:7462:7032:d700::99/128',[int]$RouteInterface=999)
+    param([int[]]$EvaluatedInterfaces,[string]$Prefix='fd00:db8:1:d700::99/128',[int]$RouteInterface=999)
     $netRoutes=@([pscustomobject]@{DestinationPrefix=$Prefix;InterfaceIndex=$RouteInterface})
     $evaluatedUsb4IfIndices=@($EvaluatedInterfaces);$prefixToPeer=@{};$preservedEndpoints=@{};$activeReadyPeers=@{};$linkReports=@();$canonicalLocalHost='fixture'
+    # Production derives this from the registry's ulaPrefix (Get-PcaiOwnedUlaPrefix) before the loop; the fixture supplies it directly.
+    $ownedUlaPrefix='fd00:db8:1'
     $Apply=$true;$WithdrawStaleRoutes=$true;$routeActions=[Collections.Generic.List[object]]::new();$script:deleteCalls=@()
     function ConvertTo-NormalizedPrefix {param($Prefix) $Prefix.ToLowerInvariant()}
     # No host API is invoked: these doubles record planner intent and route readback.
@@ -37,7 +39,7 @@ Write-Output 'PASS: nonmember interface preserves foreign routes'
 # Protects legitimate cleanup; detects an unconditional no-op pretending to fix custody.
 # Needs mocked deletion/readback; breadcrumb: production WithdrawStaleOwnedRoute path.
 $r=Invoke-OwnershipFixture -EvaluatedInterfaces @(999) -Confirm:$false
-if($r.Deletes.Count -ne 1 -or $r.Deletes[0].InterfaceIndex -ne 999 -or $r.Deletes[0].Prefix -ne 'fd00:7462:7032:d700::99/128' -or -not $r.Actions[0].Executed){throw 'Owned interface withdrawal failed'}
+if($r.Deletes.Count -ne 1 -or $r.Deletes[0].InterfaceIndex -ne 999 -or $r.Deletes[0].Prefix -ne 'fd00:db8:1:d700::99/128' -or -not $r.Actions[0].Executed){throw 'Owned interface withdrawal failed'}
 Write-Output 'PASS: positively inventoried interface permits scoped withdrawal'
 # Protects operator WhatIf; detects mutation bypassing ShouldProcess.
 # Needs pwsh7 ShouldProcess; breadcrumb: production withdrawal ShouldProcess guard.

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "policy": "Time-sensitive watchdog and health tasks run at Task Scheduler priority 6 (Normal). Bulk and maintenance tasks keep Task Scheduler's default of 7 (BelowNormal) so they yield to interactive work. See docs/scheduled-tasks/PRIORITY.md for the measurement.",
+  "tasks": [
+    { "path": "\\", "name": "KDriveWatchdog", "priority": 6, "reason": "Every 5 minutes with a 110 s launcher timeout; its p95 run was 63 s and its maximum 82 s on a busy host, so being starved turns into a missed or killed check." },
+    { "path": "\\", "name": "Dtm-HomeLab-Runtime", "priority": 6, "reason": "Every 2 minutes; listener probes use a 1.5 s connect timeout that loses to a starved host (three 'Partial listener set' exits on 2026-12-08)." },
+    { "path": "\\PC-AI\\", "name": "LinkHealth", "priority": 6, "reason": "USB4 link health on logon, event and every 30 minutes; also set by Install-PcaiLinkHealthTrigger.ps1." },
+    { "path": "\\PC-AI\\", "name": "ToolingHealth", "priority": 6, "reason": "Profile and tooling health every 4 hours; also set by Install-PcaiLinkHealthTrigger.ps1." },
+    { "path": "\\", "name": "Machine-Context7-Service", "priority": 6, "reason": "Keeps the Context7 service up every 5 minutes; a starved supervisor leaves the service down." }
+  ]
+}

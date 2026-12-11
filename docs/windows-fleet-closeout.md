@@ -47,6 +47,28 @@ The local recovery archives remain available. Closed, unmerged PR157/158 refs
 were separately retired with expected-head leases after verification of a
 complete-history bundle; archiving those refs does not accept their source.
 
+### Later disposition
+
+The table above records the October 11 review. The owner later closed
+[#182](https://github.com/David-Martel/PC-AI/pull/182) after its exact head
+`c12f3567` entered the successor draft,
+[#233](https://github.com/David-Martel/PC-AI/pull/233).
+The final #182 coverage check reported 66.59% against the 85% target. The owner
+closed #233 at `217707ee` after verifying a complete Git bundle for that head.
+The closeout identifies the USB4 fleet config, fleet release helper, and
+`Tests/TestProfiles.psd1` as candidates for separate review. Start any extraction
+from current main and compare against the maintained
+[USB4 installer](usb4/private-access.md). The [coverage audit][coverage] remains
+open.
+
+[coverage]: ../TODO.md#2026-10-11-windows-fleet-and-vigil-closeout
+
+Earlier preservation PRs [#65](https://github.com/David-Martel/PC-AI/pull/65)
+and [#57](https://github.com/David-Martel/PC-AI/pull/57) are closed. The #65
+closeout verified the ignore rules and watchdog snapshot on its base. The
+vLLM cache pinning and archive cleanup from #57 landed through
+[#72](https://github.com/David-Martel/PC-AI/pull/72) at `c077f125`.
+
 ## Remaining development and qualification
 
 PR183's first hosted run identified an installed-FFmpeg assumption in a smoke

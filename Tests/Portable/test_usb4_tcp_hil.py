@@ -47,6 +47,73 @@ def evidence(edge, side):
 
 
 class Usb4HilControls(unittest.TestCase):
+    # Protects one-way diagnostic isolation and the approved write size.
+    # Detects mislabeled reverse results, wrong socket counts and untested rates.
+    # Needs synthetic iperf JSON. Breadcrumb: usb4_tcp_hil.py::measure/qualify.
+    def test_one_way_samples_use_only_the_requested_receiver(self):
+        for direction, receiver, reverse in [('forward', 'server', 0), ('reverse', 'client', 1)]:
+            with self.subTest(direction=direction):
+                data = sample_profile()
+                data['edges'][0].update(direction=direction, write_bytes=16384)
+                edge, = hil.profile(data)
+                self.assertEqual((edge['direction'], edge['write_bytes']), (direction, 16384))
+                pair = {side: evidence(edge, side) for side in ('client', 'server')}
+                for result in (ep['result'] for ep in pair.values()):
+                    result['start']['connected'] = result['start']['connected'][:1]
+                    result['start']['test_start'] = {
+                        'protocol': 'TCP', 'bidir': 0, 'reverse': reverse, 'blksize': 16384,
+                    }
+                pair['client']['result']['start']['tcp_mss_default'] = 61940
+                pair['server']['result']['start']['tcp_mss_default'] = 0
+                for endpoint in pair.values():
+                    endpoint['result']['intervals'] = [{'sum': {
+                        'seconds': 1, 'bits_per_second': 2e9, 'sender': False, 'omitted': False,
+                    }}]
+                sender = 'client' if receiver == 'server' else 'server'
+                del pair[sender]['result']['end']['sum_received']
+                pair[sender]['rx_delta'] = 3000
+                pair[receiver]['tx_delta'] = 3000
+                rates = hil.qualify(edge, **pair)
+                self.assertEqual(rates[f'{sender}_to_{receiver}_gbps'], 2.0)
+                self.assertIsNone(rates[f'{receiver}_to_{sender}_gbps'])
+                self.assertTrue(rates['minimum_met'])
+                observations = hil.describe_edge(**pair, direction=direction)
+                self.assertEqual(observations['client']['iperf_write_bytes'], 16384)
+                self.assertEqual(observations['client']['tcp_default_mss_bytes'], 61940)
+                self.assertIsNone(observations['server']['tcp_default_mss_bytes'])
+                self.assertEqual(observations[f'{sender}_to_{receiver}_receiver_intervals_gbps'], [2.0])
+                self.assertIsNone(observations[f'{receiver}_to_{sender}_receiver_intervals_gbps'])
+                extra_socket = pair[sender]['result']['start']['connected'][0]
+                pair[sender]['result']['start']['connected'].append(extra_socket)
+                with self.assertRaisesRegex(ValueError, 'TCP sockets'):
+                    hil.qualify(edge, **pair)
+                pair[sender]['result']['start']['connected'].pop()
+                pair[receiver]['result']['start']['test_start']['blksize'] = 131072
+                with self.assertRaisesRegex(ValueError, 'write size'):
+                    hil.qualify(edge, **pair)
+                pair[receiver]['result']['start']['test_start']['blksize'] = 16384
+                pair[sender]['result']['start']['test_start']['reverse'] = 1 - reverse
+                with self.assertRaisesRegex(ValueError, 'direction'):
+                    hil.qualify(edge, **pair)
+
+    # Protects the bilateral release gate. Detects one-way diagnostics or
+    # unrecognized/unbounded profile options being accepted for release.
+    # Needs synthetic profile data. Breadcrumb: usb4_tcp_hil.py::profile/verify_receipt.
+    def test_release_refuses_one_way_diagnostics_and_invalid_options(self):
+        for key, value in [('direction', 'forward --bidir'), ('direction', None),
+                           ('write_bytes', 0), ('write_bytes', '16384'),
+                           ('write_bytes', True), ('write_bytes', 131073)]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                invalid = sample_profile()
+                invalid['edges'][0][key] = value
+                hil.profile(invalid)
+        diagnostic = sample_profile()
+        diagnostic['edges'][0]['direction'] = 'forward'
+        with self.assertRaisesRegex(ValueError, 'bidirectional'):
+            hil.verify_receipt({'schema': 'pcai.usb4-tcp-hil/v1', 'state': 'Passed'},
+                               'c' * 40, {}, 'b' * 64, hil.profile(diagnostic),
+                               datetime.now(timezone.utc), timedelta(minutes=5))
+
     # Protects directional profiling. Detects sender samples, omitted and partial
     # intervals, and relabeling absent link evidence as zero. Needs synthetic
     # iperf JSON. Breadcrumb: Tests/Hardware/usb4_tcp_hil.py::describe_edge.

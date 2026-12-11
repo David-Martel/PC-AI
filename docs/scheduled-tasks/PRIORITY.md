@@ -27,7 +27,8 @@ the write and verifies the priority on the same task before reporting success. A
 backup available for recovery. Task Scheduler accepts a settings object without an atomic compare-and-set operation,
 so schedule priority changes outside concurrent registration or settings updates.
 
-The default Pester run uses XML and scheduler fixtures. The `HostLocal` group requires an explicitly prepared Windows
+The Linux CI job runs the portable XML and scheduler fixtures through its [Pester file list](../../Tests/linux-ci-pester.txt).
+The `HostLocal` group requires an explicitly prepared Windows
 test host with the `\PC-AI-Test\` folder, registration access and `PCAI_RUN_SCHEDULER_HOST_TESTS=1`. Only that group
 registers a temporary task during test execution. The [portable write verification review](../../Tests/Unit/scheduled-task-priority-write-review.json)
 and [earlier fixture review](../../Tests/Unit/scheduled-task-priority-backup-review.json) record the source and selector hashes.

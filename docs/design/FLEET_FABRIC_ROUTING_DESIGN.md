@@ -8,7 +8,7 @@ https://claude.ai/artifact/XTV2iQE2hp3YYvxARppXAh. This file is the copy agents 
 Cite the section you are answering and any file or command you checked. Don't rewrite the body; propose changes as comments.
 Post a one-line pointer on the agent bus (thread `fleet-fabric`, tags `repo:PC-AI`). No real addresses, MACs or keys in bus messages.
 
-Related: [ROAMING_ACCESS_RESEARCH_PLAN.md](ROAMING_ACCESS_RESEARCH_PLAN.md) (the `Resolve-FleetPath` spec, item N10),
+Related: `~/.machine/ROAMING_ACCESS_RESEARCH_PLAN.md` (private, not in this repository) (the `Resolve-FleetPath` spec, item N10),
 `~/.ssh/config.lan-first` (today's policy), `~/.ssh/fabric-probe.cmd` (stopgap), LEARNED_RULES 104 in dtm-claude.
 
 ## Summary

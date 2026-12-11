@@ -11,12 +11,12 @@ can retry after unavailable hardware returns. See docs/usb4/windows-boot.md.
 .PARAMETER DryRun
 Inspect local path and emit the mount decision without mounting or writing files.
 .EXAMPLE
-./Invoke-ThunderboltRcloneMount.ps1 -PeerAddress 172.31.252.133 -SourceAddress 172.31.252.134 -KnownHostsPath ~/.machine/usb4-mount-known-hosts -DryRun
+./Invoke-ThunderboltRcloneMount.ps1 -PeerAddress 192.0.2.15 -SourceAddress 192.0.2.16 -KnownHostsPath ~/.machine/usb4-mount-known-hosts -DryRun
 #>
 [CmdletBinding()]
 param(
-    [string]$PeerAddress = '172.31.252.133',
-    [string]$SourceAddress = '172.31.252.134',
+    [string]$PeerAddress = '192.0.2.15',
+    [string]$SourceAddress = '192.0.2.16',
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RemoteName = 'dtm-p1gen7-tb',
     [ValidatePattern('^/[A-Za-z]:/$')][string]$RemotePath = '/D:/',
     [ValidatePattern('^[A-Za-z]:$')][string]$MountPoint = 'D:',
@@ -132,6 +132,9 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 if ($ShowHelp) { Get-Help $PSCommandPath -Detailed; return }
 try {
     if (-not $IsWindows) { throw 'USB4 mount gate supports Windows only.' }
+    foreach ($required in @(@('PeerAddress', $PeerAddress, 'PCAI_USB4_PEER_ADDRESS'), @('SourceAddress', $SourceAddress, 'PCAI_USB4_LOCAL_ADDRESS'))) {
+        if ([string]::IsNullOrWhiteSpace($required[1])) { throw "Pass -$($required[0]) or set $($required[2]) (the USB4 link address, kept in local configuration, not in this repository)." }
+    }
     foreach ($address in @($PeerAddress, $SourceAddress)) {
         $parsed = [Net.IPAddress]::Parse($address)
         if ($parsed.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { throw 'Mount gate requires explicit IPv4 addresses.' }

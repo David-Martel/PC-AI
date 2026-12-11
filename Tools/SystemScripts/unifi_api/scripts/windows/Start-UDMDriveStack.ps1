@@ -18,7 +18,7 @@ Print script help and exit. The aliases `-h` and `--help` are also accepted.
 #>
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '', Justification = 'Entry-point script: the SMB credential user/password are consumed by the native cmdkey /add /user /pass CLI, which requires plaintext values; SecureString cannot be passed to cmdkey. SmbCredentialUser is a username, not a secret.')]
 param(
-    [string]$TargetHost = "192.168.1.1",
+    [string]$TargetHost = $env:PCAI_UDM_HOST,
     [string]$SmbShareName = "udmpro_data",
     [string]$SmbMountPath = "F:\udm_smb",
     [string]$RcloneMountPath = "W:\udm_rclone",
@@ -44,6 +44,8 @@ param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$CliArgs
 )
+if ([string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

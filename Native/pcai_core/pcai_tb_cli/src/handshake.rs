@@ -965,7 +965,7 @@ mod tests {
 
         let slash30_candidate = CandidateWorkItem {
             interface_index: 167,
-            interface_alias: "usb4-milly".to_string(),
+            interface_alias: "usb4-peer-b".to_string(),
             interface_description: "Thunderbolt / USB4 P2P Network Adapter (thunderbolt-net)".to_string(),
             link_speed_gbps: 20.0,
             connect_target: "127.0.0.1".to_string(),
@@ -974,7 +974,7 @@ mod tests {
             source: "ActiveSlash30Peer".to_string(),
             neighbor_state: "Slash30Peer".to_string(),
             mac: None,
-            expected_peer_hint: Some("millylaptop1".to_string()),
+            expected_peer_hint: Some("example-peer-b".to_string()),
             ssh_port,
             winrm_port: closed_port,
         };
@@ -983,7 +983,7 @@ mod tests {
         let res = probe_work_batch(vec![slash30_candidate], known, "minisforum", 300, false, None).await;
         assert_eq!(res.len(), 1);
         assert!(res[0].verified_handshake);
-        assert_eq!(res[0].peer_name.as_deref(), Some("millylaptop1"));
+        assert_eq!(res[0].peer_name.as_deref(), Some("example-peer-b"));
         assert_eq!(res[0].handshake_method, "SSH-Banner+XDomainHardwarePeer");
     }
 }

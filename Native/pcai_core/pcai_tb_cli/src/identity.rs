@@ -1978,7 +1978,7 @@ mod tests {
                     "lanAddresses": ["100.64.0.3"]
                 },
                 {
-                    "name": "asuspro13",
+                    "name": "example-peer-c",
                     "shortLinkLocal": "fe80::d700:13",
                     "shortUla": "fd00:7462:7032::13",
                     "lanAddresses": ["100.64.0.3"]

@@ -115,14 +115,19 @@ pilot report (agent-bus thread `shared-mcp-pilot`).
   ```powershell
   $claude = "$HOME\.local\bin\claude.exe"
   # Absolute paths: a user-scope helper runs with cwd ~/.claude, and the shell it uses on Windows is undocumented.
-  $helper = "$((Get-Command pwsh).Source -replace '\\','/') -NoLogo -NoProfile -File $($HOME -replace '\\','/')/.config/shared-mcp/shared-mcp-header.ps1"
+  # Both paths are quoted inside the command, because the default pwsh lives under "C:\Program Files". Tested on
+  # 2026-12-11 with a pwsh path containing a space, through Node's shell exec (cmd /d /s /c), Git Bash and pwsh.
+  $pwsh = (Get-Command pwsh).Source -replace '\\','/'
+  $script = "$($HOME -replace '\\','/')/.config/shared-mcp/shared-mcp-header.ps1"
+  $helper = "`"$pwsh`" -NoLogo -NoProfile -File `"$script`""
+  # ConvertTo-Json escapes the embedded quotes; never assemble the JSON by string concatenation.
+  $json = @{ type = 'http'; url = 'http://127.0.0.1:8411/mcp'; headersHelper = "$helper memory_mcp_rs" } |
+      ConvertTo-Json -Compress
   # 1. Canary: a new session should list memory-shared as connected, and mcp__memory-shared__read_graph should answer.
-  '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"' + $helper + ' memory_mcp_rs"}' |
-      & $claude mcp add-json --scope user memory-shared -
+  $json | & $claude mcp add-json --scope user memory-shared -
   # 2. Only after the canary works: point the real name at the service, then drop the canary.
   & $claude mcp remove --scope user memory_mcp_rs
-  '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"' + $helper + ' memory_mcp_rs"}' |
-      & $claude mcp add-json --scope user memory_mcp_rs -
+  $json | & $claude mcp add-json --scope user memory_mcp_rs -
   & $claude mcp remove --scope user memory-shared
   ```
 - **Codex.** `codex mcp add <name> --url http://127.0.0.1:<port>/mcp --bearer-token-env-var <ENV>`. The token

@@ -225,6 +225,24 @@ Describe 'Invoke-SharedMcpRegistration' {
         ($script:Calls -join ',') | Should -Be 'Disable,Stop,Enable'
     }
 
+    It 'refuses invalid server arguments before touching the running service' {
+        # Why: argument validation used to run after the old task was disabled and stopped, so a typo in -ServerArgs
+        # took a working service down and left it disabled (gemini autopilot review of 8f357439).
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -ServerArgs 'a"b' -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
+            Should -Throw '*double quote*'
+        $script:Calls.Count | Should -Be 0
+        Should -Invoke Export-ScheduledTask -Times 0 -Exactly
+        Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+    }
+
+    It 're-enables the old task when stopping it fails' {
+        Mock Stop-ScheduledTask { $script:Calls.Add('Stop'); throw 'stop refused' }
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
+            Should -Throw '*stop refused*'
+        ($script:Calls -join ',') | Should -Be 'Disable,Stop,Enable'
+        Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+    }
+
     It 'enables nothing when there was no old task to disable' {
         Mock Get-ScheduledTask { $null }
         Mock Get-PortListener { @(4242) }

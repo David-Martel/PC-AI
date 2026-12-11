@@ -239,27 +239,31 @@ function Invoke-SharedMcpRegistration {
         throw 'dtm-task-run is not deployed; a shared service needs it for hidden start, job containment and logs (docs/scheduled-tasks/LAUNCHER.md).'
     }
 
-    $disabledOld = $false
-    if ($existing) {
-        # Back up first; a failed backup stops here, before the running service is touched.
-        $backup = Save-SharedMcpTaskBackup -TaskName $taskName -Directory $BackupDirectory
-        Write-Host "Verified task backup: $backup"
-        # Disable first: otherwise the old definition's 1-minute repetition tick can relaunch the old binary between
-        # the stop and the re-registration, and IgnoreNew then drops the new start (seen 2026-12-11).
-        Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
-        $disabledOld = $true
-        # The launcher's kill-on-close job ends the server; give the socket a moment to close.
-        Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
-        $until = (Get-Date).AddSeconds(10)
-        while ($Port -gt 0 -and (Get-Date) -lt $until -and (Get-PortListener -Port $Port)) { Start-Sleep -Milliseconds 250 }
-    }
-
+    # Validate and build everything before the running service is touched: a bad -ServerArgs must fail here, not
+    # after the old task has been disabled and stopped.
     $spec = Get-SharedMcpTaskAction -TaskName $taskName -LauncherPath $launcher -Executable $Executable -ServerArgs $ServerArgs
     $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $workDir = Split-Path -Parent $Executable
     $description = "Shared MCP server '$Name' (streamable HTTP, loopback) for every agent session. Supervised by a 1-minute IgnoreNew tick. Registered by PC-AI Register-SharedMcpServiceTask.ps1; see docs/scheduled-tasks/SHARED_MCP.md."
     $mode = 'S4U'
+
+    if ($existing) {
+        # Back up first; a failed backup stops here, before the running service is touched.
+        $backup = Save-SharedMcpTaskBackup -TaskName $taskName -Directory $BackupDirectory
+        Write-Host "Verified task backup: $backup"
+    }
+    $disabledOld = $false
     try {
+        if ($existing) {
+            # Disable first: otherwise the old definition's 1-minute repetition tick can relaunch the old binary
+            # between the stop and the re-registration, and IgnoreNew then drops the new start (seen 2026-12-11).
+            Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+            $disabledOld = $true
+            # The launcher's kill-on-close job ends the server; give the socket a moment to close.
+            Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
+            $until = (Get-Date).AddSeconds(10)
+            while ($Port -gt 0 -and (Get-Date) -lt $until -and (Get-PortListener -Port $Port)) { Start-Sleep -Milliseconds 250 }
+        }
         if ($Port -gt 0) {
             # Our own task is stopped by now, so anything still listening belongs to someone else, even if it runs
             # the same binary (another account's instance, or a manual copy).

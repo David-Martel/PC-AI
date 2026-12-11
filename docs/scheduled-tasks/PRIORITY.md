@@ -13,7 +13,7 @@ Part of the [scheduled task documentation](LAUNCHER.md) ([registry](TASK_REGISTR
 pwsh -NoProfile -File Tools\Set-ScheduledTaskPriority.ps1            # preview (default; changes nothing)
 pwsh -NoProfile -File Tools\Set-ScheduledTaskPriority.ps1 -Apply     # set the policy priority, backing up each task first
 pwsh -NoProfile -File Tools\Set-ScheduledTaskPriority.ps1 -Revert    # restore the priority recorded in each backup
-Invoke-Pester -Path @('Tests/Unit/ScheduledTaskPriority.Tests.ps1', 'Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1')
+Invoke-Pester -Path @('Tests/Unit/ScheduledTaskPriority.Tests.ps1', 'Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1') -TagFilter Portable -ExcludeTagFilter HostLocal
 ```
 
 Backups go to `~\.local\state\task-backups\pre-priority__<identity-hash>.xml`. The key is the SHA-256 of the UTF-8,
@@ -21,10 +21,16 @@ invariant-uppercase local computer name, a NUL separator, and the full scheduler
 tool binds the same key into the XML and publishes the first complete backup without replacing any existing file.
 `Export-ScheduledTask` can omit `<Priority>` at the default of 7. A missing element means 7.
 
+Apply compares the initial priority with the first XML export. Apply and Revert then fetch current settings and stop if
+the priority has drifted. A stopped first Apply leaves no backup. The tool publishes the first backup before requesting
+the write and verifies the priority on the same task before reporting success. A write or readback failure can leave a
+backup available for recovery. Task Scheduler accepts a settings object without an atomic compare-and-set operation,
+so schedule priority changes outside concurrent registration or settings updates.
+
 The default Pester run uses XML and scheduler fixtures. The `HostLocal` group requires an explicitly prepared Windows
 test host with the `\PC-AI-Test\` folder, registration access and `PCAI_RUN_SCHEDULER_HOST_TESTS=1`. Only that group
-registers a temporary task, during test execution. The [review register](../../Tests/Unit/scheduled-task-priority-backup-review.json)
-records the source and selector hashes.
+registers a temporary task during test execution. The [portable write verification review](../../Tests/Unit/scheduled-task-priority-write-review.json)
+and [earlier fixture review](../../Tests/Unit/scheduled-task-priority-backup-review.json) record the source and selector hashes.
 
 ## Why
 
@@ -60,8 +66,8 @@ session this change is meant to protect. The policy lists five tasks, each with 
 | `\Machine-Context7-Service` | supervisor that keeps the service up |
 
 `LinkHealth`, `ToolingHealth` and the SYSTEM `LinkHealthSystem` task are also registered at 6 by the installer
-(`New-PcaiTaskXml -Priority 6`), so a fresh install and a re-registration do not undo the policy. `New-PcaiTaskXml` still
-defaults to 7 for any other caller. The other two tasks are registered by host-local scripts outside this repository
+(`New-PcaiTaskXml -Priority 6`, [PC-AI #529](https://github.com/David-Martel/PC-AI/pull/529)). `New-PcaiTaskXml`
+defaults to 7. The other three tasks are registered by host-local scripts outside this repository
 (`~/.machine`); until those set the priority themselves, run the tool after any re-registration.
 
 Applying the policy is a live change to the host's tasks, so it is done only after this document and the tests are merged, with
@@ -73,7 +79,7 @@ the backups above, and the result is recorded in the PR.
 The backup remains available after rollback. An older backup with a flattened task name and no identity binding is
 preserved for manual inspection. The tool stops for that task until its original state can be confirmed. The native
 task definition in the backup can support whole-task recovery after the intended host and task have been independently
-verified. Reverting the PR removes the policy and the installer default change.
+verified. A later installer run uses the priority defined by its task specification.
 
 ## Related
 

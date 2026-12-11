@@ -258,7 +258,7 @@ the same command line it saw behind `conhost --headless`, nested `cmd /c ""..." 
 
 `--timeout` defaults to the task's own ExecutionTimeLimit minus 10 s, so a hang is reported by the launcher as 1460
 with a status file and event instead of Task Scheduler killing it silently (`0x41306`). Tasks with no limit (daemons,
-runners, `LspmuxServer`) get none. The launcher refuses a `--timeout` above 86400 s with exit 87 and never starts the
+runners, `LspmuxServer`, the [shared MCP services](SHARED_MCP.md)) get none. The launcher refuses a `--timeout` above 86400 s with exit 87 and never starts the
 child (LEARNED_RULES 85), so a task whose limit is longer than that, including Task Scheduler's default `PT72H`, also
 gets none and keeps relying on its own limit; an explicit `-TimeoutSeconds` above 86400 is refused by the converter. The scheduler agent's delays and limits were left exactly as they were; the XML
 diff of every migrated task shows only the `<Actions>` element changed.

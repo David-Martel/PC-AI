@@ -1,0 +1,110 @@
+# Shared MCP services
+
+One long-lived MCP server per host and server, which every agent session reaches over streamable HTTP on
+127.0.0.1, in place of one stdio copy per session. The installer is
+[`Register-SharedMcpServiceTask.ps1`](../../Tools/SystemScripts/Machine/Register-SharedMcpServiceTask.ps1). Its
+tests, [`Register-SharedMcpServiceTask.Tests.ps1`](../../Tests/Unit/Register-SharedMcpServiceTask.Tests.ps1), pin the
+task definition.
+
+## Why
+
+On dtm-p1gen9 (2026-12-11), 21 `memory-mcp-rs` processes (about 208 MB) shared one SQLite knowledge graph, and 8
+`google-workspace-mcp` processes (about 128 MB) refreshed the same OAuth grants. The memory saving is minor. What
+matters is one writer for shared state:
+- one SQLite connection pool instead of 21 processes upgrading read locks against each other;
+- one token refresher per Google account;
+- warm caches;
+- one binary to upgrade;
+- no orphans when a client dies.
+
+## Design
+
+| Property | How |
+|---|---|
+| Account | The owner, `LogonType S4U`, `RunLevel Limited`. It needs no desktop or signed-in session, and it can read the owner's profile (token files, the memory store). If S4U is refused, the installer falls back to Interactive with a warning. |
+| No window | [`dtm-task-run`](LAUNCHER.md) launches the server with no `--timeout`. Its kill-on-close job leaves no orphans. Logs go to `%LOCALAPPDATA%\dtm-tasks\logs\SharedMcp-<Name>.log` (rolls at 256 KB). Status and exit code go to `dtm-tasks\status\`. |
+| Supervision | A Once trigger repeating every minute, indefinitely, with `MultipleInstances IgnoreNew`. A tick does nothing while the server runs, and starts it again within about a minute after it exits. There are also triggers at startup (+1 min) and logon (+30 s). |
+| Lifetime | `ExecutionTimeLimit PT0S` (the 72 h default would end the service), battery flags off, `StartWhenAvailable`. |
+| Network | Loopback only. Each server binds 127.0.0.1 on a fixed port. The installer refuses a port that another program already holds. |
+| Auth | Each server reads a bearer token from an owner-only file under `~\.config\shared-mcp\` (32 bytes or more; the installer never sees the value). `/mcp` requires `Authorization: Bearer`. The servers also refuse a non-loopback `Host` (DNS rebinding) and refuse browser `Origin` headers. `/health` is open and returns a constant. |
+| Sessions | Stateless (no `mcp-session-id`), so a restart is invisible to clients. |
+| Rollback | Re-registering exports the old definition to `~\.local\state\task-backups\pre-register__SharedMcp-<Name>.xml`. `-Unregister` stops and removes the task. |
+
+The task registry ([TASK_REGISTRY.md](TASK_REGISTRY.md)) is generated from a live host. The `SharedMcp-*` tasks
+appear there after you regenerate it on a host that runs them.
+
+## Servers and ports
+
+| Task | Port | Server | Transport support |
+|---|---|---|---|
+| `SharedMcp-memory_mcp_rs` | 8411 | `memory-mcp-rs --stream --stateless --bind 127.0.0.1 --port 8411 --db-path ~\.claude\memory\knowledge-graph.db --auth-token-file ~\.config\shared-mcp\memory_mcp_rs.token` | memory-mcp-rs PRs #2 (IMMEDIATE writes), #3 (bearer, Host/Origin), #4 (`--stateless`) |
+| `SharedMcp-codex-peer-memory` (next) | 8412 | same binary, `--db-path ~\.codex\memory\knowledge_graph.db` | same |
+| `SharedMcp-google-workspace` | 8421 | `google-workspace-mcp --http 8421 --auth-token-file ~\.config\shared-mcp\google-workspace.token` | google-access PR #282 |
+| `SharedMcp-google-workspace-damartel` (next) | 8422 | `... --account damartel --http 8422 ...` | same |
+| `SharedMcp-google-workspace-dtmventures` | 8423 | `... --account dtmventures --http 8423 ...` | same |
+
+Install a versioned copy of the binary, for example `~\.local\share\shared-mcp\memory-mcp-rs\<commit>\`. Do not use
+a path that stdio sessions hold open, such as `~\.cargo\bin\memory-mcp-rs.exe`. Example:
+
+```powershell
+$exe = "$HOME\.local\share\shared-mcp\memory-mcp-rs\<commit>\memory-mcp-rs.exe"
+.\Tools\SystemScripts\Machine\Register-SharedMcpServiceTask.ps1 -Name memory_mcp_rs -Executable $exe -Port 8411 `
+    -ServerArgs @('--stream', '--stateless', '--bind', '127.0.0.1', '--port', '8411',
+                  '--db-path', "$HOME\.claude\memory\knowledge-graph.db",
+                  '--auth-token-file', "$HOME\.config\shared-mcp\memory_mcp_rs.token")
+```
+
+Create a token file once, without printing the token:
+
+```powershell
+$b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Fill($b)
+[IO.File]::WriteAllText("$HOME\.config\shared-mcp\memory_mcp_rs.token", (-join ($b | % { $_.ToString('x2') })), [Text.UTF8Encoding]::new($false))
+```
+
+## Coexistence with stdio copies
+
+Clients move over one session at a time, so stdio copies and the shared instance run side by side for a while.
+
+- **memory-mcp-rs.** Both open the same SQLite database in WAL mode. Before PR #2, a write began as a DEFERRED
+  transaction, and its read-to-write upgrade failed at once with `database is locked`, without waiting. A test with
+  6 processes x 40 writes lost 189 of 240 writes to that error; nothing was corrupted. The shared instance runs the
+  fixed build. Old stdio copies keep the bug until the installed binary is updated after the merge.
+  - Mixed test, the shared instance plus 3 old stdio copies: the shared instance failed 0 of 120 writes and the
+    old copies failed 18 of 120. 222 writes were acknowledged and 222 stored, so none was lost.
+- **google-workspace-mcp.** Token refresh takes the cross-process `CredentialLock` sidecar, so concurrent
+  refreshes by a stdio copy and the shared instance do not race.
+
+## Client switch (owner-run)
+
+Agents must not edit `~/.claude.json` or `~/.codex/config.toml` while other sessions run. The owner switches clients
+by name, so tool names (`mcp__memory_mcp_rs__*`) do not change. Each new session picks up the change; running
+sessions keep their stdio copies until they end. The exact commands, the token handling and the rollback are in the
+pilot report (agent-bus thread `shared-mcp-pilot`).
+
+- **Codex.** `codex mcp add <name> --url http://127.0.0.1:<port>/mcp --bearer-token-env-var <ENV>`. The token
+  comes from an environment variable, not from the config file.
+- **Claude Code.** `claude mcp add --transport http --scope user <name> http://127.0.0.1:<port>/mcp` with an
+  `Authorization` header. See the pilot report for keeping the token out of `~/.claude.json`.
+
+## Which servers stay per session
+
+Keep one process per session for servers whose state belongs to the session:
+- browsers: playwright, chrome-devtools;
+- sequential-thinking, which holds per-conversation thought history;
+- filesystem servers, whose allowed roots are configured per client;
+- desktop-commander, which owns terminal sessions and processes.
+
+Good next candidates hold shared state or warm caches: `codex-peer-memory`, the other Google accounts,
+`git-cluster-analyzer`, `litho-qmd`, and `agent-bus-mcp` (it already has an HTTP server).
+
+## Verify
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:8411/health          # OK, no token needed
+Get-ScheduledTask SharedMcp-* | Get-ScheduledTaskInfo  # LastTaskResult, NextRunTime
+Get-Content "$env:LOCALAPPDATA\dtm-tasks\logs\SharedMcp-memory_mcp_rs.log" -Tail 20
+```
+
+A crash test: kill only the server's own PID (the listener on the port, whose executable is the versioned binary).
+The next tick restarts it within about a minute. Pilot results: memory came back in 17 s, then 42 s; dtmventures
+in 35 s. A sessionless call succeeded after each restart.

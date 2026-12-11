@@ -40,7 +40,7 @@ function Invoke-VigilBoundedProcess {
     $expectedArguments = if ($Request.role -eq 'listen') {
         '-s -1'
     } else {
-        '-c fe80::2%25 --connect-timeout 4000 --bidir -P 2 -t 3'
+        '-c fe80::2%25 --connect-timeout 4000 ' + $fixtureState.TransferSuffix
     }
     if (($Arguments[6..($Arguments.Count - 1)] -join ' ') -ne $expectedArguments) {
         throw 'The process did not request the expected one-shot server or explicit duplex client.'
@@ -132,7 +132,7 @@ function Remove-NetFirewallRule {
     $fixtureState.Removed++
 }
 
-function Invoke-FixtureEndpoint([string]$Role, [bool]$Firewall = $false, $Budget = $null) {
+function Invoke-FixtureEndpoint([string]$Role, [bool]$Firewall = $false, $Budget = $null, [hashtable]$Options = @{}) {
     if ($null -eq $Budget) { $Budget = if ($Role -eq 'listen') { 120 } else { 60 } }
     $request = @{
         role = $Role; tcp_port = 42000; seconds = 3; streams = 2; allow_temporary_firewall = $Firewall
@@ -140,7 +140,31 @@ function Invoke-FixtureEndpoint([string]$Role, [bool]$Firewall = $false, $Budget
         local = @{ host = [Environment]::MachineName; adapter_guid = $fixtureGuid; mac = '02-00-00-00-00-01'; ip = 'fe80::1'; iperf_path = $fixturePath }
         peer = @{ host = 'fixture-peer'; mac = '02-00-00-00-00-02'; ip = 'fe80::2' }
     }
+    foreach ($key in $Options.Keys) { $request[$key] = $Options[$key] }
     & $endpoint -Request $request -ProcessRunnerSource $fixtureRunner | ConvertFrom-Json
+}
+
+# Protects: isolated one-way TCP workloads and bounded application write sizes.
+# Detects: implicit duplex, reversed traffic, or an unvalidated iperf option.
+# Needs: inert endpoint runner and synthetic adapter data.
+# Breadcrumb: Invoke-PcaiUsb4TcpEndpoint.ps1::request validation and client argv.
+function Test-ClientUsesExplicitDiagnosticDirectionAndWriteSize {
+    $fixtureState.TransferSuffix = '-P 2 -t 3 -l 16384'
+    $null = Invoke-FixtureEndpoint -Role client -Options @{ direction = 'forward'; write_bytes = 16384 }
+    $fixtureState.TransferSuffix = '-R -P 2 -t 3 -l 4096'
+    $null = Invoke-FixtureEndpoint -Role client -Options @{ direction = 'reverse'; write_bytes = 4096 }
+    foreach ($options in @(@{ direction = 'Reverse' }, @{ direction = 'forward -u' },
+            @{ write_bytes = 511 }, @{ write_bytes = '16384' }, @{ write_bytes = 131073 })) {
+        try {
+            $null = Invoke-FixtureEndpoint -Role client -Options $options
+            throw 'Invalid diagnostic option reached the benchmark.'
+        } catch {
+            if ($_.Exception.Message -notlike 'Expected a TCP *') { throw }
+        }
+    }
+    if ($fixtureState.Transfers -ne 2 -or $fixtureState.Added -ne 0) {
+        throw 'Diagnostic option admission changed the transfer count or firewall.'
+    }
 }
 
 # Protects: USB4 source binding and underlay proof for the benchmark client.
@@ -390,7 +414,8 @@ function Test-ReadyPollsForItsWholeBudget {
 }
 
 try {
-    foreach ($selector in @('Test-ClientUsesScopedOnLinkRouteAndCounters', 'Test-ClientRejectsWrongNeighborIpOrMac',
+    foreach ($selector in @('Test-ClientUsesExplicitDiagnosticDirectionAndWriteSize',
+            'Test-ClientUsesScopedOnLinkRouteAndCounters', 'Test-ClientRejectsWrongNeighborIpOrMac',
             'Test-ClientRediscoversOnlyTheEnrolledNeighbor', 'Test-ClientReportsLinkAndIdentifierMode',
             'Test-ClientRejectsFlatReceiveOrTransmitCounter', 'Test-ListenerRemovesScopedFirewallRuleAfterSuccess',
             'Test-ListenerPreservesTimeoutAndRemovesScopedFirewallRule', 'Test-ListenerNamesAndPreservesAbandonedFirewallRules',
@@ -399,6 +424,7 @@ try {
         $fixtureState = @{
             NextHop = '::'; DestinationPrefix = 'fe80::/64'; NeighborIp = 'fe80::2%25'; NeighborMac = '02-00-00-00-00-02'
             Counter = 0; FlatRx = $false; FlatTx = $false; Timeout = $false; Transfers = 0
+            TransferSuffix = '--bidir -P 2 -t 3'
             Wakes = 0; RestoreOnWake = $false; IdentifierQueryFails = $false
             Added = 0; Removed = 0; Rules = @{ unrelated = '' }; CleanupFails = $false; LastRule = ''
         }

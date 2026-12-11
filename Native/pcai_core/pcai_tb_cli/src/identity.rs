@@ -1261,6 +1261,52 @@ pub fn default_registry_path_for(
     home.map(|h| h.join(".config").join("pcai").join(REGISTRY_FILE_NAME))
 }
 
+/// Returns every per-OS default registry path, in search order.
+///
+/// Windows has one: `<home>/.machine/thunderbolt-peers.json`. Other systems search the XDG path from
+/// [`default_registry_path_for`] first, then `<home>/.machine/thunderbolt-peers.json`, because `~/.machine` is the
+/// fleet's private configuration directory on every OS and a Linux host may keep its registry there.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::identity::default_registry_candidates_for;
+/// use std::path::Path;
+///
+/// let home = Path::new("/home/u");
+/// let linux = default_registry_candidates_for(Some(home), None, false);
+/// assert_eq!(linux.len(), 2);
+/// assert_eq!(linux[1], home.join(".machine").join("thunderbolt-peers.json"));
+/// assert_eq!(default_registry_candidates_for(Some(home), None, true).len(), 1);
+/// ```
+#[must_use]
+pub fn default_registry_candidates_for(
+    home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    windows: bool,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(primary) = default_registry_path_for(home, xdg_config_home, windows) {
+        out.push(primary);
+    }
+    if let Some(machine) = home.map(|h| h.join(".machine").join(REGISTRY_FILE_NAME)) {
+        if !out.contains(&machine) {
+            out.push(machine);
+        }
+    }
+    out
+}
+
+/// The per-OS default registry paths for this process, in search order.
+#[must_use]
+pub fn default_registry_candidates() -> Vec<PathBuf> {
+    let home = crate::known_hosts::home_dir();
+    let xdg = env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    default_registry_candidates_for(home.as_deref(), xdg.as_deref(), cfg!(windows))
+}
+
 /// Selects the registry location from explicit inputs: flag, then environment value, then the per-OS default.
 ///
 /// This is a pure function of its arguments so tests never have to change the process environment. An empty
@@ -1313,7 +1359,8 @@ pub fn registry_search_order_hint() -> String {
     format!(
         "pass --registry <path>, set {REGISTRY_ENV_VAR}, or create the per-OS default \
          (Windows: %USERPROFILE%\\.machine\\{REGISTRY_FILE_NAME}; other systems: \
-         $XDG_CONFIG_HOME/pcai/{REGISTRY_FILE_NAME}, default ~/.config/pcai/{REGISTRY_FILE_NAME}); \
+         $XDG_CONFIG_HOME/pcai/{REGISTRY_FILE_NAME} (default ~/.config/pcai/{REGISTRY_FILE_NAME}), then \
+         ~/.machine/{REGISTRY_FILE_NAME}); \
          Config/thunderbolt-peers.example.json shows the shape"
     )
 }
@@ -1327,12 +1374,44 @@ fn read_registry_file(path: &Path) -> Result<PeerRegistryFile> {
         .with_context(|| format!("Registry validation failed for '{}'", path.display()))
 }
 
+static NO_REGISTRY_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Prints one warning per process to stderr when no registry exists in any default location.
+///
+/// The command carries on with its built-in defaults, so the operator must be told the real registry was not
+/// read. The warning goes to stderr only, so JSON on stdout stays machine-readable.
+fn warn_no_registry_once(searched: &[PathBuf]) {
+    if NO_REGISTRY_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    eprintln!("{}", no_registry_warning(searched));
+}
+
+/// The text of the missing-registry warning, naming every path searched.
+#[must_use]
+pub fn no_registry_warning(searched: &[PathBuf]) -> String {
+    let paths = if searched.is_empty() {
+        "none (no home directory)".to_string()
+    } else {
+        searched
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "warning: no peer registry found, using built-in defaults. Searched: {paths}. {}",
+        registry_search_order_hint()
+    )
+}
+
 /// Loads and validates the peer registry.
 ///
 /// The location comes from [`resolve_registry_location`]: `explicit_path` (the `--registry` flag), then the
-/// `PCAI_TB_REGISTRY` environment variable, then the per-OS default. A path from the flag or the environment
-/// must be a regular file; a missing one is an error rather than a silent fall-through, so a typo cannot select
-/// some other registry. Only a missing per-OS default yields `Ok((None, None))`.
+/// `PCAI_TB_REGISTRY` environment variable, then the per-OS default paths ([`default_registry_candidates`]). A path
+/// from the flag or the environment must be a regular file; a missing one is an error rather than a silent
+/// fall-through, so a typo cannot select some other registry. When no default exists the result is
+/// `Ok((None, None))` and one warning per process names the paths searched.
 ///
 /// # Errors
 ///
@@ -1360,9 +1439,13 @@ pub fn load_peer_registry(explicit_path: Option<&Path>) -> Result<(Option<PeerRe
             }
         }
         RegistryOrigin::Default => {
-            if !location.path.is_file() {
+            let candidates = default_registry_candidates();
+            let Some(found) = candidates.iter().find(|p| p.is_file()) else {
+                warn_no_registry_once(&candidates);
                 return Ok((None, None));
-            }
+            };
+            let validated = read_registry_file(found)?;
+            return Ok((Some(validated), Some(found.to_string_lossy().into_owned())));
         }
     }
     let validated = read_registry_file(&location.path)?;
@@ -1712,6 +1795,53 @@ mod tests {
                 "default registry path must be outside the repository"
             );
         }
+    }
+
+    // Protects the Linux migration path: a host that keeps its registry in ~/.machine (the fleet's private config
+    // directory on every OS) must still be found after the XDG default became the first choice. Detects the XDG
+    // default shadowing ~/.machine, ~/.machine being dropped on Linux, and Windows gaining an XDG search.
+    // Needs nothing; breadcrumb: default_registry_candidates_for.
+    #[test]
+    fn default_registry_candidates_search_xdg_then_dot_machine_on_linux_only() {
+        let home = Path::new("home-dir");
+        let machine = home.join(".machine").join("thunderbolt-peers.json");
+        let xdg_dir = std::env::temp_dir().join("xdg-config");
+        let xdg = xdg_dir.join("pcai").join("thunderbolt-peers.json");
+        assert_eq!(
+            default_registry_candidates_for(Some(home), Some(&xdg_dir), false),
+            vec![xdg, machine.clone()]
+        );
+        assert_eq!(
+            default_registry_candidates_for(Some(home), None, false),
+            vec![
+                home.join(".config").join("pcai").join("thunderbolt-peers.json"),
+                machine.clone()
+            ]
+        );
+        assert_eq!(
+            default_registry_candidates_for(Some(home), Some(&xdg_dir), true),
+            vec![machine]
+        );
+        assert!(!default_registry_candidates_for(None, Some(&xdg_dir), false).is_empty());
+        assert!(default_registry_candidates_for(None, None, true).is_empty());
+    }
+
+    // Protects the missing-registry warning: it must name every searched path and the fix. Detects a warning
+    // that hides where it looked. Needs nothing; breadcrumb: no_registry_warning.
+    #[test]
+    fn missing_registry_warning_names_every_searched_path() {
+        let a = PathBuf::from("first-dir").join("thunderbolt-peers.json");
+        let b = PathBuf::from("second-dir").join("thunderbolt-peers.json");
+        let text = no_registry_warning(&[a.clone(), b.clone()]);
+        assert!(
+            text.contains(&a.display().to_string()) && text.contains(&b.display().to_string()),
+            "{text}"
+        );
+        assert!(
+            text.contains("built-in defaults") && text.contains("--registry"),
+            "{text}"
+        );
+        assert!(no_registry_warning(&[]).contains("no home directory"));
     }
 
     // Protects the operator-facing error text: a command that finds no registry must name every rule and the

@@ -82,6 +82,18 @@ Describe 'Resolve-PcaiPeerRegistryPath' -Tag 'Unit', 'Portable' {
             (Invoke-ResolverCopy $File @{ EnvironmentValue = ''; HomePath = $script:FakeHome; XdgConfigHome = 'relative/dir'; OnWindows = $false }).Path | Should -Be $expected
         }
 
+        It 'searches ~/.machine after the XDG path elsewhere and returns the first file that exists' {
+            $machine = Join-Path (Join-Path $TestDrive '.machine') 'thunderbolt-peers.json'
+            New-Item -ItemType Directory -Force (Split-Path $machine) | Out-Null
+            Set-Content -LiteralPath $machine -Value '{}'
+            $r = Invoke-ResolverCopy $File @{ EnvironmentValue = ''; HomePath = $TestDrive; XdgConfigHome = ''; OnWindows = $false }
+            $r.Path | Should -Be $machine
+            @($r.Searched).Count | Should -Be 2
+            $r.Searched[1] | Should -Be $machine
+            # Windows has one candidate.
+            @((Invoke-ResolverCopy $File @{ EnvironmentValue = ''; HomePath = $TestDrive; OnWindows = $true }).Searched).Count | Should -Be 1
+        }
+
         It 'returns no path when there is no home, never a repository path' {
             $r = Invoke-ResolverCopy $File @{ EnvironmentValue = ''; HomePath = ''; XdgConfigHome = ''; OnWindows = $true }
             $r.Path | Should -BeNullOrEmpty
@@ -176,6 +188,32 @@ Describe 'Shipped example files' -Tag 'Unit', 'Portable' {
     # Needs: the repository's .gitignore. Breadcrumb: .gitignore.
     It 'ignores a real Config/thunderbolt-peers.json' {
         (Get-Content -LiteralPath (Join-Path $script:RepoRoot '.gitignore')) | Should -Contain '/Config/thunderbolt-peers.json'
+    }
+}
+
+Describe 'Get-ThunderboltPeerIdentity registry warning' -Tag 'Unit', 'Portable' {
+    # Protects: that a missing default registry is announced once and names where it looked, while an explicit path
+    # stays quiet. Detects a silent fall-back to built-in defaults. Needs: a temporary empty home, no environment
+    # variable. Breadcrumb: Get-ThunderboltPeerIdentity.
+    It 'warns once, naming the searched paths, when no default registry exists' {
+        $saved = $env:PCAI_TB_REGISTRY; $savedHome = $env:HOME
+        try {
+            Remove-Item Env:PCAI_TB_REGISTRY -ErrorAction SilentlyContinue
+            . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1')
+            . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1')
+            $script:PcaiNoRegistryWarned = $false
+            $empty = Join-Path $TestDrive 'empty-home'; New-Item -ItemType Directory -Force $empty | Out-Null
+            Mock Resolve-PcaiPeerRegistryPath { [pscustomobject]@{ Path = (Join-Path $empty '.machine/thunderbolt-peers.json'); Origin = 'Default'; Searched = @((Join-Path $empty '.machine/thunderbolt-peers.json')) } }
+            $first = Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' 3>&1
+            $warnings = @($first | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+            $warnings.Count | Should -Be 1
+            $warnings[0].Message | Should -BeLike '*No peer registry found*Searched:*thunderbolt-peers.json*'
+            (@(Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' 3>&1) | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 0
+            # An explicit path never warns, even when the file is absent.
+            $script:PcaiNoRegistryWarned = $false
+            Mock Resolve-PcaiPeerRegistryPath { [pscustomobject]@{ Path = 'missing.json'; Origin = 'Flag'; Searched = @('missing.json') } }
+            (@(Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' -RegistryPath 'missing.json' 3>&1) | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 0
+        } finally { $env:PCAI_TB_REGISTRY = $saved }
     }
 }
 

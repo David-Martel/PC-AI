@@ -45,7 +45,7 @@
 
 .PARAMETER RegistryPath
     Optional path to thunderbolt-peers.json. Defaults to PCAI_TB_REGISTRY, then the per-OS default outside the repository
-    (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json).
+    (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json).
 
 .PARAMETER HostsFilePath
     Path to the system hosts file (defaults to $env:SystemRoot\System32\drivers\etc\hosts).

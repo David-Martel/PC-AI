@@ -26,7 +26,7 @@ object that an operator may explicitly export.
 
 Supply a reviewed `-ConfigPath` whose `peers` map includes the explicit `-Peer`. Without `-ConfigPath` the
 script reads `PCAI_TB_REGISTRY`, then the per-OS default (`~/.machine/thunderbolt-peers.json` on Windows,
-`$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` elsewhere). The real registry holds fleet addressing and is not in
+`$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` and then `~/.machine/thunderbolt-peers.json` elsewhere). The real registry holds fleet addressing and is not in
 the repository; the [example registry](../../../Config/thunderbolt-peers.example.json) shows the shape with
 documentation values and leaves the `peers` map empty. Its `fleetPeers` entries describe native CLI identities.
 For a current LAN deployment, verify the hostname, SSH host key, adapter driver,

@@ -57,3 +57,11 @@ Write-Output 'PASS: default route remains excluded'
 $r=Invoke-OwnershipFixture -EvaluatedInterfaces @(999) -Prefix 'fd99::99/128' -Confirm:$false
 if($r.Deletes.Count -ne 0 -or $r.Actions.Count -ne 0){throw 'Non-PC-AI route was considered for withdrawal'}
 Write-Output 'PASS: non-PC-AI route remains excluded'
+# Protects the Apply boundary: the owned prefix is matched on a hextet boundary, so a registry prefix such as fd00:db8:1
+# never claims fd00:db8:10::/..., and the built-in prefix is not owned while the registry sets another.
+# Needs mocked host APIs; breadcrumb: production $ownedUlaPrefix match.
+foreach($foreign in 'fd00:db8:10::99/128','fd00:db8:2::99/128','fd00:7462:7032::99/128'){
+    $r=Invoke-OwnershipFixture -EvaluatedInterfaces @(999) -Prefix $foreign -Confirm:$false
+    if($r.Deletes.Count -ne 0 -or $r.Actions.Count -ne 0){throw 'A route outside the owned ULA prefix was considered for withdrawal'}
+}
+Write-Output 'PASS: routes outside the registry ULA prefix remain excluded'

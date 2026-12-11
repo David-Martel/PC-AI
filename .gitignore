@@ -325,6 +325,6 @@ worktrees/
 !Tests/Portable/candle-zip-security/fixtures/test.pt
 
 # The real USB4 peer registry holds fleet addressing and never lives in the repository.
-# Location order: --registry, PCAI_TB_REGISTRY, then ~/.machine (Windows) or $XDG_CONFIG_HOME/pcai.
+# Location order: --registry, PCAI_TB_REGISTRY, then ~/.machine (Windows) or $XDG_CONFIG_HOME/pcai and ~/.machine (elsewhere).
 # Only Config/thunderbolt-peers.example.json (documentation values) is tracked.
 /Config/thunderbolt-peers.json

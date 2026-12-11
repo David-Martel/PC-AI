@@ -227,6 +227,55 @@ fn registry_location_order_is_flag_then_environment_then_per_os_default() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// Protects the missing-registry contract: with no registry anywhere the command still runs on built-in defaults,
+// but one warning on stderr names every searched path and stdout stays pure JSON. Detects a silent fall-back to
+// built-ins, a warning on stdout (which would corrupt --compact output) and a warning when a registry is found.
+// Needs private temporary homes only; breadcrumb: src/identity.rs::warn_no_registry_once.
+#[test]
+fn missing_default_registry_warns_on_stderr_only_and_names_the_searched_paths() {
+    let dir = temp_dir("missing-registry-warning");
+    let output = identity_in_sandbox(&dir, None, None);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no peer registry found"),
+        "expected a warning: {stderr}"
+    );
+    let expected = per_os_default_dir(&dir).join("thunderbolt-peers.json");
+    assert!(
+        stderr.contains(&expected.display().to_string()),
+        "warning must name {expected:?}: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("no peer registry found").count(),
+        1,
+        "one warning per process: {stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("warning"),
+        "stdout must stay machine-readable: {stdout}"
+    );
+    serde_json::from_str::<serde_json::Value>(&stdout).expect("stdout is JSON");
+
+    // A registry in ~/.machine is found on every OS (Linux searches the XDG path first, then ~/.machine).
+    let machine = dir.join(".machine");
+    fs::create_dir_all(&machine).expect("create .machine");
+    fs::copy(example_registry_path(), machine.join("thunderbolt-peers.json")).expect("seed ~/.machine registry");
+    let found = identity_in_sandbox(&dir, None, None);
+    assert!(found.status.success(), "{}", String::from_utf8_lossy(&found.stderr));
+    assert!(
+        !String::from_utf8_lossy(&found.stderr).contains("no peer registry found"),
+        "no warning when a registry exists: {}",
+        String::from_utf8_lossy(&found.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&found.stdout).contains("fd00:db8:1::"),
+        "the ~/.machine registry should have been read"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn status_fails_when_explicit_registry_is_missing() {
     let dir = temp_dir("status-missing-explicit-registry");

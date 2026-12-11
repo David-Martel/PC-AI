@@ -2966,6 +2966,41 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(!is_protected_default_or_non_owned_route("172.31.241.249/32"));
     }
 
+    // Protects the Apply boundary: only /128 routes inside the registry's own three-hextet ULA prefix count as
+    // PC-AI's, so a registry prefix can never make PC-AI withdraw a neighbouring or foreign ULA route. Detects a
+    // prefix match without the hextet boundary (fd00:db8:1 claiming fd00:db8:10::), the built-in prefix still
+    // being owned under a different registry prefix, and the default route losing protection.
+    // Needs nothing; breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_is_bounded_by_the_registry_ula_prefix() {
+        let own = "fd00:db8:1";
+        let builtin_route = format!("{DEFAULT_ULA_PREFIX}::7/128");
+        assert!(!is_protected_default_or_non_owned_route_in("fd00:db8:1::7/128", own));
+        assert!(!is_protected_default_or_non_owned_route_in(
+            "FD00:DB8:1:d700::9/128",
+            own
+        ));
+        for foreign in [
+            "fd00:db8:10::7/128",
+            "fd00:db8:2::7/128",
+            "fd00:db8::7/128",
+            builtin_route.as_str(),
+            "fd99::99/128",
+            "fe80::1/128",
+            "::/0",
+        ] {
+            assert!(
+                is_protected_default_or_non_owned_route_in(foreign, own),
+                "{foreign} must stay protected"
+            );
+        }
+        // The built-in prefix is owned only when it is the effective prefix.
+        assert!(!is_protected_default_or_non_owned_route_in(
+            &builtin_route,
+            DEFAULT_ULA_PREFIX
+        ));
+    }
+
     #[test]
     fn test_lifecycle_transitions_and_stale_route_withdrawal_preserves_gen7_gen9_and_milly_bridge() {
         let known = sample_known_peers();

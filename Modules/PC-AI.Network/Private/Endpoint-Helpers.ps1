@@ -149,7 +149,8 @@ function Resolve-PcaiPeerRegistryPath {
           1. -ExplicitPath (the caller's -RegistryPath / -ConfigPath parameter)
           2. the PCAI_TB_REGISTRY environment variable
           3. Windows: <home>\.machine\thunderbolt-peers.json
-             other systems: $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, else <home>/.config/pcai/thunderbolt-peers.json
+             other systems: $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json (else <home>/.config/pcai/thunderbolt-peers.json),
+             then <home>/.machine/thunderbolt-peers.json, because ~/.machine is the fleet's private config directory on every OS
 
         There is no repository, module-root or built-in fallback. A set-but-missing PCAI_TB_REGISTRY is an error so a
         typo cannot quietly select the default. The parameters other than -ExplicitPath default to the process
@@ -171,7 +172,8 @@ function Resolve-PcaiPeerRegistryPath {
     .PARAMETER OnWindows
         Whether to use the Windows default (.machine) instead of the XDG default.
     .OUTPUTS
-        PSCustomObject with Path (string, or $null when there is no home) and Origin (Flag, Environment or Default).
+        PSCustomObject with Path (string, or $null when there is no home), Origin (Flag, Environment or Default) and
+        Searched (every path considered, in order). For a default, Path is the first existing candidate, else the first.
     .EXAMPLE
         Resolve-PcaiPeerRegistryPath -HomePath 'C:\Users\example' -OnWindows $true -EnvironmentValue ''
         # Path = C:\Users\example\.machine\thunderbolt-peers.json, Origin = Default
@@ -186,25 +188,29 @@ function Resolve-PcaiPeerRegistryPath {
     )
 
     if (-not [string]::IsNullOrWhiteSpace($ExplicitPath)) {
-        return [pscustomobject]@{ Path = $ExplicitPath; Origin = 'Flag' }
+        return [pscustomobject]@{ Path = $ExplicitPath; Origin = 'Flag'; Searched = @($ExplicitPath) }
     }
     if (-not [string]::IsNullOrWhiteSpace($EnvironmentValue)) {
         if (-not (Test-Path -LiteralPath $EnvironmentValue -PathType Leaf)) {
             throw "PCAI_TB_REGISTRY does not name a regular file: $EnvironmentValue"
         }
-        return [pscustomobject]@{ Path = $EnvironmentValue; Origin = 'Environment' }
+        return [pscustomobject]@{ Path = $EnvironmentValue; Origin = 'Environment'; Searched = @($EnvironmentValue) }
     }
     if ([string]::IsNullOrWhiteSpace($HomePath)) {
-        return [pscustomobject]@{ Path = $null; Origin = 'Default' }
+        return [pscustomobject]@{ Path = $null; Origin = 'Default'; Searched = @() }
     }
-    $default = if ($OnWindows) {
-        Join-Path (Join-Path $HomePath '.machine') 'thunderbolt-peers.json'
+    $machine = Join-Path (Join-Path $HomePath '.machine') 'thunderbolt-peers.json'
+    $candidates = if ($OnWindows) {
+        @($machine)
     } elseif (-not [string]::IsNullOrWhiteSpace($XdgConfigHome) -and [System.IO.Path]::IsPathRooted($XdgConfigHome)) {
-        Join-Path (Join-Path $XdgConfigHome 'pcai') 'thunderbolt-peers.json'
+        @((Join-Path (Join-Path $XdgConfigHome 'pcai') 'thunderbolt-peers.json'), $machine)
     } else {
-        Join-Path (Join-Path (Join-Path $HomePath '.config') 'pcai') 'thunderbolt-peers.json'
+        @((Join-Path (Join-Path (Join-Path $HomePath '.config') 'pcai') 'thunderbolt-peers.json'), $machine)
     }
-    return [pscustomobject]@{ Path = $default; Origin = 'Default' }
+    $candidates = @($candidates)  # a single Windows candidate would otherwise unroll to a string
+    # The first existing candidate wins; when none exists the first one is reported, with every path searched.
+    $found = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    return [pscustomobject]@{ Path = $(if ($found) { $found } else { $candidates[0] }); Origin = 'Default'; Searched = @($candidates) }
 }
 
 function Read-PcaiPeerRegistry {

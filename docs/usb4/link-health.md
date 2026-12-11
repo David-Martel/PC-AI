@@ -236,7 +236,7 @@ The check reads an optional `config.json` in its status root and refuses unknown
 | `restartAllowList` | `pcai-usb4-observer.service` (`\PC-AI\Configure-ThunderboltSwitchRoutes` is not listed: its deployment can run the startup coordinator, which applies) |
 | `tcpProbePort` | `22` (0 disables) |
 | `pcaiTbPath` | `null`: Apply mode uses `%ProgramData%/pcai-usb4/bin/pcai-tb.exe` only if admin-owned; Observe also searches PATH and `~/bin` |
-| `registryPath` | `null`: (Observe only) `PCAI_TB_REGISTRY`, then `%ProgramData%/pcai-usb4/thunderbolt-peers.json`, then (Observe only) the per-OS default (`~/.machine/` on Windows, `$XDG_CONFIG_HOME/pcai/` elsewhere). Never a file in the checkout, and Apply mode ignores the environment variable |
+| `registryPath` | `null`: (Observe only) `PCAI_TB_REGISTRY`, then `%ProgramData%/pcai-usb4/thunderbolt-peers.json`, then (Observe only) the per-OS default (`~/.machine/` on Windows, `$XDG_CONFIG_HOME/pcai/`, then `~/.machine/` elsewhere). Never a file in the checkout, and Apply mode ignores the environment variable |
 
 Each run also checks this host's own USB4 registration against an adapter instance ledger and, after a cable-path
 change creates a new adapter instance, re-applies it (Apply mode, same gates) or prints the reviewed commands

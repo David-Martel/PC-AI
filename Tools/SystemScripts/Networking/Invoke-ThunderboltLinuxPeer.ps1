@@ -8,7 +8,7 @@ reviewed -Peer profile. Status is read-only. Mutations require -Apply and Should
 WinRM, global firewall or Thunderbolt security changes are made.
 .PARAMETER ConfigPath
 Peer registry holding the reviewed `peers` profiles. When omitted: PCAI_TB_REGISTRY, then the per-OS default
-(Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json). The repository
+(Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json). The repository
 ships only Config/thunderbolt-peers.example.json.
 .PARAMETER FullDuplex
 Runs one simultaneous TCP test. Both endpoints need iperf3 3.11 or newer.
@@ -563,7 +563,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     . (Join-Path $PSScriptRoot 'Resolve-PcaiPeerRegistryPath.ps1')
     $profilePath = (Resolve-PcaiPeerRegistryPath -ExplicitPath $ConfigPath).Path
     if (-not $profilePath -or -not (Test-Path -LiteralPath $profilePath -PathType Leaf)) {
-        throw 'No peer registry found: pass -ConfigPath, set PCAI_TB_REGISTRY, or create the per-OS default (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json). Config/thunderbolt-peers.example.json shows the shape.'
+        throw 'No peer registry found: pass -ConfigPath, set PCAI_TB_REGISTRY, or create the per-OS default (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json). Config/thunderbolt-peers.example.json shows the shape.'
     }
     Invoke-ThunderboltLinuxPeerMain -SelectedAction $Action -SelectedPeer $Peer -ProfilePath $profilePath `
         -WindowsAlias $InterfaceAlias -RemoteInterface $LinuxInterface -EnableApply:$Apply -IsDryRun:$DryRun `

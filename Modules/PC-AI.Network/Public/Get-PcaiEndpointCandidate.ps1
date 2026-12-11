@@ -65,7 +65,7 @@ function Get-PcaiEndpointCandidate {
         Before reading the neighbour cache, send one 'ping -6 -n 1 -w 500 ff02::1%<ifIndex>' per interface.
 
     .PARAMETER RegistryPath
-        Peer registry file. Default: PCAI_TB_REGISTRY, then the per-OS default outside the repository (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json).
+        Peer registry file. Default: PCAI_TB_REGISTRY, then the per-OS default outside the repository (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json).
 
     .PARAMETER InterfaceSource
         Test seam. Script block returning adapters (Name/InterfaceAlias, InterfaceDescription, ifIndex or

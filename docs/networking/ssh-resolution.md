@@ -151,7 +151,7 @@ interface is live, so a replugged link wins again instead of the last fallback s
 `pcai-tb ssh-config` renders `~/.ssh/config.d/pcai-fleet.conf` from `fleetPeers` in the peer registry.
 The registry holds real fleet addressing, so it is not in the repository. `pcai-tb` reads `--registry`, then the
 `PCAI_TB_REGISTRY` environment variable, then the per-OS default (`%USERPROFILE%\.machine\thunderbolt-peers.json` on
-Windows, `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` elsewhere); a flag or variable naming a missing file is an
+Windows, `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` and then `~/.machine/thunderbolt-peers.json` elsewhere); a flag or variable naming a missing file is an
 error. [`Config/thunderbolt-peers.example.json`](../../Config/thunderbolt-peers.example.json) shows the shape with
 documentation values. See the [`pcai-tb` README](../../Native/pcai_core/pcai_tb_cli/README.md#peer-registry-location).
 Per host (the local host is skipped unless `--include-self`):

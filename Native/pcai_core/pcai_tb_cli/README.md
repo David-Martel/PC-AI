@@ -45,12 +45,13 @@ The peer registry (`thunderbolt-peers.json`) holds real fleet addressing, so it 
 
 1. `--registry <path>`
 2. the `PCAI_TB_REGISTRY` environment variable
-3. the per-OS default: `%USERPROFILE%\.machine\thunderbolt-peers.json` on Windows, otherwise
+3. the per-OS default: `%USERPROFILE%\.machine\thunderbolt-peers.json` on Windows; otherwise
    `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` (`~/.config/pcai/thunderbolt-peers.json` when `XDG_CONFIG_HOME`
-   is unset or relative)
+   is unset or relative), then `~/.machine/thunderbolt-peers.json`, the fleet's private config directory on every OS
 
 A path from the flag or the variable must name a regular file; a missing one is an error, never a fall-through to
-the default. Only a missing default is silent, and commands that need a registry then say so. The executable's
+the default. When no default file exists the command still runs on its built-in defaults, but prints one warning
+to stderr (never to stdout, so `--compact` JSON stays clean) that names every path it searched. The executable's
 directory, the working directory and any checkout are not searched.
 
 The repository ships [`Config/thunderbolt-peers.example.json`](../../../Config/thunderbolt-peers.example.json) with

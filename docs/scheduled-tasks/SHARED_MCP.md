@@ -84,18 +84,41 @@ by name, so tool names (`mcp__memory_mcp_rs__*`) do not change. Each new session
 sessions keep their stdio copies until they end. The exact commands, the token handling and the rollback are in the
 pilot report (agent-bus thread `shared-mcp-pilot`).
 
-- **Claude Code.** Use a user-scope HTTP server with a `headersHelper`. The helper is a command that prints the
-  headers as JSON on each connect, so the token stays in its file and never enters `~/.claude.json`. Add it at
-  user scope: a helper in a project `.mcp.json` runs only in a folder whose trust dialog was accepted. The
-  helper `~\.config\shared-mcp\shared-mcp-header.ps1 <name>` prints `{"Authorization":"Bearer <token>"}` from
-  `<name>.token`, and exits 1 without printing anything when the file is missing or short.
+- **Claude Code.** Use a user-scope HTTP server with a `headersHelper`: a command that prints the request headers
+  as a JSON object, so the token stays in its file and never enters `~/.claude.json`. The installed Claude Code
+  binary contains MCP `headersHelper` support, and `claude mcp add-json --help` documents `-` for JSON on stdin.
+  **The switch itself has not been run end to end**, because agents do not edit client config while sessions run.
+  So add a canary name first, confirm it in a new session, and only then replace the stdio entry. A literal
+  `--header "Authorization: Bearer ..."` also works, but it stores the token in `~/.claude.json`.
+
+  Save the helper as `~\.config\shared-mcp\shared-mcp-header.ps1`, next to the token files:
 
   ```powershell
-  claude mcp remove --scope user memory_mcp_rs
-  claude mcp add-json --scope user memory_mcp_rs '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"pwsh -NoLogo -NoProfile -File C:/Users/<you>/.config/shared-mcp/shared-mcp-header.ps1 memory_mcp_rs"}'
+  param([Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Name)
+  try {
+      $value = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "$Name.token")).Trim()
+      if ($value.Length -lt 32) { throw 'too short' }
+  } catch {
+      [Console]::Error.WriteLine("shared-mcp-header: no usable token file for '$Name'.")   # never the value
+      exit 1
+  }
+  [Console]::Out.Write((@{ Authorization = "Bearer $value" } | ConvertTo-Json -Compress))
   ```
 
-  A literal `--header "Authorization: Bearer ..."` works too, but it stores the token in `~/.claude.json`.
+  Then, calling `claude.exe` directly so stdin reaches it unchanged:
+
+  ```powershell
+  $claude = "$HOME\.local\bin\claude.exe"
+  $helper = "pwsh -NoLogo -NoProfile -File $($HOME -replace '\\','/')/.config/shared-mcp/shared-mcp-header.ps1"
+  # 1. Canary: a new session should list memory-shared as connected, and mcp__memory-shared__read_graph should answer.
+  '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"' + $helper + ' memory_mcp_rs"}' |
+      & $claude mcp add-json --scope user memory-shared -
+  # 2. Only after the canary works: point the real name at the service, then drop the canary.
+  & $claude mcp remove --scope user memory_mcp_rs
+  '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"' + $helper + ' memory_mcp_rs"}' |
+      & $claude mcp add-json --scope user memory_mcp_rs -
+  & $claude mcp remove --scope user memory-shared
+  ```
 - **Codex.** `codex mcp add <name> --url http://127.0.0.1:<port>/mcp --bearer-token-env-var <ENV>`. The token
   comes from an environment variable, not from the config file. Codex must start with that variable set. A
   persistent user variable keeps the token in `HKCU\Environment`, a tradeoff for the owner to decide.

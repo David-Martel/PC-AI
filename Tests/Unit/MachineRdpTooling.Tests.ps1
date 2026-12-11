@@ -1,10 +1,10 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 <#
-    Why these tests exist: the fleet RDP helpers decide which account mstsc signs in as, write credentials into
-    Windows Credential Manager, rewrite .rdp files and change LSA policy on remote hosts. A wrong TERMSRV target signs
-    the owner in as the wrong account; a missing /restrictedAdmin brings back the passwordless-MSA logon failure; a
-    WhatIf that still writes breaks the owner-approval gate. Every vault read, CredWrite/CredDelete, SSH call and
-    process start is mocked; the manifests and .rdp files live under TestDrive. Fixture identities are synthetic
+    Why these tests exist: the fleet RDP diagnostics read Bitwarden, run probes and network logons against hosts,
+    change LSA policy (Restricted Admin) and classify logon traces that contain the owner's Microsoft account. A wrong
+    verdict sends the owner down the wrong fix; an unredacted trace leaks the account name; a WhatIf that still writes
+    breaks the owner-approval gate. Stored TERMSRV/* credentials and .rdp files are headscale-ops' job and are not
+    written here. Every vault read, SSH call and network logon is mocked; the manifests live under TestDrive. Fixture identities are synthetic
     (example.invalid, all-zero GUIDs). Runbook: docs/windows-fleet-rdp.md. Code: Tools/SystemScripts/Machine/MachineCredentials.psm1.
 #>
 
@@ -13,19 +13,18 @@ Describe 'MachineCredentials fleet RDP tooling' {
         $script:MachineDir = Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine'
         $script:Module = Import-Module (Join-Path $script:MachineDir 'MachineCredentials.psm1') -Force -PassThru
         $script:Root = Join-Path $TestDrive 'machine'
-        $script:HomeRoot = Join-Path $TestDrive 'home'
-        $null = New-Item -ItemType Directory -Path $script:Root, $script:HomeRoot -Force
+        $null = New-Item -ItemType Directory -Path $script:Root -Force
         & $script:Module { param($Root) $script:MachineCredentialRoot = $Root } $script:Root
 
         $script:Msa = 'owner@example.invalid'
         $script:BaseManifest = [ordered]@{
             'minisforum-ms01' = [ordered]@{ itemId = '00000000-0000-4000-8000-000000000001'; name = 'linux login'; username = 'fixture-user'; status = 'active' }
             'dtm-work'        = [ordered]@{ itemId = '00000000-0000-4000-8000-000000000002'; name = 'dtm-work fleet-rdp'; username = 'DTM-WORK\fleet-rdp'
-                host = 'dtm-work'; rdpFile = 'Documents\dtm-work.rdp'; sshAlias = 'dtm-work-ts'; status = 'active-fleet-rdp'
+                host = 'dtm-work'; sshAlias = 'dtm-work-ts'; status = 'active-fleet-rdp'
             }
             'dtm-work-msa'    = [ordered]@{ itemId = '00000000-0000-4000-8000-000000000003'; name = 'dtm-microsoft'; username = $script:Msa
-                rdpUserName = "MicrosoftAccount\$($script:Msa)"; host = 'dtm-work'; rdpFile = 'Documents\dtm-work-msa.rdp'; restrictedAdmin = $true
-                sshAlias = 'dtm-work-ts'; status = 'restricted-admin'
+                rdpUserName = "MicrosoftAccount\$($script:Msa)"; host = 'dtm-work'
+                sshAlias = 'dtm-work-ts'; status = 'msa'
             }
         }
         $script:VaultItems = @{
@@ -36,82 +35,43 @@ Describe 'MachineCredentials fleet RDP tooling' {
             param([Parameter(Mandatory)]$Manifest)
             $Manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $script:Root 'rdp-credentials.json') -Encoding utf8
         }
-        function Get-FixtureManifestCopy {
-            # A deep copy, so one test's edits never leak into another.
-            return ($script:BaseManifest | ConvertTo-Json -Depth 5 | ConvertFrom-Json -AsHashtable)
-        }
     }
 
     BeforeEach {
         Set-FixtureManifest -Manifest $script:BaseManifest
-        Get-ChildItem -LiteralPath $script:HomeRoot -Recurse -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath (Join-Path $script:Root 'backups') -Recurse -Force -ErrorAction SilentlyContinue
-        Mock -ModuleName MachineCredentials Get-MachineRdpProfileRoot { $script:HomeRoot }
         Mock -ModuleName MachineCredentials Invoke-MachineBwCommand { $script:VaultItems[[string]$Arguments[2]] | ConvertTo-Json -Depth 4 }
-        Mock -ModuleName MachineCredentials Write-MachineRdpCredentialBlob { }
-        Mock -ModuleName MachineCredentials Remove-MachineRdpCredentialBlob { $true }
-        Mock -ModuleName MachineCredentials Start-Process { }
     }
 
-    Describe 'RDP profile naming' {
-        # Protects: the fleet profile's address and credential target are the short host name.
-        # Detects: a fleet profile resolving to the tailnet name would overwrite the MSA profile's TERMSRV credential.
+    Describe 'RDP credential references' {
+        # Protects: the reference model carries the vault item and accounts only; connection addresses, TERMSRV/*
+        #   targets and .rdp files belong to headscale-ops Set-FleetRdpClient.ps1, and this module must not write them.
+        # Detects: a second writer reintroduced here, fighting headscale-ops' bare/.vpn name split (the reversed
+        #   convention shipped in #531 and removed in its follow-up).
         # Needs: Pester 5, TestDrive; no vault or network.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Resolve-MachineRdpProfile
-        It 'gives a fleet profile the short host name as address and TERMSRV target' {
-            $p = InModuleScope MachineCredentials { Resolve-MachineRdpProfile -Name 'dtm-work' }
-            $p.Address | Should -BeExactly 'dtm-work'
-            $p.Target | Should -BeExactly 'TERMSRV/dtm-work'
-            $p.RdpUserName | Should -BeExactly 'DTM-WORK\fleet-rdp'
-            $p.RestrictedAdmin | Should -BeFalse
-        }
-
-        # Protects: an MSA (restrictedAdmin) profile defaults to <host>.vpn.dtmventures.com and uses rdpUserName.
-        # Detects: mstsc looks up TERMSRV/<full address> literally; a shared address would sign one profile in as the other's account.
-        # Needs: Pester 5, TestDrive; no vault or network.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Resolve-MachineRdpProfile
-        It 'gives an MSA profile the tailnet name and the MicrosoftAccount user name' {
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Resolve-MachineRdpProfile, Export-ModuleMember
+        It 'resolves vault references without addresses and exports no TERMSRV or .rdp writer' {
             $p = InModuleScope MachineCredentials { Resolve-MachineRdpProfile -Name 'dtm-work-msa' }
-            $p.Address | Should -BeExactly 'dtm-work.vpn.dtmventures.com'
-            $p.Target | Should -BeExactly 'TERMSRV/dtm-work.vpn.dtmventures.com'
-            $p.Username | Should -BeExactly 'owner@example.invalid'
             $p.RdpUserName | Should -BeExactly 'MicrosoftAccount\owner@example.invalid'
-            $p.RdpFile | Should -Be (Join-Path $script:HomeRoot 'Documents\dtm-work-msa.rdp')
+            $p.Host | Should -BeExactly 'dtm-work'
+            @($p.PSObject.Properties.Name) | Should -Not -Contain 'Address'
+            @($p.PSObject.Properties.Name) | Should -Not -Contain 'Target'
+            @($p.PSObject.Properties.Name) | Should -Not -Contain 'RdpFile'
+            $exported = @($script:Module.ExportedFunctions.Keys)
+            $exported | Should -Not -Contain 'Set-MachineRdpStoredCredential'
+            $exported | Should -Not -Contain 'New-MachineRdpProfile'
+            $exported | Should -Not -Contain 'Start-MachineDesktop'
+            $source = Get-Content -LiteralPath (Join-Path $script:MachineDir 'MachineCredentials.psm1') -Raw
+            $source | Should -Not -Match 'CredWrite|CredDelete|cmdkey'
         }
 
-        # Protects: an explicit 'address' overrides the default rules.
-        # Detects: a host that needs a different DNS name could not be configured without code changes.
-        # Needs: Pester 5, TestDrive; no vault or network.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Resolve-MachineRdpProfile
-        It 'uses an explicit address in preference to the derived one' {
-            $m = Get-FixtureManifestCopy
-            $m['dtm-work-msa']['address'] = 'dtm-work-msa.example.invalid'
-            Set-FixtureManifest -Manifest $m
-            (InModuleScope MachineCredentials { Resolve-MachineRdpProfile -Name 'dtm-work-msa' }).Target | Should -BeExactly 'TERMSRV/dtm-work-msa.example.invalid'
-        }
-
-        # Protects: two profiles that share an address with different accounts are refused before any write.
-        # Detects: one TERMSRV target holds one credential; the second profile would silently sign in as the first account.
-        # Needs: Pester 5, TestDrive; mocked vault and CredWrite.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Assert-MachineRdpAddressUnique
-        It 'refuses a profile whose address collides with another account' {
-            $m = Get-FixtureManifestCopy
-            $m['dtm-work-msa']['address'] = 'dtm-work'
-            Set-FixtureManifest -Manifest $m
-            { Set-MachineRdpStoredCredential -Profile 'dtm-work-msa' -Confirm:$false } | Should -Throw '*both use TERMSRV/dtm-work*'
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 0 -Exactly
-        }
-
-        # Protects: the old GNOME entry without host or rdpFile still works for reference lookups.
-        # Detects: a schema change that broke existing Get-MachineRdpCredential minisforum-ms01 callers.
+        # Protects: the GNOME entry without a host still resolves for reference lookups.
+        # Detects: a manifest entry without host or sshAlias failing to load.
         # Needs: Pester 5, TestDrive; no vault or network.
         # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpCredential
-        It 'keeps the host-less minisforum-ms01 entry readable and refuses to store a credential for it' {
-            $r = Get-MachineRdpCredential 'minisforum-ms01'
+        It 'keeps the host-less minisforum-ms01 entry readable' {
+            $r = Get-MachineRdpCredential -Profile 'minisforum-ms01'
             $r.Username | Should -BeExactly 'fixture-user'
-            $r.RdpUserName | Should -BeExactly 'fixture-user'
-            $r.Address | Should -BeNullOrEmpty
-            { Set-MachineRdpStoredCredential -Profile 'minisforum-ms01' -Confirm:$false } | Should -Throw '*no host or address*'
+            $r.Host | Should -BeNullOrEmpty
         }
     }
 
@@ -143,189 +103,6 @@ Describe 'MachineCredentials fleet RDP tooling' {
         It 'throws for a non-login vault item' {
             Mock -ModuleName MachineCredentials Invoke-MachineBwCommand { @{ type = 2; notes = 'x' } | ConvertTo-Json }
             { Get-MachineRdpCredential -Profile 'dtm-work' -AsCredential } | Should -Throw '*missing or mismatched*'
-        }
-    }
-
-    Describe 'Set-MachineRdpStoredCredential and Remove-MachineRdpStoredCredential' {
-        # Protects: the MSA credential goes to TERMSRV/<host>.vpn.dtmventures.com as MicrosoftAccount\<msa>, once.
-        # Detects: a write to the short-name target (replacing fleet-rdp) or under the bare e-mail.
-        # Needs: Pester 5; vault and CredWrite wrappers mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Set-MachineRdpStoredCredential
-        It 'writes the MSA credential to its own TERMSRV target only' {
-            $r = Set-MachineRdpStoredCredential -Profile 'dtm-work-msa' -Confirm:$false
-            $r.Target | Should -BeExactly 'TERMSRV/dtm-work.vpn.dtmventures.com'
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 1 -Exactly -ParameterFilter {
-                $Target -ceq 'TERMSRV/dtm-work.vpn.dtmventures.com' -and $UserName -ceq 'MicrosoftAccount\owner@example.invalid' -and $CharCount -eq 'synthetic-msa'.Length -and $Secret -ne [IntPtr]::Zero
-            }
-        }
-
-        # Protects: -WhatIf performs no vault read and no CredWrite.
-        # Detects: a preview that still unlocks the vault or changes Credential Manager.
-        # Needs: Pester 5; vault and CredWrite wrappers mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Set-MachineRdpStoredCredential
-        It 'reads no vault item and writes nothing under -WhatIf' {
-            Set-MachineRdpStoredCredential -Profile 'dtm-work' -WhatIf
-            Should -Invoke -ModuleName MachineCredentials Invoke-MachineBwCommand -Times 0 -Exactly
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 0 -Exactly
-        }
-
-        # Protects: a legacy 'aliases' list is reported, not written.
-        # Detects: re-creating the stale TERMSRV/<host>.vpn.dtmventures.com -> fleet-rdp entry the MSA profile must own.
-        # Needs: Pester 5; vault and CredWrite wrappers mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Set-MachineRdpStoredCredential
-        It 'warns about a legacy alias and writes only the profile address' {
-            $m = Get-FixtureManifestCopy
-            $m['dtm-work']['aliases'] = @('dtm-work.vpn.dtmventures.com')
-            Set-FixtureManifest -Manifest $m
-            $null = Set-MachineRdpStoredCredential -Profile 'dtm-work' -Confirm:$false -WarningVariable warnings -WarningAction SilentlyContinue
-            ($warnings -join ' ') | Should -Match 'TERMSRV/dtm-work\.vpn\.dtmventures\.com'
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 1 -Exactly -ParameterFilter { $Target -ceq 'TERMSRV/dtm-work' }
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 1 -Exactly
-        }
-
-        # Protects: a stale target can be deleted by name, -WhatIf deletes nothing, and only TERMSRV targets are accepted.
-        # Detects: the cleanup helper deleting an unrelated Windows credential, or deleting during a preview.
-        # Needs: Pester 5; CredDelete wrapper mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Remove-MachineRdpStoredCredential
-        It 'removes a named stale TERMSRV target, previews without deleting and rejects other targets' {
-            Remove-MachineRdpStoredCredential -Target 'TERMSRV/dtm-work.vpn.dtmventures.com' -WhatIf
-            Should -Invoke -ModuleName MachineCredentials Remove-MachineRdpCredentialBlob -Times 0 -Exactly
-            $r = Remove-MachineRdpStoredCredential -Target 'TERMSRV/dtm-work.vpn.dtmventures.com' -Confirm:$false
-            $r.Removed | Should -BeTrue
-            Should -Invoke -ModuleName MachineCredentials Remove-MachineRdpCredentialBlob -Times 1 -Exactly -ParameterFilter { $Target -ceq 'TERMSRV/dtm-work.vpn.dtmventures.com' }
-            { Remove-MachineRdpStoredCredential -Target 'git:https://github.com' -Confirm:$false } | Should -Throw
-        }
-
-        # Protects: -Profile resolves the profile's own target and reports an absent credential as Removed = false.
-        # Detects: deleting the wrong account's credential, or failing when nothing was stored (CredDeleteW 1168).
-        # Needs: Pester 5; CredDelete wrapper mocked to report absence.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Remove-MachineRdpStoredCredential
-        It 'removes by profile and reports an absent credential without failing' {
-            Mock -ModuleName MachineCredentials Remove-MachineRdpCredentialBlob { $false }
-            $r = Remove-MachineRdpStoredCredential -Profile 'dtm-work-msa' -Confirm:$false
-            $r.Target | Should -BeExactly 'TERMSRV/dtm-work.vpn.dtmventures.com'
-            $r.Removed | Should -BeFalse
-        }
-    }
-
-    Describe 'New-MachineRdpProfile' {
-        BeforeAll {
-            $script:Required = @(
-                'full address:s:dtm-work.vpn.dtmventures.com', 'username:s:MicrosoftAccount\owner@example.invalid',
-                'prompt for credentials:i:0', 'promptcredentialonce:i:0', 'enablecredsspsupport:i:1', 'authentication level:i:2',
-                'negotiate security layer:i:1', 'enablerdsaadauth:i:0', 'redirectclipboard:i:1', 'autoreconnection enabled:i:1',
-                'screen mode id:i:2', 'use multimon:i:0'
-            )
-        }
-
-        # Protects: a new .rdp is UTF-16LE with BOM, CRLF, and carries every managed key with its fixed value.
-        # Detects: an encoding mstsc misreads, or a missing key that brings back the credential prompt or AAD auth.
-        # Needs: Pester 5, TestDrive.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 New-MachineRdpProfile, ConvertTo-MachineRdpFileText
-        It 'creates a UTF-16LE file with BOM and every managed setting' {
-            $r = New-MachineRdpProfile -Profile 'dtm-work-msa' -Confirm:$false
-            $r.Changed | Should -BeTrue
-            $bytes = [IO.File]::ReadAllBytes($r.Path)
-            $bytes[0] | Should -Be 0xFF
-            $bytes[1] | Should -Be 0xFE
-            $text = [Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
-            $text | Should -Match "`r`n"
-            $lines = $text -split "`r`n"
-            foreach ($line in $script:Required) { $lines | Should -Contain $line }
-        }
-
-        # Protects: user lines survive an update, managed keys are replaced, and the old file is backed up by content hash.
-        # Detects: dropped user tweaks (resolution, drives), duplicate managed keys, or a datetime-named backup.
-        # Needs: Pester 5, TestDrive.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 New-MachineRdpProfile
-        It 'keeps unmanaged lines, replaces managed ones and backs up the previous file' {
-            $path = Join-Path $script:HomeRoot 'Documents\dtm-work-msa.rdp'
-            $null = New-Item -ItemType Directory -Path (Split-Path $path) -Force
-            $old = "full address:s:dtm-work`r`nscreen mode id:i:1`r`ndesktopwidth:i:1920`r`nPrompt For Credentials:i:1`r`ndrivestoredirect:s:C:\;`r`n"
-            [IO.File]::WriteAllText($path, $old, [Text.UnicodeEncoding]::new($false, $true))
-            $r = New-MachineRdpProfile -Profile 'dtm-work-msa' -Confirm:$false
-            $lines = [IO.File]::ReadAllText($path) -split "`r`n" | Where-Object { $_ }
-            $lines | Should -Contain 'desktopwidth:i:1920'
-            $lines | Should -Contain 'drivestoredirect:s:C:\;'
-            @($lines | Where-Object { $_ -like 'full address:*' }) | Should -Be @('full address:s:dtm-work.vpn.dtmventures.com')
-            @($lines | Where-Object { $_ -like 'screen mode id:*' }) | Should -Be @('screen mode id:i:2')
-            @($lines | Where-Object { $_ -like 'prompt for credentials:*' }) | Should -Be @('prompt for credentials:i:0')
-            (Split-Path -Leaf $r.BackupPath) | Should -Match '^dtm-work-msa\.rdp\.[0-9a-f]{16}\.bak$'
-            [IO.File]::ReadAllText($r.BackupPath) | Should -BeExactly $old
-        }
-
-        # Protects: a second run on an unchanged file neither rewrites it nor adds a backup.
-        # Detects: churn that fills backups\rdp-profiles or touches OneDrive-synced files on every launch.
-        # Needs: Pester 5, TestDrive.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 New-MachineRdpProfile
-        It 'is idempotent' {
-            $first = New-MachineRdpProfile -Profile 'dtm-work' -Confirm:$false
-            $second = New-MachineRdpProfile -Profile 'dtm-work' -Confirm:$false
-            $first.Changed | Should -BeTrue
-            $second.Changed | Should -BeFalse
-            Test-Path -LiteralPath (Join-Path $script:Root 'backups') | Should -BeFalse
-        }
-
-        # Protects: -WhatIf creates no file, directory or backup.
-        # Detects: a preview that overwrites the owner's .rdp file.
-        # Needs: Pester 5, TestDrive.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 New-MachineRdpProfile
-        It 'writes nothing under -WhatIf' {
-            New-MachineRdpProfile -Profile 'dtm-work' -WhatIf
-            Test-Path -LiteralPath (Join-Path $script:HomeRoot 'Documents') | Should -BeFalse
-            Test-Path -LiteralPath (Join-Path $script:Root 'backups') | Should -BeFalse
-        }
-    }
-
-    Describe 'Start-MachineDesktop' {
-        # Protects: MSA profiles launch mstsc /restrictedAdmin "<file>" after refreshing their own credential.
-        # Detects: a normal MSA launch ends at Winlogon result 1326 (online passwordless rejection).
-        # Needs: Pester 5, TestDrive; vault, CredWrite and Start-Process mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Start-MachineDesktop, Get-MachineRdpLaunchArgument
-        It 'launches an MSA profile with /restrictedAdmin after refreshing its credential' {
-            Start-MachineDesktop -Profile 'dtm-work-msa' -Confirm:$false
-            $file = Join-Path $script:HomeRoot 'Documents\dtm-work-msa.rdp'
-            Test-Path -LiteralPath $file | Should -BeTrue
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 1 -Exactly -ParameterFilter { $Target -ceq 'TERMSRV/dtm-work.vpn.dtmventures.com' }
-            Should -Invoke -ModuleName MachineCredentials Start-Process -Times 1 -Exactly -ParameterFilter {
-                $FilePath -eq 'mstsc.exe' -and $ArgumentList.Count -eq 2 -and $ArgumentList[0] -ceq '/restrictedAdmin' -and $ArgumentList[1] -eq "`"$file`""
-            }
-        }
-
-        # Protects: fleet profiles never get /restrictedAdmin.
-        # Detects: Restricted Admin on the fleet-rdp path would drop credential delegation without need.
-        # Needs: Pester 5, TestDrive; vault, CredWrite and Start-Process mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLaunchArgument
-        It 'launches a fleet profile without /restrictedAdmin' {
-            Start-MachineDesktop -Profile 'dtm-work' -Confirm:$false
-            Should -Invoke -ModuleName MachineCredentials Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList.Count -eq 1 -and $ArgumentList -notcontains '/restrictedAdmin' }
-        }
-
-        # Protects: -WhatIf creates no .rdp, reads no vault, writes no credential and starts no process.
-        # Detects: a preview that launches mstsc or changes Credential Manager.
-        # Needs: Pester 5, TestDrive; all side effects mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Start-MachineDesktop
-        It 'performs no writes and no launch under -WhatIf' {
-            Start-MachineDesktop -Profile 'dtm-work-msa' -WhatIf
-            Test-Path -LiteralPath (Join-Path $script:HomeRoot 'Documents') | Should -BeFalse
-            Should -Invoke -ModuleName MachineCredentials Invoke-MachineBwCommand -Times 0 -Exactly
-            Should -Invoke -ModuleName MachineCredentials Write-MachineRdpCredentialBlob -Times 0 -Exactly
-            Should -Invoke -ModuleName MachineCredentials Start-Process -Times 0 -Exactly
-        }
-
-        # Protects: -SkipCredentialRefresh and a profile without itemId both launch without touching the vault.
-        # Detects: a launch blocked on a vault unlock the owner skipped, or a crash for a prompt-only profile.
-        # Needs: Pester 5, TestDrive; vault, CredWrite and Start-Process mocked.
-        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Start-MachineDesktop
-        It 'skips the refresh when asked or when the profile has no itemId' {
-            Start-MachineDesktop -Profile 'dtm-work' -SkipCredentialRefresh -Confirm:$false
-            $m = Get-FixtureManifestCopy
-            $m['dtm-work-msa'].Remove('itemId')
-            Set-FixtureManifest -Manifest $m
-            Start-MachineDesktop -Profile 'dtm-work-msa' -Confirm:$false -WarningVariable warnings -WarningAction SilentlyContinue
-            ($warnings -join ' ') | Should -Match 'no Bitwarden itemId'
-            Should -Invoke -ModuleName MachineCredentials Invoke-MachineBwCommand -Times 0 -Exactly
-            Should -Invoke -ModuleName MachineCredentials Start-Process -Times 2 -Exactly
         }
     }
 
@@ -385,6 +162,59 @@ Describe 'MachineCredentials fleet RDP tooling' {
             foreach ($name in 'CertExpiry', 'ConsoleUser') { Get-Check $r $name | Should -Be 'Warn' -Because $name }
             Get-Check $r 'FleetRdpAccount' | Should -Be 'Pass'
             ($r.Checks | Where-Object Check -eq 'ConsoleUser').Detail | Should -Not -Match 'example\.invalid'
+        }
+
+        # Protects: readiness does not disclose identity fields from an older probe response.
+        # Detects: returning the console principal, certificate subject or remote access group roster in the verdict.
+        # Needs: Pester 5 and synthetic legacy probe JSON. No remote transport.
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpReadinessVerdict
+        It 'preserves legacy occupancy warnings without forwarding identity fields' {
+            $probe = $script:GoodProbe | ConvertFrom-Json
+            $probe.ConsoleUser = 'CONSOLE-IDENTITY-FIXTURE'
+            $probe.RemoteDesktopUsers = 'GROUP-MEMBER-FIXTURE'
+            $probe | Add-Member -NotePropertyName CertSubject -NotePropertyValue 'CERT-SUBJECT-FIXTURE'
+            $probe | Add-Member -NotePropertyName ExtraIdentity -NotePropertyValue 'OTHER-IDENTITY-FIXTURE'
+            $result = InModuleScope MachineCredentials -Parameters @{ P = $probe; N = $script:Now } {
+                param($P, $N) Get-MachineRdpReadinessVerdict -Probe $P -SshAlias 'fixture' -Now $N
+            }
+            Get-Check $result 'ConsoleUser' | Should -Be 'Warn'
+            $result.Probe.ConsoleOccupied | Should -BeTrue
+            $result.Host | Should -Be 'FIXTURE-HOST'
+            ($result | ConvertTo-Json -Depth 8) | Should -Not -Match 'CONSOLE-IDENTITY-FIXTURE|GROUP-MEMBER-FIXTURE|CERT-SUBJECT-FIXTURE|OTHER-IDENTITY-FIXTURE'
+        }
+
+        # Protects: occupancy information cannot be inferred from an unavailable current probe field.
+        # Detects: missing evidence reported as an empty console, or a legacy field overriding the current field.
+        # Needs: Pester 5 and synthetic current probe JSON. No remote transport.
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpReadinessVerdict
+        It 'honors explicit current occupancy evidence and warns when it is unknown' {
+            $probe = $script:GoodProbe | ConvertFrom-Json
+            $probe.ConsoleUser = 'STALE-CONSOLE-FIXTURE'
+            $probe | Add-Member -NotePropertyName ConsoleOccupied -NotePropertyValue $false
+            $result = InModuleScope MachineCredentials -Parameters @{ P = $probe; N = $script:Now } {
+                param($P, $N) Get-MachineRdpReadinessVerdict -Probe $P -SshAlias 'fixture' -Now $N
+            }
+            Get-Check $result 'ConsoleUser' | Should -Be 'Pass'
+            $result.Probe.ConsoleOccupied | Should -BeFalse
+
+            $probe.ConsoleOccupied = $null
+            $result = InModuleScope MachineCredentials -Parameters @{ P = $probe; N = $script:Now } {
+                param($P, $N) Get-MachineRdpReadinessVerdict -Probe $P -SshAlias 'fixture' -Now $N
+            }
+            Get-Check $result 'ConsoleUser' | Should -Be 'Warn'
+            ($result.Checks | Where-Object Check -eq 'ConsoleUser').Detail | Should -Match 'unknown'
+            $result.Probe.ConsoleOccupied | Should -BeNullOrEmpty
+        }
+
+        # Protects: the remote probe reports occupancy and certificate expiry without returning identities.
+        # Detects: direct identity fields shipped over SSH before the local verdict can filter them.
+        # Needs: Pester 5 and the remote probe source text. The probe is not executed.
+        # Breadcrumb: Tools/SystemScripts/Machine/RdpReadinessProbe.ps1
+        It 'omits identity fields from the remote probe JSON projection' {
+            $source = Get-Content -LiteralPath (Join-Path $script:MachineDir 'RdpReadinessProbe.ps1') -Raw
+            $source | Should -Match '(?m)^\s*ConsoleOccupied\s*='
+            $source | Should -Match '(?m)^\s*CertExpires\s*='
+            $source | Should -Not -Match '(?m)^\s*(?:ConsoleUser|RemoteDesktopUsers|CertSubject)\s*='
         }
 
         # Protects: Test-MachineRdpReadiness sends the repo probe and rejects option-like SSH aliases.
@@ -703,5 +533,154 @@ Describe 'MachineCredentials fleet RDP tooling' {
             ($warnings -join ' ') | Should -Match 'Security'
             Should -Invoke -ModuleName MachineCredentials Invoke-MachineRdpRemoteScript -Times 1 -Exactly -ParameterFilter { $Script -match "2026-12-10T15:00:00" -and $Script -match 'function ConvertTo-MachineRdpTraceRecord' }
         }
-    }
+
+        Context 'Real dtm-work sequence (2026-12-10, EST = UTC-5)' {
+            BeforeAll {
+                # The collector output dtm-work produced for plain RDP to the passwordless MSA (three attempts), the
+                # fleet-rdp logon and the Restricted Admin logon. Times are UTC as the collector serializes them; the
+                # 1149 user is truncated by Windows exactly as observed ("<name>@<domain>." with no TLD); names synthetic.
+                $script:RealSequenceJson = '{"Host":"FIXTURE-HOST","Unavailable":[],"Records":[' + (@(
+                        '{"Time":"2026-12-10T19:25:30.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:25:55.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:25:55.1000000Z","Source":"RCM","Id":1149,"User":"fixture.user@example.","Domain":""}'
+                        '{"Time":"2026-12-10T19:25:57.0000000Z","Source":"Winlogon","Id":1}'
+                        '{"Time":"2026-12-10T19:25:57.1000000Z","Source":"Winlogon","Id":2,"Result":"1326"}'
+                        '{"Time":"2026-12-10T19:26:36.0000000Z","Source":"LSM","Id":40,"Session":"2","Reason":"12"}'
+                        '{"Time":"2026-12-10T19:26:39.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:26:45.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:26:45.1000000Z","Source":"RCM","Id":1149,"User":"fixture.user@example.","Domain":""}'
+                        '{"Time":"2026-12-10T19:26:46.0000000Z","Source":"Winlogon","Id":2,"Result":"1326"}'
+                        '{"Time":"2026-12-10T19:26:53.0000000Z","Source":"Winlogon","Id":2,"Result":"1326"}'
+                        '{"Time":"2026-12-10T19:27:31.0000000Z","Source":"LSM","Id":40,"Session":"3","Reason":"12"}'
+                        '{"Time":"2026-12-10T19:28:18.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:28:24.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:28:24.1000000Z","Source":"RCM","Id":1149,"User":"fixture.user@example.","Domain":""}'
+                        '{"Time":"2026-12-10T19:28:25.0000000Z","Source":"Winlogon","Id":1}'
+                        '{"Time":"2026-12-10T19:28:26.0000000Z","Source":"Winlogon","Id":2,"Result":"1326"}'
+                        '{"Time":"2026-12-10T19:29:13.0000000Z","Source":"LSM","Id":40,"Session":"2","Reason":"0"}'
+                        '{"Time":"2026-12-10T19:48:49.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:48:51.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T19:48:52.0000000Z","Source":"RCM","Id":1149,"User":"","Domain":""}'
+                        '{"Time":"2026-12-10T19:48:53.0000000Z","Source":"Winlogon","Id":2,"Result":"0"}'
+                        '{"Time":"2026-12-10T19:48:55.0000000Z","Source":"LSM","Id":21,"User":"FIXTURE-HOST\\fleet-rdp","Session":"2"}'
+                        '{"Time":"2026-12-10T20:01:41.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T20:02:04.0000000Z","Source":"RCM","Id":261,"Listener":"RDP-Tcp"}'
+                        '{"Time":"2026-12-10T20:02:04.1000000Z","Source":"RCM","Id":1149,"User":"fixture.user@example.invalid","Domain":""}'
+                        '{"Time":"2026-12-10T20:02:06.0000000Z","Source":"Winlogon","Id":2,"Result":"0"}'
+                        '{"Time":"2026-12-10T20:02:21.0000000Z","Source":"LSM","Id":40,"Session":"2","Reason":"5"}'
+                        '{"Time":"2026-12-10T20:02:23.0000000Z","Source":"LSM","Id":21,"User":"FIXTURE-HOST\\david","Session":"4"}'
+                        '{"Time":"2026-12-10T20:31:10.0000000Z","Source":"LiveId","Id":6116,"Code":"0x80043573","Text":"This is a password-less account.","ReqStatus":null}'
+                        '{"Time":"2026-12-10T20:31:12.0000000Z","Source":"Security","Id":4625,"User":"-","Domain":"-","LogonType":"2","Status":"0xc000006d","SubStatus":"0xc000006a"}'
+                        '{"Time":"2026-12-10T20:55:53.0000000Z","Source":"LSM","Id":40,"Session":"4","Reason":"26"}'
+                        '{"Time":"2026-12-10T20:55:53.1000000Z","Source":"LSM","Id":24,"User":"FIXTURE-HOST\\david","Session":"4"}'
+                    ) -join ',') + ']}'
+                $script:Est = [TimeZoneInfo]::CreateCustomTimeZone('fixture-est', [TimeSpan]::FromHours(-5), 'fixture EST', 'fixture EST')
+                function Get-RealAttempt {
+                    $records = @(($script:RealSequenceJson | ConvertFrom-Json).Records)
+                    InModuleScope MachineCredentials -Parameters @{ R = $records; Z = $script:Est } { param($R, $Z) Get-MachineRdpLogonAttempt -Record $R -TimeZone $Z }
+                }
+            }
+
+            # Protects: NLA success (RCM 1149) followed by Winlogon result 1326 is the passwordless online rejection even
+            #   when the LiveId log holds no 6114/6116 for it (dtm-work had none left), and the teardown LSM 40 does not win.
+            # Detects: the live 2026-12-10 misclassification of all three plain-RDP failures as SessionDisconnected.
+            # Needs: Pester 5; collector records copied from dtm-work with synthetic names.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLogonAttempt
+            It 'classifies NLA success plus Winlogon 1326 as the passwordless rejection without LiveId evidence' {
+                $failures = @(Get-RealAttempt | Where-Object { @($_.WinlogonResults) -contains '1326' })
+                $failures.Count | Should -Be 3
+                foreach ($a in $failures) {
+                    $a.Classification | Should -Be 'OnlineRejectedPasswordless'
+                    $a.NlaSucceeded | Should -BeTrue
+                    @($a.LiveIdCodes).Count | Should -Be 0
+                    $a.Recommendation | Should -Match 'Restricted Admin'
+                    $a.Evidence | Should -Match '1326'
+                }
+            }
+
+            # Protects: a Restricted Admin logon that succeeded (Winlogon 0, LSM 21/22) stays Success when in-session
+            #   events land in the same group later: LiveId 0x80043573 from MSA token requests and Security 4625 type 2
+            #   with user "-" from an in-session password prompt (both expected under Restricted Admin).
+            # Detects: the live dtm-work 15:02 EST logon reported as OnlineRejectedPasswordless, with "-" as a user.
+            # Needs: Pester 5; collector records copied from dtm-work with synthetic names.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLogonAttempt
+            It 'keeps a successful logon Success when in-session LiveId and 4625 failures follow' {
+                $last = @(Get-RealAttempt)[-1]
+                $last.Classification | Should -Be 'Success'
+                $last.Recommendation | Should -BeNullOrEmpty
+                @($last.Users) | Should -Not -Contain '-'
+                @($last.LiveIdCodes) | Should -Contain '0x80043573'
+            }
+
+            # Protects: a lone RCM 261 (the client's first, probing connection) is labelled ConnectionProbe and every real
+            #   attempt in the sequence gets a definite class.
+            # Detects: bare Unclassified rows that hide which connections mattered.
+            # Needs: Pester 5; collector records copied from dtm-work with synthetic names.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLogonAttempt
+            It 'labels lone listener connections as probes and leaves nothing unclassified' {
+                $a = @(Get-RealAttempt)
+                @($a.Classification) | Should -Be @('ConnectionProbe', 'OnlineRejectedPasswordless', 'ConnectionProbe', 'OnlineRejectedPasswordless',
+                    'ConnectionProbe', 'OnlineRejectedPasswordless', 'ConnectionProbe', 'Success', 'ConnectionProbe', 'Success')
+                @($a | Where-Object Classification -eq 'Unclassified') | Should -BeNullOrEmpty
+            }
+
+            # Protects: Start, End and event times are returned in the requested zone, not as UTC.
+            # Detects: the live 15:02 EST Restricted Admin logon shown as 8:02 PM.
+            # Needs: Pester 5; a fixed UTC-5 custom time zone, independent of the test host's zone.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLogonAttempt, ConvertTo-MachineUtcTime
+            It 'returns times in the requested zone with their offset' {
+                $last = @(Get-RealAttempt)[-1]
+                $last.Start | Should -BeOfType [DateTimeOffset]
+                $last.Start.Offset | Should -Be ([TimeSpan]::FromHours(-5))
+                $last.Start.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) | Should -Be '2026-12-10 15:02:04'
+                $last.Events[0].Time.ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) | Should -Be '15:02:04'
+            }
+
+            # Protects: no e-mail address, including the truncated "<name>@<domain>." form, survives anywhere in the output.
+            # Detects: the live leak of the raw MSA address in Users and in event fields.
+            # Needs: Pester 5; remote invoker mocked with the real-shape collector JSON.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 ConvertTo-MachineRdpSanitizedText, Get-MachineRdpLogonTrace
+            It 'leaves no @ in any property of any returned object' {
+                Mock -ModuleName MachineCredentials Invoke-MachineRdpRemoteScript { $script:RealSequenceJson }
+                $a = @(Get-MachineRdpLogonTrace -SshAlias 'fixture-host' -Since ([datetime]'2026-12-10T19:00:00Z'))
+                $a.Count | Should -BeGreaterThan 0
+                $strings = [Collections.Generic.List[string]]::new()
+                $walk = {
+                    param($Value)
+                    if ($null -eq $Value) { return }
+                    if ($Value -is [string]) { $strings.Add($Value); return }
+                    if ($Value -is [ValueType]) { return }
+                    if ($Value -is [Collections.IEnumerable]) { foreach ($item in $Value) { & $walk $item }; return }
+                    foreach ($property in $Value.PSObject.Properties) { & $walk $property.Value }
+                }
+                & $walk $a
+                $strings.Count | Should -BeGreaterThan 0
+                @($strings | Where-Object { $_.Contains('@') }) | Should -BeNullOrEmpty
+                @($a | ForEach-Object Users | Where-Object { $_ }) | Should -Contain '<msa>'
+            }
+
+            # Protects: -Since is applied in UTC on the client too, so records the collector returns from before the
+            #   window (a host clock or zone mismatch) never open an attempt.
+            # Detects: attempts from before -Since in the output, or a local/UTC mix-up shifting the window by hours.
+            # Needs: Pester 5; remote invoker mocked with the real-shape collector JSON.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLogonTrace
+            It 'drops records from before -Since, compared in UTC' {
+                Mock -ModuleName MachineCredentials Invoke-MachineRdpRemoteScript { $script:RealSequenceJson }
+                $since = [DateTimeOffset]::Parse('2026-12-10T14:28:00-05:00', [Globalization.CultureInfo]::InvariantCulture).LocalDateTime
+                $a = @(Get-MachineRdpLogonTrace -SshAlias 'fixture-host' -Since $since)
+                $a.Count | Should -Be 6
+                $a[0].Start.UtcDateTime | Should -Be ([datetime]::SpecifyKind([datetime]'2026-12-10T19:28:18', 'Utc'))
+                @($a.Classification) | Should -Be @('ConnectionProbe', 'OnlineRejectedPasswordless', 'ConnectionProbe', 'Success', 'ConnectionProbe', 'Success')
+            }
+
+            # Protects: an empty trace (no RDP events in the window) returns nothing and does not throw.
+            # Detects: a quiet host reported as an error.
+            # Needs: Pester 5; remote invoker mocked with an empty collector result.
+            # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Get-MachineRdpLogonTrace
+            It 'returns an empty result for a window with no events' {
+                Mock -ModuleName MachineCredentials Invoke-MachineRdpRemoteScript { '{"Host":"FIXTURE-HOST","Unavailable":[],"Records":[]}' }
+                { $script:Empty = @(Get-MachineRdpLogonTrace -SshAlias 'fixture-host' -Since (Get-Date).AddMinutes(-5)) } | Should -Not -Throw
+                $script:Empty.Count | Should -Be 0
+            }
+        }    }
 }

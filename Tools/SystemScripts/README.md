@@ -156,12 +156,13 @@ with synthetic inputs.
 
 [MachineCredentials.psm1](Machine/MachineCredentials.psm1), its
 [profile wrappers](Machine/MachineCredentials.Profile.ps1) and the
-[readiness probe](Machine/RdpReadinessProbe.ps1) store Bitwarden RDP credentials under
-`TERMSRV/<address>`. They also generate `.rdp` files and launch mstsc. For MSA profiles mstsc
-runs with `/restrictedAdmin`. Over SSH they check host readiness, toggle Restricted Admin and
-classify failed logons. The machine-local `rdp-credentials.json` is never committed. Start from
-the [example](Machine/rdp-credentials.example.json). The deploy steps, naming convention and
-troubleshooting table are in [Windows fleet Remote Desktop](../../docs/windows-fleet-rdp.md).
+[readiness probe](Machine/RdpReadinessProbe.ps1) diagnose fleet Remote Desktop over SSH: they
+check host readiness and the cached Microsoft-account verifier, toggle Restricted Admin and
+classify failed logons. They do not write `TERMSRV/*` credentials or `.rdp` files; the
+headscale-ops fleet RDP client (`fleet/fleet-access/README.md` there) owns those. The
+machine-local `rdp-credentials.json` is never committed. Start from the
+[example](Machine/rdp-credentials.example.json). The deploy steps and troubleshooting table are
+in [Windows fleet Remote Desktop diagnostics](../../docs/windows-fleet-rdp.md).
 Tests: [MachineRdpTooling.Tests.ps1](../../Tests/Unit/MachineRdpTooling.Tests.ps1).
 
 ## Credential backend code and custody

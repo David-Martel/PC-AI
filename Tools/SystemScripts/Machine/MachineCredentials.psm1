@@ -1,36 +1,19 @@
 #Requires -Version 5.1
 <#
-Bitwarden-backed machine credential helpers and fleet Remote Desktop tooling, deployed to ~/.machine.
+Bitwarden-backed machine credential helpers and read-mostly fleet Remote Desktop diagnostics, deployed to ~/.machine.
 
 Manifests (rdp-credentials.json, os-credentials.json, firmware-credentials.json) sit next to the installed module and
-hold Bitwarden item IDs and names, never secrets; they stay machine-local. The RDP naming convention, the Restricted
-Admin fix for passwordless Microsoft-account (MSA) logons and the troubleshooting table are in
-docs/windows-fleet-rdp.md. Tests: Tests/Unit/MachineRdpTooling.Tests.ps1.
+hold Bitwarden item IDs and names, never secrets; they stay machine-local. Stored TERMSRV/* credentials, .rdp files
+and the fleet name convention belong to headscale-ops (fleet/fleet-access/README.md); this module only diagnoses.
+Runbook: docs/windows-fleet-rdp.md. Tests: Tests/Unit/MachineRdpTooling.Tests.ps1.
 #>
 Set-StrictMode -Version Latest
 
-# Manifests and backups live next to the installed module; probes ship with it. Tests point these at TestDrive.
+# Manifests live next to the installed module; probes ship with it. Tests point these at TestDrive.
 $script:MachineCredentialRoot = $PSScriptRoot
 $script:MachineToolRoot = $PSScriptRoot
-# MSA profiles connect by the headscale name so their TERMSRV/<address> credential never collides with the
-# local fleet-rdp credential stored under the short host name.
-$script:FleetTailnetDomain = 'vpn.dtmventures.com'
 # cmd.exe, the stock OpenSSH DefaultShell, refuses command lines over 8191 characters.
 $script:MaxRemoteCommandLength = 8000
-$script:RdpManagedSettings = @(
-    @{ Name = 'full address'; Type = 's' },
-    @{ Name = 'username'; Type = 's' },
-    @{ Name = 'prompt for credentials'; Type = 'i'; Value = '0' },
-    @{ Name = 'promptcredentialonce'; Type = 'i'; Value = '0' },
-    @{ Name = 'enablecredsspsupport'; Type = 'i'; Value = '1' },
-    @{ Name = 'authentication level'; Type = 'i'; Value = '2' },
-    @{ Name = 'negotiate security layer'; Type = 'i'; Value = '1' },
-    @{ Name = 'enablerdsaadauth'; Type = 'i'; Value = '0' },
-    @{ Name = 'redirectclipboard'; Type = 'i'; Value = '1' },
-    @{ Name = 'autoreconnection enabled'; Type = 'i'; Value = '1' },
-    @{ Name = 'screen mode id'; Type = 'i'; Value = '2' },
-    @{ Name = 'use multimon'; Type = 'i'; Value = '0' }
-)
 
 #region Bitwarden and manifests
 
@@ -162,64 +145,30 @@ function Get-MachineOsCredential {
 
 #endregion
 
-#region RDP profile model
+#region RDP credential references
 
 function Resolve-MachineRdpProfile {
     <#
-    Turns one rdp-credentials.json entry into the resolved profile every RDP function uses.
-    Address rules (docs/windows-fleet-rdp.md#naming-convention): an explicit 'address' wins; otherwise a
-    restrictedAdmin (MSA) profile uses <host>.<tailnet domain> and a fleet profile uses the short host name.
-    mstsc looks up TERMSRV/<full address> literally, so the address is also the credential target.
+    Turns one rdp-credentials.json entry into the vault reference the diagnostics use. Stored TERMSRV/* targets,
+    connection addresses and .rdp files are not modelled here: headscale-ops (fleet/fleet-access/README.md) owns them.
     #>
     param([Parameter(Mandatory)][string]$Name, $Manifest)
     if ($null -eq $Manifest) { $Manifest = Get-MachineCredentialManifest -FileName 'rdp-credentials.json' }
     $property = $Manifest.PSObject.Properties[$Name]
     if ($null -eq $property) { throw "No remote desktop credential reference exists for '$Name'." }
     $entry = $property.Value
-    $restricted = [bool](Get-MachineJsonProperty $entry 'restrictedAdmin')
-    $hostName = [string](Get-MachineJsonProperty $entry 'host')
-    $address = [string](Get-MachineJsonProperty $entry 'address')
-    if (-not $address -and $hostName) {
-        $address = if ($restricted) { "$hostName.$script:FleetTailnetDomain" } else { $hostName }
-    }
     $username = [string](Get-MachineJsonProperty $entry 'username')
     $rdpUserName = [string](Get-MachineJsonProperty $entry 'rdpUserName')
     if (-not $rdpUserName) { $rdpUserName = $username }
-    $rdpFile = [string](Get-MachineJsonProperty $entry 'rdpFile')
-    $rdpPath = if ($rdpFile) { Join-Path (Get-MachineRdpProfileRoot) $rdpFile } else { $null }
     [pscustomobject]@{
-        Profile         = $Name
-        ItemId          = [string](Get-MachineJsonProperty $entry 'itemId')
-        ItemName        = [string](Get-MachineJsonProperty $entry 'name')
-        Username        = $username
-        RdpUserName     = $rdpUserName
-        Host            = $hostName
-        Address         = $(if ($address) { $address } else { $null })
-        Target          = $(if ($address) { "TERMSRV/$address" } else { $null })
-        RdpFile         = $rdpPath
-        RestrictedAdmin = $restricted
-        SshAlias        = [string](Get-MachineJsonProperty $entry 'sshAlias')
-        Status          = [string](Get-MachineJsonProperty $entry 'status')
-        LegacyAliases   = @(Get-MachineJsonProperty $entry 'aliases' | Where-Object { $_ })
-    }
-}
-
-function Get-MachineRdpProfileRoot {
-    # rdpFile paths in the manifest are relative to the user profile.
-    return $env:USERPROFILE
-}
-
-function Assert-MachineRdpAddressUnique {
-    # Refuses a profile whose TERMSRV target is also used by a profile with a different account: one target holds
-    # one credential, so the second profile would silently sign in as the first one's account.
-    param([Parameter(Mandatory)]$RdpProfile, $Manifest)
-    if ($null -eq $Manifest) { $Manifest = Get-MachineCredentialManifest -FileName 'rdp-credentials.json' }
-    foreach ($name in $Manifest.PSObject.Properties.Name) {
-        if ($name -ceq $RdpProfile.Profile) { continue }
-        $other = Resolve-MachineRdpProfile -Name $name -Manifest $Manifest
-        if ($other.Address -and $other.Address -ieq $RdpProfile.Address -and $other.RdpUserName -ne $RdpProfile.RdpUserName) {
-            throw "Profiles '$($RdpProfile.Profile)' and '$name' both use $($RdpProfile.Target) with different accounts. Give one an explicit 'address'."
-        }
+        Profile     = $Name
+        ItemId      = [string](Get-MachineJsonProperty $entry 'itemId')
+        ItemName    = [string](Get-MachineJsonProperty $entry 'name')
+        Username    = $username
+        RdpUserName = $rdpUserName
+        Host        = [string](Get-MachineJsonProperty $entry 'host')
+        SshAlias    = [string](Get-MachineJsonProperty $entry 'sshAlias')
+        Status      = [string](Get-MachineJsonProperty $entry 'status')
     }
 }
 
@@ -230,6 +179,7 @@ function Get-MachineRdpCredential {
     .DESCRIPTION
     The Bitwarden login username must equal the manifest 'username' exactly. The returned PSCredential uses
     'rdpUserName' when set (for example MicrosoftAccount\<msa-email> while the vault holds the bare e-mail).
+    It reads only; storing TERMSRV/* credentials is headscale-ops' Set-FleetRdpClient.ps1.
     .EXAMPLE
     Get-MachineRdpCredential dtm-work
     .EXAMPLE
@@ -240,9 +190,8 @@ function Get-MachineRdpCredential {
     $resolved = Resolve-MachineRdpProfile -Name $Profile
     if (-not $AsCredential) {
         return [pscustomobject]@{ Machine = $Profile; ItemId = $resolved.ItemId; Name = $resolved.ItemName
-            Username = $resolved.Username; RdpUserName = $resolved.RdpUserName; Address = $resolved.Address
-            Target = $resolved.Target; RdpFile = $resolved.RdpFile; RestrictedAdmin = $resolved.RestrictedAdmin
-            Status = $resolved.Status
+            Username = $resolved.Username; RdpUserName = $resolved.RdpUserName; Host = $resolved.Host
+            SshAlias = $resolved.SshAlias; Status = $resolved.Status
         }
     }
     if (-not $resolved.ItemId) { throw "Profile '$Profile' has no Bitwarden itemId." }
@@ -252,243 +201,14 @@ function Get-MachineRdpCredential {
 
 #endregion
 
-#region Stored credentials (TERMSRV/<address>)
-
-function Initialize-MachineRdpNative {
-    # Compiled on first use only, so importing the module or running the unit tests never calls Add-Type.
-    if ('MachineCredentials.RdpNative' -as [type]) { return }
-    Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-namespace MachineCredentials {
-  public static class RdpNative {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct CREDENTIAL { public uint Flags; public uint Type; public string TargetName; public string Comment;
-      public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten; public uint CredentialBlobSize;
-      public IntPtr CredentialBlob; public uint Persist; public uint AttributeCount; public IntPtr Attributes;
-      public string TargetAlias; public string UserName; }
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CredWriteW(ref CREDENTIAL c, uint flags);
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CredDeleteW(string target, uint type, uint flags);
-    // CRED_TYPE_DOMAIN_PASSWORD (2) is what mstsc reads for TERMSRV/<address>; CRED_PERSIST_LOCAL_MACHINE (2).
-    public static void Write(string target, string user, IntPtr secret, int chars) {
-      var c = new CREDENTIAL { Type = 2, TargetName = target, UserName = user, Persist = 2,
-        CredentialBlob = secret, CredentialBlobSize = (uint)(chars * 2), Comment = "MachineCredentials (Bitwarden)" };
-      if (!CredWriteW(ref c, 0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-    }
-    // Deletes the CRED_TYPE_DOMAIN_PASSWORD (2) entry mstsc saves and any CRED_TYPE_GENERIC (1) entry that
-    // cmdkey /generic created for the same target. Returns false when neither existed (ERROR_NOT_FOUND, 1168).
-    public static bool Delete(string target) {
-      bool removed = false;
-      foreach (uint type in new uint[] { 2, 1 }) {
-        if (CredDeleteW(target, type, 0)) { removed = true; continue; }
-        int error = Marshal.GetLastWin32Error();
-        if (error != 1168) throw new System.ComponentModel.Win32Exception(error);
-      }
-      return removed;
-    }
-  }
-}
-'@
-}
-
-function Write-MachineRdpCredentialBlob {
-    # The only CredWriteW call site; tests mock it. Secret is an unmanaged UTF-16 buffer the caller zero-frees.
-    param([Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$UserName, [Parameter(Mandatory)][IntPtr]$Secret, [Parameter(Mandatory)][int]$CharCount)
-    Initialize-MachineRdpNative
-    [MachineCredentials.RdpNative]::Write($Target, $UserName, $Secret, $CharCount)
-}
-
-function Remove-MachineRdpCredentialBlob {
-    # The only CredDeleteW call site; tests mock it. Returns $false when the target held no credential.
-    param([Parameter(Mandatory)][string]$Target)
-    Initialize-MachineRdpNative
-    return [MachineCredentials.RdpNative]::Delete($Target)
-}
-
-function Set-MachineRdpStoredCredential {
-    <#
-    .SYNOPSIS
-    Stores a profile's Bitwarden credential as the TERMSRV/<address> credential mstsc uses.
-    .DESCRIPTION
-    The remote Windows logon screen has no clipboard (rdpclip runs only in a signed-in session), so a password
-    NLA did not receive cannot be pasted there. A credential stored under TERMSRV/<address> lets mstsc hand it to
-    CredSSP without typing. The password goes SecureString -> SecureStringToGlobalAllocUnicode -> CredWriteW ->
-    ZeroFreeGlobalAllocUnicode; it never appears in argv, the environment or on disk. Only the profile's own
-    address is written; a legacy 'aliases' list is reported, not written.
-    .EXAMPLE
-    Set-MachineRdpStoredCredential -Profile dtm-work
-    .EXAMPLE
-    Set-MachineRdpStoredCredential -Profile dtm-work-msa -WhatIf
-    #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Mandatory, Position = 0)][Alias('Machine')][string]$Profile)
-    $manifest = Get-MachineCredentialManifest -FileName 'rdp-credentials.json'
-    $resolved = Resolve-MachineRdpProfile -Name $Profile -Manifest $manifest
-    if (-not $resolved.Address) { throw "Profile '$Profile' has no host or address." }
-    if (-not $resolved.ItemId) { throw "Profile '$Profile' has no Bitwarden itemId." }
-    Assert-MachineRdpAddressUnique -RdpProfile $resolved -Manifest $manifest
-    foreach ($alias in $resolved.LegacyAliases) {
-        Write-Warning "Profile '$Profile' lists alias '$alias'; aliases are no longer written. Remove a stale entry with Remove-MachineRdpStoredCredential -Target 'TERMSRV/$alias'."
-    }
-    if (-not $PSCmdlet.ShouldProcess($resolved.Target, "Store $($resolved.RdpUserName) from Bitwarden item '$($resolved.ItemName)'")) { return }
-    $credential = Get-MachineRdpCredential -Profile $Profile -AsCredential
-    $buffer = [Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($credential.Password)
-    try {
-        Write-MachineRdpCredentialBlob -Target $resolved.Target -UserName $credential.UserName -Secret $buffer -CharCount $credential.Password.Length
-    } finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeGlobalAllocUnicode($buffer)
-        $credential = $null
-    }
-    [pscustomobject]@{ Profile = $Profile; Target = $resolved.Target; UserName = $resolved.RdpUserName; Stored = $true }
-}
-
-function Remove-MachineRdpStoredCredential {
-    <#
-    .SYNOPSIS
-    Deletes the TERMSRV credential of a profile, or a named stale TERMSRV target.
-    .EXAMPLE
-    Remove-MachineRdpStoredCredential -Target 'TERMSRV/dtm-work.vpn.dtmventures.com' -WhatIf
-    .EXAMPLE
-    Remove-MachineRdpStoredCredential -Profile dtm-work-msa
-    #>
-    [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Profile')]
-    param(
-        [Parameter(Mandatory, Position = 0, ParameterSetName = 'Profile')][Alias('Machine')][string]$Profile,
-        # Only TERMSRV targets: this helper must never delete an unrelated Windows credential.
-        [Parameter(Mandatory, ParameterSetName = 'Target')][ValidatePattern('^TERMSRV/[^\s/]+$')][string]$Target
-    )
-    if ($PSCmdlet.ParameterSetName -eq 'Profile') {
-        $resolved = Resolve-MachineRdpProfile -Name $Profile
-        if (-not $resolved.Target) { throw "Profile '$Profile' has no host or address." }
-        $Target = $resolved.Target
-    }
-    if (-not $PSCmdlet.ShouldProcess($Target, 'Delete stored remote desktop credential')) { return }
-    $removed = [bool](Remove-MachineRdpCredentialBlob -Target $Target)
-    [pscustomobject]@{ Target = $Target; Removed = $removed }
-}
-
-#endregion
-
-#region .rdp files and launch
-
-function ConvertTo-MachineRdpFileText {
-    # Pure: renders the managed settings for a resolved profile, then every other line of the existing file in its
-    # original order, so user tweaks such as desktopwidth survive. Managed keys are matched by name, case-insensitively.
-    param([Parameter(Mandatory)]$RdpProfile, [AllowEmptyString()][string]$ExistingText = '')
-    $managedNames = @($script:RdpManagedSettings | ForEach-Object { $_.Name })
-    $lines = [Collections.Generic.List[string]]::new()
-    foreach ($setting in $script:RdpManagedSettings) {
-        $value = switch ($setting.Name) {
-            'full address' { $RdpProfile.Address }
-            'username' { $RdpProfile.RdpUserName }
-            default { $setting.Value }
-        }
-        $lines.Add("$($setting.Name):$($setting.Type):$value")
-    }
-    foreach ($line in ($ExistingText -split "\r?\n")) {
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        $name = ($line -split ':', 2)[0].Trim()
-        if ($managedNames -contains $name) { continue }
-        $lines.Add($line.TrimEnd())
-    }
-    return (($lines -join "`r`n") + "`r`n")
-}
-
-function New-MachineRdpProfile {
-    <#
-    .SYNOPSIS
-    Writes or updates a profile's .rdp file from rdp-credentials.json (UTF-16LE with BOM, as mstsc writes it).
-    .DESCRIPTION
-    Managed settings: full address, username, prompt for credentials:i:0, promptcredentialonce:i:0,
-    enablecredsspsupport:i:1, authentication level:i:2, negotiate security layer:i:1, enablerdsaadauth:i:0,
-    redirectclipboard:i:1, autoreconnection enabled:i:1, screen mode id:i:2 and use multimon:i:0. Other lines of
-    an existing file are kept. Before an overwrite the old file is copied to backups\rdp-profiles\ under the
-    manifest root, named by a hash of its content. An unchanged file is not rewritten.
-    .EXAMPLE
-    New-MachineRdpProfile -Profile dtm-work-msa -WhatIf
-    #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Mandatory, Position = 0)][Alias('Machine')][string]$Profile)
-    $manifest = Get-MachineCredentialManifest -FileName 'rdp-credentials.json'
-    $resolved = Resolve-MachineRdpProfile -Name $Profile -Manifest $manifest
-    if (-not $resolved.Address) { throw "Profile '$Profile' has no host or address." }
-    if (-not $resolved.RdpFile) { throw "Profile '$Profile' has no rdpFile." }
-    Assert-MachineRdpAddressUnique -RdpProfile $resolved -Manifest $manifest
-    $path = $resolved.RdpFile
-    $exists = Test-Path -LiteralPath $path -PathType Leaf
-    $existing = ''; $isUtf16 = $false
-    if ($exists) {
-        $bytes = [IO.File]::ReadAllBytes($path)
-        $isUtf16 = $bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE
-        $existing = [IO.File]::ReadAllText($path)
-    }
-    $text = ConvertTo-MachineRdpFileText -RdpProfile $resolved -ExistingText $existing
-    $result = [pscustomobject]@{ Profile = $Profile; Path = $path; Changed = $false; BackupPath = $null }
-    if ($exists -and $isUtf16 -and $existing -ceq $text) { return $result }
-    if (-not $PSCmdlet.ShouldProcess($path, "Write RDP profile for $($resolved.Address)")) { return }
-    if ($exists) {
-        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.Substring(0, 16).ToLowerInvariant()
-        $backupDir = Join-Path $script:MachineCredentialRoot 'backups\rdp-profiles'
-        $null = New-Item -ItemType Directory -Path $backupDir -Force
-        $backup = Join-Path $backupDir ("{0}.{1}.bak" -f [IO.Path]::GetFileName($path), $hash)
-        if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $path -Destination $backup }
-        $result.BackupPath = $backup
-    } else {
-        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
-    }
-    [IO.File]::WriteAllText($path, $text, [Text.UnicodeEncoding]::new($false, $true))
-    $result.Changed = $true
-    return $result
-}
-
-function Get-MachineRdpLaunchArgument {
-    # Pure: mstsc arguments for a resolved profile. /restrictedAdmin only for restrictedAdmin (MSA) profiles.
-    param([Parameter(Mandatory)]$RdpProfile)
-    $arguments = @()
-    if ($RdpProfile.RestrictedAdmin) { $arguments += '/restrictedAdmin' }
-    $arguments += ('"{0}"' -f $RdpProfile.RdpFile)
-    return , $arguments
-}
-
-function Start-MachineDesktop {
-    <#
-    .SYNOPSIS
-    Opens a fleet host's .rdp profile after creating it if missing and refreshing its stored credential.
-    .DESCRIPTION
-    MSA profiles (restrictedAdmin) launch mstsc /restrictedAdmin: the passwordless MSA fails the online
-    re-check of a normal interactive logon, while Restricted Admin reuses the NLA logon. A profile without an
-    itemId skips the refresh and mstsc prompts locally. See docs/windows-fleet-rdp.md.
-    .EXAMPLE
-    Start-MachineDesktop dtm-work
-    .EXAMPLE
-    Start-MachineDesktop -Profile dtm-work-msa -SkipCredentialRefresh
-    #>
-    [CmdletBinding(SupportsShouldProcess)]
-    param([Parameter(Position = 0)][Alias('Machine')][string]$Profile = 'dtm-work', [switch]$SkipCredentialRefresh)
-    $resolved = Resolve-MachineRdpProfile -Name $Profile
-    if (-not $resolved.RdpFile) { throw "No .rdp profile reference for '$Profile'." }
-    if (-not (Test-Path -LiteralPath $resolved.RdpFile -PathType Leaf)) { $null = New-MachineRdpProfile -Profile $Profile }
-    if (-not $SkipCredentialRefresh) {
-        if ($resolved.ItemId) {
-            $null = Set-MachineRdpStoredCredential -Profile $Profile
-        } else {
-            Write-Warning "Profile '$Profile' has no Bitwarden itemId; mstsc will prompt for the password."
-        }
-    }
-    $arguments = Get-MachineRdpLaunchArgument -RdpProfile $resolved
-    if ($PSCmdlet.ShouldProcess($resolved.RdpFile, "mstsc $($arguments -join ' ')")) {
-        Start-Process -FilePath 'mstsc.exe' -ArgumentList $arguments
-    }
-}
-
-#endregion
-
 #region Remote checks over SSH
 
 function ConvertTo-MachineRdpSanitizedText {
     # Replaces e-mail addresses (MSA sign-in names) with <msa>. Also shipped to the remote trace collector.
+    # Any run around an @ is replaced, because RCM 1149 truncates the name ("<name>@<domain>." with no TLD).
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if ([string]::IsNullOrEmpty($Text)) { return $Text }
-    return ($Text -replace '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+', '<msa>')
+    return ($Text -replace '[A-Za-z0-9._%+-]*@[A-Za-z0-9.-]*', '<msa>')
 }
 
 function Invoke-MachineRdpRemoteScript {
@@ -579,9 +299,31 @@ function Get-MachineRdpReadinessVerdict {
         else { & $add 'CertExpiry' 'Pass' "Certificate expires in $days days ($expires)." }
     }
 
-    $consoleUser = ConvertTo-MachineRdpSanitizedText ([string](& $value 'ConsoleUser'))
-    if (-not $consoleUser) { & $add 'ConsoleUser' 'Pass' 'Nobody is signed in at the console.' }
-    else { & $add 'ConsoleUser' 'Warn' "$consoleUser is signed in at the console; a new session may lock or disconnect it. Do not connect without asking." }
+    $occupied = & $value 'ConsoleOccupied'
+    if ($null -eq $Probe.PSObject.Properties['ConsoleOccupied']) {
+        $legacyUser = & $value 'ConsoleUser'
+        if ($legacyUser -is [string]) { $occupied = -not [string]::IsNullOrWhiteSpace($legacyUser) }
+    }
+    if ($occupied -isnot [bool]) {
+        $occupied = $null
+        & $add 'ConsoleUser' 'Warn' 'Console occupancy is unknown. Confirm before connecting.'
+    } elseif ($occupied) {
+        & $add 'ConsoleUser' 'Warn' 'The console is occupied. A new session may lock or disconnect it. Ask before connecting.'
+    } else {
+        & $add 'ConsoleUser' 'Pass' 'Nobody is signed in at the console.'
+    }
+
+    $safeProbe = [ordered]@{}
+    foreach ($name in @(
+            'Host', 'Edition', 'Build', 'RdpEnabled', 'Port', 'NlaEnabled', 'NlaSource', 'SecurityLayer',
+            'FirewallInboundEnabled', 'DavidSource', 'DavidInRemoteDesktopUsers', 'DavidInAdministrators',
+            'FleetRdpPresent', 'FleetRdpEnabled', 'FleetRdpPasswordSet', 'FleetRdpInRemoteDesktopUsers',
+            'FleetRdpInAdministrators', 'DisableRestrictedAdmin', 'PasswordLessBuildVersion', 'ClipboardDisabled', 'CertExpires'
+        )) {
+        $property = $Probe.PSObject.Properties[$name]
+        if ($null -ne $property) { $safeProbe[$name] = $property.Value }
+    }
+    $safeProbe.ConsoleOccupied = $occupied
 
     $overall = if (@($checks | Where-Object Verdict -eq 'Fail').Count) { 'Fail' } elseif (@($checks | Where-Object Verdict -eq 'Warn').Count) { 'Warn' } else { 'Pass' }
     [pscustomobject]@{
@@ -589,7 +331,7 @@ function Get-MachineRdpReadinessVerdict {
         Host     = [string](& $value 'Host')
         Overall  = $overall
         Checks   = $checks.ToArray()
-        Probe    = $Probe
+        Probe    = [pscustomobject]$safeProbe
     }
 }
 
@@ -600,7 +342,7 @@ function Test-MachineRdpReadiness {
     .DESCRIPTION
     Runs RdpReadinessProbe.ps1 on the host and returns pass/warn/fail verdicts for RDP enabled, inbound firewall
     rules, NLA, an MSA-linked david, david's RDP rights, the fleet-rdp account, DisableRestrictedAdmin, certificate
-    expiry and the console user. It changes nothing on the host.
+    expiry and console occupancy. It changes nothing on the host.
     .EXAMPLE
     Test-MachineRdpReadiness -SshAlias dtm-work-ts
     #>
@@ -662,7 +404,8 @@ function Test-MachineMsaCachedVerifier {
     Bitwarden password, then removes the mapping. Present: the control was rejected and the real password accepted.
     Absent: both rejected. Inconclusive: the control was not rejected or the attempt errored. Unreachable: TCP 445
     did not answer. It changes no host configuration; each run adds one failed logon (the control) to the host's
-    Security log, which counts toward any account lockout threshold. See docs/windows-fleet-rdp.md.
+    Security log, which counts toward any account lockout threshold: dtm-super-nuc locks the account after 10 failures
+    in 10 minutes (headscale-ops fleet/fleet-access/README.md), so never run it in a loop. See docs/windows-fleet-rdp.md.
     .EXAMPLE
     Test-MachineMsaCachedVerifier -Profile dtm-work-msa
     .EXAMPLE
@@ -784,6 +527,7 @@ function ConvertTo-MachineRdpTraceRecord {
 function ConvertTo-MachineUtcTime {
     # ConvertFrom-Json in PowerShell 7 already turns ISO 8601 strings into DateTime; Windows PowerShell does not.
     param($Value)
+    if ($Value -is [DateTimeOffset]) { return $Value.UtcDateTime }
     if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
     return [datetime]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
 }
@@ -791,10 +535,15 @@ function ConvertTo-MachineUtcTime {
 function Get-MachineRdpLogonAttempt {
     <#
     Pure: groups trace records into connection attempts (a new attempt starts at each RCM 261 "listener received a
-    connection") and classifies each one. Precedence: OnlineRejectedPasswordless, Success, NlaFailed,
-    SessionDisconnected, Unclassified.
+    connection") and classifies each one. Precedence: Success, OnlineRejectedPasswordless, NlaFailed,
+    SessionDisconnected, ConnectionProbe, Unclassified. Times are returned as DateTimeOffset in -TimeZone (default:
+    this machine's zone); the collector sends UTC. Groups before the first RCM 261 that carry no attempt evidence
+    (background LiveId noise, the teardown of an earlier session) are dropped.
     #>
-    param([AllowEmptyCollection()][object[]]$Record = @())
+    param(
+        [AllowEmptyCollection()][object[]]$Record = @(),
+        [TimeZoneInfo]$TimeZone = [TimeZoneInfo]::Local
+    )
     $sorted = @($Record | Where-Object { $_ } | Sort-Object { ConvertTo-MachineUtcTime $_.Time })
     $groups = [Collections.Generic.List[object]]::new()
     $current = $null
@@ -803,25 +552,45 @@ function Get-MachineRdpLogonAttempt {
             $current = [Collections.Generic.List[object]]::new()
             $groups.Add($current)
         }
-        $current.Add($entry)
+        $copy = $entry.PSObject.Copy()
+        $utc = [datetime]::SpecifyKind((ConvertTo-MachineUtcTime $entry.Time), [DateTimeKind]::Utc)
+        $copy.Time = [TimeZoneInfo]::ConvertTime([DateTimeOffset]::new($utc), $TimeZone)
+        $current.Add($copy)
     }
     $field = { param($Entry, $Name) Get-MachineJsonProperty $Entry $Name }
     foreach ($group in $groups) {
         $events = $group.ToArray()
         $liveId = @($events | Where-Object { $_.Source -eq 'LiveId' })
         $liveCodes = @($liveId | ForEach-Object { & $field $_ 'Code' } | Where-Object { $_ } | Select-Object -Unique)
-        $liveText = @($liveId | ForEach-Object { & $field $_ 'Text' } | Where-Object { $_ } | Select-Object -Unique)
+        $liveText = @($liveId | ForEach-Object { ConvertTo-MachineRdpSanitizedText (& $field $_ 'Text') } | Where-Object { $_ } | Select-Object -Unique)
         $winlogon = @($events | Where-Object { $_.Source -eq 'Winlogon' -and $_.Id -eq 2 } | ForEach-Object { [string](& $field $_ 'Result') })
         $nlaOk = @($events | Where-Object { $_.Source -eq 'RCM' -and $_.Id -eq 1149 }).Count -gt 0
         $failures = @($events | Where-Object { $_.Source -eq 'Security' -and $_.Id -eq 4625 })
         $sessionUp = @($events | Where-Object { $_.Source -eq 'LSM' -and $_.Id -in 21, 22 }).Count -gt 0
         $reasons = @($events | Where-Object { $_.Source -eq 'LSM' -and $_.Id -eq 40 } | ForEach-Object { [string](& $field $_ 'Reason') })
-        $passwordless = @($liveText | Where-Object { $_ -match 'password-less' }).Count -gt 0 -or $liveCodes -contains '0x80043573'
+        $users = @($events | ForEach-Object { ConvertTo-MachineRdpSanitizedText (& $field $_ 'User') } | Where-Object { $_ -and $_ -ne '-' } | Select-Object -Unique)
+        $liveIdPasswordless = @($liveText | Where-Object { $_ -match 'password-less' }).Count -gt 0 -or $liveCodes -contains '0x80043573'
+        $succeeded = $winlogon -contains '0' -or $sessionUp
+        # NLA accepted the cached verifier (1149), then the interactive logon failed with 1326: for the passwordless
+        # MSA this is the online re-check. Recent LiveId logs often hold no 6114/6116 for it, so this alone decides.
+        $onlineRejected = $nlaOk -and $winlogon -contains '1326' -and -not $succeeded
+        $hasConnection = @($events | Where-Object { $_.Source -eq 'RCM' -and $_.Id -eq 261 }).Count -gt 0
+        $hasEvidence = $nlaOk -or $winlogon.Count -or $sessionUp -or $reasons.Count -or $failures.Count -or $users.Count -or $liveIdPasswordless
 
-        if ($passwordless) {
+        $evidence = [Collections.Generic.List[string]]::new()
+        if ($nlaOk) { $evidence.Add('NLA succeeded (RCM 1149)') }
+        if ($winlogon.Count) { $evidence.Add('Winlogon result ' + ($winlogon -join ',')) }
+        if ($liveIdPasswordless) { $evidence.Add('LiveId 0x80043573 password-less account') }
+        if ($failures.Count) { $evidence.Add("Security 4625 x$($failures.Count)") }
+        if ($sessionUp) { $evidence.Add('session logon (LSM 21/22)') }
+        if ($reasons.Count) { $evidence.Add('LSM 40 reason ' + ($reasons -join ',')) }
+
+        # A logon that succeeded stays Success: under Restricted Admin, in-session MSA token requests log 0x80043573
+        # and in-session password prompts log 4625 type 2 later in the same group.
+        if (($liveIdPasswordless -or $onlineRejected) -and -not $succeeded) {
             $class = 'OnlineRejectedPasswordless'
-            $advice = 'The MSA is passwordless, so the online re-check of the interactive logon fails. Enable Restricted Admin on the host (Set-MachineRdpRestrictedAdmin -Enable, owner approval) and use the MSA profile (mstsc /restrictedAdmin).'
-        } elseif ($winlogon -contains '0' -or $sessionUp) {
+            $advice = 'NLA accepted the MSA, then the interactive logon was rejected online because the account is passwordless. Connect with Restricted Admin (mstsc /restrictedAdmin) or use the fleet-rdp break-glass account; headscale-ops Set-FleetRdpClient.ps1 owns the stored credentials and .rdp files (fleet/fleet-access/README.md). If the host refuses Restricted Admin, enable it there (Set-MachineRdpRestrictedAdmin -Enable, owner approval).'
+        } elseif ($succeeded) {
             $class = 'Success'
             $advice = $null
         } elseif (-not $nlaOk -and $failures.Count) {
@@ -830,11 +599,17 @@ function Get-MachineRdpLogonAttempt {
         } elseif ($reasons.Count) {
             $class = 'SessionDisconnected'
             $advice = if ($reasons -contains '5') { 'Reason 5: another connection replaced this session; Windows client editions allow one remote session.' } else { 'See the LSM 40 reason code.' }
+        } elseif (-not $hasEvidence -and $hasConnection) {
+            # The client's first connection (capability and certificate negotiation) or a port check: no credentials.
+            $class = 'ConnectionProbe'
+            $advice = $null
+            $evidence.Add('listener connection only (RCM 261)')
+        } elseif (-not $hasEvidence) {
+            continue
         } else {
             $class = 'Unclassified'
             $advice = $null
         }
-        $users = @($events | ForEach-Object { & $field $_ 'User' } | Where-Object { $_ } | Select-Object -Unique)
         [pscustomobject]@{
             Start             = $events[0].Time
             End               = $events[-1].Time
@@ -845,6 +620,7 @@ function Get-MachineRdpLogonAttempt {
             LiveIdCodes       = $liveCodes
             LiveIdText        = $liveText
             DisconnectReasons = $reasons
+            Evidence          = $evidence -join '; '
             Recommendation    = $advice
             Events            = $events
         }
@@ -859,7 +635,10 @@ function Get-MachineRdpLogonTrace {
     Pulls RemoteConnectionManager 261/1149, Winlogon/Operational 1/2, LiveId/Operational 6113/6114/6116 (only
     psf:code, psf:text and reqstatus), LocalSessionManager 21/22/24/40 and, when readable and not rolled over,
     Security 4624/4625. Each attempt is classified as Success, OnlineRejectedPasswordless, NlaFailed,
-    SessionDisconnected or Unclassified. E-mail addresses are replaced with <msa>.
+    SessionDisconnected, ConnectionProbe or Unclassified, with the events that decided it in Evidence. NLA success
+    followed by Winlogon 1326 is OnlineRejectedPasswordless even when the LiveId log holds no matching 6114/6116.
+    Start, End and event times are DateTimeOffset values in this machine's time zone; -Since is compared in UTC on
+    both ends. Every '@' run in every returned string is replaced with <msa>.
     .EXAMPLE
     Get-MachineRdpLogonTrace -SshAlias dtm-work-ts -Since (Get-Date).AddHours(-2)
     #>
@@ -893,7 +672,8 @@ if (`$rec) { [void]`$records.Add(`$rec) } } }
 [pscustomobject]@{ Host = `$env:COMPUTERNAME; Unavailable = @(`$unavailable); Records = @(`$records) } | ConvertTo-Json -Depth 4 -Compress
 "@
     $trace = Invoke-MachineRdpRemoteScript -SshAlias $SshAlias -Script $collector | ConvertFrom-Json
-    $records = @(Get-MachineJsonProperty $trace 'Records' | Where-Object { $_ })
+    $sinceUtc = $Since.ToUniversalTime()
+    $records = @(Get-MachineJsonProperty $trace 'Records' | Where-Object { $_ -and (ConvertTo-MachineUtcTime $_.Time) -ge $sinceUtc })
     foreach ($record in $records) {
         foreach ($property in $record.PSObject.Properties) {
             if ($property.Value -is [string]) { $property.Value = ConvertTo-MachineRdpSanitizedText $property.Value }
@@ -907,5 +687,4 @@ if (`$rec) { [void]`$records.Add(`$rec) } } }
 #endregion
 
 Export-ModuleMember -Function Get-MachineFirmwareCredential, Get-MachineOsCredential, Get-MachineRdpCredential,
-Set-MachineRdpStoredCredential, Remove-MachineRdpStoredCredential, New-MachineRdpProfile, Start-MachineDesktop,
 Test-MachineRdpReadiness, Test-MachineMsaCachedVerifier, Set-MachineRdpRestrictedAdmin, Get-MachineRdpLogonTrace, Sync-MachineBwVault

@@ -506,6 +506,39 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         }
         Should -Invoke Invoke-PcaiBoundedCommand -Times 0 -Exactly
     }
+    # Why: planner windows are capped at 300 s, so every recorded plan expires minutes after it is
+    # made. Forcing warn on an expired window turned every healthy host into a standing false warning
+    # (dtm-carbon-two logged 225 warn/InSync runs from 2026-12-01 to 2026-12-10). link-health.md says
+    # InSync is ok and that expiry only blocks a new apply script and auto-apply.
+    # Protects: an InSync link with an expired plan reports ok while still showing plan.validity.
+    # Detects: severity forced to warn by the plan window alone, or an expired plan that starts rendering
+    # or applying, or a Future window or a Drift state losing its warning.
+    # Needs: the fixture plan, mocked adapter, route and reachability providers.
+    # Breadcrumb: Invoke-PcaiLinkHealth.ps1::Invoke-PcaiLinkHealth (status severity).
+    It 'reports <Validity> plan with <AdapterCase> as severity <Expected>' -ForEach @(
+        @{ Validity = 'Expired'; StartOffset = -90; ExpiryOffset = -30; AdapterCase = 'InSync'; Expected = 'ok' }
+        @{ Validity = 'Expired'; StartOffset = -90; ExpiryOffset = -30; AdapterCase = 'Drift'; Expected = 'warn' }
+        @{ Validity = 'Future'; StartOffset = 30; ExpiryOffset = 90; AdapterCase = 'InSync'; Expected = 'warn' }
+    ) {
+        $plan = $Plan | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+        $now = [DateTimeOffset]::UtcNow
+        $plan.evaluated_at_utc = $now.AddSeconds($StartOffset).ToString('o')
+        $plan.expires_at_utc = $now.AddSeconds($ExpiryOffset).ToString('o')
+        $windowPlanPath = Join-Path $TestDrive "plan-severity-$Validity-$AdapterCase.json"
+        $plan | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $windowPlanPath
+        if ($AdapterCase -eq 'InSync') {
+            Mock Get-PcaiUsb4Adapter { , @(New-TestAdapter) }
+            Mock Get-PcaiIpv4HostRoute { , @($Route) }
+        }
+        $root = Join-Path $TestDrive "severity-$Validity-$AdapterCase"
+        $null = New-Item -ItemType Directory -Path $root
+        $status = Invoke-PcaiLinkHealth -RunMode Observe -Root $root -Plan $windowPlanPath -SkipBus | Where-Object { $_ -isnot [string] }
+        $status.state | Should -Be $AdapterCase
+        $status.plan.validity | Should -Be $Validity
+        $status.severity | Should -Be $Expected
+        Test-Path -LiteralPath (Join-Path $root 'pending-apply-0123456789abcdef.ps1') | Should -BeFalse
+        Should -Invoke Invoke-PcaiBoundedCommand -Times 0 -Exactly
+    }
     It 'waits out the minimum interval and still checks, so a quick reconnect is not dropped' {
         $root = Join-Path $TestDrive 'debounce'
         $null = New-Item -ItemType Directory -Path $root

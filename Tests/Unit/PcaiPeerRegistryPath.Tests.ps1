@@ -160,6 +160,27 @@ Describe 'Peer registry consumers use the resolver, not a repository file' -Tag 
             $env:PCAI_TB_REGISTRY = $saved
         }
     }
+
+    # Protects: the documented order, configured registryPath before PCAI_TB_REGISTRY. Detects: the shared resolver
+    # throwing on a stale environment variable before a valid configured file is considered, which aborted link-health
+    # observation (codex and gemini review of #537). Also pins that, with nothing configured, a stale variable still
+    # fails closed. Needs: a temporary file. Breadcrumb: Resolve-PcaiRegistryPath.
+    It 'uses a valid configured registry even when PCAI_TB_REGISTRY names a missing file' {
+        $configured = Join-Path $TestDrive 'configured-registry.json'
+        Set-Content -LiteralPath $configured -Value '{}'
+        $saved = $env:PCAI_TB_REGISTRY
+        try {
+            $env:PCAI_TB_REGISTRY = Join-Path $TestDrive 'does-not-exist.json'
+            & {
+                . (Join-Path $script:RepoRoot 'Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1')
+                (Resolve-PcaiRegistryPath -Configured $configured -RunMode 'Observe') | Should -Be (Resolve-Path -LiteralPath $configured).Path
+                (Resolve-PcaiRegistryPath -Configured $configured -RunMode 'Apply') | Should -Be (Resolve-Path -LiteralPath $configured).Path
+                { Resolve-PcaiRegistryPath -Configured $null -RunMode 'Observe' } | Should -Throw '*PCAI_TB_REGISTRY does not name a regular file*'
+            }
+        } finally {
+            $env:PCAI_TB_REGISTRY = $saved
+        }
+    }
 }
 
 Describe 'Shipped example files' -Tag 'Unit', 'Portable' {
@@ -239,7 +260,8 @@ Describe 'Get-ThunderboltPeerIdentity registry warning' -Tag 'Unit', 'Portable' 
             Remove-Item Env:PCAI_TB_REGISTRY -ErrorAction SilentlyContinue
             . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1')
             . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1')
-            $script:PcaiNoRegistryWarned = $false
+            # A fresh import has never set the flag. Leaving it unset (not $false) is what proves the strict-mode read is safe.
+            Remove-Variable -Name PcaiNoRegistryWarned -Scope Script -ErrorAction SilentlyContinue
             $empty = Join-Path $TestDrive 'empty-home'; New-Item -ItemType Directory -Force $empty | Out-Null
             Mock Resolve-PcaiPeerRegistryPath { [pscustomobject]@{ Path = (Join-Path $empty '.machine/thunderbolt-peers.json'); Origin = 'Default'; Searched = @((Join-Path $empty '.machine/thunderbolt-peers.json')) } }
             $first = Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' 3>&1
@@ -248,7 +270,7 @@ Describe 'Get-ThunderboltPeerIdentity registry warning' -Tag 'Unit', 'Portable' 
             $warnings[0].Message | Should -BeLike '*No peer registry found*Searched:*thunderbolt-peers.json*'
             (@(Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' 3>&1) | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 0
             # An explicit path never warns, even when the file is absent.
-            $script:PcaiNoRegistryWarned = $false
+            Remove-Variable -Name PcaiNoRegistryWarned -Scope Script -ErrorAction SilentlyContinue
             Mock Resolve-PcaiPeerRegistryPath { [pscustomobject]@{ Path = 'missing.json'; Origin = 'Flag'; Searched = @('missing.json') } }
             (@(Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' -RegistryPath 'missing.json' 3>&1) | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 0
         } finally { $env:PCAI_TB_REGISTRY = $saved }

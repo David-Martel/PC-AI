@@ -977,9 +977,11 @@ function Resolve-PcaiRegistryPath {
     # repository fallback: the registry holds real fleet addressing and the repository ships only an example.
     [CmdletBinding()]
     param([string]$Configured, [ValidateSet('Observe', 'Apply')][string]$RunMode = 'Observe')
+    # The configured file wins before the environment is consulted: a stale PCAI_TB_REGISTRY must not stop a valid
+    # configured registry from being used (the shared resolver throws when the variable names a missing file).
+    if ($Configured -and (Test-Path -LiteralPath $Configured -PathType Leaf)) { return (Resolve-Path -LiteralPath $Configured).Path }
     $observed = if ($RunMode -eq 'Observe') { Resolve-PcaiPeerRegistryPath } else { $null }
     $candidates = @(
-        $Configured
         if ($observed -and $observed.Origin -eq 'Environment') { $observed.Path }
         if ($IsWindows -and $env:ProgramData) { Join-Path $env:ProgramData 'pcai-usb4\thunderbolt-peers.json' }
         if ($observed -and $observed.Origin -eq 'Default') { $observed.Path }

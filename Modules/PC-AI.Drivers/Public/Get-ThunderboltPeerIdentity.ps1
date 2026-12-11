@@ -159,7 +159,7 @@ function Get-ThunderboltPeerIdentity {
         }
 
         # A missing default registry is not an error (built-in defaults apply), but the operator must be told once.
-        if (-not $registryData -and $resolvedRegistry.Origin -eq 'Default' -and -not $script:PcaiNoRegistryWarned) {
+        if (-not $registryData -and $resolvedRegistry.Origin -eq 'Default' -and -not (Get-Variable -Name PcaiNoRegistryWarned -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
             $script:PcaiNoRegistryWarned = $true
             $searched = if (@($resolvedRegistry.Searched).Count) { @($resolvedRegistry.Searched) -join ', ' } else { 'none (no home directory)' }
             Write-Warning "No peer registry found, using built-in defaults. Searched: $searched. Pass -RegistryPath, set PCAI_TB_REGISTRY, or create the file (Config/thunderbolt-peers.example.json shows the shape)."

@@ -10,9 +10,9 @@
 //! Retired hosts in either input stop the import (nothing is written).
 
 use super::{
-    is_retired_name, normalize_mac, Gateway, Host, Identity, Inventory, Issue, IssueCode, Location, LocationDetection,
-    LocationMethod, OsFamily, PeerLink, PeerLinkKind, Policy, Route, RouteKind, RouteOrder, Service, Services,
-    SCHEMA_ID,
+    canonical_address, is_retired_name, normalize_mac, Gateway, Host, Identity, Inventory, Issue, IssueCode, Location,
+    LocationDetection, LocationMethod, OsFamily, PeerLink, PeerLinkKind, Policy, Route, RouteKind, RouteOrder, Service,
+    Services, SCHEMA_ID,
 };
 use crate::identity::PeerRegistryEntry;
 use serde::{Deserialize, Serialize};
@@ -218,6 +218,16 @@ pub fn import_files(fleet_paths: &Path, thunderbolt_peers: &Path, prefer: Option
     }
 }
 
+/// Reads one fleet-paths `via` entry. `magicdns` is the legacy spelling of the tailnet that Test-FleetPath.ps1
+/// still accepts, so it maps to [`RouteKind::Tailnet`]; the caller removes the duplicate when both are listed.
+fn parse_via(raw: &str) -> Option<RouteKind> {
+    if raw.trim().eq_ignore_ascii_case("magicdns") {
+        Some(RouteKind::Tailnet)
+    } else {
+        RouteKind::parse(raw)
+    }
+}
+
 /// The first DNS label, lower-cased: `Dtm-Work.radius.example.invalid` becomes `dtm-work`.
 fn first_label(raw: &str) -> String {
     raw.trim()
@@ -237,14 +247,14 @@ fn is_tailnet_ip(raw: &str) -> bool {
 }
 
 fn sorted_set(values: &[String]) -> BTreeSet<String> {
-    values.iter().map(|v| v.trim().to_ascii_lowercase()).collect()
+    values.iter().map(|v| canonical_address(v)).collect()
 }
 
 fn dedup_keep_order(values: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = BTreeSet::new();
     values
         .into_iter()
-        .filter(|v| !v.trim().is_empty() && seen.insert(v.trim().to_ascii_lowercase()))
+        .filter(|v| !v.trim().is_empty() && seen.insert(canonical_address(v)))
         .collect()
 }
 
@@ -398,13 +408,13 @@ fn report_address_owners(
     let mut owner: BTreeMap<String, &str> = BTreeMap::new();
     for (key, host) in &fp.hosts {
         for addr in &host.lan {
-            owner.entry(addr.trim().to_ascii_lowercase()).or_insert(key.as_str());
+            owner.entry(canonical_address(addr)).or_insert(key.as_str());
         }
     }
     for pair in pairs {
         let Some(peer) = pair.tb else { continue };
         for addr in peer.lan_addresses.iter().filter(|a| !is_tailnet_ip(a)) {
-            if let Some(holder) = owner.get(&addr.trim().to_ascii_lowercase()) {
+            if let Some(holder) = owner.get(&canonical_address(addr)) {
                 if !holder.eq_ignore_ascii_case(&pair.key) {
                     conflicts.push(Conflict {
                         host: pair.key.clone(),
@@ -594,7 +604,7 @@ fn build_host(
         .filter(|v| !v.trim().is_empty());
     let mut tailnet_addr: Option<String> = fp_ts_name.clone().or_else(|| fp_ts_ip.clone());
     if pair.fp.is_some() && !tb_tailnet.is_empty() {
-        let fp_set: BTreeSet<String> = fp_ts_ip.iter().map(|v| v.to_ascii_lowercase()).collect();
+        let fp_set: BTreeSet<String> = fp_ts_ip.iter().map(|v| canonical_address(v)).collect();
         if sorted_set(&tb_tailnet) != fp_set {
             let fp_vals: Vec<String> = fp_ts_ip.iter().cloned().collect();
             if record(outcome, ConflictKind::TailnetAddress, fp_vals, tb_tailnet.clone())
@@ -611,8 +621,11 @@ fn build_host(
     let mut services = Services::default();
     if let Some(fp_host) = pair.fp {
         for (svc_name, svc) in &fp_host.services {
-            let via: Vec<RouteKind> = svc.via.iter().filter_map(|v| RouteKind::parse(v)).collect();
-            if via.len() != svc.via.len() || svc.ports.is_empty() {
+            let parsed_via: Vec<Option<RouteKind>> = svc.via.iter().map(|v| parse_via(v)).collect();
+            let mut via: Vec<RouteKind> = parsed_via.iter().flatten().copied().collect();
+            let mut seen_via = BTreeSet::new();
+            via.retain(|k| seen_via.insert(*k));
+            if parsed_via.iter().any(Option::is_none) || svc.ports.is_empty() {
                 outcome.errors.push(Issue {
                     code: IssueCode::Parse,
                     host: Some(name.clone()),

@@ -740,6 +740,23 @@ pub fn normalize_mac(raw: &str) -> Option<String> {
     Some(parts.join(":").to_ascii_uppercase())
 }
 
+/// The form in which addresses are compared: an IP literal prints one way whatever its spelling
+/// (`2001:db8::1`, `2001:0DB8:0:0:0:0:0:1` and `2001:db8:0::1` are one address, and `::ffff:192.0.2.1` is
+/// `192.0.2.1`); a name compares ignoring case.
+///
+/// ```
+/// use pcai_tb::inventory::canonical_address;
+/// assert_eq!(canonical_address("2001:0DB8:0:0:0:0:0:1"), canonical_address("2001:db8::1"));
+/// assert_eq!(canonical_address(" Host.Example.Invalid "), "host.example.invalid");
+/// ```
+#[must_use]
+pub fn canonical_address(raw: &str) -> String {
+    let trimmed = raw.trim();
+    trimmed
+        .parse::<IpAddr>()
+        .map_or_else(|_| trimmed.to_ascii_lowercase(), |ip| ip.to_canonical().to_string())
+}
+
 fn is_valid_fingerprint(raw: &str) -> bool {
     raw.strip_prefix("SHA256:")
         .is_some_and(|b| b.len() == 43 && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/'))
@@ -894,7 +911,7 @@ impl Inventory {
                 let Some(address) = route.address.as_deref() else {
                     continue;
                 };
-                let lower = address.trim().to_ascii_lowercase();
+                let lower = canonical_address(address);
                 if let Some(owner) = addresses.insert(lower, host.name.as_str()) {
                     if owner != host.name {
                         issues.push(Issue::new(

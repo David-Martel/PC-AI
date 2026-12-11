@@ -78,8 +78,8 @@ The helper lives in `Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.
 
 | Peer | Windows endpoint | Linux endpoint | MTU | Current status |
 | --- | --- | --- | --- | --- |
-| millylaptop1 | 172.31.240.1 | 172.31.240.2 | 1500 | Prepared; no peer link |
-| asuspro13 | 172.31.240.5 | 172.31.240.6 | 1500 | Future profile; not applied |
+| millylaptop1 | 192.0.2.24 | 192.0.2.25 | 1500 | Prepared; no peer link |
+| asuspro13 | 192.0.2.26 | 192.0.2.27 | 1500 | Future profile; not applied |
 
 Each profile requires the expected SSH hostname/key, a genuine Windows peer
 adapter, a Linux `thunderbolt-net` driver with carrier, and nonconflicting
@@ -194,7 +194,7 @@ and [CalDigit support page](https://www.caldigit.com/element-5-hub-support/).
 signature, absent Element5, disabled Next button and graceful updater cleanup.
 
 Before reboot the ThinkPad had AC connected, a full battery and a working wired
-connection at 192.168.50.43. Firmware processing temporarily interrupted LAN
+connection at 192.0.2.5. Firmware processing temporarily interrupted LAN
 SSH; recovery took approximately 11 minutes. Live postboot DMI confirms BIOS
 `N3TET64W (2.00)` and fwupd confirms successful update history and system firmware
 0.2.0 without an update error. The written virtualization and VT-d settings are
@@ -220,7 +220,7 @@ Lenovo documents that BIOS 1.99 and later cannot roll back below 1.99; do not
 attempt to restore the original 1.03 capsule as a rollback procedure.
 
 The [initial postboot snapshot](thinkpad-after-bios-reboot.txt) confirms wired
-LAN 192.168.50.43, `thunderbolt_net` loaded, controller NVM 41.82 and working
+LAN 192.0.2.5, `thunderbolt_net` loaded, controller NVM 41.82 and working
 read-only Intel diagnostic tools. NVIDIA reports the RTX 5000 Ada Laptop GPU,
 16,376 MiB and driver 580.178.04; GPU discovery is not a compute benchmark.
 All four Thunderbolt lane adapters still report `CLd`. VT-d initialization and
@@ -306,7 +306,7 @@ that Intel Share would fix it. Actual network configuration and performance
 validation remain dependent on genuine peer enumeration and carrier.
 
 For rollback, no network profile currently needs removal. If later configured,
-remove only `pcai-tb-millylaptop1` and the added Windows 172.31.240.1/30 address.
+remove only `pcai-tb-millylaptop1` and the added Windows 192.0.2.24/30 address.
 Remove the owned module-load file only if persistent Thunderbolt networking is
 no longer desired; iperf3 is a utility and has no active server service here.
 

@@ -1,13 +1,13 @@
 millylaptop1
 6.8.0-138-generic
 lo               UNKNOWN        127.0.0.1/8 ::1/128
-wlp0s20f3        UP             35.3.41.148/16 fe80::ecdc:b151:3d35:bbad/64
-enx002427892147  UP             192.168.50.43/24 fe80::1eb8:c702:f7ab:45b1/64
-default via 192.168.50.1 dev enx002427892147 proto dhcp metric 100
+wlp0s20f3        UP             35.3.41.148/16 fe80::5e:53:f/64
+enx00005e005301  UP             192.0.2.5/24 fe80::5e:53:1/64
+default via 192.0.2.22 dev enx00005e005301 proto dhcp metric 100
 default via 35.3.0.1 dev wlp0s20f3 proto dhcp metric 600
 35.3.0.0/16 dev wlp0s20f3 proto kernel scope link src 35.3.41.148 metric 600
 169.254.0.0/16 dev wlp0s20f3 scope link metric 1000
-192.168.50.0/24 dev enx002427892147 proto kernel scope link src 192.168.50.43 metric 100
+192.0.2.23/24 dev enx00005e005301 proto kernel scope link src 192.0.2.5 metric 100
 thunderbolt_net        49152  0
 thunderbolt           516096  1 thunderbolt_net
 total 0

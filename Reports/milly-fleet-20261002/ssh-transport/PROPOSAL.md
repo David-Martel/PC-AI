@@ -26,7 +26,7 @@ Status: researched and parser checked; no SSH config, service, route, firewall, 
 
 ## Observed client state and timings
 
-Windows executable C:/WINDOWS/System32/OpenSSH/ssh.exe reports OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2, file version 9.5.6.3. All four fleet aliases have pinned StrictHostKeyChecking=true, IdentitiesOnly=yes, ForwardAgent=no, Compression=no; ControlMaster=false and ControlPersist=no. ASUS/Sparks resolve to the verified direct 10.60.4.1/.2/.3 fabric; Milly resolves to 192.168.50.43. These Windows aliases currently need no ProxyJump. Preserve distinct host-scoped Linux routing; Milly's route to 3066 may require its existing ASUS jump.
+Windows executable C:/WINDOWS/System32/OpenSSH/ssh.exe reports OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2, file version 9.5.6.3. All four fleet aliases have pinned StrictHostKeyChecking=true, IdentitiesOnly=yes, ForwardAgent=no, Compression=no; ControlMaster=false and ControlPersist=no. ASUS/Sparks resolve to the verified direct 192.0.2.10/.2/.3 fabric; Milly resolves to 192.0.2.5. These Windows aliases currently need no ProxyJump. Preserve distinct host-scoped Linux routing; Milly's route to 3066 may require its existing ASUS jump.
 
 Twelve Windows process-inclusive cold `ssh -n -o BatchMode=yes -o ConnectionAttempts=1 -o ConnectTimeout=5 HOST true` samples passed:
 

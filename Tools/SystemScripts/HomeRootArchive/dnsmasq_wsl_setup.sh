@@ -41,7 +41,8 @@ check_root() {
 
 # Backup existing configuration
 backup_config() {
-    local timestamp=$(date +%Y%m%d_%H%M%S)
+    local timestamp
+    timestamp=$(date +%Y%m%d_%H%M%S)
     local backup_dir="/home/$USER/dns_backup_$timestamp"
 
     log "Creating backup directory: $backup_dir"
@@ -169,7 +170,7 @@ domain-needed
 bogus-priv
 
 # DHCP range (disabled by default, uncomment if needed)
-# dhcp-range=192.168.1.50,192.168.1.150,12h
+# dhcp-range=192.0.2.33,192.0.2.34,12h
 
 # Read additional config files
 conf-dir=/etc/dnsmasq.d/,*.conf
@@ -329,7 +330,8 @@ show_status() {
     echo "• Edit config: sudo nano /etc/dnsmasq.conf"
 
     if [[ -f /tmp/dnsmasq_backup_location ]]; then
-        local backup_dir=$(cat /tmp/dnsmasq_backup_location)
+        local backup_dir
+        backup_dir=$(cat /tmp/dnsmasq_backup_location)
         echo -e "\n${YELLOW}=== Backup Location ===${NC}"
         echo "Configuration backup saved to: $backup_dir"
     fi
@@ -347,7 +349,8 @@ rollback() {
         error "No backup location found. Cannot rollback."
     fi
 
-    local backup_dir=$(cat /tmp/dnsmasq_backup_location)
+    local backup_dir
+    backup_dir=$(cat /tmp/dnsmasq_backup_location)
 
     log "Rolling back DNS configuration..."
 

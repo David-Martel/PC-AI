@@ -3,7 +3,7 @@
     "host": "millylaptop1",
     "effective": [
       "user cog",
-      "hostname 192.168.50.43",
+      "hostname 192.0.2.5",
       "port 22",
       "batchmode no",
       "compression no",
@@ -27,7 +27,7 @@
     "host": "asuspro13",
     "effective": [
       "user damartel",
-      "hostname 10.60.4.1",
+      "hostname 192.0.2.10",
       "port 22",
       "batchmode no",
       "compression no",
@@ -51,7 +51,7 @@
     "host": "spark-0060",
     "effective": [
       "user damartel",
-      "hostname 10.60.4.2",
+      "hostname 192.0.2.8",
       "port 22",
       "batchmode no",
       "compression no",
@@ -75,7 +75,7 @@
     "host": "spark-3066",
     "effective": [
       "user damartel",
-      "hostname 10.60.4.3",
+      "hostname 192.0.2.9",
       "port 22",
       "batchmode no",
       "compression no",
@@ -122,7 +122,7 @@
     "host": "dtm-work",
     "effective": [
       "user david",
-      "hostname 192.168.1.133",
+      "hostname 192.0.2.11",
       "port 31415",
       "batchmode no",
       "compression no",

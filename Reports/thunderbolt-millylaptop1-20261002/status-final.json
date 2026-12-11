@@ -6,8 +6,8 @@
   "Profile": {
     "sshAlias": "millylaptop1",
     "expectedHostname": "millylaptop1",
-    "localAddress": "172.31.240.1",
-    "peerAddress": "172.31.240.2",
+    "localAddress": "192.0.2.24",
+    "peerAddress": "192.0.2.25",
     "prefixLength": 30,
     "mtuBytes": 1500,
     "notes": "LAN SSH remains the recovery path. Requires an enumerated Thunderbolt peer link."
@@ -67,7 +67,7 @@
       "Status": "Disconnected",
       "ifIndex": 34,
       "LinkSpeed": "3 Mbps",
-      "MacAddress": "6C-2F-80-8E-80-9A"
+      "MacAddress": "00-00-5e-00-53-0b"
     },
     {
       "Name": "vEthernet (WSL (Hyper-V firewall))",
@@ -75,7 +75,7 @@
       "Status": "Up",
       "ifIndex": 84,
       "LinkSpeed": "10 Gbps",
-      "MacAddress": "00-15-5D-56-75-4A"
+      "MacAddress": "00-00-5e-00-53-0c"
     },
     {
       "Name": "Local Area Connection* 7",
@@ -91,7 +91,7 @@
       "Status": "Up",
       "ifIndex": 30,
       "LinkSpeed": "1 Gbps",
-      "MacAddress": "8C-AE-4C-BC-FE-12"
+      "MacAddress": "00-00-5e-00-53-09"
     },
     {
       "Name": "vEthernet (Default Switch)",
@@ -99,7 +99,7 @@
       "Status": "Up",
       "ifIndex": 24,
       "LinkSpeed": "10 Gbps",
-      "MacAddress": "00-15-5D-F4-7C-00"
+      "MacAddress": "00-00-5e-00-53-0d"
     },
     {
       "Name": "Teredo Tunneling Pseudo-Interface",
@@ -123,7 +123,7 @@
       "Status": "Disconnected",
       "ifIndex": 22,
       "LinkSpeed": "1.2 Gbps",
-      "MacAddress": "6C-2F-80-8E-80-96"
+      "MacAddress": "00-00-5e-00-53-0e"
     },
     {
       "Name": "Local Area Connection* 4",
@@ -139,7 +139,7 @@
       "Status": "Not Present",
       "ifIndex": 20,
       "LinkSpeed": "0 bps",
-      "MacAddress": "00-05-9A-3C-7A-00"
+      "MacAddress": "00-00-5e-00-53-0f"
     },
     {
       "Name": "Wi-Fi 5",
@@ -147,7 +147,7 @@
       "Status": "Not Present",
       "ifIndex": 18,
       "LinkSpeed": "0 bps",
-      "MacAddress": "6E-2F-80-8E-80-97"
+      "MacAddress": "00-00-5e-00-53-10"
     },
     {
       "Name": "vEthernet (WSL)",
@@ -155,7 +155,7 @@
       "Status": "Up",
       "ifIndex": 17,
       "LinkSpeed": "10 Gbps",
-      "MacAddress": "00-15-5D-15-20-07"
+      "MacAddress": "00-00-5e-00-53-04"
     },
     {
       "Name": "Local Area Connection* 6",
@@ -171,7 +171,7 @@
       "Status": "Up",
       "ifIndex": 15,
       "LinkSpeed": "1.2 Gbps",
-      "MacAddress": "02-00-4C-4F-4F-50"
+      "MacAddress": "00-00-5e-00-53-05"
     },
     {
       "Name": "Tailscale",
@@ -203,7 +203,7 @@
       "Status": "Disconnected",
       "ifIndex": 12,
       "LinkSpeed": "0 bps",
-      "MacAddress": "6E-2F-80-8E-80-96"
+      "MacAddress": "00-00-5e-00-53-07"
     },
     {
       "Name": "Ethernet 15",
@@ -211,7 +211,7 @@
       "Status": "Up",
       "ifIndex": 11,
       "LinkSpeed": "5 Gbps",
-      "MacAddress": "84-BA-59-36-9E-6C"
+      "MacAddress": "00-00-5e-00-53-0a"
     },
     {
       "Name": "vSwitch (Default Switch)",
@@ -227,7 +227,7 @@
       "Status": "Disconnected",
       "ifIndex": 8,
       "LinkSpeed": "0 bps",
-      "MacAddress": "6C-2F-80-8E-80-97"
+      "MacAddress": "00-00-5e-00-53-11"
     },
     {
       "Name": "Local Area Connection* 1",
@@ -324,7 +324,7 @@
       },
       {
         "ifindex": 4,
-        "ifname": "enx002427892147",
+        "ifname": "enx00005e005301",
         "flags": [
           "BROADCAST",
           "MULTICAST",
@@ -339,13 +339,13 @@
         "addr_info": [
           {
             "family": "inet",
-            "local": "192.168.50.43",
+            "local": "192.0.2.5",
             "prefixlen": 24,
-            "broadcast": "192.168.50.255",
+            "broadcast": "192.0.2.28",
             "scope": "global",
             "dynamic": true,
             "noprefixroute": true,
-            "label": "enx002427892147",
+            "label": "enx00005e005301",
             "valid_life_time": 82222,
             "preferred_life_time": 82222
           }
@@ -355,8 +355,8 @@
     "routes": [
       {
         "dst": "default",
-        "gateway": "192.168.50.1",
-        "dev": "enx002427892147",
+        "gateway": "192.0.2.22",
+        "dev": "enx00005e005301",
         "protocol": "dhcp",
         "metric": 100,
         "flags": []
@@ -386,11 +386,11 @@
         "flags": []
       },
       {
-        "dst": "192.168.50.0/24",
-        "dev": "enx002427892147",
+        "dst": "192.0.2.23/24",
+        "dev": "enx00005e005301",
         "protocol": "kernel",
         "scope": "link",
-        "prefsrc": "192.168.50.43",
+        "prefsrc": "192.0.2.5",
         "metric": 100,
         "flags": []
       },
@@ -446,22 +446,22 @@
       },
       {
         "type": "local",
-        "dst": "192.168.50.43",
-        "dev": "enx002427892147",
+        "dst": "192.0.2.5",
+        "dev": "enx00005e005301",
         "table": "local",
         "protocol": "kernel",
         "scope": "host",
-        "prefsrc": "192.168.50.43",
+        "prefsrc": "192.0.2.5",
         "flags": []
       },
       {
         "type": "broadcast",
-        "dst": "192.168.50.255",
-        "dev": "enx002427892147",
+        "dst": "192.0.2.28",
+        "dev": "enx00005e005301",
         "table": "local",
         "protocol": "kernel",
         "scope": "link",
-        "prefsrc": "192.168.50.43",
+        "prefsrc": "192.0.2.5",
         "flags": []
       }
     ],

@@ -103,7 +103,7 @@
         "address"
       ],
       "exit": 0,
-      "stdout": "lo               UNKNOWN        127.0.0.1/8 ::1/128 \nenx002427892147  UP             192.168.50.43/24 fe80::1eb8:c702:f7ab:45b1/64 \nwlp0s20f3        UP             192.168.50.192/24 fe80::f63b:d8ff:fef7:67ff/64 \n",
+      "stdout": "lo               UNKNOWN        127.0.0.1/8 ::1/128 \nenx00005e005301  UP             192.0.2.5/24 fe80::5e:53:1/64 \nwlp0s20f3        UP             192.0.2.7/24 fe80::5e:53:2/64 \n",
       "stderr": ""
     },
     {
@@ -117,7 +117,7 @@
         "--active"
       ],
       "exit": 0,
-      "stdout": "Wired connection 1:802-3-ethernet:enx002427892147\nVIGIL-COGROB_ASUS_5G-2:802-11-wireless:wlp0s20f3\nlo:loopback:lo\n",
+      "stdout": "Wired connection 1:802-3-ethernet:enx00005e005301\nVIGIL-COGROB_ASUS_5G-2:802-11-wireless:wlp0s20f3\nlo:loopback:lo\n",
       "stderr": ""
     },
     {

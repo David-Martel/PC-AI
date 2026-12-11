@@ -2,9 +2,9 @@
 	"start":	{
 		"connected":	[{
 				"socket":	5,
-				"local_host":	"192.168.50.43",
+				"local_host":	"192.0.2.5",
 				"local_port":	5208,
-				"remote_host":	"192.168.50.42",
+				"remote_host":	"192.0.2.21",
 				"remote_port":	51812
 			}],
 		"version":	"iperf 3.9",
@@ -17,7 +17,7 @@
 			"timesecs":	1790970335
 		},
 		"accepted_connection":	{
-			"host":	"192.168.50.42",
+			"host":	"192.0.2.21",
 			"port":	51811
 		},
 		"cookie":	"5k4hyb2mwyp3q3k7k6jctpjqiro3s3iaqsay",

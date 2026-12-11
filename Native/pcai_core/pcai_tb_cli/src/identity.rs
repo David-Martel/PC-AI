@@ -1150,87 +1150,174 @@ pub fn operating_system_hostname() -> Option<String> {
     }
 }
 
-pub fn default_registry_candidates(explicit_path: Option<&Path>) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if let Some(p) = explicit_path {
-        paths.push(p.to_path_buf());
-    }
-    let home = env::var("USERPROFILE")
-        .or_else(|_| env::var("HOME"))
-        .unwrap_or_default();
-    if !home.is_empty() {
-        let home_path = PathBuf::from(&home);
-        paths.push(home_path.join(".machine").join("thunderbolt-peers.json"));
-        paths.push(home_path.join(".config").join("pcai").join("thunderbolt-peers.json"));
-    }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(bin_dir) = exe.parent() {
-            paths.push(bin_dir.join("thunderbolt-peers.json"));
-            for anc in bin_dir.ancestors().take(6) {
-                paths.push(anc.join("Config").join("thunderbolt-peers.json"));
-            }
-        }
-    }
-    if let Ok(cwd) = env::current_dir() {
-        for anc in cwd.ancestors().take(6) {
-            paths.push(anc.join("Config").join("thunderbolt-peers.json"));
-        }
-    }
-    paths.push(PathBuf::from(r"C:\codedev\PC-AI\Config\thunderbolt-peers.json"));
-    paths.push(PathBuf::from(r"C:\codedev\PC_AI\Config\thunderbolt-peers.json"));
-    paths
+/// Environment variable that points at the peer registry file.
+///
+/// It sits between the `--registry` flag and the per-OS default path in [`resolve_registry_location`].
+pub const REGISTRY_ENV_VAR: &str = "PCAI_TB_REGISTRY";
+
+/// File name of the peer registry in every default location.
+pub const REGISTRY_FILE_NAME: &str = "thunderbolt-peers.json";
+
+/// Where a registry location came from, in precedence order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistryOrigin {
+    /// The `--registry` command-line flag.
+    Flag,
+    /// The [`REGISTRY_ENV_VAR`] environment variable.
+    Environment,
+    /// The per-OS default path outside any repository.
+    Default,
 }
 
-pub fn repo_registry_candidates() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if let Ok(cwd) = env::current_dir() {
-        for anc in cwd.ancestors().take(6) {
-            paths.push(anc.join("Config").join("thunderbolt-peers.json"));
-        }
-    }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(bin_dir) = exe.parent() {
-            for anc in bin_dir.ancestors().take(6) {
-                paths.push(anc.join("Config").join("thunderbolt-peers.json"));
-            }
-        }
-    }
-    paths.push(PathBuf::from(r"C:\codedev\PC-AI\Config\thunderbolt-peers.json"));
-    paths.push(PathBuf::from(r"C:\codedev\PC_AI\Config\thunderbolt-peers.json"));
-    paths
+/// A registry path together with the rule that selected it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryLocation {
+    /// File the registry is read from.
+    pub path: PathBuf,
+    /// Rule that selected [`Self::path`].
+    pub origin: RegistryOrigin,
 }
 
+/// Returns the per-OS default registry path for the given directories.
+///
+/// Windows uses `<home>/.machine/thunderbolt-peers.json`. Other systems use
+/// `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json`, or `<home>/.config/pcai/thunderbolt-peers.json` when
+/// `XDG_CONFIG_HOME` is unset, empty or relative (the XDG specification says to ignore a relative value).
+/// No path inside a repository, next to the executable or in the working directory is ever a default, because a
+/// registry holds real fleet addressing that must stay out of source control.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::identity::default_registry_path_for;
+/// use std::path::Path;
+///
+/// let win = default_registry_path_for(Some(Path::new("/home/u")), None, true).unwrap();
+/// assert_eq!(win, Path::new("/home/u").join(".machine").join("thunderbolt-peers.json"));
+/// let xdg = default_registry_path_for(Some(Path::new("/home/u")), Some(Path::new("/xdg")), false).unwrap();
+/// assert_eq!(xdg, Path::new("/xdg").join("pcai").join("thunderbolt-peers.json"));
+/// ```
+#[must_use]
+pub fn default_registry_path_for(
+    home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if windows {
+        return home.map(|h| h.join(".machine").join(REGISTRY_FILE_NAME));
+    }
+    if let Some(xdg) = xdg_config_home.filter(|x| x.is_absolute()) {
+        return Some(xdg.join("pcai").join(REGISTRY_FILE_NAME));
+    }
+    home.map(|h| h.join(".config").join("pcai").join(REGISTRY_FILE_NAME))
+}
+
+/// Selects the registry location from explicit inputs: flag, then environment value, then the per-OS default.
+///
+/// This is a pure function of its arguments so tests never have to change the process environment. An empty
+/// environment value counts as unset.
+#[must_use]
+pub fn resolve_registry_location_from(
+    flag: Option<&Path>,
+    env_value: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    windows: bool,
+) -> Option<RegistryLocation> {
+    if let Some(path) = flag {
+        return Some(RegistryLocation {
+            path: path.to_path_buf(),
+            origin: RegistryOrigin::Flag,
+        });
+    }
+    if let Some(value) = env_value.filter(|v| !v.is_empty()) {
+        return Some(RegistryLocation {
+            path: PathBuf::from(value),
+            origin: RegistryOrigin::Environment,
+        });
+    }
+    default_registry_path_for(home, xdg_config_home, windows).map(|path| RegistryLocation {
+        path,
+        origin: RegistryOrigin::Default,
+    })
+}
+
+/// Selects the registry location for this process: `flag`, then `PCAI_TB_REGISTRY`, then the per-OS default.
+#[must_use]
+pub fn resolve_registry_location(flag: Option<&Path>) -> Option<RegistryLocation> {
+    let home = crate::known_hosts::home_dir();
+    let xdg = env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    resolve_registry_location_from(
+        flag,
+        env::var_os(REGISTRY_ENV_VAR).as_deref(),
+        home.as_deref(),
+        xdg.as_deref(),
+        cfg!(windows),
+    )
+}
+
+/// Message shared by every command that needs a registry and found none.
+#[must_use]
+pub fn registry_search_order_hint() -> String {
+    format!(
+        "pass --registry <path>, set {REGISTRY_ENV_VAR}, or create the per-OS default \
+         (Windows: %USERPROFILE%\\.machine\\{REGISTRY_FILE_NAME}; other systems: \
+         $XDG_CONFIG_HOME/pcai/{REGISTRY_FILE_NAME}, default ~/.config/pcai/{REGISTRY_FILE_NAME}); \
+         Config/thunderbolt-peers.example.json shows the shape"
+    )
+}
+
+fn read_registry_file(path: &Path) -> Result<PeerRegistryFile> {
+    let raw = fs::read_to_string(path).with_context(|| format!("Failed to read registry file '{}'", path.display()))?;
+    let parsed: PeerRegistryFile = serde_json::from_str(&raw)
+        .with_context(|| format!("Invalid Thunderbolt peer registry JSON at {}", path.display()))?;
+    parsed
+        .normalize_and_validate()
+        .with_context(|| format!("Registry validation failed for '{}'", path.display()))
+}
+
+/// Loads and validates the peer registry.
+///
+/// The location comes from [`resolve_registry_location`]: `explicit_path` (the `--registry` flag), then the
+/// `PCAI_TB_REGISTRY` environment variable, then the per-OS default. A path from the flag or the environment
+/// must be a regular file; a missing one is an error rather than a silent fall-through, so a typo cannot select
+/// some other registry. Only a missing per-OS default yields `Ok((None, None))`.
+///
+/// # Errors
+///
+/// Returns an error when an explicit or environment path is not a regular file, or when the chosen file cannot be
+/// read, parsed or validated.
 pub fn load_peer_registry(explicit_path: Option<&Path>) -> Result<(Option<PeerRegistryFile>, Option<String>)> {
-    if let Some(explicit) = explicit_path {
-        if explicit.is_file() {
-            let raw = fs::read_to_string(explicit)
-                .with_context(|| format!("Failed to read registry file '{}'", explicit.display()))?;
-            let parsed: PeerRegistryFile = serde_json::from_str(&raw)
-                .with_context(|| format!("Invalid Thunderbolt peer registry JSON at {}", explicit.display()))?;
-            let validated = parsed
-                .normalize_and_validate()
-                .with_context(|| format!("Registry validation failed for '{}'", explicit.display()))?;
-            return Ok((Some(validated), Some(explicit.to_string_lossy().into_owned())));
+    let Some(location) = resolve_registry_location(explicit_path) else {
+        return Ok((None, None));
+    };
+    match location.origin {
+        RegistryOrigin::Flag => {
+            if !location.path.is_file() {
+                anyhow::bail!(
+                    "Explicit registry does not exist or is not a regular file: {}",
+                    location.path.display()
+                );
+            }
         }
-        anyhow::bail!(
-            "Explicit registry does not exist or is not a regular file: {}",
-            explicit.display()
-        );
-    }
-
-    for candidate in default_registry_candidates(None) {
-        if candidate.is_file() {
-            let raw = fs::read_to_string(&candidate)
-                .with_context(|| format!("Failed to read registry file '{}'", candidate.display()))?;
-            let parsed: PeerRegistryFile = serde_json::from_str(&raw)
-                .with_context(|| format!("Invalid Thunderbolt peer registry JSON at {}", candidate.display()))?;
-            let validated = parsed
-                .normalize_and_validate()
-                .with_context(|| format!("Registry validation failed for '{}'", candidate.display()))?;
-            return Ok((Some(validated), Some(candidate.to_string_lossy().into_owned())));
+        RegistryOrigin::Environment => {
+            if !location.path.is_file() {
+                anyhow::bail!(
+                    "{REGISTRY_ENV_VAR} does not name a regular file: {}",
+                    location.path.display()
+                );
+            }
+        }
+        RegistryOrigin::Default => {
+            if !location.path.is_file() {
+                return Ok((None, None));
+            }
         }
     }
-    Ok((None, None))
+    let validated = read_registry_file(&location.path)?;
+    Ok((Some(validated), Some(location.path.to_string_lossy().into_owned())))
 }
 
 pub fn load_peer_registry_checked(explicit_path: Option<&Path>) -> Result<(Option<PeerRegistryFile>, Option<String>)> {
@@ -1504,6 +1591,95 @@ mod tests {
         assert!(a.deterministic_ula.parse::<std::net::Ipv6Addr>().is_ok());
 
         assert!(resolve_peer_identity(Some("dtm-carbon-two"), None, Some(Path::new("/nonexistent"))).is_err());
+    }
+
+    // Protects the registry location rule (flag, then PCAI_TB_REGISTRY, then the per-OS default) as a pure
+    // function, so no test touches the process environment. Detects a swapped precedence, an ignored or empty
+    // env var, and a relative XDG_CONFIG_HOME being trusted. Needs nothing; breadcrumb: resolve_registry_location_from.
+    #[test]
+    fn registry_location_precedence_is_flag_then_environment_then_default() {
+        use std::ffi::OsStr;
+        let home = Path::new("home-dir");
+        let flag = Path::new("flag.json");
+        let env_path = OsStr::new("env.json");
+
+        let a = resolve_registry_location_from(Some(flag), Some(env_path), Some(home), None, false).unwrap();
+        assert_eq!((a.origin, a.path.as_path()), (RegistryOrigin::Flag, flag));
+
+        let b = resolve_registry_location_from(None, Some(env_path), Some(home), None, false).unwrap();
+        assert_eq!(
+            (b.origin, b.path.as_path()),
+            (RegistryOrigin::Environment, Path::new("env.json"))
+        );
+
+        // An empty variable is unset.
+        let c = resolve_registry_location_from(None, Some(OsStr::new("")), Some(home), None, true).unwrap();
+        assert_eq!(c.origin, RegistryOrigin::Default);
+
+        // No home and no variable means no location at all, never a repository path.
+        assert_eq!(resolve_registry_location_from(None, None, None, None, true), None);
+        assert_eq!(resolve_registry_location_from(None, None, None, None, false), None);
+    }
+
+    // Protects the per-OS defaults named by the owner policy: ~/.machine on Windows, XDG elsewhere.
+    // Detects a default drifting into the repository, next to the executable or into the working directory.
+    // Needs nothing; breadcrumb: default_registry_path_for.
+    #[test]
+    fn default_registry_path_is_per_os_and_outside_any_repository() {
+        let home = Path::new("home-dir");
+        assert_eq!(
+            default_registry_path_for(Some(home), None, true),
+            Some(home.join(".machine").join("thunderbolt-peers.json"))
+        );
+        assert_eq!(
+            default_registry_path_for(Some(home), None, false),
+            Some(home.join(".config").join("pcai").join("thunderbolt-peers.json"))
+        );
+        let xdg = std::env::temp_dir().join("xdg-config");
+        assert_eq!(
+            default_registry_path_for(Some(home), Some(&xdg), false),
+            Some(xdg.join("pcai").join("thunderbolt-peers.json"))
+        );
+        // XDG says to ignore a relative XDG_CONFIG_HOME.
+        assert_eq!(
+            default_registry_path_for(Some(home), Some(Path::new("relative")), false),
+            Some(home.join(".config").join("pcai").join("thunderbolt-peers.json"))
+        );
+        // Windows ignores XDG.
+        assert_eq!(
+            default_registry_path_for(Some(home), Some(&xdg), true),
+            Some(home.join(".machine").join("thunderbolt-peers.json"))
+        );
+        assert_eq!(default_registry_path_for(None, Some(&xdg), true), None);
+
+        // The location for this very process never lies inside the repository checkout.
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .unwrap();
+        if let Some(path) = default_registry_path_for(crate::known_hosts::home_dir().as_deref(), None, cfg!(windows)) {
+            assert!(
+                !path.starts_with(&repo_root),
+                "default registry path must be outside the repository"
+            );
+        }
+    }
+
+    // Protects the operator-facing error text: a command that finds no registry must name every rule and the
+    // example file, so the fix is obvious. Detects a hint that drifts from the resolver. Needs nothing;
+    // breadcrumb: registry_search_order_hint.
+    #[test]
+    fn registry_search_order_hint_names_every_rule_and_the_example() {
+        let hint = registry_search_order_hint();
+        for needle in [
+            "--registry",
+            REGISTRY_ENV_VAR,
+            ".machine",
+            "XDG_CONFIG_HOME",
+            "thunderbolt-peers.example.json",
+        ] {
+            assert!(hint.contains(needle), "hint should mention {needle}: {hint}");
+        }
     }
 
     #[test]

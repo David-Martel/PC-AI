@@ -40,7 +40,7 @@ SUBCOMMANDS:
   observe         Capture non-payload switch/bridge/FDB/VLAN telemetry (--apply writes latest.json)
   vnv             Emit vigil_ai (DOC-036) V&V evidence (vigil.hil-device-evidence/v1 + vigil.ms01-usb4-check/v1)
   benchmark       Profile NativeKernelFfi vs AsyncMultiplexedHandshake vs LegacyPowerShellCim
-  install         Install pcai-tb binary and thunderbolt-peers.json into user/repo paths
+  install         Install pcai-tb binary, and the registry named by --registry or PCAI_TB_REGISTRY, into user paths
   connect         ssh ProxyCommand: race USB4/LAN/tailnet paths, verify the pinned host key, relay stdio
                   (pcai-tb connect --help; docs/networking/ssh-resolution.md)
   ssh-config      Render ~/.ssh/config.d/pcai-fleet.conf from the registry (--apply writes it)
@@ -51,7 +51,7 @@ COMMON OPTIONS:
   --peer <name>              Peer computer name for commutative pairwise /30 IPv4 or route hint
   --adapter <GUID|MAC>       Select the USB4 adapter for --peer (register/unregister); needed on hub/multi-port hosts
   --repair-adapter <GUID>    Limit register changes to this adapter; repeat for multiple repairs (discovery stays global)
-  --registry <path>          Explicit path to thunderbolt-peers.json
+  --registry <path>          Path to thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then ~/.machine on Windows or $XDG_CONFIG_HOME/pcai)
   --output <path>            Output file path for V&V evidence artifact (used by vnv)
   --input <path>             Explicit observation JSON for topology-plan (maximum 1 MiB)
   --previous <path>          Previous topology plan for withdrawn-edge data only

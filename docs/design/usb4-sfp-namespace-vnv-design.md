@@ -4,7 +4,7 @@
 **Related `vigil_ai` Traceability Artifact**: `DOC-036` (`Fleet Control-Plane & Multi-Hub USB4/SFP+ Fabric Architecture`, pending TPM admission)  
 **Related `vigil-spark` PRs**: `#2804` (`docs/network/fleet-control-plane-proposal.md`), `#2805` (`ms01-network-switch` namespace custody)  
 **Target Crate**: `C:\codedev\PC_AI\Native\pcai_core\pcai_tb_cli` (`pcai-tb`)  
-**Target Registry**: `C:\codedev\PC_AI\Config\thunderbolt-peers.json`
+**Target Registry**: the local `thunderbolt-peers.json` (shape: `Config/thunderbolt-peers.example.json`; location: `--registry`, `PCAI_TB_REGISTRY`, then `~/.machine`)
 
 ---
 

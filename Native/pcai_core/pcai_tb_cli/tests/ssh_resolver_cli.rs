@@ -12,7 +12,7 @@ fn pcai_tb(args: &[&str]) -> Output {
 }
 
 fn registry() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.json")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.example.json")
 }
 
 // Protects: `connect` never writes anything but the SSH stream to stdout, even for --help, and
@@ -200,7 +200,7 @@ fn seed_dry_run_changes_nothing_and_apply_appends_with_backup() {
 // Protects: a key trusted for a fleet LAN address is attributed to its registered owner.
 // Detects: stale registry ownership transferring the Gen7 or NUC key to the wrong canonical alias.
 // Needs: the built binary, the shipped registry, and a synthetic key in a temporary known_hosts.
-// Breadcrumb: Config/thunderbolt-peers.json fleetPeers, src/ssh_config.rs run_ssh_known_hosts.
+// Breadcrumb: Config/thunderbolt-peers.example.json fleetPeers, src/ssh_config.rs run_ssh_known_hosts.
 #[test]
 fn seed_maps_gen7_and_nuc_addresses_to_their_owners() {
     let dir = tempfile::tempdir().unwrap();

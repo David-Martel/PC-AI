@@ -148,12 +148,17 @@ interface is live, so a replugged link wins again instead of the last fallback s
 
 ## ssh configuration
 
-`pcai-tb ssh-config` renders `~/.ssh/config.d/pcai-fleet.conf` from `fleetPeers` in
-`Config/thunderbolt-peers.json`. Per host (the local host is skipped unless `--include-self`):
+`pcai-tb ssh-config` renders `~/.ssh/config.d/pcai-fleet.conf` from `fleetPeers` in the peer registry.
+The registry holds real fleet addressing, so it is not in the repository. `pcai-tb` reads `--registry`, then the
+`PCAI_TB_REGISTRY` environment variable, then the per-OS default (`%USERPROFILE%\.machine\thunderbolt-peers.json` on
+Windows, `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` elsewhere); a flag or variable naming a missing file is an
+error. [`Config/thunderbolt-peers.example.json`](../../Config/thunderbolt-peers.example.json) shows the shape with
+documentation values. See the [`pcai-tb` README](../../Native/pcai_core/pcai_tb_cli/README.md#peer-registry-location).
+Per host (the local host is skipped unless `--include-self`):
 
 ```text
 Host dtm-p1gen9-tb
-    ProxyCommand "C:/Users/<you>/bin/pcai-tb.exe" connect dtm-p1gen9 --port %p --path usb4 --registry "C:/codedev/PC-AI/Config/thunderbolt-peers.json" --known-hosts "C:/Users/<you>/.ssh/known_hosts" --deadline-ms 55000
+    ProxyCommand "C:/Users/<you>/bin/pcai-tb.exe" connect dtm-p1gen9 --port %p --path usb4 --registry "C:/Users/<you>/.machine/thunderbolt-peers.json" --known-hosts "C:/Users/<you>/.ssh/known_hosts" --deadline-ms 55000
 Host dtm-p1gen9-lan        (… --path lan)
 Host dtm-p1gen9-ts         (… --path tailnet)
 Host dtm-p1gen9            (… every path)
@@ -204,7 +209,7 @@ canonical name, as when a stale address now belongs to that host), or when the h
 pins a different key. On
 dtm-carbon-two it found Gen9's ed25519, ECDSA and RSA keys and MS01's ed25519 key. It also
 reported conflicting ed25519 keys under addresses belonging to Super NUC and DTM-WORK.
-The [fleet registry](../../Config/thunderbolt-peers.json) assigns the wired reservation
+The fleet registry (your local `thunderbolt-peers.json`) assigns the wired reservation
 `10.10.15.38` to Gen7 and the verified LAN address `192.168.1.169` to Super NUC.
 These entries describe ownership and do not establish current reachability. The
 [seeding contract](../../Native/pcai_core/pcai_tb_cli/tests/ssh_resolver_cli.rs)

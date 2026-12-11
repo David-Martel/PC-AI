@@ -7,7 +7,7 @@ function Get-PcaiEndpointCandidate {
     .DESCRIPTION
         Builds dual-stack endpoint candidates for a peer from independent providers:
 
-          KnownPeer  Config/thunderbolt-peers.json: the peer's short and hash-derived link-local and ULA
+          KnownPeer  the peer registry (thunderbolt-peers.json): the peer's short and hash-derived link-local and ULA
                      addresses and its registry IPv4 addresses.
           Eui64      the modified EUI-64 link-local address derived from a MAC (supplied, or the registry's
                      expectedPeerMacs).
@@ -65,7 +65,7 @@ function Get-PcaiEndpointCandidate {
         Before reading the neighbour cache, send one 'ping -6 -n 1 -w 500 ff02::1%<ifIndex>' per interface.
 
     .PARAMETER RegistryPath
-        Peer registry file. Default: Config/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json.
+        Peer registry file. Default: PCAI_TB_REGISTRY, then the per-OS default outside the repository (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json).
 
     .PARAMETER InterfaceSource
         Test seam. Script block returning adapters (Name/InterfaceAlias, InterfaceDescription, ifIndex or

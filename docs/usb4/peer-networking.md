@@ -9,7 +9,10 @@ Keep those records separate; this controller does not qualify clinical systems.
 
 Start with [the example policy](../../Config/usb4-peer-network.example.json).
 Replace the example host, adapter MAC, peer MAC and addresses using observed
-hardware and an independently verified management path. MAC enrollment limits
+hardware and an independently verified management path. The example uses
+documentation values (RFC 7042 MACs, ULAs under `fd00:db8::/32`) and a transport
+pair from the reserved `172.31.240.0/20` pool, because the policy validator accepts
+only RFC 1918 transport addresses; no real host uses that pair. MAC enrollment limits
 the selected physical link; it is not cryptographic authentication. Use pinned
 SSH host keys or another authenticated application protocol for data access.
 Unknown peers are not automatically enrolled from banners, NTLM names or DNS.
@@ -17,6 +20,7 @@ Unknown peers are not automatically enrolled from banners, NTLM names or DNS.
 The adapter is rediscovered from its enrolled MAC on each run, so aliases and
 interface indices may change. Link-local IPv6 addresses acquire the current
 interface scope when used. The existing machine-level `thunderbolt-peers.json`
+(kept outside the repository; see the [registry location](../../Native/pcai_core/pcai_tb_cli/README.md#peer-registry-location))
 is neither replaced nor downgraded: this component uses its own explicit policy.
 
 | Mode | Behavior |

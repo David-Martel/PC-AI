@@ -21,7 +21,7 @@ Every identifier here **locates** a peer. None **authenticates** it. The identif
 
 | Identifier | Where it comes from | What it gives |
 | --- | --- | --- |
-| Registry peer id | `Config/thunderbolt-peers.json` (name, alias, `tbHostAlias`, `nodeIdHex`) | Short and hash-derived link-local and ULA addresses, registry IPv4 addresses |
+| Registry peer id | the peer registry, `thunderbolt-peers.json` (name, alias, `tbHostAlias`, `nodeIdHex`; shape in `Config/thunderbolt-peers.example.json`) | Short and hash-derived link-local and ULA addresses, registry IPv4 addresses |
 | MAC | `-MacAddress`, or `expectedPeerMacs` in the registry's `topologyLinks` | The modified EUI-64 link-local address; a filter for neighbour-cache rows |
 | Neighbour entry | IPv6 neighbour cache (CIM `MSFT_NetNeighbor`, the same source as `Find-ThunderboltPeer`) on the live USB4 interfaces | An address that was actually seen on a link, with its MAC and state |
 | Deterministic address | SHA-256 of the canonical peer name, the same derivation as Drivers | `fe80::d700:<h0>:<h1>:<h2>` and `fd00:7462:7032:d700::<h0>:<h1>:<h2>` |

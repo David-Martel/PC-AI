@@ -28,7 +28,8 @@
     Optional USB4 interface alias filter.
 
 .PARAMETER RegistryPath
-    Optional path to Config/thunderbolt-peers.json.
+    Optional path to the peer registry (thunderbolt-peers.json). Defaults to PCAI_TB_REGISTRY, then the per-OS default
+    outside the repository.
 
 .PARAMETER EvidenceTtlSeconds
     Time-to-live in seconds for lifecycle evidence before re-verification is required.
@@ -378,14 +379,11 @@ function Invoke-ThunderboltPeerLifecycle {
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($RegistryPath)) {
-        $moduleRoot = Split-Path $PSScriptRoot -Parent
-        $repoRoot   = Split-Path (Split-Path $moduleRoot -Parent) -Parent
-        $RegistryPath = Join-Path $repoRoot 'Config\thunderbolt-peers.json'
-    }
+    # -RegistryPath, then PCAI_TB_REGISTRY, then the per-OS default; never a file inside the repository.
+    $RegistryPath = (Resolve-PcaiPeerRegistryPath -ExplicitPath $RegistryPath).Path
 
     $registry = $null
-    if (Test-Path -LiteralPath $RegistryPath) {
+    if ($RegistryPath -and (Test-Path -LiteralPath $RegistryPath)) {
         $registry = Get-Content -LiteralPath $RegistryPath -Raw -Encoding UTF8 | ConvertFrom-Json
     }
 

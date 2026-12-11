@@ -60,7 +60,7 @@ param(
 
     [string]$Peer,
 
-    [string]$ConfigPath = (Join-Path $PSScriptRoot '../Config/thunderbolt-peers.json'),
+    [string]$ConfigPath,
 
     [string]$LinuxInterface,
 

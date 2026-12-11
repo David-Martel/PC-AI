@@ -567,28 +567,119 @@ public static class VigilProcessCustodyFixture {
 '@
         }
     }
-    It 'binds direct Thunderbolt SSH to its source and disables inherited proxy routing' {
+    # Protects the direct SSH transport from inherited proxy or multiplex settings.
+    # Detects reuse of a connection established without the enrolled source address.
+    # Needs a mocked SSH process. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Invoke-TbSsh.
+    It 'binds direct SSH and disables inherited proxy routing and multiplexing' {
         Mock Invoke-TbNative { 'remote reply' }
         Invoke-TbSsh -SshAlias millylaptop1 -Address '172.31.240.2' -KnownHostIdentity millylaptop1 `
             -SourceAddress '172.31.240.1' -Script 'hostname' | Should -Be 'remote reply'
         Should -Invoke Invoke-TbNative -Times 1 -ParameterFilter {
             $Arguments -contains 'HostName=172.31.240.2' -and $Arguments -contains 'HostKeyAlias=millylaptop1' -and
             $Arguments -contains 'ProxyJump=none' -and $Arguments -contains 'ProxyCommand=none' -and
+            $Arguments -contains 'ControlMaster=no' -and $Arguments -contains 'ControlPath=none' -and
+            $Arguments[-2] -ceq 'sh' -and $Arguments[-1] -ceq '-s' -and
             $Arguments -contains '-b' -and $Arguments -contains '172.31.240.1' -and
             $Arguments -contains 'StrictHostKeyChecking=yes' -and $InputText -eq 'hostname'
         }
     }
-    It 'uses the original effective host-key identity and checks the Linux return route' {
+    # Protects separately authorized LAN bootstrap transport and the existing Bash commands.
+    # Detects the direct-only SSH overrides escaping into management traffic.
+    # Needs a mocked SSH process. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Invoke-TbSsh.
+    It 'leaves the bootstrap SSH alias and its Bash entrypoint intact' {
+        Mock Invoke-TbNative { 'remote reply' }
+        Invoke-TbSsh -SshAlias millylaptop1 -Script 'hostname' | Should -Be 'remote reply'
+        Should -Invoke Invoke-TbNative -Times 1 -ParameterFilter {
+            ($Arguments -join ' ') -ceq '-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 millylaptop1 bash -s'
+        }
+    }
+    # Protects the pinned host identity and checks one direct Linux return route.
+    # Detects accepting a detached command without binding to both enrolled addresses.
+    # Needs mocked SSH config and reply. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Test-TbSshEndpoint.
+    It 'uses the pinned host key and requires a source-specific Linux return route' {
         Mock Invoke-TbNative { "hostname 192.168.50.43`r`nhostkeyalias millylaptop1`r`n" }
-        Mock Invoke-TbSsh { '{"dev":"thunderbolt0","src":"172.31.240.2"}' }
+        Mock Invoke-TbSsh { '[{"dev":"thunderbolt0","from":"172.31.240.2"}]' }
         $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
         $endpoint = Test-TbSshEndpoint -Profile $profile -RemoteInterface thunderbolt0
+        $endpoint.Verified | Should -BeTrue
         $endpoint.KnownHostIdentity | Should -Be millylaptop1
         $endpoint.SourceAddress | Should -Be '172.31.240.1'
-        $endpoint.Command | Should -Be 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ProxyJump=none -o ProxyCommand=none -b 172.31.240.1 -o HostName=172.31.240.2 -o HostKeyAlias=millylaptop1 millylaptop1'
+        $endpoint.LinuxReturnRoute.dev | Should -BeExactly 'thunderbolt0'
+        $endpoint.Command | Should -Be 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ProxyJump=none -o ProxyCommand=none -o ControlMaster=no -o ControlPath=none -b 172.31.240.1 -o HostName=172.31.240.2 -o HostKeyAlias=millylaptop1 millylaptop1'
         Should -Invoke Invoke-TbSsh -Times 1 -ParameterFilter {
             $KnownHostIdentity -eq 'millylaptop1' -and $SourceAddress -eq '172.31.240.1' -and
-            $Address -eq '172.31.240.2' -and $Script -match 'r\["dev"\]=="thunderbolt0"'
+            $Address -eq '172.31.240.2' -and $Script.Contains("ip -j -4 route get '172.31.240.1' from '172.31.240.2'")
+        }
+    }
+    # Protects direct-route verification from incomplete or routed replies across all cases.
+    # Detects accepting a gateway on the expected device or accepting an ambiguous reply.
+    # Needs mocked authenticated SSH replies. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Test-TbSshEndpoint.
+    It 'rejects a <Case> Linux return-route reply' -ForEach @(
+        @{ Case = 'gateway'; Reply = '[{"dev":"thunderbolt0","gateway":"172.31.240.3"}]' }
+        @{ Case = 'via'; Reply = '[{"dev":"thunderbolt0","via":{"addr":"172.31.240.3"}}]' }
+        @{ Case = 'non-USB4'; Reply = '[{"dev":"eth0"}]' }
+        @{ Case = 'missing'; Reply = '[]' }
+        @{ Case = 'duplicate'; Reply = '[{"dev":"thunderbolt0"},{"dev":"thunderbolt0"}]' }
+        @{ Case = 'non-array'; Reply = '{"dev":"thunderbolt0"}' }
+    ) {
+        Mock Invoke-TbNative { "hostname fixture-peer`nhostkeyalias fixture-peer`n" }
+        Mock Invoke-TbSsh { $Reply }
+        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        { Test-TbSshEndpoint -Profile $profile -RemoteInterface thunderbolt0 } | Should -Throw '*direct USB4 return route*'
+    }
+    # Protects the enrolled client and server identities of the negotiated SSH connection.
+    # Detects trusting a correct route lookup when the live SSH session uses other addresses.
+    # Needs a local POSIX sh and fake hostname/ip commands. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Test-TbSshEndpoint.
+    It 'checks <Case> socket endpoints before querying the return route' -ForEach @(
+        @{ Case = 'enrolled'; Session = '172.31.240.1 49152 172.31.240.2 22'; Accepted = $true }
+        @{ Case = 'wrong client'; Session = '192.0.2.1 49152 172.31.240.2 22'; Accepted = $false }
+        @{ Case = 'wrong server'; Session = '172.31.240.1 49152 192.0.2.2 22'; Accepted = $false }
+        @{ Case = 'missing'; Session = ''; Accepted = $false }
+    ) {
+        $shell = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $shell) { Set-ItResult -Skipped -Because 'POSIX sh is unavailable'; return }
+        Mock Invoke-TbNative { "hostname fixture-peer`nhostkeyalias fixture-peer`n" }
+        Mock Invoke-TbSsh {
+            $script:directProof = $Script
+            '[{"dev":"thunderbolt0"}]'
+        }
+        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $null = Test-TbSshEndpoint -Profile $profile -RemoteInterface thunderbolt0
+        $fixtureCommands = @'
+hostname() { printf '%s\n' millylaptop1; }
+ip() {
+    [ "$*" = '-j -4 route get 172.31.240.1 from 172.31.240.2' ] || return 99
+    printf '%s\n' '[{"dev":"thunderbolt0"}]'
+}
+'@
+        $fixtureScript = "SSH_CONNECTION='$Session'`n$fixtureCommands`n$script:directProof".Replace("`r`n", "`n")
+        $start = [Diagnostics.ProcessStartInfo]::new($shell.Source)
+        $start.ArgumentList.Add('-s')
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($start)
+        try {
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $errors = $process.StandardError.ReadToEndAsync()
+            $process.StandardInput.Write($fixtureScript)
+            $process.StandardInput.Close()
+            if (-not $process.WaitForExit(5000)) { $process.Kill($true); throw 'The POSIX SSH proof fixture timed out.' }
+            $exitCode = $process.ExitCode
+            $stdout = $output.GetAwaiter().GetResult().Trim()
+            $stderr = $errors.GetAwaiter().GetResult()
+        } finally {
+            $process.Dispose()
+        }
+        if ($Accepted) {
+            $exitCode | Should -Be 0 -Because $stderr
+            $stdout | Should -BeExactly '[{"dev":"thunderbolt0"}]'
+        } else {
+            $exitCode | Should -Be 1
+            $stdout | Should -BeNullOrEmpty
+            $stderr | Should -Match 'SSH socket endpoints do not match'
         }
     }
     It 'rejects a source-bound route through LAN' {

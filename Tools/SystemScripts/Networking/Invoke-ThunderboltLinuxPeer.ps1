@@ -48,11 +48,14 @@ function Invoke-TbSsh {
     param([string]$SshAlias, [string]$Script, [int]$TimeoutSeconds = 30,
         [string]$Address, [string]$KnownHostIdentity, [string]$SourceAddress)
     $arguments = @('-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10')
+    $remoteShell = 'bash'
     if ($Address) {
         $arguments += @('-o', "HostName=$Address", '-o', "HostKeyAlias=$KnownHostIdentity",
-            '-o', 'ProxyJump=none', '-o', 'ProxyCommand=none', '-b', $SourceAddress)
+            '-o', 'ProxyJump=none', '-o', 'ProxyCommand=none', '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+            '-b', $SourceAddress)
+        $remoteShell = 'sh'
     }
-    $arguments += @($SshAlias, 'bash', '-s')
+    $arguments += @($SshAlias, $remoteShell, '-s')
     Invoke-TbNative -FilePath 'ssh' -Arguments $arguments -InputText $Script -TimeoutSeconds $TimeoutSeconds
 }
 
@@ -322,15 +325,29 @@ function Test-TbSshEndpoint {
     if (-not $hostKey -or $hostKey -eq 'none') { $hostKey = $hostname.Trim() }
     if ($hostKey -notmatch '^[A-Za-z0-9_.:-]+$') { throw 'Unsafe effective SSH host-key identity.' }
     $script = @"
-set -euo pipefail
+set -efu
 test "`$(hostname)" = '$($Profile.expectedHostname)'
-ip -j -4 route get '$($Profile.localAddress)' | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; assert r["dev"]=="$RemoteInterface"; print(json.dumps(r))'
+IFS=' '
+set -- `${SSH_CONNECTION-}
+if [ "`$#" -ne 4 ] || [ "`$1" != '$($Profile.localAddress)' ] || [ "`$3" != '$($Profile.peerAddress)' ]; then
+    printf '%s\n' 'SSH socket endpoints do not match the enrolled USB4 address pair.' >&2
+    exit 1
+fi
+ip -j -4 route get '$($Profile.localAddress)' from '$($Profile.peerAddress)'
 "@
-    $reply = Invoke-TbSsh -SshAlias $Profile.sshAlias -Address $Profile.peerAddress -KnownHostIdentity $hostKey `
-        -SourceAddress $Profile.localAddress -Script $script | ConvertFrom-Json
+    $routes = Invoke-TbSsh -SshAlias $Profile.sshAlias -Address $Profile.peerAddress -KnownHostIdentity $hostKey `
+        -SourceAddress $Profile.localAddress -Script $script | ConvertFrom-Json -AsHashtable -NoEnumerate
+    if ($routes -isnot [array] -or $routes.Count -ne 1 -or $routes[0] -isnot [Collections.IDictionary]) {
+        throw 'Expected exactly one direct USB4 return route.'
+    }
+    $route = $routes[0]
+    if ($route['dev'] -isnot [string] -or $route['dev'] -cne $RemoteInterface -or
+        $route.Contains('gateway') -or $route.Contains('via')) {
+        throw 'Expected a direct USB4 return route on the selected Linux interface.'
+    }
     [pscustomobject]@{ Verified = $true; PeerAddress = $Profile.peerAddress; SourceAddress = $Profile.localAddress;
-        KnownHostIdentity = $hostKey; LinuxReturnRoute = $reply;
-        Command = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ProxyJump=none -o ProxyCommand=none -b $($Profile.localAddress) -o HostName=$($Profile.peerAddress) -o HostKeyAlias=$hostKey $($Profile.sshAlias)"
+        KnownHostIdentity = $hostKey; LinuxReturnRoute = [pscustomobject]$route;
+        Command = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ProxyJump=none -o ProxyCommand=none -o ControlMaster=no -o ControlPath=none -b $($Profile.localAddress) -o HostName=$($Profile.peerAddress) -o HostKeyAlias=$hostKey $($Profile.sshAlias)"
     }
 }
 

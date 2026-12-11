@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "base_commit": "2cfc27fa50078f0d940112f2a8393dfe11e86b97",
+  "hash_normalization": "SHA-256 of UTF-8 with CRLF converted to LF. Selector hashes cover complete Pester It command extents.",
+  "source_files": {
+    "Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1": "4bf33e406a8349339bbac61ea29c2389de52910c21a7a5d38baa4c2ee6d08c3c",
+    "Tests/Unit/ThunderboltLinuxPeer.Tests.ps1": "ab71eee723b297d3ebd31bf8b4df81c2b3e40de4de5978f1ac5dd9e26bf12c43",
+    "Tools/SystemScripts/Networking/README.md": "7c9c1cf2e81afab9e7a02e18fffa275eac8db16547b0f2a46d8218478b36f839"
+  },
+  "independent_review": {
+    "reviewer": "codex-p1gen9-pcai",
+    "reviewer_type": "agent",
+    "reviewed_utc": "2026-12-11",
+    "scope": "Reviewed the direct transport versus bootstrap path, actual socket pair and route validation, and the Windows and Linux POSIX fixture process custody. No live peer was contacted."
+  },
+  "reviews": [
+    {
+      "selector": "binds direct SSH and disables inherited proxy routing and multiplexing",
+      "selector_sha256": "c806c7d75f497a0175669cf421176ea2b7e6383c1444f5ec3d711ba2286d279e",
+      "disposition": "keep",
+      "scope": "Exact source bind, pinned identity, no proxy or shared transport, and POSIX shell selection on the direct command."
+    },
+    {
+      "selector": "leaves the bootstrap SSH alias and its Bash entrypoint intact",
+      "selector_sha256": "6fd2c78f83fa0ed971aac64c324375d9a0be20c78a17f5d7348835703c2d48e8",
+      "disposition": "keep",
+      "scope": "Positive control for the existing management alias and Bash command on both revisions."
+    },
+    {
+      "selector": "uses the pinned host key and requires a source-specific Linux return route",
+      "selector_sha256": "4ba36428b5f2991544214c1f0342a4852c83337404ea1fb5394e38f3dd733e28",
+      "disposition": "keep",
+      "scope": "The existing pinned host identity authenticates the bound connection and one valid route reaches Verified."
+    },
+    {
+      "selector": "rejects a <Case> Linux return-route reply",
+      "selector_sha256": "a98b3d27cdc31f8398871b7a535307ee4a20f911ea2889e21485ff95a0a761ae",
+      "disposition": "keep",
+      "scope": "All six cases preserve verification failure for incomplete, ambiguous or routed evidence. The baseline accepted each reply."
+    },
+    {
+      "selector": "checks <Case> socket endpoints before querying the return route",
+      "selector_sha256": "cbb56d488630ffab2a4b83ce282a4b1de8266231a900c31482165cbc122cc2d9",
+      "disposition": "keep",
+      "scope": "The generated POSIX script checks both negotiated addresses. Three refusal cases never query a route and the enrolled pair triggers exactly the source-specific query."
+    }
+  ],
+  "validation": {
+    "baseline_windows": "Before the source change the nine selected cases had eight failures. The management-alias positive control passed.",
+    "candidate_windows": "The Windows suite passed 83 cases. After the fixture-only portable process change, all 13 focused cases passed with no skips.",
+    "candidate_linux": "The final 13 focused cases passed on Ubuntu with POSIX sh and PowerShell using Pester 5.9.2. The shell ran only synthetic hostname and ip functions."
+  }
+}

@@ -86,7 +86,7 @@ pilot report (agent-bus thread `shared-mcp-pilot`).
 
 - **Claude Code.** Use a user-scope HTTP server with a `headersHelper`: a command that prints the request headers
   as a JSON object, so the token stays in its file and never enters `~/.claude.json`. The installed Claude Code
-  binary contains MCP `headersHelper` support, and `claude mcp add-json --help` documents `-` for JSON on stdin.
+  binary contains MCP `headersHelper` support, which the Claude Code docs describe, and `claude mcp add-json --help` documents `-` for JSON on stdin.
   **The switch itself has not been run end to end**, because agents do not edit client config while sessions run.
   So add a canary name first, confirm it in a new session, and only then replace the stdio entry. A literal
   `--header "Authorization: Bearer ..."` also works, but it stores the token in `~/.claude.json`.
@@ -105,11 +105,17 @@ pilot report (agent-bus thread `shared-mcp-pilot`).
   [Console]::Out.Write((@{ Authorization = "Bearer $value" } | ConvertTo-Json -Compress))
   ```
 
+  Per the [Claude Code MCP docs](https://code.claude.com/docs/en/mcp), the helper must print one JSON object of
+  headers. It has a 10 s timeout, runs on every connect and re-runs once on a 401 or 403. Run the commands below
+  from a plain terminal, not inside a Claude session (`add-json -` needs v2.1.327 or later), and check each result
+  with `claude mcp get <name>`. Do not pre-accept folder trust in `~/.claude.json`; user scope does not need it.
+
   Then, calling `claude.exe` directly so stdin reaches it unchanged:
 
   ```powershell
   $claude = "$HOME\.local\bin\claude.exe"
-  $helper = "pwsh -NoLogo -NoProfile -File $($HOME -replace '\\','/')/.config/shared-mcp/shared-mcp-header.ps1"
+  # Absolute paths: a user-scope helper runs with cwd ~/.claude, and the shell it uses on Windows is undocumented.
+  $helper = "$((Get-Command pwsh).Source -replace '\\','/') -NoLogo -NoProfile -File $($HOME -replace '\\','/')/.config/shared-mcp/shared-mcp-header.ps1"
   # 1. Canary: a new session should list memory-shared as connected, and mcp__memory-shared__read_graph should answer.
   '{"type":"http","url":"http://127.0.0.1:8411/mcp","headersHelper":"' + $helper + ' memory_mcp_rs"}' |
       & $claude mcp add-json --scope user memory-shared -

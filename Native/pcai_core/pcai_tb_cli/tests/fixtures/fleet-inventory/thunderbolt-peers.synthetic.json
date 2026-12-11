@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "fleetPeers": [
+    {
+      "name": "example-desktop",
+      "aliases": ["desk", "example-desktop.local"],
+      "osFamily": "windows",
+      "nodeIdHex": "7",
+      "tbHostAlias": "example-desktop-tb",
+      "sshPort": 22,
+      "sshUser": "tester",
+      "winRmPort": 5985,
+      "lanAddresses": ["192.0.2.10"],
+      "defaultShares": ["C$"]
+    },
+    {
+      "name": "example-srv",
+      "aliases": ["example-server", "srv"],
+      "osFamily": "linux",
+      "nodeIdHex": "19",
+      "tbHostAlias": "example-srv-tb",
+      "sshPort": 22,
+      "sshUser": "tester",
+      "winRmPort": 5985,
+      "lanAddresses": ["198.51.100.20"],
+      "defaultShares": []
+    },
+    {
+      "name": "example-gated",
+      "aliases": ["example-gated.lan.example.invalid"],
+      "osFamily": "windows",
+      "nodeIdHex": "10",
+      "tbHostAlias": "example-gated-tb",
+      "sshPort": 2222,
+      "sshUser": "tester",
+      "winRmPort": 5985,
+      "lanAddresses": ["192.0.2.30", "198.51.100.133", "100.127.254.9"],
+      "defaultShares": ["C$"]
+    },
+    {
+      "name": "example-roamer",
+      "aliases": [],
+      "osFamily": "windows",
+      "nodeIdHex": "c2",
+      "tbHostAlias": "example-roamer-tb",
+      "sshPort": 22,
+      "sshUser": "tester",
+      "winRmPort": 5985,
+      "lanAddresses": ["192.0.2.52"],
+      "defaultShares": ["C$"]
+    },
+    {
+      "name": "example-tb-only",
+      "aliases": [],
+      "osFamily": "windows",
+      "nodeIdHex": "11",
+      "tbHostAlias": "example-tb-only-tb",
+      "sshPort": 22,
+      "sshUser": "tester",
+      "winRmPort": 5985,
+      "lanAddresses": [],
+      "defaultShares": []
+    }
+  ]
+}

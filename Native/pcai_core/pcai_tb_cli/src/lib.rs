@@ -7,6 +7,7 @@ pub mod edge_probe;
 pub mod fabric_plan;
 pub mod handshake;
 pub mod identity;
+pub mod inventory;
 pub mod known_hosts;
 pub mod lifecycle;
 pub mod namespace_inventory;

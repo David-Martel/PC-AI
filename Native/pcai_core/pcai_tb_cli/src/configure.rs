@@ -1,7 +1,7 @@
 use crate::handshake::{discover_repair_peers, discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    compute_commutative_pairwise_ipv4, default_registry_candidates, load_peer_registry_checked,
-    repo_registry_candidates, resolve_peer_identity, ThunderboltPeerIdentity,
+    compute_commutative_pairwise_ipv4, load_peer_registry_checked, resolve_peer_identity, resolve_registry_location,
+    RegistryOrigin, ThunderboltPeerIdentity,
 };
 use crate::platform::hidden_command;
 use crate::platform::{collect_platform_snapshot, verify_live_adapter_identity, ThunderboltAdapterState};
@@ -1590,30 +1590,29 @@ pub fn install_framework_with_paths(
     })
 }
 
+/// Chooses the registry file that `install` copies to the per-OS default location.
+///
+/// The source is the `--registry` flag or `PCAI_TB_REGISTRY` and nothing else: the per-OS default is the
+/// destination, and no repository file is a source because the repository ships only an example. Returns `None`
+/// (install the binary only) when neither names a file.
+///
+/// # Errors
+///
+/// Returns an error when the named registry is missing or does not validate.
 pub fn resolve_install_registry_source(explicit_registry: Option<&Path>) -> Result<Option<PathBuf>> {
-    resolve_install_registry_source_from_candidates(
-        explicit_registry,
-        &repo_registry_candidates(),
-        &default_registry_candidates(None),
-    )
+    resolve_install_registry_source_from(resolve_registry_location(explicit_registry).as_ref())
 }
 
-fn resolve_install_registry_source_from_candidates(
-    explicit_registry: Option<&Path>,
-    repository_candidates: &[PathBuf],
-    fallback_candidates: &[PathBuf],
+fn resolve_install_registry_source_from(
+    location: Option<&crate::identity::RegistryLocation>,
 ) -> Result<Option<PathBuf>> {
-    if let Some(explicit) = explicit_registry {
-        let (_, loaded_reg_path) = load_peer_registry_checked(Some(explicit))?;
-        return Ok(loaded_reg_path.map(PathBuf::from));
-    }
-    for candidate in repository_candidates.iter().chain(fallback_candidates) {
-        if candidate.is_file() {
-            let (_, loaded_reg_path) = load_peer_registry_checked(Some(candidate))?;
-            return Ok(loaded_reg_path.map(PathBuf::from));
+    match location {
+        Some(loc) if loc.origin != RegistryOrigin::Default => {
+            let (_, loaded_reg_path) = load_peer_registry_checked(Some(&loc.path))?;
+            Ok(loaded_reg_path.map(PathBuf::from))
         }
+        _ => Ok(None),
     }
-    Ok(None)
 }
 
 pub fn install_framework(apply: bool, explicit_registry: Option<&Path>) -> Result<InstallFrameworkReport> {
@@ -1644,10 +1643,20 @@ pub fn install_framework(apply: bool, explicit_registry: Option<&Path>) -> Resul
 
     let reg_src_buf = resolve_install_registry_source(explicit_registry)?;
     let mut target_configs = Vec::new();
-    if reg_src_buf.is_some() && !home.is_empty() {
-        let hp = PathBuf::from(&home);
-        target_configs.push(hp.join(".machine").join("thunderbolt-peers.json"));
-        target_configs.push(hp.join(".config").join("pcai").join("thunderbolt-peers.json"));
+    if reg_src_buf.is_some() {
+        let xdg = env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let home_path = if home.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(&home))
+        };
+        target_configs.extend(crate::identity::default_registry_path_for(
+            home_path.as_deref(),
+            xdg.as_deref(),
+            cfg!(windows),
+        ));
     }
 
     install_framework_with_paths(&exe_path, &target_bins, reg_src_buf.as_deref(), &target_configs, apply)
@@ -1658,15 +1667,15 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    fn repo_registry_path() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.json")
+    fn example_registry_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.example.json")
     }
 
     // Protects absent-device reporting; detects vacuous success and successful
     // Apply with no present adapter. Needs fixtures only; breadcrumb: registration_preflight_actions.
     #[test]
     fn registration_absence_is_an_explicit_failed_action() {
-        let id = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&repo_registry_path())).unwrap();
+        let id = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&example_registry_path())).unwrap();
         for apply in [false, true] {
             let actions = registration_preflight_actions(&id, 0, apply, Some(&id));
             assert_eq!(actions.len(), 1);
@@ -1682,7 +1691,7 @@ mod tests {
     // registered-host impersonation. Needs fixture registry; breadcrumb: registration_preflight_actions.
     #[test]
     fn registration_apply_requires_matching_registered_os_identity() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let local = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let other = resolve_peer_identity(Some("minisforum"), None, Some(&reg)).unwrap();
         let unknown = resolve_peer_identity(Some("unregistered-machine"), None, Some(&reg)).unwrap();
@@ -1721,7 +1730,7 @@ mod tests {
 
     #[test]
     fn test_plan_and_apply_adapter_actions_enforces_metric_surfaces_failures_and_rolls_back() {
-        let reg_path = repo_registry_path();
+        let reg_path = example_registry_path();
         let adapter = ThunderboltAdapterState {
             interface_index: 23,
             interface_alias: "Ethernet 3".to_string(),
@@ -1752,7 +1761,7 @@ mod tests {
             fail_category_substring: if cfg!(target_os = "windows") {
                 "metric=5".to_string()
             } else {
-                "fd00:7462:7032::9/128".to_string()
+                "fd00:db8:1::9/128".to_string()
             },
             invocations: Mutex::new(Vec::new()),
         };
@@ -1795,7 +1804,7 @@ mod tests {
 
     #[test]
     fn test_plan_and_apply_adapter_actions_preserves_external_owner_custody() {
-        let reg_path = repo_registry_path();
+        let reg_path = example_registry_path();
         let adapter = ThunderboltAdapterState {
             interface_index: 9,
             interface_alias: "ms01-milly".to_string(),
@@ -1897,42 +1906,56 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_root);
     }
 
-    // Protects install precedence without the caller's checkout, cwd or home.
-    // Detects fallback precedence and malformed/absent explicit registry regressions.
-    // Needs private temporary files; breadcrumb: resolve_install_registry_source_from_candidates.
+    // Protects the install source rule: only --registry or PCAI_TB_REGISTRY name a source, the per-OS
+    // default is the destination, and no repository file is ever a source. Detects a regression to
+    // copying a checkout file or the default over itself, and a bad explicit file passing silently.
+    // Needs private temporary files and no process environment; breadcrumb: resolve_install_registry_source_from.
     #[test]
-    fn test_resolve_install_registry_source_hermetic_precedence_and_errors() {
+    fn test_resolve_install_registry_source_uses_only_flag_or_environment() {
+        use crate::identity::{resolve_registry_location_from, RegistryOrigin};
         let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repository.json");
-        let fallback = temp.path().join("fallback.json");
-        let explicit = temp.path().join("explicit.json");
+        let named = temp.path().join("named.json");
         let missing = temp.path().join("missing.json");
+        let home = temp.path().join("home");
+        let default_path = crate::identity::default_registry_path_for(Some(&home), None, cfg!(windows)).unwrap();
+        fs::create_dir_all(default_path.parent().unwrap()).unwrap();
         let fixture = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../Config/thunderbolt-peers.json"
+            "/../../../Config/thunderbolt-peers.example.json"
         ));
-        for path in [&repo, &fallback, &explicit] {
-            fs::write(path, fixture).unwrap();
-        }
-        let resolve = |path: Option<&Path>, repos: &[PathBuf], defaults: &[PathBuf]| {
-            resolve_install_registry_source_from_candidates(path, repos, defaults)
+        fs::write(&named, fixture).unwrap();
+        fs::write(&default_path, fixture).unwrap();
+        let locate = |flag: Option<&Path>, env_value: Option<&std::ffi::OsStr>| {
+            resolve_registry_location_from(flag, env_value, Some(&home), None, cfg!(windows))
         };
+
+        // A flag and an environment value are sources.
+        let by_flag = locate(Some(&named), None);
+        assert_eq!(by_flag.as_ref().map(|l| l.origin), Some(RegistryOrigin::Flag));
         assert_eq!(
-            resolve(None, std::slice::from_ref(&repo), std::slice::from_ref(&fallback)).unwrap(),
-            Some(repo.clone())
+            resolve_install_registry_source_from(by_flag.as_ref()).unwrap(),
+            Some(named.clone())
         );
+        let by_env = locate(None, Some(named.as_os_str()));
+        assert_eq!(by_env.as_ref().map(|l| l.origin), Some(RegistryOrigin::Environment));
         assert_eq!(
-            resolve(None, std::slice::from_ref(&missing), std::slice::from_ref(&fallback)).unwrap(),
-            Some(fallback.clone())
+            resolve_install_registry_source_from(by_env.as_ref()).unwrap(),
+            Some(named.clone())
         );
-        assert_eq!(
-            resolve(Some(&explicit), std::slice::from_ref(&repo), &[fallback]).unwrap(),
-            Some(explicit)
-        );
-        assert_eq!(resolve(None, std::slice::from_ref(&missing), &[]).unwrap(), None);
-        assert!(resolve(Some(&missing), std::slice::from_ref(&repo), &[]).is_err());
-        fs::write(&repo, "invalid JSON").unwrap();
-        assert!(resolve(None, &[repo], &[]).is_err());
+
+        // The default path is the destination, never a source, even when a valid file already sits there.
+        let by_default = locate(None, None);
+        assert_eq!(by_default.as_ref().map(|l| l.origin), Some(RegistryOrigin::Default));
+        assert_eq!(resolve_install_registry_source_from(by_default.as_ref()).unwrap(), None);
+        assert_eq!(resolve_install_registry_source_from(None).unwrap(), None);
+
+        // A missing or malformed named file is an error, not a fall-through to the default.
+        let bad_flag = locate(Some(&missing), None);
+        assert!(resolve_install_registry_source_from(bad_flag.as_ref()).is_err());
+        let bad_env = locate(None, Some(missing.as_os_str()));
+        assert!(resolve_install_registry_source_from(bad_env.as_ref()).is_err());
+        fs::write(&named, "invalid JSON").unwrap();
+        assert!(resolve_install_registry_source_from(locate(Some(&named), None).as_ref()).is_err());
     }
 
     #[test]
@@ -2052,9 +2075,9 @@ mod tests {
             &[
                 ("fe80::d700:9058:d9e:d2a7", 64),
                 ("fe80::b:19", 64),
-                ("fe80::d700:50", 64),
-                ("fd00:7462:7032:d700:0:9058:d9e:d2a7", 128),
-                ("fd00:7462:7032::50", 128),
+                ("fe80::5e:53:50", 64),
+                ("fd00:db8:1:d700:0:9058:d9e:d2a7", 128),
+                ("fd00:db8:1::50", 128),
                 ("172.31.255.22", 30),
             ],
             &["fe80::9:28"],
@@ -2167,17 +2190,17 @@ mod tests {
     // Needs: repository registry and recorded NUC state. Breadcrumb: plan_and_apply_unregister_actions.
     #[test]
     fn unregister_plan_matches_recorded_nuc_registration_and_spares_other_adapter() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let gen7 = resolve_peer_identity(Some("dtm-p1gen7"), None, Some(&reg)).unwrap();
-        for recorded in ["fe80::d700:9058:d9e:d2a7", "fe80::d700:50"] {
+        for recorded in ["fe80::d700:9058:d9e:d2a7", "fe80::5e:53:50"] {
             assert!(nuc
                 .all_link_local_addresses
                 .iter()
                 .any(|a| ipv6_addrs_equal(a, recorded)));
         }
-        for recorded in ["fd00:7462:7032:d700:0:9058:d9e:d2a7", "fd00:7462:7032::50"] {
+        for recorded in ["fd00:db8:1:d700:0:9058:d9e:d2a7", "fd00:db8:1::50"] {
             assert!(nuc.all_ula_addresses.iter().any(|a| ipv6_addrs_equal(a, recorded)));
         }
         // The NUC's recorded route table held both Gen9 ULAs on ifIndex 19 at metric 5.
@@ -2222,7 +2245,7 @@ mod tests {
     // Needs: route-table fixtures. Breadcrumb: installed_ipv6_host_routes and explicit_peers.
     #[test]
     fn unregister_finds_routes_from_the_table_or_an_explicit_peer() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let bare = hub_adapter(
@@ -2258,7 +2281,7 @@ mod tests {
     // a failed address removal as applied. Needs: recording runner. Breadcrumb: unregister Apply.
     #[test]
     fn unregister_apply_distinguishes_absent_routes_from_failed_removals() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let installed = route_table(19, &gen9.all_ula_addresses);
@@ -2306,7 +2329,7 @@ mod tests {
     // Breadcrumb: plan_and_apply_unregister_actions RouteTableRead gate.
     #[test]
     fn unreadable_route_table_refuses_unregister_on_that_adapter() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let mut runner = RecordingRunner::new(None, &[String::new()]);

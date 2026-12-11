@@ -347,7 +347,7 @@ const SSH_CONFIG_USAGE: &str = "USAGE: pcai-tb ssh-config [OPTIONS]
   --known-hosts <file>     known_hosts used by both ssh and connect (default ~/.ssh/known_hosts)
   --connect-timeout <s>    ssh ConnectTimeout, which bounds proxy + banner (default 60)
   --lan-domain <d>         Display HostName domain (default lan.dtmventures.com)
-  --registry <path>        thunderbolt-peers.json
+  --registry <path>        thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
   --include-self           Also emit the local host
   --apply                  Write the fragment (backup kept as <file>.before-pcai-<sha8>)
   --install-include        With --apply: put `Include <fragment>` at the top level of --ssh-config
@@ -402,7 +402,10 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
     anyhow::ensure!(!install_include || apply, "--install-include needs --apply");
     let (reg, reg_path) = load_peer_registry(registry.as_deref())?;
     let (Some(reg), Some(reg_path)) = (reg, reg_path) else {
-        anyhow::bail!("no thunderbolt-peers.json registry found");
+        anyhow::bail!(
+            "no thunderbolt-peers.json registry found: {}",
+            crate::identity::registry_search_order_hint()
+        );
     };
     let ssh_dir = home_dir().unwrap_or_default().join(".ssh");
     let output = output.unwrap_or_else(|| ssh_dir.join("config.d").join(FRAGMENT_NAME));
@@ -533,7 +536,7 @@ const SEED_USAGE: &str = "USAGE: pcai-tb ssh-known-hosts --seed [OPTIONS]
   --known-hosts <file>   File to read trusted keys from (repeatable; default ~/.ssh/known_hosts{,2}); --target is always read
   --target <file>        File to append to (default ~/.ssh/known_hosts)
   --fleet-paths <file>   fleet-paths.json for tailnet/LAN names (default ~/.machine/fleet-paths.json if present)
-  --registry <path>      thunderbolt-peers.json
+  --registry <path>      thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
   --apply                Append (backup kept as <file>.before-pcai-<sha8>)";
 
 /// Runs `pcai-tb ssh-known-hosts`.
@@ -567,7 +570,12 @@ pub fn run_ssh_known_hosts(args: &[String]) -> anyhow::Result<()> {
     }
     anyhow::ensure!(seed, "ssh-known-hosts needs --seed (the only mode)\n{SEED_USAGE}");
     let (reg, _) = load_peer_registry(registry.as_deref())?;
-    let reg = reg.ok_or_else(|| anyhow::anyhow!("no thunderbolt-peers.json registry found"))?;
+    let reg = reg.ok_or_else(|| {
+        anyhow::anyhow!(
+            "no thunderbolt-peers.json registry found: {}",
+            crate::identity::registry_search_order_hint()
+        )
+    })?;
     let target = target.unwrap_or_else(|| home_dir().unwrap_or_default().join(".ssh").join("known_hosts"));
     // Explicit --known-hosts files replace the defaults, as for `connect`.
     let mut all_files = if files.is_empty() {

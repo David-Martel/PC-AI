@@ -1,9 +1,10 @@
 use crate::configure::{plan_and_apply_adapter_actions, CommandRunner, PlannedAction, StdCommandRunner};
 use crate::handshake::{discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, load_peer_registry_checked,
-    local_hostname, resolve_peer_identity, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
-    Usb4LifecycleState,
+    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, ipv6_in_subnet,
+    load_peer_registry_checked, local_hostname, parse_ipv6_cidr, registry_ula_prefix, resolve_peer_identity,
+    validate_ula_prefix, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
+    Usb4LifecycleState, DEFAULT_ULA_PREFIX,
 };
 use crate::platform::{collect_platform_snapshot, PlatformThunderboltSnapshot, ThunderboltAdapterState};
 use anyhow::Result;
@@ -788,8 +789,26 @@ fn reapply_admitted_links(links: &[PeerLinkLifecycleStatus], mut reapply: impl F
 }
 
 /// Returns true if a route prefix is a default route (`0.0.0.0/0`, `::/0`) or outside PC-AI's
-/// deterministic P2P pools (`fd00:7462:7032::/48` and `172.31.240.0/20`).
+/// deterministic P2P pools (the built-in ULA prefix [`DEFAULT_ULA_PREFIX`] and `172.31.240.0/20`).
+///
+/// Use [`is_protected_default_or_non_owned_route_in`] when a registry may set its own `ulaPrefix`.
 pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
+    is_protected_default_or_non_owned_route_in(prefix, DEFAULT_ULA_PREFIX)
+}
+
+/// Returns whether a route must stay protected under the registry's ULA prefix.
+///
+/// An IPv6 route is owned only if it is a valid `/128` inside the three-hextet ULA prefix.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::lifecycle::is_protected_default_or_non_owned_route_in;
+///
+/// assert!(!is_protected_default_or_non_owned_route_in("fd00:db8::7/128", "fd00:0db8:0000"));
+/// assert!(is_protected_default_or_non_owned_route_in("fd00:db8::/64", "fd00:0db8:0000"));
+/// ```
+pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str) -> bool {
     let norm = prefix.trim().to_ascii_lowercase();
     if norm.is_empty()
         || norm == "0.0.0.0/0"
@@ -803,9 +822,16 @@ pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
     {
         return true;
     }
-    let owned_v6 = norm.starts_with("fd00:7462:7032:");
-    let owned_v4 = norm.starts_with("172.31.24") || norm.starts_with("172.31.25");
-    !(owned_v6 || owned_v4)
+    if norm.starts_with("172.31.24") || norm.starts_with("172.31.25") {
+        return false;
+    }
+    let Some(address) = norm.strip_suffix("/128").and_then(|address| address.parse().ok()) else {
+        return true;
+    };
+    if validate_ula_prefix(ula_prefix).is_err() {
+        return true;
+    }
+    !parse_ipv6_cidr(&format!("{ula_prefix}::/48")).is_ok_and(|subnet| ipv6_in_subnet(address, subnet))
 }
 
 /// Evaluates the lifecycle state for a single topology link using hardware state,
@@ -956,7 +982,7 @@ fn bound_route_adapter<'a>(
     Ok(adapter)
 }
 
-/// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in `fd00:7462:7032::/48`
+/// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in the registry's ULA prefix
 /// and pairwise `/30` or `/32` in `172.31.240.0/20`) for peers whose lifecycle state is not `Ready`,
 /// while preserving configured bridge custody, active pairs such as `dtm-p1gen7<->dtm-p1gen9`,
 /// and default routes (`0.0.0.0/0`, `::/0`).
@@ -970,6 +996,12 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 ) -> Vec<StaleRouteWithdrawalAction> {
     let mut actions = Vec::new();
     let mut active_ready_scopes: HashSet<(String, u32)> = HashSet::new();
+    let ula_prefix = registry_ula_prefix(
+        load_peer_registry_checked(registry_path)
+            .ok()
+            .and_then(|(r, _)| r)
+            .as_ref(),
+    );
 
     for pl in peer_links {
         if pl.lifecycle_state == Usb4LifecycleState::Ready && pl.canary.canary_passed && !pl.evidence.expired {
@@ -1065,7 +1097,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         for ula in &peer_id.all_ula_addresses {
             let prefix = format!("{ula}/128");
-            if is_protected_default_or_non_owned_route(&prefix) {
+            if is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
                 continue;
             }
             let cmd_summary =
@@ -1125,7 +1157,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         if let Ok(pair_v4) = compute_commutative_pairwise_ipv4(local_host_canon, &pl.peer_host) {
             let prefix = format!("{}/32", pair_v4.peer_ipv4_address);
-            if !is_protected_default_or_non_owned_route(&prefix) {
+            if !is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
                 // Only withdraw if the local adapter actually holds the stale pairwise /30 IPv4 for this disconnected peer
                 let has_stale_v4 = target_if_idx > 0
                     && adapters
@@ -1591,6 +1623,7 @@ pub async fn run_usb4_lifecycle_evaluation(
     let now = Utc::now();
     let raw_host = local_hostname();
     let (reg_opt, _) = load_peer_registry_checked(registry_path)?;
+    let route_ula_prefix = registry_ula_prefix(reg_opt.as_ref());
     let reg = reg_opt.unwrap_or(PeerRegistryFile {
         schema_version: Some(serde_json::Value::from(1)),
         ula_prefix: None,
@@ -1899,7 +1932,7 @@ pub async fn run_usb4_lifecycle_evaluation(
         && stale_route_withdrawals
             .iter()
             .filter(|w| !w.preserved)
-            .all(|w| !is_protected_default_or_non_owned_route(&w.route_prefix));
+            .all(|w| !is_protected_default_or_non_owned_route_in(&w.route_prefix, &route_ula_prefix));
 
     if let Some(error) = svc_telemetry.collection_error {
         warnings.push(error);
@@ -2949,6 +2982,89 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(is_protected_default_or_non_owned_route("192.168.50.0/24"));
         assert!(!is_protected_default_or_non_owned_route("fd00:7462:7032::1/128"));
         assert!(!is_protected_default_or_non_owned_route("172.31.241.249/32"));
+    }
+
+    // Protects the Apply boundary: only /128 routes inside the registry's own three-hextet ULA prefix count as
+    // PC-AI's, so a registry prefix can never make PC-AI withdraw a neighbouring or foreign ULA route. Detects a
+    // prefix match without the hextet boundary (fd00:db8:1 claiming fd00:db8:10::), the built-in prefix still
+    // being owned under a different registry prefix, and the default route losing protection.
+    // Needs nothing; breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_is_bounded_by_the_registry_ula_prefix() {
+        let own = "fd00:db8:1";
+        let builtin_route = format!("{DEFAULT_ULA_PREFIX}::7/128");
+        assert!(!is_protected_default_or_non_owned_route_in("fd00:db8:1::7/128", own));
+        assert!(!is_protected_default_or_non_owned_route_in(
+            "FD00:DB8:1:d700::9/128",
+            own
+        ));
+        for foreign in [
+            "fd00:db8:10::7/128",
+            "fd00:db8:2::7/128",
+            "fd00:db8::7/128",
+            builtin_route.as_str(),
+            "fd99::99/128",
+            "fe80::1/128",
+            "::/0",
+        ] {
+            assert!(
+                is_protected_default_or_non_owned_route_in(foreign, own),
+                "{foreign} must stay protected"
+            );
+        }
+        // The built-in prefix is owned only when it is the effective prefix.
+        assert!(!is_protected_default_or_non_owned_route_in(
+            &builtin_route,
+            DEFAULT_ULA_PREFIX
+        ));
+    }
+
+    // Protects withdrawal of owned host routes when Windows reports a different IPv6 spelling.
+    // Detects a text-prefix check that leaves a stale route or accepts a neighboring subnet.
+    // Needs no live adapters. Breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_matches_equivalent_ipv6_spellings() {
+        for (owned_prefix, route) in [
+            ("fd00:db8:1", "fd00:db8:1::7/128"),
+            ("fd00:0db8:0001", "fd00:db8:1::7/128"),
+            ("fd00:db8:1", "FD00:0DB8:0001:0000:0000:0000:0000:0007/128"),
+            ("fd00:db8:0", "fd00:db8::7/128"),
+            ("fd00:0:0", "fd00::7/128"),
+        ] {
+            assert!(
+                !is_protected_default_or_non_owned_route_in(route, owned_prefix),
+                "{route} must be owned by {owned_prefix}"
+            );
+        }
+        assert!(is_protected_default_or_non_owned_route_in(
+            "fd00:db8:0010::7/128",
+            "fd00:0db8:0001"
+        ));
+    }
+
+    // Protects larger or invalid IPv6 routes from stale host-route withdrawal.
+    // Detects acceptance of a non-host route or an invalid address or registry prefix.
+    // Needs no live adapters. Breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_requires_a_valid_ula_host_route() {
+        let owned_prefix = "fd00:db8:1";
+        for protected in [
+            "fd00:db8:1::7",
+            "fd00:db8:1::/48",
+            "fd00:db8:1::/64",
+            "fd00:db8:1::6/127",
+            "fd00:db8:1:not-ipv6/128",
+            "fd00:db8:1::7/129",
+        ] {
+            assert!(
+                is_protected_default_or_non_owned_route_in(protected, owned_prefix),
+                "{protected} must stay protected"
+            );
+        }
+        assert!(is_protected_default_or_non_owned_route_in(
+            "2001:db8:1::7/128",
+            "2001:db8:1"
+        ));
     }
 
     #[test]

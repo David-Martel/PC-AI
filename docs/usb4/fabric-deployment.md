@@ -15,7 +15,9 @@ An overlay registration by itself is insufficient to admit a deployment target.
 [Headscale inventory retirement](https://github.com/David-Martel/headscale-ops/pull/69)
 records removal of the hosts and lab routes. Carbon, Carbon Two and QNAP require
 separate PC-AI installation evidence before inclusion. Keep historical names and
-allocations in the [USB4 peer registry](../../Config/thunderbolt-peers.json) when
+allocations in your local USB4 peer registry (see the
+[example](../../Config/thunderbolt-peers.example.json) and
+[registry location](../../Native/pcai_core/pcai_tb_cli/README.md#peer-registry-location)) when
 needed for journal and recovery compatibility. Build each rollout target list
 from current site inventory and checkout readback. See [Linux peer operations](../../Tools/SystemScripts/Networking/README.md).
 

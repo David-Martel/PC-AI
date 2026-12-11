@@ -1059,7 +1059,7 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
   --path <list>              Restrict path classes: usb4,lan,tailnet (default: all)
   --host-key-alias <alias>   known_hosts name to verify against (default: canonical host)
   --known-hosts <file>       known_hosts file to read (repeatable; default ~/.ssh/known_hosts{,2})
-  --registry <path>          thunderbolt-peers.json
+  --registry <path>          thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
   --hint-file <path>         Last-good-path hint file; --no-hint disables hints
   --lan-domain <d>           Default lan.dtmventures.com
   --tailnet-domain <d>       Default vpn.dtmventures.com

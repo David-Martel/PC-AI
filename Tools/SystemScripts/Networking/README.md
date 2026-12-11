@@ -24,9 +24,11 @@ all writes and benchmark traffic even when `-Apply` is present. `-h` / `-help`
 display help. No report files are created automatically; output is a structured
 object that an operator may explicitly export.
 
-Supply a reviewed `-ConfigPath` whose `peers` map includes the explicit `-Peer`.
-The bundled [USB4 peer registry](../../../Config/thunderbolt-peers.json) leaves
-the `peers` map empty. Its `fleetPeers` entries describe native CLI identities.
+Supply a reviewed `-ConfigPath` whose `peers` map includes the explicit `-Peer`. Without `-ConfigPath` the
+script reads `PCAI_TB_REGISTRY`, then the per-OS default (`~/.machine/thunderbolt-peers.json` on Windows,
+`$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` and then `~/.machine/thunderbolt-peers.json` elsewhere). The real registry holds fleet addressing and is not in
+the repository; the [example registry](../../../Config/thunderbolt-peers.example.json) shows the shape with
+documentation values and leaves the `peers` map empty. Its `fleetPeers` entries describe native CLI identities.
 For a current LAN deployment, verify the hostname, SSH host key, adapter driver,
 carrier and nonconflicting routes before applying. See the
 [fleet deployment scope](../../../docs/usb4/fabric-deployment.md#fleet-deployment-scope)

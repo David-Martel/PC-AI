@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T18:40:10Z",
+  "reviewer": "codex-p1gen9-pcai",
+  "reviewerType": "independent technical agent",
+  "authorFamily": "codex",
+  "sourceBaseline": "37c18a4182255ba63fa9727e3cfc4e147f3ad555",
+  "hashConvention": "SHA-256 of UTF-8 LF source text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1": "d8a06398cd21f90ff450a5273f65040ed25c0b8fa03725655a14093e2a7cc0c6",
+    "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1": "757dfc95c96d66d3f850b239980953a91d83dd29e4afd5b3c62afddf714c76d1"
+  },
+  "selectors": [
+    {
+      "selector": "returns status with exit zero after draining a full stderr pipe",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1",
+      "sha256": "7e8147bdbbf9bd10c4568478a5de7d357fb674893201329d6e846464263a5200",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7 with Pester 5.7.1 and TestDrive. All child processes use synthetic fixture code.",
+      "detects": "A writer blocked on stderr before it can return usable stdout.",
+      "reviewScope": "Keep the successful exit and captured JSON after 128 KiB of stderr. The prior code timed out on both Windows PowerShell editions."
+    },
+    {
+      "selector": "keeps the native exit code even when stdout looks unlocked",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1",
+      "sha256": "0d1162b3d1c4e26b6904c3bd6ddfbb19e491c3d222f272ba356971005ad43897",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7 with Pester 5.7.1 and TestDrive. All child processes use synthetic fixture code.",
+      "detects": "Accepting an unlocked-looking document by erasing the failed native exit or mixing streams.",
+      "reviewScope": "Keep native exit code 7, exact stdout and the absence of retained stderr."
+    },
+    {
+      "selector": "times out the owned child and discards its partial status",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1",
+      "sha256": "453d8462de23e0ae39d0cb6d62e64659b66b814e2103f7bb6b1c268c3cb12c8e",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7 with Pester 5.7.1 and TestDrive. All child processes use synthetic fixture code.",
+      "detects": "Waiting past the deadline for the launcher or accepting stdout from an unfinished operation.",
+      "reviewScope": "Keep the partial JSON negative control. The fixture waits seven seconds and the wrapper must discard its stdout under the two-second budget."
+    },
+    {
+      "selector": "times out when a descendant holds redirected output after launcher exit",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1",
+      "sha256": "c1cc6bcafd42c0e9d2b9f29b37e9f8cb2510244f0b39d7b1923116d5d09a8e42",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Windows PowerShell 5.1 or PowerShell 7 with Pester 5.7.1 and TestDrive. All child processes use synthetic fixture code.",
+      "detects": "Treating launcher exit as completion or waiting indefinitely for inherited pipe closure.",
+      "reviewScope": "Keep the launched descendant marker, empty timeout output and elapsed-time bound. The prior code waited 7.8 to 9.3 seconds. The revised call returned in approximately two seconds on both editions. The fixture lets its descendant exit naturally."
+    }
+  ]
+}

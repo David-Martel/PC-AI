@@ -317,8 +317,6 @@ function New-PcaiTaskXml {
         [string]$EventDelay = 'PT15S',
         [string]$RepeatInterval,
         [string]$ExecutionTimeLimit = 'PT5M',
-        # Task Scheduler priority: 0 realtime, 1 high, 2-3 above normal, 4-6 normal, 7-8 below normal, 9-10 idle. 7 is its default.
-        # Health checks that must finish while the host is busy use 6 (Normal); see docs/scheduled-tasks/PRIORITY.md.
         [ValidateRange(0, 10)][int]$Priority = 7
     )
     $t = [Collections.Generic.List[string]]::new()

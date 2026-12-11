@@ -104,6 +104,77 @@ Describe 'Machine capability script safety' -Tag 'Boot', 'Unit' {
     }
 }
 
+Describe 'Local remote-management evidence' -Tag 'Boot', 'Unit' -Skip:(-not $IsWindows) {
+    BeforeEach {
+        Mock Get-ItemProperty {
+            if ($LiteralPath -like '*\Policies\*') { return [pscustomobject]@{ fDenyTSConnections = 1; UserAuthentication = 1 } }
+            if ($LiteralPath -like '*\RDP-Tcp') { return [pscustomobject]@{ PortNumber = 34567; UserAuthentication = 0; SecurityLayer = 2 } }
+            return [pscustomobject]@{ fDenyTSConnections = 0 }
+        }
+        Mock Get-CimInstance {
+            switch ($ClassName) {
+                'Win32_Service' {
+                    [pscustomobject]@{ Name = 'TermService'; State = 'Running'; ProcessId = 852; StartName = 'LOCAL_ACCOUNT_MARKER' }
+                    [pscustomobject]@{ Name = 'LMS'; State = 'Running'; ProcessId = 853 }
+                }
+                'MSFT_NetTCPConnection' {
+                    [pscustomobject]@{ State = 2; LocalPort = 34567; OwningProcess = 852; LocalAddress = '192.0.2.8' }
+                }
+            }
+        }
+    }
+
+    # Protects: local RDP and AMT hints are distinguishable from remote access.
+    # Detects: ignoring policy, probing the wrong port, or including provider identity fields.
+    # Needs: synthetic local registry, service and TCP provider data.
+    # Breadcrumb: Tools/Get-PcaiMachineCapabilities.ps1
+    It 'collects only opted-in local configuration and matching listener evidence' {
+        $json = & $script:Tool -IncludeRemoteManagement -AsJson
+        $json | Test-Json -SchemaFile $script:ReportSchema -ErrorAction Stop | Should -BeTrue
+        $remote = ($json | ConvertFrom-Json).remoteManagement
+        $remote.rdp.configuredEnabled | Should -BeFalse
+        $remote.rdp.configuredNlaRequired | Should -BeTrue
+        $remote.rdp.configuredSecurityLayer | Should -Be 2
+        $remote.rdp.configuredPort | Should -Be 34567
+        $remote.rdp.listener | Should -Be 'ServiceProcessListening'
+        $remote.rdp.remoteAuthentication | Should -Be 'NotTested'
+        $remote.intelAmt.localManagementService | Should -Be 'Running'
+        $remote.intelAmt.provisioning | Should -Be 'Unknown'
+        $remote.intelAmt.remoteReachability | Should -Be 'NotTested'
+        $json | Should -Not -Match 'LOCAL_ACCOUNT_MARKER|192\.0\.2\.8'
+        Should -Invoke Get-CimInstance -Times 1 -Exactly -ParameterFilter {
+            $ClassName -eq 'MSFT_NetTCPConnection' -and $Filter -eq 'LocalPort = 34567 AND State = 2'
+        }
+    }
+
+    # Protects: denied policy and foreign port ownership remain observable uncertainties.
+    # Detects: treating denied policy as absent or a foreign process as the RDP listener.
+    # Needs: synthetic access denial and a foreign process at the configured port.
+    # Breadcrumb: Tools/Get-PcaiMachineCapabilities.ps1
+    It 'keeps denied policy unknown and attributes a foreign listener separately' {
+        Mock Get-ItemProperty { throw [System.UnauthorizedAccessException]::new('Fixture access denied') } -ParameterFilter { $LiteralPath -like '*\Policies\*' }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ State = 2; LocalPort = 34567; OwningProcess = 991 }
+        } -ParameterFilter { $ClassName -eq 'MSFT_NetTCPConnection' }
+        $remote = (& $script:Tool -IncludeRemoteManagement).remoteManagement
+        $remote.rdp.configuredEnabled | Should -BeNullOrEmpty
+        $remote.rdp.configuredNlaRequired | Should -BeNullOrEmpty
+        $remote.rdp.configuredSecurityLayer | Should -BeNullOrEmpty
+        $remote.rdp.listener | Should -Be 'DifferentProcessListening'
+    }
+
+    # Protects: inventory and dry run stay profile-free and preserve the existing default scope.
+    # Detects: remote-management provider calls during default use or dry run.
+    # Needs: instrumented CIM and registry commands.
+    # Breadcrumb: Tools/Get-PcaiMachineCapabilities.ps1
+    It 'avoids remote-management provider reads by default and during dry run' {
+        (& $script:Tool).PSObject.Properties.Name | Should -Not -Contain 'remoteManagement'
+        (& $script:Tool -IncludeRemoteManagement -DryRun).hardwareQueried | Should -BeFalse
+        Should -Invoke Get-ItemProperty -Times 0 -Exactly
+        Should -Invoke Get-CimInstance -Times 0 -Exactly -ParameterFilter { $ClassName -in @('Win32_Service', 'MSFT_NetTCPConnection') }
+    }
+}
+
 Describe 'Machine capability fixture behavior' -Tag 'Boot', 'Unit' -Skip:(-not $IsWindows) {
     BeforeEach {
         $script:FixtureProfile = Join-Path $TestDrive 'fixture-profile.json'

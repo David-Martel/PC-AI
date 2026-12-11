@@ -31,6 +31,9 @@ Windows fleet discovery and media qualification are documented in
 [fleet capabilities](docs/windows-fleet-capabilities.md),
 [media tooling](docs/windows-media-toolchain.md), and
 [native measurement contracts](docs/windows-native-measurements.md).
+Remote Desktop diagnostics for fleet hosts (readiness, the cached Microsoft-account verifier,
+Restricted Admin and classified logon traces) are covered in
+[Windows fleet Remote Desktop diagnostics](docs/windows-fleet-rdp.md).
 Machine profiles describe expectations separately from current hardware.
 Run the following from a profile-free PowerShell 7 shell; default discovery
 does not start capture, GPU workloads, installers, or an inference server:

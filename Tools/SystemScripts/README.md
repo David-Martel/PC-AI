@@ -50,6 +50,39 @@ post-repair sync-health window.
 - `unifi_api`: UDM Windows and on-boot helper scripts required by the migrated
   UDM drive-stack task.
 
+## Bitwarden session reuse
+
+Every `bw unlock` mints a new session key and invalidates the previous one, so only the `\BW-Auto-Unlock` task should mint
+sessions; everything else reuses an unlocked one (the persisted `~\.bwdata\session.txt`, then the User `BW_SESSION`, then the
+process variable, each confirmed with `bw status`). `C-Scripts/Startup/Initialize-BitwardenSession.ps1` used to log in and
+unlock on every run. It now reuses first (`Get-ReusableBwSession`) and mints only when nothing is unlocked or `-Force` is given.
+The [startup initializer](C-Scripts/Startup/Initialize-BitwardenSession.ps1) uses the
+[credential backend](Machine/SecretBackendUtilities.ps1) to read from an admitted handle and revalidate its file identity,
+content and permissions before accepting the key. If the installed private reader is unavailable or the file fails inspection,
+the initializer checks the User and process variables. Deploy the matching credential backend with the initializer to use the
+cache from Windows PowerShell 5.1. The [private reader tests](../../Tests/Unit/BitwardenPrivateReadCompatibility.Tests.ps1)
+exercise both PowerShell editions with synthetic NTFS fixtures. The status launcher and both output streams share a 15-second
+deadline. The initializer accepts stdout only after both streams close and the launcher exits with code 0.
+The [deadline tests](C-Scripts/Startup/Tests/BitwardenStatusDeadline.Tests.ps1) and
+[review record](C-Scripts/Startup/Tests/bitwarden-status-deadline-review.json) cover full stderr, nonzero exit, a stalled launcher
+and a descendant keeping a pipe open. Those fixtures launch synthetic children without accessing Bitwarden.
+Scheduled consumers pass `-ReuseOnly`. This mode never logs in, logs out or unlocks, and exits 1 when nothing is unlocked.
+[WSL Docker startup](C-Scripts/Startup/Start-WSLDockerServices.ps1) checks immediately in Phase 5 and waits up to five seconds
+between probes. Set `-BitwardenSessionWaitSeconds` from 0 to 480 to limit when retries start. The default covers the first
+[unlock task](Machine/Register-BwAutoUnlockTask.ps1) startup delay and execution limit. An in-flight check can finish after
+the window. It can make up to three 15-second native status checks, in addition to local file, process launch and logging work.
+Registry sync uses the session in the startup process. If the window ends without a usable session, Docker startup continues
+and skips registry sync. The [consumer fixtures](C-Scripts/Startup/Tests/BitwardenConsumerReadiness.Tests.ps1) and
+[review record](C-Scripts/Startup/Tests/bitwarden-consumer-readiness-review.json) cover early and late publication, timeout
+and WhatIf using synthetic scripts.
+
+Dot-sourcing the initializer defines its functions without contacting the vault. The
+[startup Pester suite](C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1) and its
+[review record](C-Scripts/Startup/Tests/bitwarden-session-cache-review.json) cover the private cache and environment fallback.
+The shell and Python callers in dtm-claude
+(`scripts/ssh-fleet/bw-session.sh`) follow the same rule. `SecretBackendUtilities.ps1` (`Initialize-BitwardenSessionFromBackends`)
+already reuses the process session and the session file before it unlocks.
+
 ## Bitwarden archive maintenance
 
 `Machine/Update-BwArchive.ps1` is the canonical archive entrypoint; the installed
@@ -119,6 +152,19 @@ old task's disabled setting during replacement. The [task tests](../../Tests/Uni
 cover the wait, vault selection, failed signature, preview, and rollback gates
 with synthetic inputs.
 
+## Fleet Remote Desktop tooling
+
+[MachineCredentials.psm1](Machine/MachineCredentials.psm1), its
+[profile wrappers](Machine/MachineCredentials.Profile.ps1) and the
+[readiness probe](Machine/RdpReadinessProbe.ps1) diagnose fleet Remote Desktop over SSH: they
+check host readiness and the cached Microsoft-account verifier, toggle Restricted Admin and
+classify failed logons. They do not write `TERMSRV/*` credentials or `.rdp` files; the
+headscale-ops fleet RDP client (`fleet/fleet-access/README.md` there) owns those. The
+machine-local `rdp-credentials.json` is never committed. Start from the
+[example](Machine/rdp-credentials.example.json). The deploy steps and troubleshooting table are
+in [Windows fleet Remote Desktop diagnostics](../../docs/windows-fleet-rdp.md).
+Tests: [MachineRdpTooling.Tests.ps1](../../Tests/Unit/MachineRdpTooling.Tests.ps1).
+
 ## Credential backend code and custody
 
 The [backend helper](Machine/SecretBackendUtilities.ps1) and
@@ -127,10 +173,11 @@ extracts the existing pair from source commit
 `900a5330f6f977bb56d5e5ebff8c9bda5d3a97d2`; it does not integrate the other
 work in the fleet-runtime draft.
 
-Install/deploy only reviewed code. Reconcile the two-file
+Install/deploy only reviewed code. Reconcile the
 [source manifest](Machine/managed-files.json) with the installed manifest;
 preserve unrelated managed files, private configuration and active consumers.
-Do not replace a broader installed manifest with this two-file list. There is
+Do not replace a broader installed manifest with this list. It also names the
+[fleet RDP tooling](#fleet-remote-desktop-tooling) files. There is
 no separate build command: PowerShell loads source and compiles its inline
 interop when needed. Run a passive import with:
 

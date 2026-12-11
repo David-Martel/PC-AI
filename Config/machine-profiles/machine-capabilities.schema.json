@@ -14,6 +14,32 @@
         "driver": { "type": "object", "required": ["state", "version", "provider", "signed"], "properties": { "state": { "enum": ["CurrentDeviceDriverReported", "HistoricalOrDisconnected", "UnknownOrProblem", "DriverVersionMismatch"] }, "version": { "type": ["string", "null"] }, "provider": { "type": ["string", "null"] }, "signed": { "type": ["boolean", "null"] } } } } } },
     "providers": { "type": "array", "items": { "type": "object", "required": ["kind", "source", "status", "instanceCount", "workloadValidation", "error", "interpretation"], "properties": { "status": { "enum": ["Supported", "SupportedNoInstances", "Unknown", "Unsupported"] }, "workloadValidation": { "const": "Unknown" }, "instanceCount": { "type": ["integer", "null"] } } } },
     "queryProvenance": { "type": "array", "minItems": 12 }, "gpuCapabilities": { "type": "object" },
+    "remoteManagement": {
+      "type": "object", "required": ["rdp", "intelAmt"], "additionalProperties": false,
+      "properties": {
+        "rdp": {
+          "type": "object", "additionalProperties": false,
+          "required": ["configuredEnabled", "configuredNlaRequired", "configuredSecurityLayer", "configuredPort", "policyKey", "service", "listener", "remoteReachability", "remoteAuthentication"],
+          "properties": {
+            "configuredEnabled": { "type": ["boolean", "null"] },
+            "configuredNlaRequired": { "type": ["boolean", "null"] },
+            "configuredSecurityLayer": { "type": ["integer", "null"], "minimum": 0, "maximum": 2 },
+            "configuredPort": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },
+            "policyKey": { "enum": ["Read", "Absent", "Unknown"] },
+            "service": { "enum": ["Running", "Stopped", "Absent", "Unknown"] },
+            "listener": { "enum": ["ServiceProcessListening", "DifferentProcessListening", "NotListening", "Unknown"] },
+            "remoteReachability": { "const": "NotTested" }, "remoteAuthentication": { "const": "NotTested" }
+          }
+        },
+        "intelAmt": {
+          "type": "object", "required": ["localManagementService", "provisioning", "remoteReachability"], "additionalProperties": false,
+          "properties": {
+            "localManagementService": { "enum": ["Running", "Stopped", "Absent", "Unknown"] },
+            "provisioning": { "const": "Unknown" }, "remoteReachability": { "const": "NotTested" }
+          }
+        }
+      }
+    },
     "expectedHardware": { "type": "array" }, "statedPowerPath": { "type": ["object", "null"] },
     "powerObservation": { "type": "object", "required": ["wholePcInputWatts", "inputVoltageVolts", "usbPdNegotiation", "source"], "properties": { "wholePcInputWatts": { "type": "null" }, "inputVoltageVolts": { "type": "null" }, "usbPdNegotiation": { "const": "Unknown" }, "source": { "type": "string" } }, "additionalProperties": false },
     "buildPolicy": { "type": "object", "required": ["configuredMaxNativeBuildJobs", "recommendedNativeBuildJobs", "applied", "source"], "properties": { "configuredMaxNativeBuildJobs": { "type": ["integer", "null"], "minimum": 1, "maximum": 64 }, "recommendedNativeBuildJobs": { "type": ["integer", "null"], "minimum": 1, "maximum": 64 }, "applied": { "const": false } } },

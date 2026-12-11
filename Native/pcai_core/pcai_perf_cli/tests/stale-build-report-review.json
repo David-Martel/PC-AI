@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "450540d1a2326f83bff8deaf9f8a55a8db54f251",
+  "hashConvention": "SHA-256 over UTF-8 LF text. Selector spans include rationale, attributes, closing brace and final LF.",
+  "reviewer": "/root/rust_review",
+  "reviewerType": "independent technical agent",
+  "reviewedAtUtc": "2026-12-10T20:04:37Z",
+  "sourceBindings": {
+    "src/main.rs": "e5b753e6215ddc307cf27f53898bef4bc2120c2b525ac6943d08c4da06718f9a",
+    "src/stale_build_report.rs": "5c22d57dbdf896215204769658d0e44b3da0c7acac86448ec9f5324dd8234a4c",
+    "tests/stale_build_report.rs": "2aaeb6421f0c1eb6724f6d516152fc2e67e181f6c84a1fa5c54549d9eeded9c2"
+  },
+  "selectors": [
+    {
+      "selector": "measures_the_selected_tracked_workspace_and_refuses_escape_paths",
+      "sha256": "790f87a2eefc8a6e34c903e119e75958e5072df2214a2d1b1e20dd902f0ec5fc",
+      "disposition": "keep",
+      "reviewScope": "Verifies the output for exactly one nested workspace and checks the rooted path, parent segment, untracked manifest and Windows drive component refusal cases."
+    },
+    {
+      "selector": "reports_old_ignored_output_and_preserves_the_payload",
+      "sha256": "48f286aa1f2f5fc6e6b908d37b1a621a95499d0c171045285d9d3908bf651775",
+      "disposition": "keep",
+      "reviewScope": "Positive control fixes the checkout and artifact ages, checks the JSON schema and logical size, and verifies the fixture payload survives."
+    },
+    {
+      "selector": "reports_recent_output_and_refuses_tracked_target_content",
+      "sha256": "9150936ccd6ad59693c7e9dcf52a10915355a717391a29fe92f08dd561683ca3",
+      "disposition": "keep",
+      "reviewScope": "Verifies recent output and indexed artifacts take their own outcomes. Windows verifies a tracked file with an index casing distinct from the directory spelling."
+    },
+    {
+      "selector": "rejects_apply_and_nested_repository_paths_without_output",
+      "sha256": "923f58bc4c41c400ec59c74299171d167b06d1aa3e4cc00347ba6e0d09aa3fc5",
+      "disposition": "keep",
+      "reviewScope": "Verifies the precise usage and exact checkout errors, exit codes and empty standard output."
+    },
+    {
+      "selector": "refuses_redirected_descendants_and_preserves_the_external_sentinel",
+      "sha256": "0913b22dd1d527f45f196e38e93ab14175fc287391982c7eb081868d4b3d132f",
+      "disposition": "keep",
+      "reviewScope": "Exercises a real junction or symlink. Both the target walk and explicit workspace route refuse it, and the external sentinel survives."
+    }
+  ],
+  "validation": {
+    "baseline": "The old runner rejected stale-build-report before reaching the fixture. The first report-only implementation rejected --workspace in the nested positive control.",
+    "windows": "Nextest 10 passed, 0 failed or skipped. Real NTFS junction and case-variant index cases exercised.",
+    "ubuntuWsl": "Cargo test 10 passed, 0 failed or skipped. Real Unix symlink case exercised. Package Clippy finished with warnings treated as errors."
+  }
+}

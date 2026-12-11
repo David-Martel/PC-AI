@@ -348,6 +348,18 @@ Useful commands when boot, sync, or UI responsiveness is unhealthy:
 - `Tools\Test-ProcessLassoBootSafety.ps1`
 - `Tools\Collect-DrivePerformanceSyncRisk.ps1 -SinceMinutes 240`
 
+Useful commands when Windows Hello, passkeys or time sync misbehave (see
+[Windows Hello and passkey diagnostics](docs/windows-hello-passkey-diagnostics.md)):
+
+- `Tools\Test-HardwareHealth.ps1` (ESS state, VSM enrolment gap, decoded NGC failures)
+- `Tools\Invoke-PasskeyProbe.ps1 -Label <factor>` (interactive desktop only; `-DryRun` first)
+- `Tools\Get-SecureDeviceState.ps1` (ACPI SDEV, SECUREDEVICE caps, live filters, Lenovo EWBS)
+- `Tools\Find-WindowsErrorText.ps1 <HRESULT>`
+- `Tools\Test-TimeSync.ps1`
+
+Do not delete the Hello (NGC) container to fix a passkey failure until the
+evidence points at the container: it destroys every stored passkey.
+
 Service endpoints:
 
 - pcai-inference: `http://127.0.0.1:8080/health` and `/v1/models`

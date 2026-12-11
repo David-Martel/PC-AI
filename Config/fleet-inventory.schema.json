@@ -1,0 +1,811 @@
+{
+  "$defs": {
+    "AllowedService": {
+      "description": "A service a jump route may carry. `wake` is listed only so the validator can reject it: a\nWake-on-LAN packet is layer 2 and cannot cross a jump host.",
+      "enum": [
+        "ssh",
+        "smb",
+        "rdp",
+        "winrm",
+        "agentbus",
+        "iperf",
+        "https",
+        "wake"
+      ],
+      "type": "string"
+    },
+    "Gateway": {
+      "additionalProperties": false,
+      "description": "A gateway whose MAC proves the host is on a home network.",
+      "properties": {
+        "address": {
+          "description": "Gateway IP address.",
+          "type": "string"
+        },
+        "mac": {
+          "description": "Gateway MAC, six hex octets separated by `:` or `-`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Short label, unique in the file.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "probePorts": {
+          "description": "TCP ports used to confirm the gateway answers.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "mac"
+      ],
+      "type": "object"
+    },
+    "Host": {
+      "additionalProperties": false,
+      "description": "One fleet host.",
+      "properties": {
+        "aliases": {
+          "description": "Other names the host answers to.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hostKind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the host is. `wsl` needs `parentHost`."
+        },
+        "identity": {
+          "$ref": "#/$defs/Identity",
+          "description": "Host-key and certificate identity."
+        },
+        "name": {
+          "description": "Canonical host name, unique (with the aliases) across the file, case-insensitively.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OsFamily"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Operating-system family."
+        },
+        "parentHost": {
+          "description": "The inventory host that runs this VM or WSL distribution.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routes": {
+          "description": "Routes, resolved in ascending `priority` for the current location.",
+          "items": {
+            "$ref": "#/$defs/Route"
+          },
+          "type": "array"
+        },
+        "services": {
+          "$ref": "#/$defs/Services",
+          "default": {},
+          "description": "Service ports."
+        },
+        "shell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shell"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Login shell."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Operational state; `active` when omitted."
+        },
+        "user": {
+          "description": "Default login user.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wake"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Wake-on-LAN: the MACs to wake and the broadcast networks to send from."
+        },
+        "wslDistro": {
+          "description": "WSL distribution name, for `hostKind: wsl` only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "identity",
+        "routes"
+      ],
+      "type": "object"
+    },
+    "HostKind": {
+      "description": "What a host is.",
+      "oneOf": [
+        {
+          "const": "baremetal",
+          "description": "A physical machine.",
+          "type": "string"
+        },
+        {
+          "const": "vm",
+          "description": "A virtual machine; give `parentHost`.",
+          "type": "string"
+        },
+        {
+          "const": "wsl",
+          "description": "A WSL distribution; requires `parentHost`, may give `wslDistro`.",
+          "type": "string"
+        },
+        {
+          "const": "nas",
+          "description": "A storage appliance.",
+          "type": "string"
+        }
+      ]
+    },
+    "HostStatus": {
+      "description": "Operational state of a host.",
+      "oneOf": [
+        {
+          "const": "active",
+          "description": "In normal use (the default when `status` is omitted).",
+          "type": "string"
+        },
+        {
+          "const": "degraded",
+          "description": "Usable but unreliable, for example a failing disk.",
+          "type": "string"
+        },
+        {
+          "const": "retiring",
+          "description": "Being taken out of the fleet.",
+          "type": "string"
+        }
+      ]
+    },
+    "Identity": {
+      "additionalProperties": false,
+      "description": "SSH host-key and certificate identity of a host.",
+      "properties": {
+        "hostKeyAlias": {
+          "description": "The `HostKeyAlias` that pins this host's key in `known_hosts`, unique across hosts.",
+          "type": "string"
+        },
+        "hostKeyFingerprints": {
+          "description": "Expected SSH host-key fingerprints as `SHA256:<43 base64 characters>`. Optional: the pin\nitself lives in `known_hosts`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rdpCertThumbprint": {
+          "description": "Thumbprint of the host's RDP certificate (40 or 64 hex digits).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usb4NodeId": {
+          "description": "Node id (hex) that derives this host's deterministic USB4 addresses in the Thunderbolt registry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "hostKeyAlias"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "description": "Where a route applies. Home and away are told apart by the policy's gateway MACs.",
+      "oneOf": [
+        {
+          "const": "home",
+          "description": "On a known home network.",
+          "type": "string"
+        },
+        {
+          "const": "away",
+          "description": "Anywhere else.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Both. May not be combined with `home` or `away` in one list.",
+          "type": "string"
+        }
+      ]
+    },
+    "LocationDetection": {
+      "additionalProperties": false,
+      "description": "Home/away detection settings.",
+      "properties": {
+        "gateways": {
+          "default": [],
+          "description": "Gateways that mean home. Required as soon as any route is limited to `home` or `away`.",
+          "items": {
+            "$ref": "#/$defs/Gateway"
+          },
+          "type": "array"
+        },
+        "method": {
+          "$ref": "#/$defs/LocationMethod",
+          "description": "Detection method."
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "type": "object"
+    },
+    "LocationMethod": {
+      "description": "How location is detected. `/1` knows one method.",
+      "oneOf": [
+        {
+          "const": "gateway-mac",
+          "description": "Home when the MAC of the on-link default gateway equals one of `gateways[].mac`; away otherwise.\nThe subnet alone never proves home, because a hotel LAN can reuse the same range.",
+          "type": "string"
+        }
+      ]
+    },
+    "OsFamily": {
+      "description": "Operating-system family of a host.",
+      "oneOf": [
+        {
+          "enum": [
+            "windows",
+            "linux"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Appliances such as a router or NAS.",
+          "type": "string"
+        }
+      ]
+    },
+    "PeerLink": {
+      "additionalProperties": false,
+      "description": "A cabled point-to-point link between two hosts. USB4 is a mesh, not a bus: a host may probe a\n`usb4` route only when it is an end of a declared link. Ends are canonical host names, and each\nhost must carry `identity.usb4NodeId`, so a link never depends on an adapter index or interface name.\nMulti-hop paths through the mesh are not inferred; declare each link.",
+      "properties": {
+        "a": {
+          "description": "One end: a host name or alias.",
+          "type": "string"
+        },
+        "b": {
+          "description": "The other end: a host name or alias.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Label of the link, unique in the file.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PeerLinkKind",
+          "description": "Link kind."
+        },
+        "notes": {
+          "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "a",
+        "b"
+      ],
+      "type": "object"
+    },
+    "PeerLinkKind": {
+      "description": "Kind of a point-to-point link between two hosts.",
+      "oneOf": [
+        {
+          "const": "usb4",
+          "description": "A cabled USB4/Thunderbolt link. Windows and Linux hosts may be on either end.",
+          "type": "string"
+        }
+      ]
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "description": "File-wide policy.",
+      "properties": {
+        "location": {
+          "$ref": "#/$defs/LocationDetection",
+          "description": "How home is told from away."
+        },
+        "probeBudgetMs": {
+          "description": "Time budget for one reachability probe, in milliseconds (50 to 10000).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routeOrderDefault": {
+          "$ref": "#/$defs/RouteOrder",
+          "description": "Default route order per location. Used to give routes their priorities (the importer does);\neach route's own `priority` is what resolution follows."
+        }
+      },
+      "required": [
+        "routeOrderDefault",
+        "probeBudgetMs",
+        "location"
+      ],
+      "type": "object"
+    },
+    "Route": {
+      "additionalProperties": false,
+      "description": "One way to reach a host.",
+      "properties": {
+        "address": {
+          "description": "DNS name or IP literal. For `jump`, the target as seen from the jump host. May be omitted for `usb4` only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allowedServices": {
+          "description": "Jump routes only: services that may use this route. Empty means `ssh` only. `wake` is rejected.",
+          "items": {
+            "$ref": "#/$defs/AllowedService"
+          },
+          "type": "array"
+        },
+        "bandwidthMbps": {
+          "description": "Expected bandwidth of the path in Mbit/s, for tools that choose by throughput rather than latency.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/RouteKind",
+          "description": "Kind of path."
+        },
+        "l2Domain": {
+          "description": "Layer-2 domain (switch or bridge) label; two routes with the same label share a switch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locations": {
+          "default": [
+            "any"
+          ],
+          "description": "Where the route applies. Defaults to `any`.",
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "description": "Lower is tried first. Unique among a host's routes whose locations overlap.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "probe": {
+          "description": "Name or address whose reachability gates this route, when that differs from `address`.\nExample: a host's LAN address on another subnet is used only while its own LAN name answers.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "services": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Services"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-route service ports that replace the host's own when this route is used."
+        },
+        "tailnetFirstReason": {
+          "description": "Explicit override that lets a tailnet route outrank a LAN-family route. Present and non-blank,\nor the tailnet may not rank ahead of the LAN.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetPort": {
+          "description": "Jump routes only: the target port as seen from the jump host, when it is not the service's own.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "viaHost": {
+          "description": "Jump routes only: the inventory host to go through. It is the identity of the hop; `address` is\nwhere the target sits from that host. The chain must be acyclic and at most 3 hops deep.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vlan": {
+          "description": "VLAN or network segment label, so a resolver can prefer the same segment over a routed path.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "priority"
+      ],
+      "type": "object"
+    },
+    "RouteKind": {
+      "description": "The kind of path a route describes. The kind decides how a later resolver dials it and where it\nsits in the default order.",
+      "oneOf": [
+        {
+          "const": "usb4",
+          "description": "Point-to-point USB4/Thunderbolt link. The address is derived from the Thunderbolt registry, so it may be omitted.",
+          "type": "string"
+        },
+        {
+          "const": "lan",
+          "description": "Ordinary wired or Wi-Fi LAN.",
+          "type": "string"
+        },
+        {
+          "const": "lan10g",
+          "description": "The 10 GbE LAN segment, preferred over the ordinary LAN when it answers.",
+          "type": "string"
+        },
+        {
+          "const": "iot",
+          "description": "The IoT VLAN.",
+          "type": "string"
+        },
+        {
+          "const": "tailnet",
+          "description": "Tailnet (Tailscale/headscale). A fallback only, unless a route carries `tailnetFirstReason`.",
+          "type": "string"
+        },
+        {
+          "const": "jump",
+          "description": "Reach the host through another inventory host. `address` names that host.",
+          "type": "string"
+        },
+        {
+          "const": "cloudflare-tunnel",
+          "description": "A Cloudflare tunnel hostname.",
+          "type": "string"
+        }
+      ]
+    },
+    "RouteOrder": {
+      "additionalProperties": false,
+      "description": "Default order of route kinds per location, first dialled first (owner ruling 2026-12-10).",
+      "properties": {
+        "away": {
+          "description": "Away: `usb4` if cabled, then the direct tailnet first, then `jump` and `cloudflare-tunnel`.\nBare LAN names are not tried away from home, so no LAN kind may appear here.",
+          "items": {
+            "$ref": "#/$defs/RouteKind"
+          },
+          "type": "array"
+        },
+        "home": {
+          "description": "At home: `usb4`, the same-segment LAN (`lan10g` before `lan`), the routed LAN (`iot`), `jump`,\nand the tailnet last, a fallback only.",
+          "items": {
+            "$ref": "#/$defs/RouteKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "home",
+        "away"
+      ],
+      "type": "object"
+    },
+    "Service": {
+      "additionalProperties": false,
+      "description": "Ports of one service.",
+      "properties": {
+        "expectedHubIdentity": {
+          "description": "`agentbus` only: the hub identity `/health` must report before the route is used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "healthPath": {
+          "description": "`agentbus` only: health path, starting with `/`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Free-form notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pin": {
+          "description": "`https` only: pinned certificate or key digest (`sha256:` plus 64 hex digits).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ports": {
+          "description": "TCP ports, primary first. Never empty, never 0.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "scheme": {
+          "description": "`agentbus` only: `http` or `https`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serverName": {
+          "description": "`https` only: TLS server name to verify.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "description": "`rdp` only: login user for the launcher.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "When set, the service is reachable only over these route kinds (the agent-bus hub is tailnet-only).",
+          "items": {
+            "$ref": "#/$defs/RouteKind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ports"
+      ],
+      "type": "object"
+    },
+    "Services": {
+      "additionalProperties": false,
+      "description": "Per-service ports. A fixed set of services keeps the JSON field order stable.",
+      "properties": {
+        "agentbus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "https": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "iperf": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rdp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "smb": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ssh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "winrm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Service"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Shell": {
+      "description": "Login shell of a host, for launchers that build command lines.",
+      "enum": [
+        "pwsh",
+        "bash",
+        "sh"
+      ],
+      "type": "string"
+    },
+    "Wake": {
+      "additionalProperties": false,
+      "description": "Wake-on-LAN settings. The packet is layer 2, so it is sent on the segment the target is on and can\nnever be relayed through a jump host.",
+      "properties": {
+        "broadcastCidrs": {
+          "description": "Broadcast networks (CIDR) to send the magic packet on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "macs": {
+          "description": "MACs to wake, six hex octets separated by `:` or `-`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "macs"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The whole inventory file.",
+  "properties": {
+    "$schema": {
+      "description": "Editor hint; the path or URL of the JSON Schema.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "hosts": {
+      "description": "The hosts.",
+      "items": {
+        "$ref": "#/$defs/Host"
+      },
+      "type": "array"
+    },
+    "peerLinks": {
+      "description": "Cabled point-to-point links (USB4). A host with a `usb4` route must be an end of one.",
+      "items": {
+        "$ref": "#/$defs/PeerLink"
+      },
+      "type": "array"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy",
+      "description": "File-wide policy."
+    },
+    "schema": {
+      "description": "Must be `pcai.fleet-inventory/1`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "policy",
+    "hosts"
+  ],
+  "title": "Inventory",
+  "type": "object"
+}

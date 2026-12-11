@@ -1,1 +1,1 @@
-{"version":1,"files":["SecretBackendUtilities.ps1","SecretsTier.psm1"]}
+{"version":1,"files":["SecretBackendUtilities.ps1","SecretsTier.psm1","Unlock-BwVault.ps1","MachineCredentials.psm1","MachineCredentials.Profile.ps1","RdpReadinessProbe.ps1","rdp-credentials.example.json"]}

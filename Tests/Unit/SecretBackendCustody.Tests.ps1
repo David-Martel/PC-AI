@@ -508,18 +508,20 @@ try{
         $observed.Provisioned|Should -BeFalse
         $observed.EnvironmentUnchanged|Should -BeTrue
     }
-    # Protects: declares exactly the reviewed two sibling managed sources.
-    # Detects: Unexpected provisioning, provider access, value disclosure or fabricated readiness would violate the passive/no-change contract.
+    # Protects: declares exactly the reviewed sibling managed sources: the two credential-backend files first, then the
+    #   fleet RDP tooling (Unlock-BwVault.ps1 dependency, MachineCredentials module, profile wrappers, readiness probe and
+    #   the manifest example; docs/windows-fleet-rdp.md). The machine-local rdp-credentials.json must never be listed.
+    # Detects: an unreviewed file added to the deployable payload, a listed file missing from the repo, or the private
+    #   RDP manifest (Bitwarden item IDs, account names) becoming a managed, copied file.
     # Needs: Windows x64 NTFS, Pester 5.7, isolated synthetic fixtures; no live provider or hardware.
-    # Breadcrumb: Tools/SystemScripts/Machine/SecretsTier.psm1 and SecretBackendUtilities.ps1: passive import/custody contract
-    It 'declares exactly the reviewed two sibling managed sources' {
+    # Breadcrumb: Tools/SystemScripts/Machine/managed-files.json; SecretsTier.psm1, SecretBackendUtilities.ps1, MachineCredentials.psm1
+    It 'declares exactly the reviewed sibling managed sources and never the private RDP manifest' {
         $manifestPath = Join-Path (Split-Path -Parent $helperPath) 'managed-files.json'
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
         @($manifest.PSObject.Properties.Name | Sort-Object) -join ',' | Should -BeExactly 'files,version'
         $manifest.version | Should -Be 1
-        @($manifest.files).Count | Should -Be 2
-        $manifest.files[0] | Should -BeExactly 'SecretBackendUtilities.ps1'
-        $manifest.files[1] | Should -BeExactly 'SecretsTier.psm1'
+        @($manifest.files) -join ',' | Should -BeExactly 'SecretBackendUtilities.ps1,SecretsTier.psm1,Unlock-BwVault.ps1,MachineCredentials.psm1,MachineCredentials.Profile.ps1,RdpReadinessProbe.ps1,rdp-credentials.example.json'
+        $manifest.files | Should -Not -Contain 'rdp-credentials.json'
         foreach ($name in $manifest.files) { Test-Path -LiteralPath (Join-Path (Split-Path -Parent $helperPath) $name) -PathType Leaf | Should -BeTrue }
     }
     # Protects: imports the actual sibling module without provisioning or changing process credentials and exposes the intended contract.

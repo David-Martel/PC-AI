@@ -196,3 +196,39 @@ fn seed_dry_run_changes_nothing_and_apply_appends_with_backup() {
         .collect();
     assert_eq!(backups.len(), 1);
 }
+
+// Protects: a key trusted for a fleet LAN address is attributed to its registered owner.
+// Detects: stale registry ownership transferring the Gen7 or NUC key to the wrong canonical alias.
+// Needs: the built binary, the shipped registry, and a synthetic key in a temporary known_hosts.
+// Breadcrumb: Config/thunderbolt-peers.json fleetPeers, src/ssh_config.rs run_ssh_known_hosts.
+#[test]
+fn seed_maps_gen7_and_nuc_addresses_to_their_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("known_hosts");
+    let fleet_paths = dir.path().join("fleet-paths.json");
+    std::fs::write(&fleet_paths, r#"{"hosts":{}}"#).unwrap();
+    let key = "AAAAC3NzaC1lZDI1NTE5AAAAIKcqBcL2QRda5FZNlrf/HPmsqqc4IduxylOm4LQww5+A";
+
+    for (address, owner) in [("10.10.15.38", "dtm-p1gen7"), ("192.168.1.169", "dtm-super-nuc")] {
+        let original = format!("{address} ssh-ed25519 {key}\n");
+        std::fs::write(&target, &original).unwrap();
+        let output = pcai_tb(&[
+            "ssh-known-hosts",
+            "--seed",
+            "--registry",
+            registry().to_str().unwrap(),
+            "--target",
+            target.to_str().unwrap(),
+            "--known-hosts",
+            target.to_str().unwrap(),
+            "--fleet-paths",
+            fleet_paths.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let additions = plan["additions"].as_array().unwrap();
+        assert_eq!(additions.len(), 1, "{plan}");
+        assert_eq!(additions[0]["host"], owner, "key at {address}: {plan}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+    }
+}

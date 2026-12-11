@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-10T18:40:29Z",
+  "reviewer": "pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "authorFamily": "codex",
+  "sourceBaseline": "37c18a4182255ba63fa9727e3cfc4e147f3ad555",
+  "hashConvention": "SHA-256 of UTF-8 LF source text and the exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1": "d8a06398cd21f90ff450a5273f65040ed25c0b8fa03725655a14093e2a7cc0c6",
+    "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1": "0ac34cd84d5804e37a92189032ccb5ac44766c6a191057b41d30ff49fcaee6fc",
+    "Tools/SystemScripts/Machine/SecretBackendUtilities.ps1": "8a8b5e69a278acd4e2562ebe45d9bf4767f4c9582a17f8c24fa1f466c35b6f2d"
+  },
+  "selectors": [
+    {
+      "selector": "Get-ReusableBwSession prefers the session file, then the User variable, then the process variable",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "8a6ace82bf134d61b68c44505bd243db8f6bcfec1a95e504ba24e8789ea43d04",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Checking candidates out of priority order or stopping after a locked source.",
+      "reviewScope": "Keep order and fallback assertions for all three successful candidate sources."
+    },
+    {
+      "selector": "Get-ReusableBwSession returns nothing when every candidate is locked (positive control)",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "fbbf0bd76b3a81d565619ed276a59ebbfff9c05501f0235d098b33a5ed182f2e",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Returning a candidate without an unlocked status.",
+      "reviewScope": "Keep the all-locked control alongside the affirmative candidate-selection tests."
+    },
+    {
+      "selector": "a directory in place of the session file is skipped and the next candidate is still validated",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "c160bc241286caa4c30d72bdac7c8488640882293cea4bd711259afd4aceb1bc",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Invoking the reader on a directory or missing the valid environment session.",
+      "reviewScope": "Keep the no-reader-call assertion and the successful environment fallback."
+    },
+    {
+      "selector": "continues candidate fallback when the session-file probe is denied",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "ba95209553ee655295c4aafaf1305e59fcb6f24a1a46f3c945f9faf906026a63",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "A terminating path error escaping before a valid User session is checked.",
+      "reviewScope": "The original probe raised the synthetic UnauthorizedAccessException. Keep the positive User candidate and exactly one status check."
+    },
+    {
+      "selector": "an unreadable (locked) session file is skipped and the next candidate is still validated",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "e8ab3eaf1c3d9c9e797fe4cce7eb3f0ec6542be7c776652e170f0b3051c921dd",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "An exclusive share lock preventing all candidate evaluation.",
+      "reviewScope": "Keep the real exclusive file handle so ordinary readable-file behavior cannot satisfy the negative case."
+    },
+    {
+      "selector": "a session file that fails the private-input check is never probed or returned",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "e1fb32a9acaee2f6571ac41aa1dde3cddef7c8c9e9c90ad2b5d92ff81ff13454",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Returning the rejected cache or passing its value to the status probe.",
+      "reviewScope": "Keep the explicit no-file-status assertion and the independent successful User candidate."
+    },
+    {
+      "selector": "a trusted session file is used first (positive control for the two cases above)",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "1af0d4bed4b38e11fc76802297dcc8d6134e4245e8e3b1a4a3cda50e131fcc5f",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Always skipping the private cache could make the rejection evidence vacuous.",
+      "reviewScope": "Keep a valid private reader and unlocked cache in preference to an unlocked User candidate."
+    },
+    {
+      "selector": "uses bytes from the same open read that was verified",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "198a54c5beed721013957e04d98ee2897ef67961c40c235f84a500e26fe24361",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Selecting different bytes by reopening the file or leaking the retained read.",
+      "reviewScope": "Keep distinct path and handle content, reference-equality verification and closed-handle assertion."
+    },
+    {
+      "selector": "discards a changed open read and validates the environment instead",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "3c5c4c4f4a353958d9374cefbf34e496166bfbc6833eab078f041e2bea7b3ce2",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Accepting bytes despite failed revalidation or failing to close the read.",
+      "reviewScope": "Keep the refused recheck, no file-status assertion and successful environment fallback."
+    },
+    {
+      "selector": "skips the cache when the private reader cannot be loaded",
+      "source": "Tools/SystemScripts/C-Scripts/Startup/Tests/Initialize-BitwardenSession.Tests.ps1",
+      "sha256": "72f6a58ddc78c1400c484efb9bdcdf3343887331b90dabcae33a5bc6704a9847",
+      "codeUnderTest": [
+        "Tools/SystemScripts/C-Scripts/Startup/Initialize-BitwardenSession.ps1"
+      ],
+      "disposition": "keep",
+      "needs": "Pester 5.7.1 and TestDrive. Synthetic cache and environment candidates with Bitwarden status mocked.",
+      "detects": "Opening a cache when the installed backend lacks identity revalidation.",
+      "reviewScope": "Keep the withheld reader commands, zero open attempts and validated environment result."
+    }
+  ]
+}

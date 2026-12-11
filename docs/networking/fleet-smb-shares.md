@@ -73,15 +73,15 @@ The rclone remotes and the on-disk cache for that team share were left in place,
 
 ## Proposed permission model (not applied)
 
-On 2026-12-11 the owner chose to think through permission management and centralization before restricting any access. Nothing in this section has been changed. It records the patterns the review found, the options, and the questions the owner needs to answer. The per-host evidence is in the machine-local review record.
+On 2026-12-11 the owner chose to think through permission management and centralization before restricting any access. Nothing in this section has been changed. It lists what to check on each host, the options, and the questions the owner needs to answer. Per-host results stay in the machine-local review record.
 
-### Patterns that need a decision
+### What to check before choosing
 
-- **Broad grants at a volume root reach service accounts.** A volume root that grants `Authenticated Users` Modify, with everything below it inheriting, gives write access to every local account. That includes `NETWORK SERVICE`, the identity that self-hosted GitHub Actions runner services use by default. A pull-request job on such a runner can therefore write any inheriting folder on that volume, including backup and evidence stores.
-- **Share ACLs of `Everyone: Full` put all the control on NTFS.** That is valid, but it makes a broad NTFS grant immediately reachable over the network.
-- **Accounts are per host and per address.** Each server has its own local accounts. Each client picks one through Credential Manager entries keyed on the exact host string. The same person can arrive as different accounts depending on which address a launcher used.
-- **Auditing that cannot answer "who used this share".** File-share auditing (events 5140 and 5145) can be enabled and still useless when connection auditing from the Windows Filtering Platform (events 5152 to 5158) fills a 20 MB Security log in minutes. Check `Get-WinEvent -ListLog Security` and the oldest event before relying on the log.
-- **Unused accounts that still hold rights.** A local account created for CI that no service, task or group uses still receives every `Authenticated Users` grant.
+- **Grants at a volume root.** `(Get-Acl <root>).Access` and the `AreAccessRulesProtected` flag of each top-level folder show what every folder below inherits. A grant to `Authenticated Users` also reaches service identities such as `NETWORK SERVICE`, which self-hosted GitHub Actions runner services use by default, so check which runner services a host has (`Get-CimInstance Win32_Service`, `StartName`) and where their work folders are.
+- **Share ACL against NTFS ACL.** A share ACL of `Everyone: Full` is valid, but it leaves all the control to NTFS, so every NTFS grant on that path is reachable over the network.
+- **Accounts per host and per address.** Each server has its own local accounts, and each client picks one through Credential Manager entries keyed on the exact host string. List which address each launcher uses and which account each address maps to.
+- **Whether auditing can answer "who used this share".** File-share auditing (events 5140 and 5145) is only useful if the Security log keeps enough history. Connection auditing from the Windows Filtering Platform (events 5152 to 5158) can fill a small log quickly, so check `Get-WinEvent -ListLog Security` and the oldest event's time first.
+- **Accounts that nothing uses.** A local account that no service, task or group uses still receives every `Authenticated Users` grant. Check `net user <name>` for the last logon and group memberships.
 
 ### Options
 
@@ -96,8 +96,8 @@ Options A, B and D can be combined, and A and D are prerequisites for C anyway. 
 
 ### Questions for the owner
 
-1. Should CI runners lose write access to everything outside their own work folders now, or only once option A is in place?
+1. Should CI runner identities be limited to their own work folders as a first step, or only once option A is in place?
 2. Which identity should a person's interactive session use for SMB: the owner's Microsoft account, a per-purpose local account (option B), or a domain account (option C)?
 3. Is NTLM acceptable on the tailnet long term, or is Kerberos (option C) a goal?
 4. Should SMB signing be required on every server now, rather than only on the hosts that already require it?
-5. Should Security-log retention be fixed (larger log, or less WFP connection auditing) before file-share auditing is relied on?
+5. What Security-log retention should the servers keep (log size, and whether WFP connection auditing stays on) so that file-share auditing can be relied on?

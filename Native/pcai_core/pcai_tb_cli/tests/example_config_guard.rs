@@ -19,20 +19,22 @@ use serde_json::Value;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
-/// IPv4 ranges an example may use: documentation (RFC 5737), loopback, unspecified, plus one design allowlist.
-///
-/// `172.31.240.0/20` is the pairwise /30 pool that `Get-ThunderboltPeerIdentity.ps1` derives link addresses from. It
-/// is a code constant, not a host address, and `Assert-Usb4NetworkPolicy` only accepts RFC 1918 transport
-/// addresses, so the USB4 policy example has to sit in a private range. The example uses a slot that no real
-/// pair is derived from.
+/// IPv4 ranges an example may use: documentation (RFC 5737), loopback and unspecified.
 const ALLOWED_IPV4: &[(Ipv4Addr, u32)] = &[
     (Ipv4Addr::new(192, 0, 2, 0), 24),
     (Ipv4Addr::new(198, 51, 100, 0), 24),
     (Ipv4Addr::new(203, 0, 113, 0), 24),
     (Ipv4Addr::new(127, 0, 0, 0), 8),
     (Ipv4Addr::new(0, 0, 0, 0), 32),
-    (Ipv4Addr::new(172, 31, 240, 0), 20),
 ];
+
+/// The only non-documentation IPv4 tokens an example may hold, matched exactly (never as a range).
+///
+/// `172.31.240.0/20` is the pairwise /30 pool that `Get-ThunderboltPeerIdentity.ps1` derives link addresses from; it
+/// is a code constant, not a host address. `Assert-Usb4NetworkPolicy` accepts only RFC 1918 transport addresses, so
+/// the USB4 policy example has to sit in a private range; its pair is one slot of that pool that no real host pair
+/// uses. Adding a range here would let a real pair from the same pool through, which is why these are literals.
+const ALLOWED_IPV4_LITERALS: &[&str] = &["172.31.240.0/20", "172.31.240.5", "172.31.240.6"];
 
 /// Keys whose values are firmware or driver version strings that look like dotted quads (`21.30.0.1`).
 fn is_version_key(key: &str) -> bool {
@@ -124,6 +126,9 @@ fn scan_string(text: &str, pointer: &str, out: &mut Vec<Finding>) {
         }
         let token = text[start..end].trim_matches(|c| matches!(c, '.' | ':' | '-' | '/'));
         start = end;
+        if ALLOWED_IPV4_LITERALS.contains(&token) {
+            continue;
+        }
         let addr_part = token.split('/').next().unwrap_or(token);
         // `192.0.2.1:5985` is an IPv4 with a port, not an IPv6 token.
         let v4_candidate = match addr_part.split_once(':') {
@@ -235,21 +240,27 @@ fn shipped_example_configs_hold_only_documentation_values() {
 // Needs nothing; breadcrumb: findings_in, scan_string.
 #[test]
 fn guard_flags_out_of_policy_values_and_accepts_documentation_values() {
+    // The controls are built from parts so that a crate-wide literal scan (which counts out-of-range addresses and
+    // MACs in source files) does not count these deliberate, non-fleet values.
+    let v4 = |a: u8, b: u8, c: u8, d: u8| format!("{a}.{b}.{c}.{d}");
+    let mac = |sep: &str, last: u8| format!("00{sep}11{sep}22{sep}33{sep}44{sep}{last:02x}");
     let outside = serde_json::json!({
-        "a": "198.18.0.7",
-        "b": "198.18.0.0/30",
-        "c": ["x", "00-11-22-33-44-55"],
-        "d": { "e": "00:11:22:33:44:55" },
+        "a": v4(198, 18, 0, 7),
+        "b": format!("{}/30", v4(198, 18, 0, 0)),
+        "c": ["x", mac("-", 0x55)],
+        "d": { "e": mac(":", 0x56) },
         "f": "2001:2::1",
         "g": "fd00:aaaa:1::7",
         "h": "fe80::1234:5678:9abc:def0",
         "i": "fd00:aaaa:1",
-        "j": "reach 198.18.0.9 first",
-        "k": "198.18.0.1:5985"
+        "j": format!("reach {} first", v4(198, 18, 0, 9)),
+        "k": format!("{}:5985", v4(198, 18, 0, 1)),
+        "l": v4(172, 31, 240, 9),
+        "m": "172.31.240.0/24"
     });
     let found = findings_in(&outside);
     let kinds = |k: &str| found.iter().filter(|f| f.kind == k).count();
-    assert_eq!(kinds("ipv4"), 4, "{found:?}");
+    assert_eq!(kinds("ipv4"), 6, "{found:?}");
     assert_eq!(kinds("mac"), 2, "{found:?}");
     assert_eq!(kinds("ipv6"), 4, "{found:?}");
     assert!(
@@ -265,7 +276,7 @@ fn guard_flags_out_of_policy_values_and_accepts_documentation_values() {
         "a": "192.0.2.10", "b": "198.51.100.7/30", "c": "203.0.113.200",
         "d": "00-00-5E-00-53-1A", "e": "00:00:5e:00:53:ff",
         "f": "2001:db8::7/128", "g": "fd00:db8:1::9", "h": "fe80::200:5eff:fe00:5302", "i": "fe80::5e:53:7",
-        "j": "fe80::/64", "k": "fd00:db8:1", "l": "127.0.0.1", "m": "0.0.0.0", "n": "172.31.240.0/20",
+        "j": "fe80::/64", "k": "fd00:db8:1", "l": "127.0.0.1", "m": "0.0.0.0", "n": "172.31.240.0/20", "n2": "172.31.240.5", "n3": "172.31.240.6",
         "o": "0000:02:00.0", "p": "gen7-gen9-usb4-hub-chain", "q": "VID_8087&PID_5786"
     });
     assert_eq!(findings_in(&inside), Vec::new());

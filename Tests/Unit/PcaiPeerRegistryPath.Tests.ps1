@@ -110,7 +110,7 @@ Describe 'Resolve-PcaiPeerRegistryPath' -Tag 'Unit', 'Portable' {
 }
 
 Describe 'Peer registry consumers use the resolver, not a repository file' -Tag 'Unit', 'Portable' {
-    BeforeAll {
+    BeforeDiscovery {
         $script:Rows = @(
             'Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1'
             'Modules/PC-AI.Drivers/Public/Invoke-ThunderboltPeerLifecycle.ps1'
@@ -176,5 +176,30 @@ Describe 'Shipped example files' -Tag 'Unit', 'Portable' {
     # Needs: the repository's .gitignore. Breadcrumb: .gitignore.
     It 'ignores a real Config/thunderbolt-peers.json' {
         (Get-Content -LiteralPath (Join-Path $script:RepoRoot '.gitignore')) | Should -Contain '/Config/thunderbolt-peers.json'
+    }
+}
+
+Describe 'Get-PcaiOwnedUlaPrefix' -Tag 'Unit', 'Portable' {
+    BeforeAll { . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1') }
+
+    # Protects: the route-ownership boundary. The registry ulaPrefix decides which /128 routes
+    # Invoke-ThunderboltPeerLifecycle may withdraw, so only three hextets inside fd00::/8 are accepted, as in pcai-tb.
+    # Detects: a short, long or non-ULA prefix being trusted (it would claim a wider part of the routing table), and a
+    # good prefix or an absent one being refused. Needs: nothing. Breadcrumb: identity.rs validate_ula_prefix.
+    It 'accepts a three-hextet fd00::/8 prefix and returns it lower-cased' {
+        Get-PcaiOwnedUlaPrefix -Registry ([pscustomobject]@{ ulaPrefix = 'FD00:DB8:1' }) | Should -BeExactly 'fd00:db8:1'
+    }
+
+    It 'falls back to the built-in default when the registry sets no prefix' {
+        Get-PcaiOwnedUlaPrefix -Registry ([pscustomobject]@{ schemaVersion = 1 }) | Should -BeExactly 'fd00:7462:7032'
+        Get-PcaiOwnedUlaPrefix -Registry $null | Should -BeExactly 'fd00:7462:7032'
+    }
+
+    It 'refuses <Prefix>' -ForEach @(
+        @{ Prefix = 'fd00' }, @{ Prefix = 'fd00:db8' }, @{ Prefix = 'fd00:db8:1:2' }, @{ Prefix = 'fd00::1' },
+        @{ Prefix = 'fd00:db8:1::' }, @{ Prefix = '2001:db8:1' }, @{ Prefix = 'fc00:db8:1' }, @{ Prefix = 'fe80:0:0' },
+        @{ Prefix = 'fd00:db8:zz' }, @{ Prefix = 'fd00:db8:12345' }
+    ) {
+        { Get-PcaiOwnedUlaPrefix -Registry ([pscustomobject]@{ ulaPrefix = $Prefix }) } | Should -Throw '*ulaPrefix*'
     }
 }

@@ -177,7 +177,7 @@ jobs:
           $config.Run.Path = 'Tests/Unit/PcaiPeerRegistryPath.Tests.ps1'
           $config.Run.PassThru = $true
           $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.FailedCount -ne 0 -or $result.PassedCount -lt 20) { exit 1 }
+          if ($result.Result -ne 'Passed' -or $result.FailedCount -ne 0 -or $result.PassedCount -lt 50) { exit 1 }
       # Protects legacy registration from creating the retired broad firewall rule.
       # Detects direct provisioning and the rule name reaching a Drivers helper.
       # Needs pwsh, Pester and the Drivers module. No real registration or firewall changes.

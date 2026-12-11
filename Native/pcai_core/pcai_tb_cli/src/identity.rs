@@ -622,6 +622,38 @@ pub fn detect_l2_bridge_cycles(links: &[TopologyLinkSpec]) -> Result<()> {
     Ok(())
 }
 
+/// Checks a registry `ulaPrefix`: exactly three hextets of one to four hex digits, inside `fd00::/8`.
+///
+/// The prefix decides which `/128` routes PC-AI treats as its own and may withdraw, so a short or non-ULA value
+/// (which would claim a wider part of the host's routing table) is refused rather than trusted.
+///
+/// # Errors
+///
+/// Returns an error describing the first rule the value breaks.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::identity::validate_ula_prefix;
+///
+/// assert!(validate_ula_prefix("fd00:db8:1").is_ok());
+/// assert!(validate_ula_prefix("fd00:db8").is_err());
+/// assert!(validate_ula_prefix("2001:db8:1").is_err());
+/// ```
+pub fn validate_ula_prefix(prefix: &str) -> Result<()> {
+    let hextets: Vec<&str> = prefix.split(':').collect();
+    anyhow::ensure!(
+        hextets.len() == 3
+            && hextets
+                .iter()
+                .all(|h| (1..=4).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit())),
+        "ulaPrefix '{prefix}' must be exactly three hextets such as fd00:1234:5678"
+    );
+    let first = u16::from_str_radix(hextets[0], 16)?;
+    anyhow::ensure!(first & 0xff00 == 0xfd00, "ulaPrefix '{prefix}' must be inside fd00::/8");
+    Ok(())
+}
+
 pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
     match &reg.schema_version {
         Some(serde_json::Value::Number(n)) if n.as_u64() == Some(1) => {}
@@ -632,6 +664,10 @@ pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
         None => {
             anyhow::bail!("Missing schemaVersion in thunderbolt-peers.json");
         }
+    }
+
+    if let Some(prefix) = reg.ula_prefix.as_deref() {
+        validate_ula_prefix(prefix)?;
     }
 
     // Validate Linux /30 profile dictionary if present as an object
@@ -1206,8 +1242,9 @@ pub struct RegistryLocation {
 ///
 /// let win = default_registry_path_for(Some(Path::new("/home/u")), None, true).unwrap();
 /// assert_eq!(win, Path::new("/home/u").join(".machine").join("thunderbolt-peers.json"));
-/// let xdg = default_registry_path_for(Some(Path::new("/home/u")), Some(Path::new("/xdg")), false).unwrap();
-/// assert_eq!(xdg, Path::new("/xdg").join("pcai").join("thunderbolt-peers.json"));
+/// let xdg_dir = std::env::temp_dir();
+/// let xdg = default_registry_path_for(Some(Path::new("/home/u")), Some(&xdg_dir), false).unwrap();
+/// assert_eq!(xdg, xdg_dir.join("pcai").join("thunderbolt-peers.json"));
 /// ```
 #[must_use]
 pub fn default_registry_path_for(
@@ -1692,6 +1729,40 @@ mod tests {
         ] {
             assert!(hint.contains(needle), "hint should mention {needle}: {hint}");
         }
+    }
+
+    // Protects: the route-ownership boundary. The registry ulaPrefix decides which /128 routes PC-AI may withdraw,
+    // so only exactly three hextets inside fd00::/8 are accepted. Detects a short, long or non-ULA prefix (which
+    // would claim a wider part of the routing table) passing validation, and a good prefix being refused.
+    // Needs nothing; breadcrumb: validate_ula_prefix, validate_peer_registry.
+    #[test]
+    fn ula_prefix_must_be_three_hextets_inside_fd00_8() {
+        for good in ["fd00:db8:1", "FD00:DB8:1", "fdab:1234:5678", "fd12:0:0"] {
+            assert!(validate_ula_prefix(good).is_ok(), "{good} should be accepted");
+        }
+        for bad in [
+            "",
+            "fd00",
+            "fd00:db8",
+            "fd00:db8:1:2",
+            "fd00::1",
+            "fd00:db8:1::",
+            "2001:db8:1",
+            "fe80:0:0",
+            "fc00:db8:1",
+            "fd00:db8:zz",
+            "fd00:db8:12345",
+            "fd00::",
+            ":fd00:1",
+        ] {
+            assert!(validate_ula_prefix(bad).is_err(), "{bad:?} should be refused");
+        }
+        let registry: PeerRegistryFile =
+            serde_json::from_str(r#"{"schemaVersion": 1, "ulaPrefix": "fd00:db8"}"#).unwrap();
+        assert!(
+            registry.normalize_and_validate().is_err(),
+            "a registry with a short ulaPrefix must not load"
+        );
     }
 
     #[test]

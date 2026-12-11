@@ -1007,13 +1007,9 @@ function Invoke-ThunderboltPeerLifecycle {
         }
     }
 
-    # PC-AI's ULA space is the registry's ulaPrefix (three hextets, e.g. fd00:xxxx:xxxx). A registry without one
-    # falls back to the built-in prefix that Get-ThunderboltPeerIdentity derives addresses from.
-    $ownedUlaPrefix = if ($registry -and $registry.PSObject.Properties['ulaPrefix'] -and $registry.ulaPrefix) {
-        [string]$registry.ulaPrefix
-    } else {
-        'fd00:7462:7032'
-    }
+    # PC-AI's ULA space is the registry's ulaPrefix (validated: three hextets inside fd00::/8), or the built-in default
+    # that Get-ThunderboltPeerIdentity derives addresses from when the registry sets none.
+    $ownedUlaPrefix = Get-PcaiOwnedUlaPrefix -Registry $registry
     foreach ($route in $netRoutes) {
         $dest = [string]$route.DestinationPrefix
         if ([string]::IsNullOrWhiteSpace($dest)) { continue }

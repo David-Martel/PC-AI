@@ -38,20 +38,48 @@ The [client contracts](tests/client_plan_contract.rs) and their
 [review register](tests/client-plan-review.json) cover this separate entrypoint;
 portable tests do not qualify installed USB4 hardware or a runnable session.
 
+## Peer registry location
+
+The peer registry (`thunderbolt-peers.json`) holds real fleet addressing, so it is never a repository file.
+`pcai-tb` looks for it in this order and stops at the first rule that applies:
+
+1. `--registry <path>`
+2. the `PCAI_TB_REGISTRY` environment variable
+3. the per-OS default: `%USERPROFILE%\.machine\thunderbolt-peers.json` on Windows; otherwise
+   `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` (`~/.config/pcai/thunderbolt-peers.json` when `XDG_CONFIG_HOME`
+   is unset or relative), then `~/.machine/thunderbolt-peers.json`, the fleet's private config directory on every OS
+
+A path from the flag or the variable must name a regular file; a missing one is an error, never a fall-through to
+the default. When no default file exists the command still runs on its built-in defaults, but prints one warning
+to stderr (never to stdout, so `--compact` JSON stays clean) that names every path it searched. The executable's
+directory, the working directory and any checkout are not searched.
+
+The repository ships [`Config/thunderbolt-peers.example.json`](../../../Config/thunderbolt-peers.example.json) with
+documentation values only (RFC 5737 IPv4, RFC 3849 IPv6, RFC 7042 MACs). Copy it to the default location and
+replace the values with your fleet's to start; `Config/thunderbolt-peers.json` is gitignored so a real copy cannot
+be committed by accident. `pcai-tb install --apply` copies the file named by `--registry` or `PCAI_TB_REGISTRY` to
+the default location and never copies a repository file. The test
+[`example_config_guard`](tests/example_config_guard.rs) fails when a shipped example holds an address outside the
+documentation ranges. See also the [SSH resolver guide](../../../docs/networking/ssh-resolution.md).
+
 ## Subcommands
+
+The examples below read the registry from the default location. Add `--registry <path>` (for example the example
+file above) to read another.
 
 ```bash
 pcai-tb status --compact
 pcai-tb stream-preflight --compact
-pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb discover --timeout-ms 220 --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb register --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb switch --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb verify-custody --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb observe --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb vnv --registry ../../../Config/thunderbolt-peers.json --output vnv-evidence.json --compact
-pcai-tb route-plan --input observation.json --policy route-policy.json --registry ../../../Config/thunderbolt-peers.json
-pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19 --registry ../../../Config/thunderbolt-peers.json
+pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --compact
+pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.example.json --compact
+pcai-tb discover --timeout-ms 220 --compact
+pcai-tb register --peer dtm-super-nuc --compact
+pcai-tb switch --compact
+pcai-tb verify-custody --compact
+pcai-tb observe --compact
+pcai-tb vnv --output vnv-evidence.json --compact
+pcai-tb route-plan --input observation.json --policy route-policy.json
+pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19
 pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
 pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
 pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
@@ -131,7 +159,7 @@ source reviewed. These controls do not qualify physical unplug, reboot or sleep.
 From the `Native/pcai_core` workspace:
 
 ```bash
-pcai-tb benchmark --iterations 5 --registry ../../Config/thunderbolt-peers.json --compact
+pcai-tb benchmark --iterations 5 --compact
 ```
 
 [Discovery profiling](src/benchmark.rs) times native platform inventory, native

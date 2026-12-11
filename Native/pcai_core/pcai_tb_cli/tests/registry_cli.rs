@@ -33,7 +33,7 @@ fn hidden_child_has_no_console_window() {
 // breadcrumb: src/main.rs register dispatch.
 #[test]
 fn register_rejects_remote_computer_override_in_dry_run() {
-    let registry = repo_registry_path();
+    let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args([
             "register",
@@ -57,7 +57,7 @@ fn register_rejects_remote_computer_override_in_dry_run() {
 #[test]
 fn cli_identity_uses_windows_name_without_environment_names() {
     let expected = pcai_tb::identity::operating_system_hostname().expect("Windows hostname");
-    let registry = repo_registry_path();
+    let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args(["identity", "--registry", registry.to_str().unwrap(), "--compact"])
         .env_remove("COMPUTERNAME")
@@ -80,8 +80,8 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn repo_registry_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.json")
+fn example_registry_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.example.json")
 }
 
 #[test]
@@ -118,14 +118,16 @@ fn cli_fails_when_explicit_registry_is_missing() {
 #[test]
 fn cli_fails_when_default_registry_is_malformed() {
     let dir = temp_dir("malformed-default-registry");
-    let machine_dir = dir.join(".machine");
-    fs::create_dir_all(&machine_dir).expect("create .machine");
-    fs::write(machine_dir.join("thunderbolt-peers.json"), "{not-json").expect("write invalid json");
+    let default_dir = per_os_default_dir(&dir);
+    fs::create_dir_all(&default_dir).expect("create default registry directory");
+    fs::write(default_dir.join("thunderbolt-peers.json"), "{not-json").expect("write invalid json");
 
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args(["identity", "--computer", "minisforum", "--compact"])
         .env("HOME", &dir)
         .env("USERPROFILE", &dir)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("PCAI_TB_REGISTRY")
         .output()
         .expect("run pcai-tb");
 
@@ -141,6 +143,137 @@ fn cli_fails_when_default_registry_is_malformed() {
         stderr.contains("Invalid Thunderbolt peer registry JSON"),
         "unexpected stderr: {stderr}"
     );
+}
+
+/// Directory that holds the per-OS default registry for a given home: `.machine` on Windows, `.config/pcai` elsewhere.
+fn per_os_default_dir(home: &std::path::Path) -> PathBuf {
+    if cfg!(windows) {
+        home.join(".machine")
+    } else {
+        home.join(".config").join("pcai")
+    }
+}
+
+/// Runs `pcai-tb identity` for `minisforum` in a sandboxed home with the given registry flag and environment value.
+fn identity_in_sandbox(
+    home: &std::path::Path,
+    flag: Option<&std::path::Path>,
+    env_value: Option<&std::path::Path>,
+) -> std::process::Output {
+    let mut cmd = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"));
+    cmd.args(["identity", "--computer", "minisforum", "--compact"]);
+    if let Some(flag) = flag {
+        cmd.arg("--registry").arg(flag);
+    }
+    cmd.env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("XDG_CONFIG_HOME");
+    match env_value {
+        Some(value) => cmd.env("PCAI_TB_REGISTRY", value),
+        None => cmd.env_remove("PCAI_TB_REGISTRY"),
+    };
+    cmd.output().expect("run pcai-tb")
+}
+
+// Protects the registry location order (flag, then PCAI_TB_REGISTRY, then the per-OS default) and that a
+// real fleet registry never has to live in the repository. Detects a repository, cwd or executable-relative
+// fallback creeping back in, an env var that is ignored, and a typo in the env var falling through to the
+// default. Needs private temporary homes only; breadcrumb: src/identity.rs::resolve_registry_location.
+#[test]
+fn registry_location_order_is_flag_then_environment_then_per_os_default() {
+    let dir = temp_dir("registry-order");
+    let example = example_registry_path();
+    let bad = dir.join("bad.json");
+    fs::write(&bad, "{not-json").expect("write bad registry");
+    let missing = dir.join("missing.json");
+
+    // The env var selects the registry.
+    let by_env = identity_in_sandbox(&dir, None, Some(&example));
+    assert!(
+        by_env.status.success(),
+        "env registry: {}",
+        String::from_utf8_lossy(&by_env.stderr)
+    );
+
+    // The flag wins over a broken env var.
+    let flag_wins = identity_in_sandbox(&dir, Some(&example), Some(&bad));
+    assert!(
+        flag_wins.status.success(),
+        "flag over env: {}",
+        String::from_utf8_lossy(&flag_wins.stderr)
+    );
+
+    // An env var naming a missing file fails closed even though a valid default exists.
+    let default_dir = per_os_default_dir(&dir);
+    fs::create_dir_all(&default_dir).expect("create default dir");
+    fs::copy(&example, default_dir.join("thunderbolt-peers.json")).expect("seed default registry");
+    let typo = identity_in_sandbox(&dir, None, Some(&missing));
+    assert!(
+        !typo.status.success(),
+        "a missing PCAI_TB_REGISTRY must not fall through to the default"
+    );
+    let stderr = String::from_utf8_lossy(&typo.stderr);
+    assert!(
+        stderr.contains("PCAI_TB_REGISTRY"),
+        "error should name the variable: {stderr}"
+    );
+
+    // With neither flag nor env, the per-OS default is read: break it and the command must fail on it.
+    fs::write(default_dir.join("thunderbolt-peers.json"), "{not-json").expect("break default registry");
+    let default_used = identity_in_sandbox(&dir, None, None);
+    assert!(!default_used.status.success());
+    assert!(String::from_utf8_lossy(&default_used.stderr).contains("Invalid Thunderbolt peer registry JSON"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Protects the missing-registry contract: with no registry anywhere the command still runs on built-in defaults,
+// but one warning on stderr names every searched path and stdout stays pure JSON. Detects a silent fall-back to
+// built-ins, a warning on stdout (which would corrupt --compact output) and a warning when a registry is found.
+// Needs private temporary homes only; breadcrumb: src/identity.rs::warn_no_registry_once.
+#[test]
+fn missing_default_registry_warns_on_stderr_only_and_names_the_searched_paths() {
+    let dir = temp_dir("missing-registry-warning");
+    let output = identity_in_sandbox(&dir, None, None);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no peer registry found"),
+        "expected a warning: {stderr}"
+    );
+    let expected = per_os_default_dir(&dir).join("thunderbolt-peers.json");
+    assert!(
+        stderr.contains(&expected.display().to_string()),
+        "warning must name {expected:?}: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("no peer registry found").count(),
+        1,
+        "one warning per process: {stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("warning"),
+        "stdout must stay machine-readable: {stdout}"
+    );
+    serde_json::from_str::<serde_json::Value>(&stdout).expect("stdout is JSON");
+
+    // A registry in ~/.machine is found on every OS (Linux searches the XDG path first, then ~/.machine).
+    let machine = dir.join(".machine");
+    fs::create_dir_all(&machine).expect("create .machine");
+    fs::copy(example_registry_path(), machine.join("thunderbolt-peers.json")).expect("seed ~/.machine registry");
+    let found = identity_in_sandbox(&dir, None, None);
+    assert!(found.status.success(), "{}", String::from_utf8_lossy(&found.stderr));
+    assert!(
+        !String::from_utf8_lossy(&found.stderr).contains("no peer registry found"),
+        "no warning when a registry exists: {}",
+        String::from_utf8_lossy(&found.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&found.stdout).contains("fd00:db8:1::"),
+        "the ~/.machine registry should have been read"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -174,7 +307,7 @@ fn status_fails_when_explicit_registry_is_missing() {
 
 #[test]
 fn cli_rejects_unknown_flags() {
-    let reg = repo_registry_path();
+    let reg = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args([
             "identity",
@@ -200,7 +333,7 @@ fn cli_rejects_unknown_flags() {
 
 #[test]
 fn cli_rejects_missing_or_invalid_numeric_option_values() {
-    let reg = repo_registry_path();
+    let reg = example_registry_path();
     for bad_args in [
         vec!["register", "--mtu"],
         vec!["register", "--mtu", "not-a-number"],
@@ -227,7 +360,7 @@ fn cli_rejects_missing_or_invalid_numeric_option_values() {
 // Breadcrumb: src/identity.rs::resolve_peer_identity.
 #[test]
 fn cli_resolves_minisforum_and_gen9_pair() {
-    let reg = repo_registry_path();
+    let reg = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args([
             "identity",
@@ -259,7 +392,7 @@ fn cli_resolves_minisforum_and_gen9_pair() {
 // trace: PENDING-FABRIC-F11 [pending-tpm-intake]
 #[test]
 fn cli_switch_subcommand_parses_ipam_and_sfp_topologies() {
-    let reg = repo_registry_path();
+    let reg = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args(["switch", "--registry", reg.to_str().expect("utf8 path"), "--compact"])
         .output()
@@ -272,14 +405,8 @@ fn cli_switch_subcommand_parses_ipam_and_sfp_topologies() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json output");
-    assert_eq!(
-        json["IpamAllocations"]["p2pThunderboltUlaPrefix"],
-        "fd00:7462:7032::/48"
-    );
-    assert_eq!(
-        json["IpamAllocations"]["bridgedLanCanaryUlaPrefix"],
-        "fd5f:743d:6f55:50::/64"
-    );
+    assert_eq!(json["IpamAllocations"]["p2pThunderboltUlaPrefix"], "fd00:db8:1::/48");
+    assert_eq!(json["IpamAllocations"]["bridgedLanCanaryUlaPrefix"], "fd00:db8:2::/64");
     assert_eq!(json["IpamAllocations"]["bridgedLanPolicyTable"], 6150);
     assert!(
         json["TopologyLinks"].as_array().map(|a| a.len() >= 4).unwrap_or(false),
@@ -293,7 +420,7 @@ fn cli_switch_subcommand_parses_ipam_and_sfp_topologies() {
 // trace: PENDING-FABRIC-F13 [pending-tpm-intake]
 #[test]
 fn cli_vnv_subcommand_emits_vigil_hil_device_evidence() {
-    let reg = repo_registry_path();
+    let reg = example_registry_path();
     let dir = temp_dir("vnv-evidence-output");
     let fail_out_file = dir.join("hil-evidence-fail.json");
     let hold_out_file = dir.join("hil-evidence-hold.json");
@@ -481,7 +608,7 @@ fn cli_lifecycle_subcommand_evaluates_usb4_states_and_never_claims_always_on_tra
     let fixture_dir = tempfile::tempdir().expect("private lifecycle registry");
     let reg = fixture_dir.path().join("peers.json");
     let mut registry: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(repo_registry_path()).expect("read registry"))
+        serde_json::from_str(&fs::read_to_string(example_registry_path()).expect("read registry"))
             .expect("parse registry");
     for (index, link) in registry["topologyLinks"].as_array_mut().unwrap().iter_mut().enumerate() {
         link["sourceInterface"] = serde_json::json!(format!("pcai-fixture-{index}"));
@@ -551,7 +678,7 @@ fn cli_lifecycle_subcommand_evaluates_usb4_states_and_never_claims_always_on_tra
     assert_eq!(plugable["RequiredTopologyQualified"], false);
     assert_eq!(plugable["LocalRootRouterFw"], "67.67");
     assert_eq!(plugable["DockModel"], "40BA");
-    assert_eq!(plugable["DockSerial"], "1S40BAYJ0019GD");
+    assert_eq!(plugable["DockSerial"], "EXAMPLE-DOCK-SERIAL");
     assert_eq!(plugable["DockFwPackage"], "1.0.07");
     assert_eq!(plugable["DockFwTarget"], "1.2.99");
     assert_eq!(plugable["DockPdFw"], "0.0.47");
@@ -589,7 +716,7 @@ fn cli_lifecycle_empty_topology_is_valid_without_route_actions() {
     let dir = tempfile::tempdir().expect("private registry");
     let reg = dir.path().join("peers.json");
     let mut registry: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(repo_registry_path()).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(example_registry_path()).unwrap()).unwrap();
     registry["topologyLinks"] = serde_json::json!([]);
     fs::write(&reg, serde_json::to_vec(&registry).unwrap()).unwrap();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
@@ -640,7 +767,7 @@ fn route_plan_inputs(name: &str, transit: &[&str]) -> (PathBuf, PathBuf, PathBuf
 #[test]
 fn cli_route_plan_routes_recorded_hub_chain_through_named_transit() {
     let (dir, input, policy) = route_plan_inputs("route-plan-chain", &["dtm-super-nuc"]);
-    let registry = repo_registry_path();
+    let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args([
             "route-plan",
@@ -710,7 +837,7 @@ fn cli_route_plan_refuses_apply_and_requires_policy() {
 #[test]
 fn cli_route_plan_commands_parse_and_bind_to_real_cmdlet_parameters() {
     let (dir, input, policy) = route_plan_inputs("route-plan-pwsh", &["dtm-super-nuc"]);
-    let registry = repo_registry_path();
+    let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args([
             "route-plan",
@@ -853,7 +980,7 @@ if ($failures.Count) { $failures; exit 1 }
 #[test]
 fn cli_route_plan_journal_is_protected_write_ahead_and_retired() {
     let (dir, input, policy) = route_plan_inputs("route-plan-journal", &["dtm-super-nuc"]);
-    let registry = repo_registry_path();
+    let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
         .args([
             "route-plan",
@@ -1026,7 +1153,7 @@ if ($failures.Count) { $failures; exit 1 }
 // Breadcrumb: src/main.rs unregister dispatch and --adapter gate.
 #[test]
 fn cli_unregister_and_adapter_selector_are_scoped() {
-    let registry = repo_registry_path();
+    let registry = example_registry_path();
     let registry = registry.to_str().unwrap();
     for args in [
         vec!["unregister", "--computer", "minisforum", "--registry", registry],

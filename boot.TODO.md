@@ -40,7 +40,8 @@ See [the topology maintenance review](Reports/usb4-topology-maintenance.md) and
         The local copy retried an absent peer for weeks: 1.86 MB of exit-255 log
         lines.
       - Read the peer address and host-key alias from
-        [`Config/thunderbolt-peers.json`](Config/thunderbolt-peers.json). Note:
+        your local peer registry (`~/.machine/thunderbolt-peers.json`; shape in
+        [`Config/thunderbolt-peers.example.json`](Config/thunderbolt-peers.example.json)). Note:
         `tbHostAlias` `dtm-carbon-two-tb` has no Host entry in the Gen9
         `~/.ssh/config`.
       - Start only on the [link-health](docs/usb4/link-health.md) PnP and

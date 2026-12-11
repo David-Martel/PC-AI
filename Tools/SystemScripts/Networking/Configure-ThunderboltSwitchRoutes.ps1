@@ -10,6 +10,9 @@ platform is exit 4. Exit 0 means configured technical checks only; NetworkReady 
 always false because this observer does not authenticate or qualify a data edge.
 No addresses, routes, metrics, peer registry or enrollment are changed. Banner and
 NTLM discovery cannot authorize route installation. See docs/usb4/windows-boot.md.
+.PARAMETER RegistryPath
+Peer registry passed to `pcai-tb vnv --registry`. When omitted, pcai-tb uses PCAI_TB_REGISTRY, then
+~/.machine/thunderbolt-peers.json. The repository ships only Config/thunderbolt-peers.example.json.
 .PARAMETER DryRun
 Perform read-only observation and emit JSON without creating files or directories.
 .EXAMPLE
@@ -18,7 +21,7 @@ Perform read-only observation and emit JSON without creating files or directorie
 [CmdletBinding()]
 param(
     [string]$TbExecutable = (Join-Path $HOME 'bin/pcai-tb.exe'),
-    [string]$RegistryPath = (Join-Path $HOME '.machine/thunderbolt-peers.json'),
+    [string]$RegistryPath,
     [string]$EvidenceDirectory = (Join-Path $HOME '.machine/logs/usb4-boot'),
     [ValidateRange(1, 120)][int]$TimeoutSeconds = 20,
     [switch]$DryRun,
@@ -73,7 +76,9 @@ function Invoke-ThunderboltBootObservation {
         $status = Invoke-VigilBoundedProcess -FilePath $TbExecutable -Arguments @('status', '--include-disconnected', '--compact') -TimeoutSeconds $TimeoutSeconds
         if ($status.ExitCode -ne 0) { throw "Native status failed with exit $($status.ExitCode): $($status.Stderr)" }
         $snapshot = $status.Stdout | ConvertFrom-Json -AsHashtable
-        $vnv = Invoke-VigilBoundedProcess -FilePath $TbExecutable -Arguments @('vnv', '--registry', $RegistryPath, '--compact') -TimeoutSeconds $TimeoutSeconds
+        # No -RegistryPath: pcai-tb resolves PCAI_TB_REGISTRY, then ~/.machine/thunderbolt-peers.json.
+        $vnvArguments = @('vnv') + $(if ($RegistryPath) { @('--registry', $RegistryPath) } else { @() }) + @('--compact')
+        $vnv = Invoke-VigilBoundedProcess -FilePath $TbExecutable -Arguments $vnvArguments -TimeoutSeconds $TimeoutSeconds
         $evidence = $vnv.Stdout | ConvertFrom-Json -AsHashtable
         $outcome = Get-ThunderboltBootReadiness -Snapshot $snapshot -Evidence $evidence -VnvExitCode $vnv.ExitCode
     } catch {

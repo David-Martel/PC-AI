@@ -19,7 +19,8 @@ src/ssh_connect.rs 6 0 1
 src/ssh_wire.rs 0 0 4
 src/switch.rs 27 8 0
 tests/client_plan_contract.rs 1 0 0
+# example_config_guard.rs: the exact pairwise-pool literals its allowlist names and its firmware-version controls (not fleet values).
+tests/example_config_guard.rs 11 0 0
 tests/fixtures/usb4-hub-chain-observation.json 2 0 0
 tests/registry_cli.rs 2 0 0
-tests/ssh_resolver_cli.rs 2 0 0
 tests/stream-preflight-review.json 1 0 0

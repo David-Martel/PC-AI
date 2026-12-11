@@ -147,18 +147,20 @@ function Get-PortListener {
 function Test-SharedMcpListenerOwner {
     <#
     .SYNOPSIS
-        True when the process listening on the port was started by this task's dtm-task-run.
+        True when the process listening on the port was started by this task's dtm-task-run, running <Executable>.
     .DESCRIPTION
         Several services share one binary (one google-workspace-mcp per account), and a manual copy can run from the
-        same path. The executable path therefore proves nothing, so the check walks to the parent process and
-        requires the task's own launcher command line: --name "SharedMcp-<Name>".
+        same path. The executable path alone therefore proves nothing, so the check walks to the parent process and
+        requires the task's own launcher command line: --name "SharedMcp-<Name>" -- "<Executable>". The executable
+        part matters during an upgrade: an instance of this task still running the previous binary is not the new
+        service.
     #>
-    param([Parameter(Mandatory)][int]$ProcessId, [Parameter(Mandatory)][string]$TaskName)
+    param([Parameter(Mandatory)][int]$ProcessId, [Parameter(Mandatory)][string]$TaskName, [Parameter(Mandatory)][string]$Executable)
     $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
     if (-not $proc) { return $false }
     $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.ParentProcessId)" -ErrorAction SilentlyContinue
     return [bool]($parent -and $parent.Name -eq 'dtm-task-run.exe' -and $parent.CommandLine -and
-        $parent.CommandLine.Contains("--name `"$TaskName`""))
+        $parent.CommandLine.Contains("--name `"$TaskName`" -- `"$Executable`""))
 }
 
 function Save-SharedMcpTaskBackup {
@@ -238,6 +240,11 @@ function Invoke-SharedMcpRegistration {
         # Back up first; a failed backup stops here, before the running service is touched.
         $backup = Save-SharedMcpTaskBackup -TaskName $taskName -Directory $BackupDirectory
         Write-Host "Verified task backup: $backup"
+        # Disable first: otherwise the old definition's 1-minute repetition tick can relaunch the old binary between
+        # the stop and the re-registration, and IgnoreNew then drops the new start (seen 2026-12-11).
+        # Register-ScheduledTask below writes an enabled definition. If it fails, the task stays disabled and the
+        # verified backup restores it.
+        Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
         # The launcher's kill-on-close job ends the server; give the socket a moment to close.
         Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
         $until = (Get-Date).AddSeconds(10)
@@ -277,7 +284,7 @@ function Invoke-SharedMcpRegistration {
     while ((Get-Date) -lt $deadline) {
         try {
             $r = Invoke-WebRequest -Uri $url -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-            $owner = @(Get-PortListener -Port $Port) | Where-Object { Test-SharedMcpListenerOwner -ProcessId $_ -TaskName $taskName }
+            $owner = @(Get-PortListener -Port $Port) | Where-Object { Test-SharedMcpListenerOwner -ProcessId $_ -TaskName $taskName -Executable $Executable }
             if ($r.StatusCode -eq 200 -and $owner) { Write-Host "Healthy: $url (PID $($owner -join ', '))" -ForegroundColor Green; return }
         } catch { Write-Verbose "Health probe: $($_.Exception.Message)" }
         Start-Sleep -Milliseconds 500

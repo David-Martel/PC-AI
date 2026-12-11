@@ -115,9 +115,20 @@ Describe 'Get-PortListener and Test-SharedMcpListenerOwner' {
         Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=20' } {
             [pscustomobject]@{ Name = 'dtm-task-run.exe'; CommandLine = 'dtm-task-run.exe --name "SharedMcp-a" -- "C:\s\srv.exe"' }
         }
-        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' | Should -BeTrue
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' -Executable 'C:\s\srv.exe' | Should -BeTrue
         # Same launcher and binary, another task: not ours.
-        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-b' | Should -BeFalse
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-b' -Executable 'C:\s\srv.exe' | Should -BeFalse
+    }
+
+    It 'rejects this task''s instance when it still runs the previous binary' {
+        # Why: on 2026-12-11 the old definition's repetition tick relaunched the old binary during re-registration,
+        # and a --name-only check reported that stale instance as the new service.
+        Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=10' } { [pscustomobject]@{ ParentProcessId = 20 } }
+        Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=20' } {
+            [pscustomobject]@{ Name = 'dtm-task-run.exe'; CommandLine = 'dtm-task-run.exe --name "SharedMcp-a" -- "C:\old\srv.exe" --http 1' }
+        }
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' -Executable 'C:\new\srv.exe' | Should -BeFalse
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' -Executable 'C:\old\srv.exe' | Should -BeTrue
     }
 
     It 'rejects a listener started outside a launcher (a manual copy of the same binary)' {
@@ -125,7 +136,7 @@ Describe 'Get-PortListener and Test-SharedMcpListenerOwner' {
         Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=30' } {
             [pscustomobject]@{ Name = 'pwsh.exe'; CommandLine = 'pwsh.exe -c "srv.exe --name ""SharedMcp-a"""' }
         }
-        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' | Should -BeFalse
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' -Executable 'C:\s\srv.exe' | Should -BeFalse
     }
 }
 
@@ -142,7 +153,9 @@ Describe 'Invoke-SharedMcpRegistration' {
         $script:Backups = Join-Path $TestDrive ("backups-" + [Guid]::NewGuid().ToString('N'))
         Mock Register-ScheduledTask {}
         Mock Start-ScheduledTask {}
-        Mock Stop-ScheduledTask {}
+        $script:Calls = [Collections.Generic.List[string]]::new()
+        Mock Stop-ScheduledTask { $script:Calls.Add('Stop') }
+        Mock Disable-ScheduledTask { $script:Calls.Add('Disable') }
         Mock Unregister-ScheduledTask {}
         Mock Export-ScheduledTask { $script:TaskXml }
         Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'SharedMcp-t' } }
@@ -186,6 +199,12 @@ Describe 'Invoke-SharedMcpRegistration' {
         $files.Count | Should -Be 1
         [IO.File]::ReadAllText($files[0].FullName) | Should -BeExactly $script:TaskXml
         Should -Invoke Unregister-ScheduledTask -Times 1 -Exactly
+    }
+
+    It 'disables the old definition before stopping it, so its repetition tick cannot relaunch the old binary' {
+        Invoke-SharedMcpRegistration -Name t -Executable $script:Self -LauncherPath $script:Launcher -NoStart -BackupDirectory $script:Backups
+        ($script:Calls -join ',') | Should -Be 'Disable,Stop'
+        Should -Invoke Register-ScheduledTask -Times 1 -Exactly
     }
 
     It 'refuses a port still held after our task stopped, even by the same binary' {

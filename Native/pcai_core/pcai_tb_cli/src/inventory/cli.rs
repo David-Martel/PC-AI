@@ -242,12 +242,14 @@ fn location_label(locations: &[Location]) -> String {
 pub fn render_text(inv: &Inventory) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
-    let order: Vec<&str> = inv.policy.route_order_default.iter().map(|k| k.as_str()).collect();
+    let join = |kinds: &[super::RouteKind]| kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" > ");
+    let order = &inv.policy.route_order_default;
     let _ = writeln!(s, "{}  ({} host(s))", inv.schema, inv.hosts.len());
     let _ = writeln!(
         s,
-        "policy: order {}; probe budget {} ms; home when the default gateway MAC matches one of {} gateway(s)",
-        order.join(" > "),
+        "policy: home order {}; away order {}; probe budget {} ms; home when the default gateway MAC matches one of {} gateway(s)",
+        join(&order.home),
+        join(&order.away),
         inv.policy.probe_budget_ms,
         inv.policy.location.gateways.len()
     );

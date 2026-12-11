@@ -11,7 +11,7 @@
 
 use super::{
     is_retired_name, normalize_mac, Gateway, Host, Identity, Inventory, Issue, IssueCode, Location, LocationDetection,
-    LocationMethod, OsFamily, Policy, Route, RouteKind, Service, Services, SCHEMA_ID,
+    LocationMethod, OsFamily, Policy, Route, RouteKind, RouteOrder, Service, Services, SCHEMA_ID,
 };
 use crate::identity::PeerRegistryEntry;
 use serde::{Deserialize, Serialize};
@@ -443,7 +443,15 @@ fn merge(fp: &FleetPathsFile, tb: &PeersFile, prefer: Option<Source>) -> ImportO
         json_schema: None,
         schema: SCHEMA_ID.to_string(),
         policy: Policy {
-            route_order_default: order,
+            route_order_default: RouteOrder {
+                away: vec![
+                    RouteKind::Usb4,
+                    RouteKind::Tailnet,
+                    RouteKind::Jump,
+                    RouteKind::CloudflareTunnel,
+                ],
+                home: order,
+            },
             probe_budget_ms: DEFAULT_PROBE_BUDGET_MS,
             location: LocationDetection {
                 method: LocationMethod::GatewayMac,

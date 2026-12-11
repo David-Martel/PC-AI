@@ -61,6 +61,21 @@ fn committed_schema_matches_the_types() {
 
 type Mutator = fn(&mut Inventory);
 
+/// Gives example-lab (jump away at 50, tunnel away at 70) a tailnet route of its own.
+fn add_lab_tailnet(inv: &mut Inventory, priority: u32, locations: Vec<Location>) {
+    let mut route = inv.find_host("example-server").unwrap().routes[2].clone();
+    assert_eq!(route.kind, RouteKind::Tailnet);
+    route.address = Some("example-lab.tailnet.example.invalid".into());
+    route.priority = priority;
+    route.locations = locations;
+    inv.hosts
+        .iter_mut()
+        .find(|h| h.name == "example-lab")
+        .unwrap()
+        .routes
+        .push(route);
+}
+
 // Protects: each rule rejects the input it exists for. Detects: a validator edit that stops
 // catching one case. Every row starts from the valid example (asserted valid above), applies one
 // mutation and demands the named code, so a row cannot pass by breaking the file some other way.
@@ -193,12 +208,45 @@ fn each_invalid_case_is_rejected_with_its_code() {
             "default order puts tailnet ahead of the LAN",
             IssueCode::InvalidPolicy,
             |i| {
-                i.policy.route_order_default = vec![RouteKind::Tailnet, RouteKind::Lan];
+                i.policy.route_order_default.home = vec![RouteKind::Tailnet, RouteKind::Lan];
             },
         ),
         ("default order repeats a kind", IssueCode::InvalidPolicy, |i| {
-            i.policy.route_order_default.push(RouteKind::Lan);
+            i.policy.route_order_default.home.push(RouteKind::Lan);
         }),
+        ("away order lists a LAN kind", IssueCode::InvalidPolicy, |i| {
+            i.policy.route_order_default.away.push(RouteKind::Lan);
+        }),
+        (
+            "away order puts a jump host ahead of the tailnet",
+            IssueCode::InvalidPolicy,
+            |i| {
+                i.policy.route_order_default.away = vec![RouteKind::Jump, RouteKind::Tailnet];
+            },
+        ),
+        (
+            "home order puts the tailnet ahead of the jump host",
+            IssueCode::InvalidPolicy,
+            |i| {
+                i.policy.route_order_default.home = vec![RouteKind::Tailnet, RouteKind::Jump];
+            },
+        ),
+        (
+            "a jump route outranks the tailnet away from home",
+            IssueCode::RelayBeforeTailnet,
+            |i| {
+                add_lab_tailnet(i, 60, vec![Location::Any]);
+            },
+        ),
+        (
+            "the tailnet outranks a jump route at home",
+            IssueCode::TailnetBeforeLan,
+            |i| {
+                i.hosts.iter_mut().find(|h| h.name == "example-lab").unwrap().routes[0].locations =
+                    vec![Location::Home];
+                add_lab_tailnet(i, 40, vec![Location::Any]);
+            },
+        ),
         ("probe budget out of range", IssueCode::InvalidPolicy, |i| {
             i.policy.probe_budget_ms = 5;
         }),
@@ -236,6 +284,23 @@ fn tailnet_ahead_of_lan_is_allowed_only_with_an_override_or_disjoint_locations()
         codes(&inv),
         Vec::new(),
         "away-only tailnet and home-only LAN never compete"
+    );
+
+    // Away the direct tailnet comes first, so a tailnet ahead of the jump host and the tunnel is the
+    // intended order; limiting the tailnet to home removes the away conflict too.
+    let mut inv = example();
+    add_lab_tailnet(&mut inv, 20, vec![Location::Any]);
+    assert_eq!(
+        codes(&inv),
+        Vec::new(),
+        "tailnet ahead of jump (away 50) and tunnel (away 70)"
+    );
+    let mut inv = example();
+    add_lab_tailnet(&mut inv, 60, vec![Location::Home]);
+    assert_eq!(
+        codes(&inv),
+        Vec::new(),
+        "a home-only tailnet never competes with away-only relays"
     );
 }
 

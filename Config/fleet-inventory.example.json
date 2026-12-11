@@ -2,15 +2,23 @@
   "$schema": "./fleet-inventory.schema.json",
   "schema": "pcai.fleet-inventory/1",
   "policy": {
-    "routeOrderDefault": [
-      "usb4",
-      "lan10g",
-      "lan",
-      "iot",
-      "jump",
-      "tailnet",
-      "cloudflare-tunnel"
-    ],
+    "routeOrderDefault": {
+      "home": [
+        "usb4",
+        "lan10g",
+        "lan",
+        "iot",
+        "jump",
+        "tailnet",
+        "cloudflare-tunnel"
+      ],
+      "away": [
+        "usb4",
+        "tailnet",
+        "jump",
+        "cloudflare-tunnel"
+      ]
+    },
     "probeBudgetMs": 500,
     "location": {
       "method": "gateway-mac",

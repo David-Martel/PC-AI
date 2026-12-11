@@ -41,7 +41,7 @@ The committed schema is checked against the types by a test, so editors that rea
 inventory
 ├── schema        "pcai.fleet-inventory/1"
 ├── policy
-│   ├── routeOrderDefault   kinds, first dialled first (tailnet after every LAN-family kind and usb4)
+│   ├── routeOrderDefault   home[] and away[]: kinds, first dialled first
 │   ├── probeBudgetMs       time budget for one reachability probe, 50..10000
 │   └── location            method gateway-mac; gateways[] {name, address, mac, probePorts, notes}
 └── hosts[]
@@ -66,7 +66,12 @@ Unknown fields are rejected (`deny_unknown_fields`, `additionalProperties: false
 
 **Priority.** Lower is dialled first. Priorities must be unique among a host's routes whose locations overlap, so the order is deterministic.
 
-**Tailnet is a fallback only** (owner ruling 2026-12-10). A tailnet route may not outrank a LAN-family route (`lan`, `lan10g`, `iot`) that applies in an overlapping location, unless the tailnet route carries a non-blank `tailnetFirstReason`. The default order in the policy must obey the same rule. The override is per route and carries its reason, so it shows up in review.
+**Route order is location-aware** (owner decision 2026-12-10; the private design note is `~/.machine/FLEET_FABRIC_ROUTING_DESIGN.md`, section "Configuration and policy"):
+
+- **Home:** `usb4`, then the same-segment LAN (`lan10g` before `lan`), then the routed LAN (`iot`), then `jump`, then the tailnet **last**, a fallback only. A tailnet route may not outrank a LAN-family route, or a `jump` route that also applies at home, unless the tailnet route carries a non-blank `tailnetFirstReason`. The override is per route and carries its reason, so it shows up in review.
+- **Away:** `usb4` if cabled, then the **direct tailnet first**, then `jump` and `cloudflare-tunnel`. Bare LAN names are not tried away from home. A `jump` or `cloudflare-tunnel` route that applies away may not outrank a tailnet route that applies away (no override). To use a jump host ahead of the tailnet at home and after it away, write two jump routes: one limited to `home` with a low priority, one limited to `away` with a higher one.
+
+`policy.routeOrderDefault` holds both default orders and is validated by matching rules (no LAN kind in `away`; the tailnet after `usb4`, the LAN kinds and `jump` at home; the tailnet before `jump` and `cloudflare-tunnel` away). Each route's own `priority` is what resolution follows; the importer derives priorities from the home order.
 
 ## Validation rules
 
@@ -85,14 +90,15 @@ Unknown fields are rejected (`deny_unknown_fields`, `additionalProperties: false
 | `retired-host` | name, alias, `hostKeyAlias`, address or probe names a retired host (`asuspro13`, `spark-*`, `vigil1`, `vigil2`, `millylaptop1`, `milly`, also as `<name>-tb`) | these hosts are gone; a stale entry must not come back |
 | `route-address-required` | a non-`usb4` route without `address` | nothing to dial |
 | `duplicate-priority` | equal priority on overlapping routes | order must be deterministic |
-| `tailnet-before-lan` | tailnet outranks a LAN-family route without `tailnetFirstReason` | the ruling above |
+| `tailnet-before-lan` | tailnet outranks a LAN-family route, or a jump route that applies at home, without `tailnetFirstReason` | the home rule above |
+| `relay-before-tailnet` | a jump or tunnel route that applies away outranks a tailnet route that applies away | away, the direct tailnet comes first |
 | `tailnet-override-misplaced` | `tailnetFirstReason` on a non-tailnet route | the override means nothing there |
 | `invalid-locations` | empty list, or `any` mixed with `home`/`away` | ambiguous scope |
 | `location-undetectable` | a `home`/`away` route and no gateways in the policy | home could never be detected |
 | `jump-target-unknown`, `jump-self`, `jump-cycle` | bad jump chain | would never terminate |
 | `invalid-port` | port 0, a service with no ports, or a repeated port | |
 | `invalid-mac`, `invalid-fingerprint`, `invalid-identity` | malformed MAC, fingerprint (`SHA256:` plus 43 base64 characters), RDP thumbprint (40 or 64 hex) or node id | |
-| `invalid-policy` | empty or repeated `routeOrderDefault`, tailnet ahead of a LAN kind or `usb4` in it, probe budget outside 50..10000, bad gateway | |
+| `invalid-policy` | empty or repeated `routeOrderDefault.home` or `.away`; tailnet ahead of `usb4`, a LAN kind or `jump` at home; a LAN kind, or `jump`/`cloudflare-tunnel` ahead of the tailnet, in `away`; probe budget outside 50..10000; bad gateway | |
 
 ## Commands
 
@@ -125,7 +131,7 @@ Every conflict is printed with both sides' values. **Without `--prefer` the impo
 
 **Refusals.** A retired host in either input (as a host key, name, alias, `tbHostAlias`, DNS name or LAN entry) stops the import: it is listed under `refused`, nothing is written, exit 1.
 
-**What it generates.** `usb4` (priority 10, no address) for every Thunderbolt registry host; one `lan` route per LAN address (priority 30, 31, ..., `home` only); one `tailnet` route (priority 60, any location, the MagicDNS name when `fleet-paths` has one, else the address); services from `fleet-paths` plus `sshPort`, and `winRmPort` for Windows hosts only (the registry carries a default for every peer); the gateways from `fleet-paths` with MACs normalised to upper-case colon form; `hostKeyAlias` defaulting to the canonical name; `usb4NodeId` from `nodeIdHex`. Priorities follow the default order in the policy, so the generated file passes the tailnet rule by construction.
+**What it generates.** `usb4` (priority 10, no address) for every Thunderbolt registry host; one `lan` route per LAN address (priority 30, 31, ..., `home` only); one `tailnet` route (priority 60, any location, the MagicDNS name when `fleet-paths` has one, else the address); services from `fleet-paths` plus `sshPort`, and `winRmPort` for Windows hosts only (the registry carries a default for every peer); the gateways from `fleet-paths` with MACs normalised to upper-case colon form; `hostKeyAlias` defaulting to the canonical name; `usb4NodeId` from `nodeIdHex`. Priorities follow the home order in the policy, so the generated file passes the tailnet rules by construction (it generates no `jump` or `cloudflare-tunnel` routes, and its LAN routes are `home`-only, so away the tailnet is already first).
 
 **What it cannot know.** The two sources contain no 10 GbE names, IoT VLAN names, probe gates, `hostKeyAlias` exceptions, fingerprints, RDP thumbprints or Wake-on-LAN MACs. The stopgap in `~/.ssh/config.lan-first` holds the first three. After importing, add those by hand to the private file and run `inventory validate`. `preferredLan` in `fleet-paths` is kept as a note on the route, not as an order change, because the file's own rule is "listed order".
 

@@ -162,13 +162,25 @@ pub struct LocationDetection {
     pub gateways: Vec<Gateway>,
 }
 
+/// Default order of route kinds per location, first dialled first (owner ruling 2026-12-10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RouteOrder {
+    /// At home: `usb4`, the same-segment LAN (`lan10g` before `lan`), the routed LAN (`iot`), `jump`,
+    /// and the tailnet last, a fallback only.
+    pub home: Vec<RouteKind>,
+    /// Away: `usb4` if cabled, then the direct tailnet first, then `jump` and `cloudflare-tunnel`.
+    /// Bare LAN names are not tried away from home, so no LAN kind may appear here.
+    pub away: Vec<RouteKind>,
+}
+
 /// File-wide policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Policy {
-    /// Default order of route kinds, first dialled first. The tailnet is a fallback only (owner
-    /// ruling 2026-12-10), so it must come after every LAN-family kind and after `usb4`.
-    pub route_order_default: Vec<RouteKind>,
+    /// Default route order per location. Used to give routes their priorities (the importer does);
+    /// each route's own `priority` is what resolution follows.
+    pub route_order_default: RouteOrder,
     /// Time budget for one reachability probe, in milliseconds (50 to 10000).
     pub probe_budget_ms: u32,
     /// How home is told from away.
@@ -356,6 +368,8 @@ pub enum IssueCode {
     TailnetBeforeLan,
     /// `tailnetFirstReason` on a route that is not tailnet.
     TailnetOverrideMisplaced,
+    /// A jump or tunnel route outranks the tailnet in a location where the direct tailnet should come first (away).
+    RelayBeforeTailnet,
     /// A `locations` list is empty or mixes `any` with `home`/`away`.
     InvalidLocations,
     /// A route is limited to home or away but the policy has no gateways to tell them apart.
@@ -488,6 +502,10 @@ fn is_hex(raw: &str) -> bool {
     !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn applies_at(locations: &[Location], at: Location) -> bool {
+    locations.contains(&Location::Any) || locations.contains(&at)
+}
+
 fn locations_overlap(a: &[Location], b: &[Location]) -> bool {
     a.contains(&Location::Any) || b.contains(&Location::Any) || a.iter().any(|l| b.contains(l))
 }
@@ -538,22 +556,46 @@ impl Inventory {
 
     fn validate_policy(&self, issues: &mut Vec<Issue>) {
         let policy = &self.policy;
-        let order = &policy.route_order_default;
         let bad = |msg: String| Issue::new(IssueCode::InvalidPolicy, None, msg);
-        if order.is_empty() {
-            issues.push(bad("policy.routeOrderDefault is empty".into()));
-        }
-        let mut seen = BTreeSet::new();
-        for kind in order {
-            if !seen.insert(*kind) {
-                issues.push(bad(format!("policy.routeOrderDefault lists '{}' twice", kind.as_str())));
+        let order = &policy.route_order_default;
+        for (label, list) in [("home", &order.home), ("away", &order.away)] {
+            if list.is_empty() {
+                issues.push(bad(format!("policy.routeOrderDefault.{label} is empty")));
             }
-        }
-        if let Some(tailnet_at) = order.iter().position(|k| *k == RouteKind::Tailnet) {
-            for (i, kind) in order.iter().enumerate() {
-                if i > tailnet_at && (kind.is_lan_family() || *kind == RouteKind::Usb4) {
+            let mut seen = BTreeSet::new();
+            for kind in list {
+                if !seen.insert(*kind) {
                     issues.push(bad(format!(
-                        "policy.routeOrderDefault puts tailnet ahead of '{}'; the tailnet is a fallback only",
+                        "policy.routeOrderDefault.{label} lists '{}' twice",
+                        kind.as_str()
+                    )));
+                }
+            }
+            if label == "away" && list.iter().any(|k| k.is_lan_family()) {
+                issues.push(bad(
+                    "policy.routeOrderDefault.away lists a LAN kind; bare LAN names are not tried away from home"
+                        .into(),
+                ));
+            }
+            let Some(tailnet_at) = list.iter().position(|k| *k == RouteKind::Tailnet) else {
+                continue;
+            };
+            for (i, kind) in list.iter().enumerate() {
+                let must_precede_tailnet = match label {
+                    "home" => kind.is_lan_family() || matches!(kind, RouteKind::Usb4 | RouteKind::Jump),
+                    _ => *kind == RouteKind::Usb4,
+                };
+                let must_follow_tailnet =
+                    label == "away" && matches!(kind, RouteKind::Jump | RouteKind::CloudflareTunnel);
+                if must_precede_tailnet && i > tailnet_at {
+                    issues.push(bad(format!(
+                        "policy.routeOrderDefault.{label} puts the tailnet ahead of '{}'; at home the tailnet is a fallback only",
+                        kind.as_str()
+                    )));
+                }
+                if must_follow_tailnet && i < tailnet_at {
+                    issues.push(bad(format!(
+                        "policy.routeOrderDefault.{label} puts '{}' ahead of the tailnet; away, the direct tailnet comes first",
                         kind.as_str()
                     )));
                 }
@@ -809,18 +851,45 @@ impl Inventory {
             }
         }
         for tailnet in host.routes.iter().filter(|r| r.kind == RouteKind::Tailnet) {
-            if !blank(tailnet.tailnet_first_reason.as_deref()) {
-                continue;
+            // At home the tailnet is a fallback: it may not outrank a LAN-family route, or a jump route that
+            // also applies at home, unless it says why.
+            if blank(tailnet.tailnet_first_reason.as_deref()) {
+                for other in &host.routes {
+                    let at_home =
+                        applies_at(&tailnet.locations, Location::Home) && applies_at(&other.locations, Location::Home);
+                    let rivals = (other.kind.is_lan_family()
+                        && locations_overlap(&tailnet.locations, &other.locations))
+                        || (other.kind == RouteKind::Jump && at_home);
+                    if rivals && tailnet.priority < other.priority {
+                        push(
+                            IssueCode::TailnetBeforeLan,
+                            format!(
+                                "tailnet (priority {}) outranks {} (priority {}) without tailnetFirstReason; at home the tailnet is a fallback only",
+                                tailnet.priority,
+                                other.kind.as_str(),
+                                other.priority
+                            ),
+                        );
+                    }
+                }
             }
-            for lan in host.routes.iter().filter(|r| r.kind.is_lan_family()) {
-                if tailnet.priority < lan.priority && locations_overlap(&tailnet.locations, &lan.locations) {
+            // Away the direct tailnet comes before a jump host or a tunnel.
+            for relay in host
+                .routes
+                .iter()
+                .filter(|r| matches!(r.kind, RouteKind::Jump | RouteKind::CloudflareTunnel))
+            {
+                if relay.priority < tailnet.priority
+                    && applies_at(&relay.locations, Location::Away)
+                    && applies_at(&tailnet.locations, Location::Away)
+                {
                     push(
-                        IssueCode::TailnetBeforeLan,
+                        IssueCode::RelayBeforeTailnet,
                         format!(
-                            "tailnet (priority {}) outranks {} (priority {}) without tailnetFirstReason; the tailnet is a fallback only",
-                            tailnet.priority,
-                            lan.kind.as_str(),
-                            lan.priority
+                            "{} (priority {}) outranks the tailnet (priority {}) away from home; limit it to home or give it a later priority",
+                            relay.kind.as_str(),
+                            relay.priority,
+                            tailnet.priority
                         ),
                     );
                 }

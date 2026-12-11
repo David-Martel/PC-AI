@@ -102,7 +102,8 @@
         "rdp": {
           "ports": [
             3389
-          ]
+          ],
+          "username": "tester"
         },
         "winrm": {
           "ports": [
@@ -110,9 +111,16 @@
           ]
         }
       },
-      "wakeOnLan": [
-        "00:00:5E:00:53:10"
-      ]
+      "hostKind": "baremetal",
+      "shell": "pwsh",
+      "wake": {
+        "macs": [
+          "00:00:5E:00:53:10"
+        ],
+        "broadcastCidrs": [
+          "192.0.2.255/24"
+        ]
+      }
     },
     {
       "name": "example-server",
@@ -122,9 +130,18 @@
       "os": "linux",
       "user": "tester",
       "identity": {
-        "hostKeyAlias": "example-server"
+        "hostKeyAlias": "example-server",
+        "usb4NodeId": "19"
       },
       "routes": [
+        {
+          "kind": "usb4",
+          "priority": 10,
+          "locations": [
+            "any"
+          ],
+          "notes": "Other end of the declared peer link."
+        },
         {
           "kind": "lan10g",
           "address": "example-server-10g.lan.example.invalid",
@@ -132,7 +149,10 @@
           "locations": [
             "home"
           ],
-          "notes": "The 10 GbE segment, tried before the ordinary LAN."
+          "notes": "The 10 GbE segment, tried before the ordinary LAN.",
+          "vlan": "vlan15-example",
+          "l2Domain": "example-switch-a",
+          "bandwidthMbps": 10000
         },
         {
           "kind": "iot",
@@ -141,7 +161,8 @@
           "locations": [
             "home"
           ],
-          "notes": "The IoT VLAN, ahead of the tailnet."
+          "notes": "The IoT VLAN, ahead of the tailnet.",
+          "vlan": "vlan55-example"
         },
         {
           "kind": "tailnet",
@@ -163,7 +184,9 @@
             5201
           ]
         }
-      }
+      },
+      "hostKind": "baremetal",
+      "shell": "bash"
     },
     {
       "name": "example-gated",
@@ -181,7 +204,15 @@
           "locations": [
             "home"
           ],
-          "notes": "A literal address on another subnet. It is used only while the host's own LAN name answers, so a stranger's host on a lookalike network is never dialled."
+          "notes": "A literal address on another subnet. It is used only while the host's own LAN name answers, so a stranger's host on a lookalike network is never dialled.",
+          "services": {
+            "ssh": {
+              "ports": [
+                31415
+              ],
+              "notes": "Over this route only the Windows sshd answers."
+            }
+          }
         },
         {
           "kind": "tailnet",
@@ -207,10 +238,16 @@
           "via": [
             "tailnet"
           ],
-          "notes": "The hub listens on the tailnet only."
+          "notes": "The hub listens on the tailnet only.",
+          "scheme": "http",
+          "expectedHubIdentity": "example-hub",
+          "healthPath": "/health"
         }
       },
-      "notes": "Shows a probe-gated route and a service restricted to one route kind."
+      "notes": "Shows a probe-gated route, a per-route port override, a service restricted to one route kind, and status degraded (a failing disk).",
+      "hostKind": "baremetal",
+      "shell": "pwsh",
+      "status": "degraded"
     },
     {
       "name": "example-nas",
@@ -248,9 +285,12 @@
           "ports": [
             443,
             8080
-          ]
+          ],
+          "serverName": "example-nas.lan.example.invalid",
+          "pin": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
         }
-      }
+      },
+      "hostKind": "nas"
     },
     {
       "name": "example-roamer",
@@ -295,12 +335,17 @@
       "routes": [
         {
           "kind": "jump",
-          "address": "example-server",
+          "address": "example-lab.lan.example.invalid",
           "priority": 50,
           "locations": [
             "away"
           ],
-          "notes": "Reach this host through another inventory host."
+          "notes": "Reach this host through another inventory host; address and port are as seen from the jump host.",
+          "viaHost": "example-server",
+          "targetPort": 22,
+          "allowedServices": [
+            "ssh"
+          ]
         },
         {
           "kind": "cloudflare-tunnel",
@@ -318,7 +363,49 @@
           ]
         }
       },
-      "notes": "Shows the jump and cloudflare-tunnel kinds."
+      "notes": "Shows the jump and cloudflare-tunnel kinds.",
+      "hostKind": "vm",
+      "parentHost": "example-server",
+      "shell": "bash"
+    },
+    {
+      "name": "example-wsl",
+      "os": "linux",
+      "hostKind": "wsl",
+      "parentHost": "example-desktop",
+      "wslDistro": "Ubuntu-example",
+      "user": "tester",
+      "shell": "bash",
+      "identity": {
+        "hostKeyAlias": "example-wsl"
+      },
+      "routes": [
+        {
+          "kind": "lan",
+          "address": "192.0.2.11",
+          "priority": 30,
+          "locations": [
+            "home"
+          ]
+        }
+      ],
+      "services": {
+        "ssh": {
+          "ports": [
+            2222
+          ]
+        }
+      },
+      "notes": "A WSL distribution on example-desktop with its own sshd and host key."
+    }
+  ],
+  "peerLinks": [
+    {
+      "id": "example-desktop-example-server-usb4",
+      "kind": "usb4",
+      "a": "example-desktop",
+      "b": "example-server",
+      "notes": "Windows to Linux; both ends keyed by identity.usb4NodeId."
     }
   ]
 }

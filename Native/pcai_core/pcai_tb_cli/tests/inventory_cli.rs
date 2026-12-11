@@ -72,7 +72,7 @@ fn validate_accepts_the_example_with_a_stable_result_shape() {
     expect_field(&v, "file", "string");
     assert_eq!(v["valid"], true);
     assert_eq!(v["errors"], serde_json::json!([]));
-    assert_eq!(v["hosts"], 6);
+    assert_eq!(v["hosts"], 7);
     let compact = pcai_tb(&["inventory", "validate", "--file", &example(), "--compact"]);
     assert_eq!(String::from_utf8_lossy(&compact.stdout).trim().lines().count(), 1);
 }
@@ -139,7 +139,7 @@ fn show_prints_a_host_by_alias_and_fails_cleanly() {
     assert_eq!(hosts[0]["routes"][1]["kind"], "lan");
 
     let all = pcai_tb(&["inventory", "show", "--file", &example(), "--json"]);
-    assert_eq!(json(&all)["hosts"].as_array().unwrap().len(), 6);
+    assert_eq!(json(&all)["hosts"].as_array().unwrap().len(), 7);
 
     let text = pcai_tb(&["inventory", "show", "--file", &example(), "--host", "example-gated"]);
     assert_eq!(text.status.code(), Some(0));
@@ -264,7 +264,7 @@ fn import_reports_conflicts_then_writes_only_when_a_side_is_chosen() {
     assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
     let report = json(&ok);
     assert_eq!(report["ok"], true);
-    assert_eq!(report["hosts"], 6);
+    assert_eq!(report["hosts"], 5);
     assert_eq!(report["written"], out_str);
     assert_eq!(
         report["conflicts"].as_array().unwrap().len(),
@@ -318,4 +318,140 @@ fn import_refuses_a_retired_host_and_writes_nothing() {
     assert_eq!(report["refused"][0]["name"], "vigil1");
     assert_eq!(report["refused"][0]["source"], "fleet-paths");
     assert!(!out_path.exists());
+}
+
+fn pcai_tb_env(args: &[&str], envs: &[(&str, &str)], removed: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pcai-tb"));
+    cmd.args(args);
+    for key in removed {
+        cmd.env_remove(key);
+    }
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("run pcai-tb")
+}
+
+// Protects: the owner policy that real values live in local config and the code never falls back to
+// built-in host data. The inventory is --inventory (alias --file), else PCAI_FLEET_INVENTORY, else a
+// per-OS default that must exist; with none of them the command exits 2 and names every place it
+// looked. Detects: a hidden default, a changed precedence, or a flag alias that stopped working.
+// Uses an empty temporary home so the real private file on the test machine is never read.
+#[test]
+fn inventory_location_comes_from_flag_env_or_default_and_never_from_built_in_data() {
+    let home = tempfile::tempdir().unwrap();
+    let home_s = home.path().to_str().unwrap();
+    let empty_env = [
+        ("HOME", home_s),
+        ("USERPROFILE", home_s),
+        ("LOCALAPPDATA", home_s),
+        ("XDG_CONFIG_HOME", home_s),
+    ];
+    let ex = example();
+
+    let none = pcai_tb_env(&["inventory", "validate"], &empty_env, &["PCAI_FLEET_INVENTORY"]);
+    assert_eq!(none.status.code(), Some(2), "{}", stderr(&none));
+    assert!(none.stdout.is_empty());
+    assert!(stderr(&none).contains("PCAI_FLEET_INVENTORY"), "{}", stderr(&none));
+    assert!(
+        stderr(&none).contains("fleet-inventory.json"),
+        "the search list is shown: {}",
+        stderr(&none)
+    );
+
+    let by_flag = pcai_tb_env(
+        &["inventory", "validate", "--inventory", &ex],
+        &empty_env,
+        &["PCAI_FLEET_INVENTORY"],
+    );
+    assert_eq!(by_flag.status.code(), Some(0), "{}", stderr(&by_flag));
+    let by_alias = pcai_tb_env(
+        &["inventory", "validate", "--file", &ex],
+        &empty_env,
+        &["PCAI_FLEET_INVENTORY"],
+    );
+    assert_eq!(by_alias.status.code(), Some(0));
+
+    let mut with_env: Vec<(&str, &str)> = empty_env.to_vec();
+    with_env.push(("PCAI_FLEET_INVENTORY", &ex));
+    let by_env = pcai_tb_env(&["inventory", "validate"], &with_env, &[]);
+    assert_eq!(by_env.status.code(), Some(0), "{}", stderr(&by_env));
+    assert_eq!(json(&by_env)["file"], ex.as_str());
+
+    let flag_beats_env = pcai_tb_env(
+        &["inventory", "validate", "--inventory", "no-such-file.json"],
+        &with_env,
+        &[],
+    );
+    assert_eq!(
+        flag_beats_env.status.code(),
+        Some(1),
+        "the flag wins even when the env names a good file"
+    );
+    assert_eq!(json(&flag_beats_env)["errors"][0]["code"], "read-failed");
+
+    let machine = home.path().join(".machine");
+    std::fs::create_dir_all(&machine).unwrap();
+    std::fs::copy(&ex, machine.join("fleet-inventory.json")).unwrap();
+    let by_default = pcai_tb_env(&["inventory", "validate"], &empty_env, &["PCAI_FLEET_INVENTORY"]);
+    assert_eq!(by_default.status.code(), Some(0), "{}", stderr(&by_default));
+    assert!(json(&by_default)["file"]
+        .as_str()
+        .unwrap()
+        .replace('\\', "/")
+        .contains(".machine/fleet-inventory.json"));
+}
+
+// Protects: validate --headscale-nodes cross-checks tailnet names against headscale-ops nodes.yml and
+// fails on a name the tailnet does not know. Positive control: the matching synthetic nodes file passes.
+// Detects: a cross-check that is skipped, or that exits 0 on a mismatch.
+#[test]
+fn validate_cross_checks_tailnet_names_against_headscale_nodes() {
+    let nodes = fixture("headscale-nodes.synthetic.yml");
+    let ok = pcai_tb(&[
+        "inventory",
+        "validate",
+        "--inventory",
+        &example(),
+        "--headscale-nodes",
+        nodes.to_str().unwrap(),
+    ]);
+    assert_eq!(ok.status.code(), Some(0), "{}", String::from_utf8_lossy(&ok.stdout));
+
+    let dir = tempfile::tempdir().unwrap();
+    let text = std::fs::read_to_string(&nodes).unwrap();
+    let bad = text.replace(
+        "example-server.tailnet.example.invalid",
+        "example-server.tailnet.example.test",
+    );
+    assert_ne!(bad, text);
+    let bad_path = dir.path().join("nodes.yml");
+    std::fs::write(&bad_path, bad).unwrap();
+    let out = pcai_tb(&[
+        "inventory",
+        "validate",
+        "--inventory",
+        &example(),
+        "--headscale-nodes",
+        bad_path.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let codes: Vec<String> = json(&out)["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["code"].as_str().unwrap().to_string())
+        .collect();
+    assert!(codes.contains(&"tailnet-name-unknown".to_string()), "{codes:?}");
+
+    let missing = pcai_tb(&[
+        "inventory",
+        "validate",
+        "--inventory",
+        &example(),
+        "--headscale-nodes",
+        dir.path().join("none.yml").to_str().unwrap(),
+    ]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(json(&missing)["errors"][0]["code"], "read-failed");
 }

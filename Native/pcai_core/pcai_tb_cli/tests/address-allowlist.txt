@@ -1,0 +1,5 @@
+# Legacy address findings in this crate, as counts per file: <path> <out-of-range IPv4> <MAC> <SHA256 fingerprint>.
+# Counts, not values, so this file never repeats a real address. The test
+# src/inventory/tests.rs::crate_files_hold_no_unlisted_real_looking_addresses fails when a file has more findings
+# than listed (a new hardcoded address) and when it has fewer (lower the count). Real values belong in local
+# config, never in the repository; older code is cleaned up one concern per change.

@@ -4,8 +4,8 @@
 
 use super::import::{import_files, ConflictKind, ImportOutcome, Source};
 use super::{
-    is_retired_name, is_valid_dns_name, json_schema, load_inventory, normalize_mac, parse_inventory, Inventory,
-    IssueCode, Location, RouteKind,
+    default_inventory_candidates, is_retired_name, is_valid_dns_name, json_schema, load_inventory, normalize_mac,
+    parse_inventory, resolve_inventory_path, AllowedService, Inventory, IssueCode, Location, RouteKind, INVENTORY_ENV,
 };
 use std::path::{Path, PathBuf};
 
@@ -61,10 +61,37 @@ fn committed_schema_matches_the_types() {
 
 type Mutator = fn(&mut Inventory);
 
+/// Gives `host` a jump route through `via` (a clone of example-lab's own jump route).
+fn add_jump(inv: &mut Inventory, host: &str, via: &str) {
+    let mut route = inv
+        .find_host("example-lab")
+        .unwrap()
+        .routes
+        .iter()
+        .find(|r| r.kind == RouteKind::Jump)
+        .unwrap()
+        .clone();
+    route.via_host = Some(via.into());
+    route.address = Some(format!("{host}.lan.example.invalid"));
+    route.priority = 55;
+    inv.hosts
+        .iter_mut()
+        .find(|h| h.name == host)
+        .unwrap()
+        .routes
+        .push(route);
+}
+
 /// Gives example-lab (jump away at 50, tunnel away at 70) a tailnet route of its own.
 fn add_lab_tailnet(inv: &mut Inventory, priority: u32, locations: Vec<Location>) {
-    let mut route = inv.find_host("example-server").unwrap().routes[2].clone();
-    assert_eq!(route.kind, RouteKind::Tailnet);
+    let mut route = inv
+        .find_host("example-server")
+        .unwrap()
+        .routes
+        .iter()
+        .find(|r| r.kind == RouteKind::Tailnet)
+        .unwrap()
+        .clone();
     route.address = Some("example-lab.tailnet.example.invalid".into());
     route.priority = priority;
     route.locations = locations;
@@ -163,19 +190,111 @@ fn each_invalid_case_is_rejected_with_its_code() {
         }),
         ("jump to an unknown host", IssueCode::JumpTargetUnknown, |i| {
             let lab = i.hosts.iter_mut().find(|h| h.name == "example-lab").unwrap();
-            lab.routes[0].address = Some("no-such-host".into());
+            lab.routes[0].via_host = Some("no-such-host".into());
         }),
         ("jump through itself", IssueCode::JumpSelf, |i| {
             let lab = i.hosts.iter_mut().find(|h| h.name == "example-lab").unwrap();
-            lab.routes[0].address = Some("example-lab".into());
+            lab.routes[0].via_host = Some("example-lab".into());
         }),
         ("jump cycle", IssueCode::JumpCycle, |i| {
-            let server = i.hosts.iter_mut().find(|h| h.name == "example-server").unwrap();
-            let mut back = server.routes[0].clone();
-            back.kind = RouteKind::Jump;
-            back.address = Some("example-lab".into());
-            back.priority = 55;
-            server.routes.push(back);
+            add_jump(i, "example-server", "example-lab");
+        }),
+        ("jump route without viaHost", IssueCode::JumpTargetUnknown, |i| {
+            i.hosts.iter_mut().find(|h| h.name == "example-lab").unwrap().routes[0].via_host = None;
+        }),
+        ("jump route allows wake", IssueCode::JumpWake, |i| {
+            i.hosts.iter_mut().find(|h| h.name == "example-lab").unwrap().routes[0].allowed_services =
+                vec![AllowedService::Ssh, AllowedService::Wake];
+        }),
+        ("jump chain deeper than three hops", IssueCode::JumpTooDeep, |i| {
+            // example-lab -> example-server -> example-desktop -> example-gated -> example-nas
+            add_jump(i, "example-server", "example-desktop");
+            add_jump(i, "example-desktop", "example-gated");
+            add_jump(i, "example-gated", "example-nas");
+        }),
+        (
+            "viaHost on a route that is not a jump",
+            IssueCode::JumpFieldMisplaced,
+            |i| {
+                i.hosts[0].routes[1].via_host = Some("example-server".into());
+            },
+        ),
+        (
+            "usb4 route on a host with no peer link",
+            IssueCode::Usb4WithoutPeerLink,
+            |i| {
+                i.peer_links.clear();
+            },
+        ),
+        ("peer link names an unknown host", IssueCode::InvalidPeerLink, |i| {
+            i.peer_links[0].b = "no-such-host".into();
+        }),
+        (
+            "peer link end without a stable USB4 node id",
+            IssueCode::InvalidPeerLink,
+            |i| {
+                i.hosts[1].identity.usb4_node_id = None;
+            },
+        ),
+        ("peer link joins a host to itself", IssueCode::InvalidPeerLink, |i| {
+            i.peer_links[0].b = i.peer_links[0].a.clone();
+        }),
+        ("peer link repeated", IssueCode::InvalidPeerLink, |i| {
+            let mut again = i.peer_links[0].clone();
+            again.id = "second".into();
+            std::mem::swap(&mut again.a, &mut again.b);
+            i.peer_links.push(again);
+        }),
+        ("LAN route that applies away from home", IssueCode::LanRouteAway, |i| {
+            i.hosts[0].routes[1].locations = vec![Location::Away];
+        }),
+        ("LAN route with locations any", IssueCode::LanRouteAway, |i| {
+            i.hosts[0].routes[1].locations = vec![Location::Any];
+        }),
+        ("wsl host without a parent", IssueCode::InvalidHostKind, |i| {
+            i.hosts
+                .iter_mut()
+                .find(|h| h.name == "example-wsl")
+                .unwrap()
+                .parent_host = None;
+        }),
+        ("parent host not in the inventory", IssueCode::InvalidHostKind, |i| {
+            i.hosts
+                .iter_mut()
+                .find(|h| h.name == "example-wsl")
+                .unwrap()
+                .parent_host = Some("ghost".into());
+        }),
+        ("wslDistro on a baremetal host", IssueCode::InvalidHostKind, |i| {
+            i.hosts[0].wsl_distro = Some("Ubuntu-example".into());
+        }),
+        (
+            "rdp-only field on the ssh service",
+            IssueCode::ServiceFieldMisplaced,
+            |i| {
+                i.hosts[0].services.ssh.as_mut().unwrap().username = Some("tester".into());
+            },
+        ),
+        ("malformed https pin", IssueCode::ServiceFieldMisplaced, |i| {
+            i.hosts
+                .iter_mut()
+                .find(|h| h.name == "example-nas")
+                .unwrap()
+                .services
+                .https
+                .as_mut()
+                .unwrap()
+                .pin = Some("sha256:abc".into());
+        }),
+        ("port 0 in a per-route service override", IssueCode::InvalidPort, |i| {
+            let gated = i.hosts.iter_mut().find(|h| h.name == "example-gated").unwrap();
+            gated.routes[0].services.as_mut().unwrap().ssh.as_mut().unwrap().ports = vec![0];
+        }),
+        ("bad Wake-on-LAN broadcast network", IssueCode::InvalidWake, |i| {
+            i.hosts[0].wake.as_mut().unwrap().broadcast_cidrs = vec!["192.0.2.0/99".into()];
+        }),
+        ("bandwidth 0", IssueCode::InvalidBandwidth, |i| {
+            i.hosts[1].routes[1].bandwidth_mbps = Some(0);
         }),
         ("port 0", IssueCode::InvalidPort, |i| {
             i.hosts[0].services.ssh.as_mut().unwrap().ports = vec![0];
@@ -184,13 +303,13 @@ fn each_invalid_case_is_rejected_with_its_code() {
             i.hosts[0].services.smb.as_mut().unwrap().ports.clear();
         }),
         ("malformed Wake-on-LAN MAC", IssueCode::InvalidMac, |i| {
-            i.hosts[0].wake_on_lan = vec!["00:00:5E:00:53".into()];
+            i.hosts[0].wake.as_mut().unwrap().macs = vec!["00:00:5E:00:53".into()];
         }),
         ("one address listed for two hosts", IssueCode::DuplicateAddress, |i| {
             i.hosts[1].routes[0].address = i.hosts[0].routes[1].address.clone();
         }),
         ("Wake-on-LAN MAC shared by two hosts", IssueCode::DuplicateMac, |i| {
-            i.hosts[1].wake_on_lan = i.hosts[0].wake_on_lan.clone();
+            i.hosts[1].wake = i.hosts[0].wake.clone();
         }),
         ("malformed host-key fingerprint", IssueCode::InvalidFingerprint, |i| {
             i.hosts[0].identity.host_key_fingerprints = vec!["MD5:aa:bb".into()];
@@ -515,13 +634,34 @@ fn import_prefer_resolves_each_conflict_and_yields_a_valid_inventory() {
         vec![5985]
     );
     assert!(fp.notes.iter().any(|n| n.host == "example-nas"), "{:?}", fp.notes);
-    assert!(fp.notes.iter().any(|n| n.host == "example-tb-only"));
-    assert!(inv
-        .find_host("example-tb-only")
-        .unwrap()
-        .routes
-        .iter()
-        .all(|r| r.kind == RouteKind::Usb4));
+    assert!(
+        fp.notes
+            .iter()
+            .any(|n| n.host == "example-tb-only" && n.message.starts_with("skipped")),
+        "a host with no derivable route is skipped with a note, not imported empty: {:?}",
+        fp.notes
+    );
+    assert!(inv.find_host("example-tb-only").is_none());
+
+    // USB4: only the routed-p2p link between two known hosts becomes a peer link and a usb4 route.
+    assert_eq!(
+        inv.peer_links.len(),
+        1,
+        "two entries for one pair make one link: {:?}",
+        inv.peer_links
+    );
+    let link = &inv.peer_links[0];
+    let mut ends = [link.a.as_str(), link.b.as_str()];
+    ends.sort_unstable();
+    assert_eq!(ends, ["example-desktop", "example-server"]);
+    for host in &inv.hosts {
+        let has_usb4 = host.routes.iter().any(|r| r.kind == RouteKind::Usb4);
+        assert_eq!(has_usb4, ends.contains(&host.name.as_str()), "{}", host.name);
+    }
+    assert!(
+        fp.notes.iter().any(|n| n.host == "example-to-nowhere"),
+        "a link to an unknown host is noted"
+    );
 
     let tb = import(Some(Source::ThunderboltPeers));
     let inv = tb.inventory.as_ref().expect("thunderbolt-peers preferred");
@@ -644,11 +784,9 @@ fn import_refuses_retired_hosts_in_either_input() {
     assert!(outcome.inventory.is_none());
     assert_eq!(outcome.refused[0].source, Source::ThunderboltPeers);
 
-    let spark = write(
-        dir.path(),
-        "tb2.json",
-        &tb_text.replace("\"aliases\": [\"desk\",", "\"aliases\": [\"spark-0060\","),
-    );
+    let spark_text = tb_text.replacen("\"desk\"", "\"spark-0060\"", 1);
+    assert_ne!(spark_text, tb_text, "the replacement must hit");
+    let spark = write(dir.path(), "tb2.json", &spark_text);
     let outcome = import_files(&fixture("fleet-paths.synthetic.json"), &spark, None);
     assert!(outcome.inventory.is_none());
     assert!(!outcome.refused.is_empty());
@@ -676,74 +814,104 @@ fn import_rejects_wrong_schema_and_unreadable_inputs() {
     assert_eq!(outcome.errors[0].code, IssueCode::ReadFailed);
 }
 
-// Protects: the repository holds no real fleet values. Detects: a real address, MAC or
-// fingerprint pasted into the example or the fixtures. Allowed: RFC 5737 documentation IPv4
-// ranges, 100.127.254.0/24 (stand-in tailnet addresses; RFC 5737 has no CGNAT block and no real
-// node uses it), the example MAC prefix 00:00:5E:00:53 and `example.invalid` names. The scan has
-// a positive control: the same scan must flag a real-looking address, MAC and fingerprint.
+// ---------------------------------------------------------------------------------------------------
+// Address hygiene: no real fleet value in tracked files.
+
+/// What a scan found in one text: out-of-range IPv4 literals, MACs, and \`SHA256:\` fingerprints.
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
+struct Offences {
+    ipv4: usize,
+    mac: usize,
+    fingerprint: usize,
+}
+
+/// Addresses that identify nothing on the fleet: the RFC 5737 documentation ranges, the stand-in tailnet
+/// range 100.127.254.0/24 (RFC 5737 has no CGNAT block and no real node uses it), and, unless \`strict\`,
+/// loopback, the unspecified address, netmasks, link-local autoconfiguration and the RFC 2544 benchmark range.
+fn ipv4_allowed(o: [u8; 4], strict: bool) -> bool {
+    let documentation = (o[0] == 192 && o[1] == 0 && o[2] == 2)
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+        || (o[0] == 100 && o[1] == 127 && o[2] == 254);
+    let generic = o[0] == 127
+        || o == [0, 0, 0, 0]
+        || o[0] == 255
+        || (o[0] == 169 && o[1] == 254)
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19));
+    documentation || (!strict && generic)
+}
+
+/// MAC prefixes that identify no hardware: the RFC 7042 documentation block and, unless \`strict\`,
+/// locally administered \`02-00-00\`, broadcast and an obvious \`AA-BB-CC\` placeholder.
+fn mac_allowed(mac: &str, strict: bool) -> bool {
+    let upper = mac.to_ascii_uppercase().replace('-', ":");
+    upper.starts_with("00:00:5E:00:53:")
+        || (!strict
+            && (upper.starts_with("02:00:00:") || upper == "FF:FF:FF:FF:FF:FF" || upper.starts_with("AA:BB:CC:")))
+}
+
+fn scan(text: &str, strict: bool) -> Offences {
+    let mut found = Offences::default();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let boundary = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'.');
+        if bytes[i].is_ascii_digit() && boundary {
+            let end = text[i..]
+                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+                .map_or(text.len(), |n| i + n);
+            let token = text[i..end].trim_end_matches('.');
+            if let Ok(addr) = token.parse::<std::net::Ipv4Addr>() {
+                if !ipv4_allowed(addr.octets(), strict) {
+                    found.ipv4 += 1;
+                }
+            }
+            i = end.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    for window in bytes.windows(17) {
+        if let Ok(w) = std::str::from_utf8(window) {
+            if normalize_mac(w).is_some() && !mac_allowed(w, strict) {
+                found.mac += 1;
+            }
+        }
+    }
+    for part in text.split("SHA256:").skip(1) {
+        let fp: String = part.chars().take(43).collect();
+        if fp.chars().any(|c| c != 'A') {
+            found.fingerprint += 1;
+        }
+    }
+    found
+}
+
+// Protects: the repository holds no real fleet values in the files this change ships. Detects: a real
+// address, MAC or fingerprint pasted into the example or the importer fixtures. Allowed: RFC 5737
+// documentation IPv4, 100.127.254.0/24 stand-ins, the example MAC prefix 00:00:5E:00:53 and
+// \`example.invalid\` names. The scan has a positive control built from made-up values (never copied from a
+// private file): it must flag an address, a MAC and a fingerprint outside those ranges.
 #[test]
 fn committed_synthetic_files_contain_only_documentation_values() {
-    fn offences(text: &str) -> Vec<String> {
-        let mut bad = Vec::new();
-        let bytes = text.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i].is_ascii_digit() && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'.'))
-            {
-                let end = text[i..]
-                    .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-                    .map_or(text.len(), |n| i + n);
-                let token = text[i..end].trim_end_matches('.');
-                if let Ok(addr) = token.parse::<std::net::Ipv4Addr>() {
-                    let o = addr.octets();
-                    let allowed = (o[0] == 192 && o[1] == 0 && o[2] == 2)
-                        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
-                        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
-                        || (o[0] == 100 && o[1] == 127 && o[2] == 254);
-                    if !allowed {
-                        bad.push(format!("address {token}"));
-                    }
-                }
-                i = end.max(i + 1);
-            } else {
-                i += 1;
-            }
-        }
-        for window in text.as_bytes().windows(17) {
-            let w = std::str::from_utf8(window).unwrap_or("");
-            if w.len() == 17
-                && normalize_mac(w).is_some()
-                && !w.to_ascii_uppercase().starts_with("00:00:5E:00:53:")
-                && !w.to_ascii_uppercase().starts_with("00-00-5E-00-53-")
-            {
-                bad.push(format!("mac {w}"));
-            }
-        }
-        if text.contains("SHA256:") {
-            for part in text.split("SHA256:").skip(1) {
-                let fp: String = part.chars().take(43).collect();
-                if fp.chars().any(|c| c != 'A') {
-                    bad.push("fingerprint".to_string());
-                }
-            }
-        }
-        bad
-    }
     let control = "gateway 10.99.88.77 mac AC-DE-48-12-34-56 and SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
-    let flagged = offences(control);
     assert_eq!(
-        flagged.len(),
-        3,
-        "the scan must catch a real-looking address, MAC and fingerprint: {flagged:?}"
+        scan(control, true),
+        Offences {
+            ipv4: 1,
+            mac: 1,
+            fingerprint: 1
+        },
+        "the scan must catch a real-looking address, MAC and fingerprint"
     );
-
     for rel in [
         "Config/fleet-inventory.example.json",
         "Native/pcai_core/pcai_tb_cli/tests/fixtures/fleet-inventory/fleet-paths.synthetic.json",
         "Native/pcai_core/pcai_tb_cli/tests/fixtures/fleet-inventory/thunderbolt-peers.synthetic.json",
+        "Native/pcai_core/pcai_tb_cli/tests/fixtures/fleet-inventory/headscale-nodes.synthetic.yml",
     ] {
         let text = std::fs::read_to_string(repo_file(rel)).unwrap();
-        assert_eq!(offences(&text), Vec::<String>::new(), "{rel}");
+        assert_eq!(scan(&text, true), Offences::default(), "{rel}");
         for retired in ["asuspro13", "vigil1", "vigil2", "milly", "spark-"] {
             assert!(
                 !text.to_ascii_lowercase().contains(retired),
@@ -751,6 +919,148 @@ fn committed_synthetic_files_contain_only_documentation_values() {
             );
         }
     }
+}
+
+fn crate_files(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if name != "target" && !name.starts_with('.') {
+                crate_files(&path, root, out);
+            }
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("rs" | "json" | "md" | "toml" | "yml" | "yaml" | "txt")
+        ) {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, path));
+        }
+    }
+}
+
+/// Parses \`tests/address-allowlist.txt\`: \`<path> <ipv4> <mac> <fingerprint>\` per line, \`#\` comments.
+fn read_allowlist() -> std::collections::BTreeMap<String, Offences> {
+    let text = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/address-allowlist.txt"))
+        .unwrap_or_default();
+    let mut map = std::collections::BTreeMap::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(
+            parts.len(),
+            4,
+            "allowlist line must be '<path> <ipv4> <mac> <fingerprint>': {line}"
+        );
+        let n = |s: &str| {
+            s.parse::<usize>()
+                .unwrap_or_else(|_| panic!("not a count: {s} in {line}"))
+        };
+        map.insert(
+            parts[0].to_string(),
+            Offences {
+                ipv4: n(parts[1]),
+                mac: n(parts[2]),
+                fingerprint: n(parts[3]),
+            },
+        );
+    }
+    map
+}
+
+// Protects: nobody hardcodes a real-looking LAN address, MAC or host-key fingerprint in this crate
+// (sources, tests, fixtures, docs). Real values belong in local config (--inventory, PCAI_FLEET_INVENTORY,
+// the per-OS default path), never in the repository. Detects: a new out-of-range IPv4 literal, MAC or
+// SHA256 fingerprint in any file. The older code and tests already contain some; they are recorded as
+// per-file counts in tests/address-allowlist.txt (counts, not values, so the allowlist does not repeat
+// them). A file may not exceed its count, and a count that is too high also fails, so removing a
+// literal forces the allowlist down. A follow-up change removes the legacy entries one concern at a time.
+// Needs: the crate directory. Breadcrumb: tests/address-allowlist.txt, ipv4_allowed, mac_allowed.
+#[test]
+fn crate_files_hold_no_unlisted_real_looking_addresses() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    crate_files(&root, &root, &mut files);
+    assert!(
+        files.len() > 40,
+        "the walk must find the crate's files, found {}",
+        files.len()
+    );
+    let allow = read_allowlist();
+    let mut problems = Vec::new();
+    let mut suggestion = String::new();
+    for (rel, path) in &files {
+        if rel == "tests/address-allowlist.txt" {
+            continue;
+        }
+        let found = scan(&std::fs::read_to_string(path).unwrap_or_default(), false);
+        if found != Offences::default() {
+            suggestion.push_str(&format!("{rel} {} {} {}\n", found.ipv4, found.mac, found.fingerprint));
+        }
+        let allowed = allow.get(rel).copied().unwrap_or_default();
+        if found != allowed {
+            problems.push(format!("{rel}: found {found:?}, allowlist {allowed:?}"));
+        }
+    }
+    for rel in allow.keys() {
+        if !files.iter().any(|(f, _)| f == rel) {
+            problems.push(format!("{rel}: allowlisted but not a crate file"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "unlisted or stale address findings (real values never belong in the repository; use documentation \
+         ranges, or update tests/address-allowlist.txt only for a reviewed reason):\n{}\n--- current counts:\n{suggestion}",
+        problems.join("\n")
+    );
+}
+
+// Protects: the scanner the crate-wide test relies on cannot pass vacuously. Positive controls: a real-looking
+// private address and MAC in an otherwise clean text are counted; documentation and generic values are not.
+#[test]
+fn address_scanner_counts_what_it_should() {
+    assert_eq!(
+        scan("a 10.99.88.77 b 172.20.1.1 c 192.0.2.7", false),
+        Offences {
+            ipv4: 2,
+            mac: 0,
+            fingerprint: 0
+        }
+    );
+    assert_eq!(
+        scan(
+            "127.0.0.1 0.0.0.0 255.255.255.0 169.254.1.1 198.18.0.1 198.51.100.9 100.127.254.4",
+            false
+        ),
+        Offences::default()
+    );
+    assert_eq!(
+        scan("100.127.254.4 127.0.0.1", true),
+        Offences {
+            ipv4: 1,
+            mac: 0,
+            fingerprint: 0
+        }
+    );
+    assert_eq!(
+        scan("v1.2.3.4.5 1.2.3 ver10.1.2.3", false).ipv4,
+        0,
+        "version-like and partial tokens are not addresses"
+    );
+    assert_eq!(
+        scan("AC-DE-48-12-34-56 00:00:5E:00:53:01 02-00-00-0B-00-19", false).mac,
+        1
+    );
 }
 
 // Protects: an address that thunderbolt-peers gives to one host and fleet-paths to another is named
@@ -786,5 +1096,104 @@ fn import_names_an_address_claimed_by_another_host() {
             .iter()
             .all(|c| c.kind != ConflictKind::AddressOwner),
         "positive control: the unedited fixtures have no cross-host claim"
+    );
+}
+
+// Protects: the inventory file is found as the owner decided and never from built-in data. Order: the
+// flag, then PCAI_FLEET_INVENTORY, then the first per-OS default that exists; with none, an error that
+// lists every place searched. Detects: a changed precedence, a missing Windows or XDG default, and any
+// fallback to compiled-in host data. Uses injected environment and file-system lookups, so it never
+// touches the process environment.
+#[test]
+fn inventory_path_resolution_order() {
+    let env_with = |pairs: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == k)
+                .map(|(_, v)| std::ffi::OsString::from(*v))
+        }
+    };
+    let nothing_exists = |_: &Path| false;
+
+    let env = env_with(&[("HOME", "/h"), (INVENTORY_ENV, "/from/env.json")]);
+    assert_eq!(
+        resolve_inventory_path(Some(Path::new("/flag.json")), false, &env, &nothing_exists).unwrap(),
+        PathBuf::from("/flag.json"),
+        "the flag wins over the environment"
+    );
+    assert_eq!(
+        resolve_inventory_path(None, false, &env, &nothing_exists).unwrap(),
+        PathBuf::from("/from/env.json"),
+        "the environment wins over the defaults"
+    );
+
+    let windows = env_with(&[("USERPROFILE", "C:/u"), ("LOCALAPPDATA", "C:/u/AppData/Local")]);
+    let candidates = default_inventory_candidates(true, &windows);
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates[0].ends_with("PC-AI/fleet-inventory.json"), "{candidates:?}");
+    assert!(
+        candidates[1].ends_with(".machine/fleet-inventory.json"),
+        "{candidates:?}"
+    );
+    let second_only = |p: &Path| p.ends_with(".machine/fleet-inventory.json");
+    assert!(resolve_inventory_path(None, true, &windows, &second_only)
+        .unwrap()
+        .ends_with(".machine/fleet-inventory.json"));
+
+    let xdg = env_with(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")]);
+    assert_eq!(
+        default_inventory_candidates(false, &xdg)[0],
+        PathBuf::from("/x/pcai/fleet-inventory.json")
+    );
+    let no_xdg = env_with(&[("HOME", "/h")]);
+    assert_eq!(
+        default_inventory_candidates(false, &no_xdg)[0],
+        PathBuf::from("/h/.config/pcai/fleet-inventory.json")
+    );
+
+    let err = resolve_inventory_path(None, false, &no_xdg, &nothing_exists).unwrap_err();
+    assert!(
+        err.contains(INVENTORY_ENV) && err.contains(".config/pcai/fleet-inventory.json"),
+        "{err}"
+    );
+    let err = resolve_inventory_path(None, false, &env_with(&[]), &nothing_exists).unwrap_err();
+    assert!(
+        err.contains("no home directory"),
+        "no home and nothing set is an error, not a default: {err}"
+    );
+}
+
+// Protects: tailnet names are cross-checked against headscale-ops nodes.yml instead of being retyped.
+// Detects: a tailnet name the tailnet does not know, a node nobody accounts for, and a host that has a
+// node but no tailnet route. Positive control: the example inventory and the synthetic nodes file agree,
+// including a node whose own name differs from the inventory name (matched through its tailnet name).
+#[test]
+fn headscale_cross_check_reports_each_kind_of_mismatch() {
+    use super::headscale::{cross_check, parse_nodes};
+    let nodes_text = std::fs::read_to_string(fixture("headscale-nodes.synthetic.yml")).unwrap();
+    let nodes = parse_nodes(&nodes_text).unwrap();
+    assert_eq!(nodes.len(), 5);
+    assert!(nodes.iter().any(|n| n.name == "nas-example-node"));
+    assert_eq!(cross_check(&example(), &nodes), Vec::new(), "positive control");
+
+    let mut renamed = example();
+    renamed.hosts[0].routes[2].address = Some("example-desktop.tailnet.example.test".into());
+    let codes: Vec<_> = cross_check(&renamed, &nodes).into_iter().map(|i| i.code).collect();
+    assert!(codes.contains(&IssueCode::TailnetNameUnknown), "{codes:?}");
+    assert!(
+        codes.contains(&IssueCode::TailnetNodeUnmatched),
+        "the node no longer has a route: {codes:?}"
+    );
+
+    let mut no_route = example();
+    no_route.hosts[0].routes.retain(|r| r.kind != RouteKind::Tailnet);
+    let codes: Vec<_> = cross_check(&no_route, &nodes).into_iter().map(|i| i.code).collect();
+    assert!(codes.contains(&IssueCode::TailnetRouteMissing), "{codes:?}");
+
+    assert!(parse_nodes("hosts:\n  - name: a\n").is_err(), "no nodes: key");
+    assert!(
+        parse_nodes("nodes:\n  - name: a\n    role: operator\n").is_err(),
+        "node without tailnet_name"
     );
 }

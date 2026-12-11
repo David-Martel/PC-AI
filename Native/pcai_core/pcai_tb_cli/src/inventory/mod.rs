@@ -18,6 +18,7 @@
 //! [`Config/fleet-inventory.schema.json`]: ../../../../Config/fleet-inventory.schema.json
 
 pub mod cli;
+pub mod headscale;
 pub mod import;
 
 use schemars::JsonSchema;
@@ -32,10 +33,82 @@ pub const SCHEMA_ID: &str = "pcai.fleet-inventory/1";
 /// Largest inventory file the loader reads.
 pub const MAX_INVENTORY_BYTES: u64 = 1024 * 1024;
 
-/// Where the real (private, never committed) inventory lives by default: `~/.machine/fleet-inventory.json`.
+/// Environment variable that names the inventory file.
+pub const INVENTORY_ENV: &str = "PCAI_FLEET_INVENTORY";
+
+/// Reads an environment variable; injected so tests need not touch the process environment.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<std::ffi::OsString>;
+
+/// The per-OS default locations of the private inventory, most specific first. Real values are never
+/// compiled in: when none of these exists the caller gets an error, not built-in host data.
+///
+/// Windows: `%LOCALAPPDATA%\PC-AI\fleet-inventory.json`, then `~/.machine/fleet-inventory.json`.
+/// Elsewhere: `$XDG_CONFIG_HOME/pcai/fleet-inventory.json` (or `~/.config/pcai/...`), then `~/.machine/...`.
+///
+/// ```
+/// use pcai_tb::inventory::default_inventory_candidates;
+/// let env = |k: &str| (k == "HOME").then(|| std::ffi::OsString::from("/home/example"));
+/// let paths = default_inventory_candidates(false, &env);
+/// assert!(paths[0].to_string_lossy().replace('\\', "/").ends_with(".config/pcai/fleet-inventory.json"));
+/// ```
 #[must_use]
-pub fn default_inventory_path() -> Option<PathBuf> {
-    crate::known_hosts::home_dir().map(|home| home.join(".machine").join("fleet-inventory.json"))
+pub fn default_inventory_candidates(windows: bool, env: EnvLookup<'_>) -> Vec<PathBuf> {
+    let get = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = get("USERPROFILE").or_else(|| get("HOME"));
+    let mut out = Vec::new();
+    if windows {
+        if let Some(local) = get("LOCALAPPDATA") {
+            out.push(local.join("PC-AI").join("fleet-inventory.json"));
+        }
+    } else if let Some(xdg) = get("XDG_CONFIG_HOME") {
+        out.push(xdg.join("pcai").join("fleet-inventory.json"));
+    } else if let Some(h) = &home {
+        out.push(h.join(".config").join("pcai").join("fleet-inventory.json"));
+    }
+    if let Some(h) = home {
+        out.push(h.join(".machine").join("fleet-inventory.json"));
+    }
+    out
+}
+
+/// Chooses the inventory file: the `--inventory`/`--file` flag, then `PCAI_FLEET_INVENTORY`, then the
+/// first existing per-OS default.
+///
+/// # Errors
+/// Returns a message listing every place searched when nothing names or holds an inventory.
+pub fn resolve_inventory_path(
+    flag: Option<&Path>,
+    windows: bool,
+    env: EnvLookup<'_>,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    if let Some(path) = flag {
+        return Ok(path.to_path_buf());
+    }
+    if let Some(path) = env(INVENTORY_ENV).filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    let candidates = default_inventory_candidates(windows, env);
+    if let Some(found) = candidates.iter().find(|c| exists(c)) {
+        return Ok(found.clone());
+    }
+    let searched: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
+    Err(format!(
+        "no inventory given: pass --inventory <file>, set {INVENTORY_ENV}, or create one of: {}",
+        if searched.is_empty() {
+            "(no home directory)".to_string()
+        } else {
+            searched.join(", ")
+        }
+    ))
+}
+
+/// [`resolve_inventory_path`] against the real process environment and file system.
+///
+/// # Errors
+/// As [`resolve_inventory_path`].
+pub fn resolve_inventory_path_from_process(flag: Option<&Path>) -> Result<PathBuf, String> {
+    resolve_inventory_path(flag, cfg!(windows), &|k| std::env::var_os(k), &|p| p.is_file())
 }
 
 /// The kind of path a route describes. The kind decides how a later resolver dials it and where it
@@ -122,6 +195,64 @@ pub enum OsFamily {
     Linux,
     /// Appliances such as a router or NAS.
     Other,
+}
+
+/// What a host is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostKind {
+    /// A physical machine.
+    Baremetal,
+    /// A virtual machine; give `parentHost`.
+    Vm,
+    /// A WSL distribution; requires `parentHost`, may give `wslDistro`.
+    Wsl,
+    /// A storage appliance.
+    Nas,
+}
+
+/// Login shell of a host, for launchers that build command lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Shell {
+    Pwsh,
+    Bash,
+    Sh,
+}
+
+/// Operational state of a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostStatus {
+    /// In normal use (the default when `status` is omitted).
+    Active,
+    /// Usable but unreliable, for example a failing disk.
+    Degraded,
+    /// Being taken out of the fleet.
+    Retiring,
+}
+
+/// A service a jump route may carry. `wake` is listed only so the validator can reject it: a
+/// Wake-on-LAN packet is layer 2 and cannot cross a jump host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AllowedService {
+    Ssh,
+    Smb,
+    Rdp,
+    Winrm,
+    Agentbus,
+    Iperf,
+    Https,
+    Wake,
+}
+
+/// Kind of a point-to-point link between two hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum PeerLinkKind {
+    /// A cabled USB4/Thunderbolt link. Windows and Linux hosts may be on either end.
+    #[serde(rename = "usb4")]
+    Usb4,
 }
 
 /// How location is detected. `/1` knows one method.
@@ -215,7 +346,7 @@ fn default_locations() -> Vec<Location> {
 pub struct Route {
     /// Kind of path.
     pub kind: RouteKind,
-    /// DNS name or IP literal. For `jump`, the name of the host to go through. May be omitted for `usb4` only.
+    /// DNS name or IP literal. For `jump`, the target as seen from the jump host. May be omitted for `usb4` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     /// Name or address whose reachability gates this route, when that differs from `address`.
@@ -231,13 +362,35 @@ pub struct Route {
     /// or the tailnet may not rank ahead of the LAN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailnet_first_reason: Option<String>,
+    /// Jump routes only: the inventory host to go through. It is the identity of the hop; `address` is
+    /// where the target sits from that host. The chain must be acyclic and at most 3 hops deep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_host: Option<String>,
+    /// Jump routes only: the target port as seen from the jump host, when it is not the service's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_port: Option<u16>,
+    /// Jump routes only: services that may use this route. Empty means `ssh` only. `wake` is rejected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_services: Vec<AllowedService>,
+    /// VLAN or network segment label, so a resolver can prefer the same segment over a routed path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan: Option<String>,
+    /// Layer-2 domain (switch or bridge) label; two routes with the same label share a switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub l2_domain: Option<String>,
+    /// Expected bandwidth of the path in Mbit/s, for tools that choose by throughput rather than latency.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bandwidth_mbps: Option<u32>,
+    /// Per-route service ports that replace the host's own when this route is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Services>,
     /// Free-form notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
 
 /// Ports of one service.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Service {
     /// TCP ports, primary first. Never empty, never 0.
@@ -245,6 +398,24 @@ pub struct Service {
     /// When set, the service is reachable only over these route kinds (the agent-bus hub is tailnet-only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<RouteKind>,
+    /// `rdp` only: login user for the launcher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// `agentbus` only: `http` or `https`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    /// `agentbus` only: the hub identity `/health` must report before the route is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_hub_identity: Option<String>,
+    /// `agentbus` only: health path, starting with `/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_path: Option<String>,
+    /// `https` only: TLS server name to verify.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_name: Option<String>,
+    /// `https` only: pinned certificate or key digest (`sha256:` plus 64 hex digits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     /// Free-form notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
@@ -289,6 +460,38 @@ impl Services {
     }
 }
 
+/// Wake-on-LAN settings. The packet is layer 2, so it is sent on the segment the target is on and can
+/// never be relayed through a jump host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Wake {
+    /// MACs to wake, six hex octets separated by `:` or `-`.
+    pub macs: Vec<String>,
+    /// Broadcast networks (CIDR) to send the magic packet on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub broadcast_cidrs: Vec<String>,
+}
+
+/// A cabled point-to-point link between two hosts. USB4 is a mesh, not a bus: a host may probe a
+/// `usb4` route only when it is an end of a declared link. Ends are canonical host names, and each
+/// host must carry `identity.usb4NodeId`, so a link never depends on an adapter index or interface name.
+/// Multi-hop paths through the mesh are not inferred; declare each link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PeerLink {
+    /// Label of the link, unique in the file.
+    pub id: String,
+    /// Link kind.
+    pub kind: PeerLinkKind,
+    /// One end: a host name or alias.
+    pub a: String,
+    /// The other end: a host name or alias.
+    pub b: String,
+    /// Free-form notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
 /// One fleet host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -301,9 +504,24 @@ pub struct Host {
     /// Operating-system family.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<OsFamily>,
+    /// What the host is. `wsl` needs `parentHost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_kind: Option<HostKind>,
+    /// The inventory host that runs this VM or WSL distribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_host: Option<String>,
+    /// WSL distribution name, for `hostKind: wsl` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl_distro: Option<String>,
     /// Default login user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Login shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<Shell>,
+    /// Operational state; `active` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<HostStatus>,
     /// Host-key and certificate identity.
     pub identity: Identity,
     /// Routes, resolved in ascending `priority` for the current location.
@@ -311,9 +529,9 @@ pub struct Host {
     /// Service ports.
     #[serde(default)]
     pub services: Services,
-    /// MACs to send a Wake-on-LAN magic packet to.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub wake_on_lan: Vec<String>,
+    /// Wake-on-LAN: the MACs to wake and the broadcast networks to send from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<Wake>,
     /// Free-form notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
@@ -332,6 +550,9 @@ pub struct Inventory {
     pub policy: Policy,
     /// The hosts.
     pub hosts: Vec<Host>,
+    /// Cabled point-to-point links (USB4). A host with a `usb4` route must be an end of one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_links: Vec<PeerLink>,
 }
 
 /// What a validation issue is about. The kebab-case spelling is part of the JSON contract.
@@ -374,8 +595,34 @@ pub enum IssueCode {
     InvalidLocations,
     /// A route is limited to home or away but the policy has no gateways to tell them apart.
     LocationUndetectable,
-    /// A jump route names an unknown host.
+    /// A jump route has no `viaHost`, or it names an unknown host.
     JumpTargetUnknown,
+    /// A jump chain is deeper than the limit.
+    JumpTooDeep,
+    /// A jump route allows `wake`, which cannot cross a jump host.
+    JumpWake,
+    /// `viaHost`, `targetPort` or `allowedServices` on a route that is not a jump route.
+    JumpFieldMisplaced,
+    /// A LAN-family route applies away from home; bare LAN names are tried at home only.
+    LanRouteAway,
+    /// `parentHost`, `wslDistro` or `hostKind` is inconsistent.
+    InvalidHostKind,
+    /// A `usb4` route on a host that is not an end of any peer link.
+    Usb4WithoutPeerLink,
+    /// A peer link names an unknown host, itself, a repeated pair or a host without a USB4 node id.
+    InvalidPeerLink,
+    /// A service-specific field on the wrong service, or a malformed value.
+    ServiceFieldMisplaced,
+    /// A bad Wake-on-LAN broadcast network.
+    InvalidWake,
+    /// A bandwidth of 0.
+    InvalidBandwidth,
+    /// A tailnet name the inventory uses is not a `tailnet_name` in headscale `nodes.yml`.
+    TailnetNameUnknown,
+    /// A headscale node matches no inventory host or tailnet route.
+    TailnetNodeUnmatched,
+    /// A host has a headscale node but no tailnet route.
+    TailnetRouteMissing,
     /// A jump route names its own host.
     JumpSelf,
     /// Jump routes form a cycle.
@@ -414,7 +661,7 @@ impl Issue {
             .unwrap_or_default()
     }
 
-    fn new(code: IssueCode, host: Option<&str>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: IssueCode, host: Option<&str>, message: impl Into<String>) -> Self {
         Self {
             code,
             host: host.map(str::to_string),
@@ -551,6 +798,7 @@ impl Inventory {
             self.validate_host(host, &mut issues);
         }
         self.validate_jump_cycles(&mut issues);
+        self.validate_peer_links(&mut issues);
         issues
     }
 
@@ -679,7 +927,7 @@ impl Inventory {
                     ),
                 ));
             }
-            for mac in &host.wake_on_lan {
+            for mac in host.wake.iter().flat_map(|w| w.macs.iter()) {
                 if let Some(norm) = normalize_mac(mac) {
                     if let Some(owner) = macs.insert(norm, host.name.as_str()) {
                         issues.push(Issue::new(
@@ -743,26 +991,31 @@ impl Inventory {
                 );
             }
         }
-        for mac in &host.wake_on_lan {
-            if normalize_mac(mac).is_none() {
-                push(
-                    IssueCode::InvalidMac,
-                    format!("Wake-on-LAN MAC '{mac}' is not six hex octets"),
-                );
+        if let Some(wake) = &host.wake {
+            if wake.macs.is_empty() {
+                push(IssueCode::InvalidMac, "wake needs at least one MAC".into());
+            }
+            for mac in &wake.macs {
+                if normalize_mac(mac).is_none() {
+                    push(
+                        IssueCode::InvalidMac,
+                        format!("Wake-on-LAN MAC '{mac}' is not six hex octets"),
+                    );
+                }
+            }
+            for cidr in &wake.broadcast_cidrs {
+                if !is_valid_cidr(cidr) {
+                    push(
+                        IssueCode::InvalidWake,
+                        format!("broadcast network '{cidr}' is not an IP address and prefix length"),
+                    );
+                }
             }
         }
-        for (name, svc) in host.services.entries() {
-            if svc.ports.is_empty() || svc.ports.contains(&0) {
-                push(
-                    IssueCode::InvalidPort,
-                    format!("service '{name}' needs at least one port, none of them 0"),
-                );
-            }
-            let unique: BTreeSet<_> = svc.ports.iter().collect();
-            if unique.len() != svc.ports.len() {
-                push(IssueCode::InvalidPort, format!("service '{name}' lists a port twice"));
-            }
+        for (code, message) in service_issues(&host.services, "") {
+            push(code, message);
         }
+        self.validate_host_kind(host, &mut push);
 
         if host.routes.is_empty() {
             push(IssueCode::NoRoutes, "the host has no routes".into());
@@ -820,20 +1073,72 @@ impl Inventory {
                     format!("{label} has tailnetFirstReason but is not a tailnet route"),
                 );
             }
+            if route.kind.is_lan_family() && applies_at(&route.locations, Location::Away) {
+                push(
+                    IssueCode::LanRouteAway,
+                    format!("{label} applies away from home; bare LAN names are tried at home only (reach the host through a jump host instead)"),
+                );
+            }
             if route.kind == RouteKind::Jump {
-                if let Some(target) = route.address.as_deref() {
-                    match self.find_host(target) {
-                        None => push(
-                            IssueCode::JumpTargetUnknown,
-                            format!("{label} names unknown host '{target}'"),
-                        ),
-                        Some(t) if t.name == host.name => {
-                            push(IssueCode::JumpSelf, format!("{label} jumps through its own host"));
+                match route.via_host.as_deref() {
+                    None => push(
+                        IssueCode::JumpTargetUnknown,
+                        format!("{label} needs viaHost, the host to go through"),
+                    ),
+                    Some(via) => {
+                        if is_retired_name(via) {
+                            push(
+                                IssueCode::RetiredHost,
+                                format!("{label} goes through '{via}', a retired host"),
+                            );
                         }
-                        Some(_) => {}
+                        match self.find_host(via) {
+                            None => push(
+                                IssueCode::JumpTargetUnknown,
+                                format!("{label} goes through unknown host '{via}'"),
+                            ),
+                            Some(t) if t.name == host.name => {
+                                push(IssueCode::JumpSelf, format!("{label} jumps through its own host"));
+                            }
+                            Some(_) => {}
+                        }
                     }
                 }
+                if route.allowed_services.contains(&AllowedService::Wake) {
+                    push(
+                        IssueCode::JumpWake,
+                        format!("{label} allows wake, but Wake-on-LAN is layer 2 and cannot cross a jump host"),
+                    );
+                }
+            } else if route.via_host.is_some() || route.target_port.is_some() || !route.allowed_services.is_empty() {
+                push(
+                    IssueCode::JumpFieldMisplaced,
+                    format!("{label} has viaHost, targetPort or allowedServices but is not a jump route"),
+                );
             }
+            if route.target_port == Some(0) {
+                push(IssueCode::InvalidPort, format!("{label} targetPort is 0"));
+            }
+            if route.bandwidth_mbps == Some(0) {
+                push(IssueCode::InvalidBandwidth, format!("{label} bandwidthMbps is 0"));
+            }
+            if let Some(services) = &route.services {
+                for (code, message) in service_issues(services, &format!("{label} ")) {
+                    push(code, message);
+                }
+            }
+        }
+        if host.routes.iter().any(|r| r.kind == RouteKind::Usb4)
+            && !self.peer_links.iter().any(|link| {
+                [&link.a, &link.b]
+                    .iter()
+                    .any(|end| self.find_host(end).is_some_and(|h| h.name == host.name))
+            })
+        {
+            push(
+                IssueCode::Usb4WithoutPeerLink,
+                "the host has a usb4 route but is not an end of any peerLinks entry".into(),
+            );
         }
         for (i, a) in host.routes.iter().enumerate() {
             for b in host.routes.iter().skip(i + 1) {
@@ -906,7 +1211,7 @@ impl Inventory {
                     .routes
                     .iter()
                     .filter(|r| r.kind == RouteKind::Jump)
-                    .filter_map(|r| r.address.as_deref())
+                    .filter_map(|r| r.via_host.as_deref())
                     .filter_map(|a| self.find_host(a))
                     .filter(|t| t.name != h.name)
                     .map(|t| t.name.as_str())
@@ -930,8 +1235,172 @@ impl Inventory {
                     stack.extend(edges.get(next).cloned().unwrap_or_default());
                 }
             }
+            let depth = longest_chain(&edges, host.name.as_str(), &mut Vec::new());
+            if depth > MAX_JUMP_DEPTH {
+                issues.push(Issue::new(
+                    IssueCode::JumpTooDeep,
+                    Some(&host.name),
+                    format!("a jump chain from this host is {depth} hops; the limit is {MAX_JUMP_DEPTH}"),
+                ));
+            }
         }
     }
+
+    fn validate_peer_links(&self, issues: &mut Vec<Issue>) {
+        let mut ids = BTreeSet::new();
+        let mut pairs = BTreeSet::new();
+        for link in &self.peer_links {
+            let mut bad = |message: String| {
+                issues.push(Issue::new(
+                    IssueCode::InvalidPeerLink,
+                    None,
+                    format!("peer link '{}': {message}", link.id),
+                ));
+            };
+            if link.id.trim().is_empty() || !ids.insert(link.id.to_ascii_lowercase()) {
+                bad("id is blank or repeated".into());
+            }
+            let ends = [("a", &link.a), ("b", &link.b)].map(|(end, name)| {
+                let host = self.find_host(name);
+                match host {
+                    None => bad(format!("end {end} names unknown host '{name}'")),
+                    Some(h) if h.identity.usb4_node_id.is_none() => bad(format!(
+                        "host '{}' has no identity.usb4NodeId; a link is keyed by stable identity, not an adapter",
+                        h.name
+                    )),
+                    Some(_) => {}
+                }
+                host
+            });
+            if let [Some(a), Some(b)] = ends {
+                if a.name == b.name {
+                    bad("both ends are the same host".into());
+                }
+                let mut pair = [a.name.to_ascii_lowercase(), b.name.to_ascii_lowercase()];
+                pair.sort();
+                if !pairs.insert(pair) {
+                    bad("the same pair of hosts is linked twice".into());
+                }
+            }
+        }
+    }
+
+    fn validate_host_kind(&self, host: &Host, push: &mut impl FnMut(IssueCode, String)) {
+        if let Some(parent) = host.parent_host.as_deref() {
+            match self.find_host(parent) {
+                None => push(
+                    IssueCode::InvalidHostKind,
+                    format!("parentHost '{parent}' is not in the inventory"),
+                ),
+                Some(p) if p.name == host.name => {
+                    push(IssueCode::InvalidHostKind, "parentHost is the host itself".into())
+                }
+                Some(_) => {}
+            }
+        }
+        match host.host_kind {
+            Some(HostKind::Wsl) if host.parent_host.is_none() => {
+                push(IssueCode::InvalidHostKind, "a wsl host needs parentHost".into());
+            }
+            Some(HostKind::Baremetal | HostKind::Nas) if host.parent_host.is_some() => {
+                push(
+                    IssueCode::InvalidHostKind,
+                    "a baremetal or nas host has no parentHost".into(),
+                );
+            }
+            _ => {}
+        }
+        if host.wsl_distro.is_some() && host.host_kind != Some(HostKind::Wsl) {
+            push(IssueCode::InvalidHostKind, "wslDistro is only for hostKind wsl".into());
+        }
+    }
+}
+
+/// Most hops a jump chain may have.
+pub const MAX_JUMP_DEPTH: usize = 3;
+
+fn longest_chain<'a>(edges: &BTreeMap<&'a str, Vec<&'a str>>, node: &'a str, path: &mut Vec<&'a str>) -> usize {
+    if path.contains(&node) {
+        return 0; // a cycle is reported separately
+    }
+    path.push(node);
+    let best = edges.get(node).map_or(0, |next| {
+        next.iter()
+            .map(|n| 1 + longest_chain(edges, n, path))
+            .max()
+            .unwrap_or(0)
+    });
+    path.pop();
+    best
+}
+
+/// True for `<ip>/<prefix>` with a prefix valid for the address family.
+fn is_valid_cidr(raw: &str) -> bool {
+    let Some((ip, prefix)) = raw.split_once('/') else {
+        return false;
+    };
+    let Ok(ip) = ip.parse::<IpAddr>() else {
+        return false;
+    };
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    prefix.parse::<u8>().is_ok_and(|p| p <= max)
+}
+
+fn is_valid_sha256_pin(raw: &str) -> bool {
+    raw.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && is_hex(h))
+}
+
+/// Port, field-placement and value findings for one `services` block (a host's, or a route's override).
+fn service_issues(services: &Services, scope: &str) -> Vec<(IssueCode, String)> {
+    let mut out = Vec::new();
+    for (name, svc) in services.entries() {
+        let at = format!("{scope}service '{name}'");
+        if svc.ports.is_empty() || svc.ports.contains(&0) {
+            out.push((
+                IssueCode::InvalidPort,
+                format!("{at} needs at least one port, none of them 0"),
+            ));
+        }
+        let unique: BTreeSet<_> = svc.ports.iter().collect();
+        if unique.len() != svc.ports.len() {
+            out.push((IssueCode::InvalidPort, format!("{at} lists a port twice")));
+        }
+        let extras = [
+            ("username", svc.username.is_some(), "rdp"),
+            ("scheme", svc.scheme.is_some(), "agentbus"),
+            ("expectedHubIdentity", svc.expected_hub_identity.is_some(), "agentbus"),
+            ("healthPath", svc.health_path.is_some(), "agentbus"),
+            ("serverName", svc.server_name.is_some(), "https"),
+            ("pin", svc.pin.is_some(), "https"),
+        ];
+        for (field, set, owner) in extras {
+            if set && name != owner {
+                out.push((
+                    IssueCode::ServiceFieldMisplaced,
+                    format!("{at} has {field}, which belongs to the {owner} service"),
+                ));
+            }
+        }
+        if svc.scheme.as_deref().is_some_and(|s| s != "http" && s != "https") {
+            out.push((
+                IssueCode::ServiceFieldMisplaced,
+                format!("{at} scheme must be http or https"),
+            ));
+        }
+        if svc.health_path.as_deref().is_some_and(|p| !p.starts_with('/')) {
+            out.push((
+                IssueCode::ServiceFieldMisplaced,
+                format!("{at} healthPath must start with /"),
+            ));
+        }
+        if svc.pin.as_deref().is_some_and(|p| !is_valid_sha256_pin(p)) {
+            out.push((
+                IssueCode::ServiceFieldMisplaced,
+                format!("{at} pin must be sha256: and 64 hex digits"),
+            ));
+        }
+    }
+    out
 }
 
 /// Parses inventory JSON. A UTF-8 byte-order mark, which Windows PowerShell likes to write, is skipped.

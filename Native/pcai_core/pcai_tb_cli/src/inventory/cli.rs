@@ -5,7 +5,7 @@
 //! diagnostics go to stderr.
 
 use super::import::{import_files, ImportOutcome, Source, REPORT_SCHEMA_ID};
-use super::{default_inventory_path, json_schema, load_inventory, Inventory, Issue, Location};
+use super::{json_schema, load_inventory, resolve_inventory_path_from_process, Inventory, Issue, Location};
 use serde::Serialize;
 use std::io::Write;
 use std::path::PathBuf;
@@ -22,9 +22,10 @@ pub const VALIDATION_SCHEMA_ID: &str = "pcai.fleet-inventory-validation/1";
 
 /// Usage text, printed for `pcai-tb inventory --help` and after a usage error.
 pub const USAGE: &str = "USAGE: pcai-tb inventory <validate|show|import|schema> [OPTIONS]
-  validate [--file <path>] [--compact]
+  validate [--inventory <path>] [--headscale-nodes <nodes.yml>] [--compact]
       Check every rule; prints a pcai.fleet-inventory-validation/1 JSON result. Exit 0 valid, 1 invalid.
-  show [--file <path>] [--host <name>] [--json] [--compact]
+      --headscale-nodes also cross-checks tailnet names against headscale-ops inventory/nodes.yml.
+  show [--inventory <path>] [--host <name>] [--json] [--compact]
       Print the inventory (or one host, by name or alias). Text by default, JSON with --json.
       Exit 1 when the file is invalid, 2 for an unknown host.
   import --from-fleet-paths <file> --from-thunderbolt-peers <file> [--out <file>] [--prefer <fleet-paths|thunderbolt-peers>] [--compact]
@@ -33,7 +34,9 @@ pub const USAGE: &str = "USAGE: pcai-tb inventory <validate|show|import|schema> 
       --out writes the inventory (a backup of an existing file is kept as <file>.before-pcai-<sha8>).
   schema
       Print the JSON Schema generated from the Rust types (Config/fleet-inventory.schema.json).
-  --file defaults to ~/.machine/fleet-inventory.json, which is private and never committed.";
+  The inventory file is --inventory (alias --file), else $PCAI_FLEET_INVENTORY, else the first that exists of
+  %LOCALAPPDATA%/PC-AI/fleet-inventory.json (Windows) or $XDG_CONFIG_HOME/pcai/fleet-inventory.json (elsewhere),
+  then ~/.machine/fleet-inventory.json. It is private and never committed; there is no built-in host data.";
 
 #[derive(Serialize)]
 struct ValidationResult<'a> {
@@ -60,6 +63,7 @@ struct ImportReport<'a> {
 
 struct Args {
     file: Option<PathBuf>,
+    headscale_nodes: Option<PathBuf>,
     host: Option<String>,
     json: bool,
     compact: bool,
@@ -72,6 +76,7 @@ struct Args {
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args {
         file: None,
+        headscale_nodes: None,
         host: None,
         json: false,
         compact: false,
@@ -91,7 +96,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 .ok_or_else(|| format!("missing value for {flag}"))
         };
         match flag {
-            "--file" => parsed.file = Some(PathBuf::from(value(&mut i)?)),
+            "--file" | "--inventory" => parsed.file = Some(PathBuf::from(value(&mut i)?)),
+            "--headscale-nodes" => parsed.headscale_nodes = Some(PathBuf::from(value(&mut i)?)),
             "--host" => parsed.host = Some(value(&mut i)?),
             "--json" => parsed.json = true,
             "--compact" => parsed.compact = true,
@@ -160,11 +166,10 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
 }
 
 fn inventory_path(parsed: &Args) -> Result<PathBuf, String> {
-    parsed
-        .file
-        .clone()
-        .or_else(default_inventory_path)
-        .ok_or_else(|| "no --file given and no home directory to find ~/.machine/fleet-inventory.json".to_string())
+    parsed.file.clone().as_deref().map_or_else(
+        || resolve_inventory_path_from_process(None),
+        |f| resolve_inventory_path_from_process(Some(f)),
+    )
 }
 
 fn run_validate(parsed: &Args, out: &mut dyn Write, err: &mut dyn Write) -> std::io::Result<i32> {
@@ -173,7 +178,13 @@ fn run_validate(parsed: &Args, out: &mut dyn Write, err: &mut dyn Write) -> std:
         Err(m) => return Ok(usage_error(err, &m)),
     };
     let (hosts, errors) = match load_inventory(&path) {
-        Ok(inv) => (inv.hosts.len(), inv.validate()),
+        Ok(inv) => {
+            let mut errors = inv.validate();
+            if let Some(nodes_path) = &parsed.headscale_nodes {
+                errors.extend(cross_check_file(&inv, nodes_path));
+            }
+            (inv.hosts.len(), errors)
+        }
         Err(issue) => (0, vec![issue]),
     };
     let result = ValidationResult {
@@ -185,6 +196,28 @@ fn run_validate(parsed: &Args, out: &mut dyn Write, err: &mut dyn Write) -> std:
     };
     emit(out, &result, parsed.compact)?;
     Ok(if errors.is_empty() { EXIT_OK } else { EXIT_INVALID })
+}
+
+/// Reads headscale `nodes.yml` and cross-checks the inventory's tailnet names against it.
+fn cross_check_file(inv: &Inventory, path: &std::path::Path) -> Vec<Issue> {
+    let read_failed = |why: String| {
+        vec![Issue {
+            code: super::IssueCode::ReadFailed,
+            host: None,
+            message: format!("{}: {why}", path.display()),
+        }]
+    };
+    match std::fs::read_to_string(path) {
+        Err(e) => read_failed(e.to_string()),
+        Ok(text) => match super::headscale::parse_nodes(&text) {
+            Err(why) => vec![Issue {
+                code: super::IssueCode::Parse,
+                host: None,
+                message: format!("{}: {why}", path.display()),
+            }],
+            Ok(nodes) => super::headscale::cross_check(inv, &nodes),
+        },
+    }
 }
 
 fn run_show(parsed: &Args, out: &mut dyn Write, err: &mut dyn Write) -> std::io::Result<i32> {
@@ -258,6 +291,9 @@ pub fn render_text(inv: &Inventory) -> String {
         if let Some(os) = host.os {
             let _ = write!(s, " ({})", format!("{os:?}").to_ascii_lowercase());
         }
+        if let Some(status) = host.status.filter(|st| *st != super::HostStatus::Active) {
+            let _ = write!(s, " [{}]", format!("{status:?}").to_ascii_lowercase());
+        }
         let _ = writeln!(s);
         if !host.aliases.is_empty() {
             let _ = writeln!(s, "  aliases: {}", host.aliases.join(", "));
@@ -274,6 +310,9 @@ pub fn render_text(inv: &Inventory) -> String {
                 location_label(&route.locations),
                 route.address.as_deref().unwrap_or("(derived)")
             );
+            if let Some(via) = &route.via_host {
+                let _ = write!(s, "  [via {via}]");
+            }
             if let Some(probe) = &route.probe {
                 let _ = write!(s, "  [probe {probe}]");
             }
@@ -291,9 +330,12 @@ pub fn render_text(inv: &Inventory) -> String {
         if !services.is_empty() {
             let _ = writeln!(s, "  services: {}", services.join("; "));
         }
-        if !host.wake_on_lan.is_empty() {
-            let _ = writeln!(s, "  wake-on-lan: {}", host.wake_on_lan.join(", "));
+        if let Some(wake) = &host.wake {
+            let _ = writeln!(s, "  wake-on-lan: {}", wake.macs.join(", "));
         }
+    }
+    for link in &inv.peer_links {
+        let _ = writeln!(s, "\nusb4 link {}: {} <-> {}", link.id, link.a, link.b);
     }
     s
 }

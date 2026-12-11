@@ -11,7 +11,8 @@
 
 use super::{
     is_retired_name, normalize_mac, Gateway, Host, Identity, Inventory, Issue, IssueCode, Location, LocationDetection,
-    LocationMethod, OsFamily, Policy, Route, RouteKind, RouteOrder, Service, Services, SCHEMA_ID,
+    LocationMethod, OsFamily, PeerLink, PeerLinkKind, Policy, Route, RouteKind, RouteOrder, Service, Services,
+    SCHEMA_ID,
 };
 use crate::identity::PeerRegistryEntry;
 use serde::{Deserialize, Serialize};
@@ -163,6 +164,22 @@ struct FpService {
 struct PeersFile {
     #[serde(default)]
     fleet_peers: Vec<PeerRegistryEntry>,
+    #[serde(default)]
+    topology_links: Vec<TopologyLink>,
+}
+
+/// One entry of `topologyLinks` in thunderbolt-peers.json; only the fields the importer reads.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopologyLink {
+    #[serde(default)]
+    link_id: String,
+    #[serde(default)]
+    source_host: String,
+    #[serde(default)]
+    target_host: String,
+    #[serde(default)]
+    link_intent: String,
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> Result<T, Issue> {
@@ -327,6 +344,49 @@ fn pair_hosts<'a>(fp: &'a FleetPathsFile, tb: &'a PeersFile, conflicts: &mut Vec
     pairs
 }
 
+/// Turns the `routed-p2p` entries of `topologyLinks` into USB4 peer links between canonical host names.
+/// Bridged links (`transparent-bridge`) are layer-2 and are not USB4 point-to-point links. A link whose end
+/// matches no known host is skipped with a note, and one pair of hosts yields one link however many
+/// `topologyLinks` entries describe it.
+fn derive_peer_links(tb: &PeersFile, pairs: &[Pair<'_>], notes: &mut Vec<Note>) -> Vec<PeerLink> {
+    let mut canonical: BTreeMap<String, String> = BTreeMap::new();
+    for pair in pairs {
+        canonical.insert(first_label(&pair.key), pair.key.clone());
+        if let Some(peer) = pair.tb {
+            for name in std::iter::once(&peer.name).chain(peer.aliases.iter()) {
+                canonical.entry(first_label(name)).or_insert_with(|| pair.key.clone());
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut links = Vec::new();
+    for link in tb.topology_links.iter().filter(|l| l.link_intent == "routed-p2p") {
+        let ends = [&link.source_host, &link.target_host].map(|n| canonical.get(&first_label(n)));
+        let [Some(a), Some(b)] = ends else {
+            notes.push(Note {
+                host: link.link_id.clone(),
+                message: "topology link skipped: an end matches no imported host".into(),
+            });
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        let mut key = [a.clone(), b.clone()];
+        key.sort();
+        if seen.insert(key) {
+            links.push(PeerLink {
+                id: link.link_id.clone(),
+                kind: PeerLinkKind::Usb4,
+                a: a.clone(),
+                b: b.clone(),
+                notes: Some("from topologyLinks in thunderbolt-peers".into()),
+            });
+        }
+    }
+    links
+}
+
 /// Reports a LAN address that `thunderbolt-peers` lists under one host and `fleet-paths` under another.
 /// The per-host `lan-address` conflicts show only that two sets differ; this names the clash.
 fn report_address_owners(
@@ -420,9 +480,19 @@ fn merge(fp: &FleetPathsFile, tb: &PeersFile, prefer: Option<Source>) -> ImportO
     let order = default_order();
     let pairs = pair_hosts(fp, tb, &mut outcome.conflicts);
     report_address_owners(fp, &pairs, prefer, &mut outcome.conflicts);
+    let peer_links = derive_peer_links(tb, &pairs, &mut outcome.notes);
+    let linked: BTreeSet<String> = peer_links.iter().flat_map(|l| [l.a.clone(), l.b.clone()]).collect();
     let mut hosts = Vec::new();
     for pair in &pairs {
-        hosts.push(build_host(pair, &order, prefer, &mut outcome));
+        let host = build_host(pair, &order, &linked, prefer, &mut outcome);
+        if host.routes.is_empty() {
+            outcome.notes.push(Note {
+                host: host.name,
+                message: "skipped: neither file gives a route (no LAN or tailnet address, no USB4 link)".into(),
+            });
+        } else {
+            hosts.push(host);
+        }
     }
 
     let gateways = fp
@@ -459,6 +529,7 @@ fn merge(fp: &FleetPathsFile, tb: &PeersFile, prefer: Option<Source>) -> ImportO
             },
         },
         hosts,
+        peer_links,
     };
     outcome.errors.extend(inventory.validate());
     let unresolved = outcome.conflicts.iter().any(|c| c.resolution.is_none());
@@ -468,7 +539,13 @@ fn merge(fp: &FleetPathsFile, tb: &PeersFile, prefer: Option<Source>) -> ImportO
     outcome
 }
 
-fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outcome: &mut ImportOutcome) -> Host {
+fn build_host(
+    pair: &Pair<'_>,
+    order: &[RouteKind],
+    linked: &BTreeSet<String>,
+    prefer: Option<Source>,
+    outcome: &mut ImportOutcome,
+) -> Host {
     let name = pair.key.clone();
     // Records a disagreement and returns the side `--prefer` picked, if any.
     let record = |outcome: &mut ImportOutcome, kind: ConflictKind, fp_vals: Vec<String>, tb_vals: Vec<String>| {
@@ -547,6 +624,7 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
                 ports: svc.ports.clone(),
                 via,
                 notes: None,
+                ..Service::default()
             });
             match svc_name.as_str() {
                 "ssh" => services.ssh = entry,
@@ -578,6 +656,7 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
                             ports: vec![port],
                             via: Vec::new(),
                             notes: None,
+                            ..Service::default()
                         });
                     }
                 }
@@ -587,6 +666,7 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
                         ports: vec![port],
                         via: Vec::new(),
                         notes: None,
+                        ..Service::default()
                     });
                 }
             }
@@ -601,13 +681,15 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
                 ports: vec![port],
                 via: Vec::new(),
                 notes: None,
+                ..Service::default()
             });
         }
     }
 
     // Routes.
     let mut routes = Vec::new();
-    if pair.tb.is_some() {
+    // USB4 is point to point: only a host that is an end of a declared link gets a usb4 route.
+    if pair.tb.is_some() && linked.contains(&pair.key) {
         routes.push(Route {
             kind: RouteKind::Usb4,
             address: None,
@@ -615,6 +697,13 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
             priority: base_priority(order, RouteKind::Usb4),
             locations: vec![Location::Any],
             tailnet_first_reason: None,
+            via_host: None,
+            target_port: None,
+            allowed_services: Vec::new(),
+            vlan: None,
+            l2_domain: None,
+            bandwidth_mbps: None,
+            services: None,
             notes: Some("address derives from the Thunderbolt registry node id".into()),
         });
     }
@@ -628,6 +717,13 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
             priority: base_priority(order, RouteKind::Lan) + u32::try_from(i).unwrap_or(0),
             locations: vec![Location::Home],
             tailnet_first_reason: None,
+            via_host: None,
+            target_port: None,
+            allowed_services: Vec::new(),
+            vlan: None,
+            l2_domain: None,
+            bandwidth_mbps: None,
+            services: None,
             notes: is_preferred.then(|| "preferredLan in fleet-paths".to_string()),
         });
     }
@@ -639,6 +735,13 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
             priority: base_priority(order, RouteKind::Tailnet),
             locations: vec![Location::Any],
             tailnet_first_reason: None,
+            via_host: None,
+            target_port: None,
+            allowed_services: Vec::new(),
+            vlan: None,
+            l2_domain: None,
+            bandwidth_mbps: None,
+            services: None,
             notes: None,
         });
     }
@@ -665,6 +768,11 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
     Host {
         name: name.clone(),
         aliases,
+        host_kind: None,
+        parent_host: None,
+        wsl_distro: None,
+        shell: None,
+        status: None,
         os: pair.tb.and_then(
             |p| match p.os_family.as_deref().map(str::to_ascii_lowercase).as_deref() {
                 Some("windows") => Some(OsFamily::Windows),
@@ -681,7 +789,7 @@ fn build_host(pair: &Pair<'_>, order: &[RouteKind], prefer: Option<Source>, outc
         },
         routes,
         services,
-        wake_on_lan: Vec::new(),
+        wake: None,
         notes: pair.fp.and_then(|h| h.notes.clone()),
     }
 }

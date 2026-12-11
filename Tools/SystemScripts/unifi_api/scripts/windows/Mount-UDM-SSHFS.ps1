@@ -7,7 +7,7 @@ param(
     [string]$SshfsPath = "C:\Program Files\SSHFS-Win\bin\sshfs.exe",
     [switch]$Unmount
 )
-if ([string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+if (-not $Unmount -and [string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
 
 
 # Check WinFsp installation (check directory, not specific binary — layout varies by version)

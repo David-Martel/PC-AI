@@ -15,8 +15,8 @@ Inspect local path and emit the mount decision without mounting or writing files
 #>
 [CmdletBinding()]
 param(
-    [string]$PeerAddress = '192.0.2.15',
-    [string]$SourceAddress = '192.0.2.16',
+    [string]$PeerAddress = $env:PCAI_USB4_PEER_ADDRESS,
+    [string]$SourceAddress = $env:PCAI_USB4_LOCAL_ADDRESS,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RemoteName = 'dtm-p1gen7-tb',
     [ValidatePattern('^/[A-Za-z]:/$')][string]$RemotePath = '/D:/',
     [ValidatePattern('^[A-Za-z]:$')][string]$MountPoint = 'D:',

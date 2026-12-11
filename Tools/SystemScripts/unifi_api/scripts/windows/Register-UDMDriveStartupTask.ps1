@@ -37,7 +37,6 @@ param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$CliArgs
 )
-if ([string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
 
 
 Set-StrictMode -Version Latest
@@ -63,6 +62,7 @@ if ($Help) {
 if (@($CliArgs).Count -gt 0) {
     throw "Unknown CLI argument(s): $($CliArgs -join ', ')"
 }
+if (-not $Unregister -and [string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
 
 function Write-Step {
     param([string]$Message)

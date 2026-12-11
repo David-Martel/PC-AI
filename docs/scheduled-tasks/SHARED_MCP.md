@@ -25,10 +25,11 @@ matters is one writer for shared state:
 | No window | [`dtm-task-run`](LAUNCHER.md) launches the server with no `--timeout`. Its kill-on-close job leaves no orphans. Logs go to `%LOCALAPPDATA%\dtm-tasks\logs\SharedMcp-<Name>.log` (rolls at 256 KB). Status and exit code go to `dtm-tasks\status\`. |
 | Supervision | A Once trigger repeating every minute, indefinitely, with `MultipleInstances IgnoreNew`. A tick does nothing while the server runs, and starts it again within about a minute after it exits. There are also triggers at startup (+1 min) and logon (+30 s). |
 | Lifetime | `ExecutionTimeLimit PT0S` (the 72 h default would end the service), battery flags off, `StartWhenAvailable`. |
-| Network | Loopback only. Each server binds 127.0.0.1 on a fixed port. The installer refuses a port that another program already holds. |
+| Network | Loopback only. Each server binds 127.0.0.1 on a fixed port. After stopping its own old instance, the installer refuses a port that is still held, even by a process running the same binary (one `google-workspace-mcp` serves several accounts). The health check counts only a listener whose parent is this task's own `dtm-task-run --name "SharedMcp-<Name>"`. |
 | Auth | Each server reads a bearer token from an owner-only file under `~\.config\shared-mcp\` (32 bytes or more; the installer never sees the value). `/mcp` requires `Authorization: Bearer`. The servers also refuse a non-loopback `Host` (DNS rebinding) and refuse browser `Origin` headers. `/health` is open and returns a constant. |
 | Sessions | Stateless (no `mcp-session-id`), so a restart is invisible to clients. |
-| Rollback | Re-registering exports the old definition to `~\.local\state\task-backups\pre-register__SharedMcp-<Name>.xml`. `-Unregister` stops and removes the task. |
+| Rollback | Before it replaces or removes a task, the installer exports the old definition to `~\.local\state\task-backups\pre-register__SharedMcp-<Name>-<guid>.xml` and reads it back. A failed backup stops the installer before the running service is touched. `-Unregister` backs up, stops and removes the task. |
+| Preview | `-DryRun` prints the task action and the checks it would make, and contacts neither Task Scheduler nor the filesystem. `-h`, `--help` and `-Help` print usage. |
 
 The task registry ([TASK_REGISTRY.md](TASK_REGISTRY.md)) is generated from a live host. The `SharedMcp-*` tasks
 appear there after you regenerate it on a host that runs them.
@@ -45,6 +46,8 @@ appear there after you regenerate it on a host that runs them.
 
 Install a versioned copy of the binary, for example `~\.local\share\shared-mcp\memory-mcp-rs\<commit>\`. Do not use
 a path that stdio sessions hold open, such as `~\.cargo\bin\memory-mcp-rs.exe`. Example:
+
+Preview first with `-DryRun`, then run the same command without it:
 
 ```powershell
 $exe = "$HOME\.local\share\shared-mcp\memory-mcp-rs\<commit>\memory-mcp-rs.exe"

@@ -21,8 +21,11 @@
     - has no execution time limit (the 72 h default would kill the service) and keeps running on battery.
 
     The server's own arguments carry its bind, port and token FILE path; this script never sees a token value.
-    Rollback: an existing definition is exported to ~\.local\state\task-backups\pre-register__SharedMcp-<Name>.xml
-    before it is replaced. -Unregister removes the task.
+    Rollback: before an existing definition is replaced or removed, it is exported to
+    ~\.local\state\task-backups\pre-register__SharedMcp-<Name>-<guid>.xml and read back. A failed backup stops the
+    script before the running service is touched. After the old instance stops, any listener still on the port is
+    refused, even one running the same binary. The health check accepts only a listener whose parent is this task's
+    own dtm-task-run.
 .PARAMETER Name
     Short service id, for example memory_mcp_rs. The task is 'SharedMcp-<Name>'.
 .PARAMETER Executable
@@ -39,17 +42,23 @@
     Stop and remove the task instead of creating it.
 .PARAMETER NoStart
     Register without starting the task.
+.PARAMETER DryRun
+    Print what would be registered or removed. Contacts neither Task Scheduler nor the filesystem.
+.PARAMETER Help
+    Print usage and exit (-h, --help). -Name is validated only after this, so help needs no arguments.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Name,
+    [string]$Name,
     [string]$Executable,
     [string[]]$ServerArgs = @(),
     [ValidateRange(0, 65535)][int]$Port = 0,
     [string]$HealthPath = '/health',
     [string]$LauncherPath,
     [switch]$Unregister,
-    [switch]$NoStart
+    [switch]$NoStart,
+    [Alias('-DryRun')][switch]$DryRun,
+    [Alias('h', '-help', '?')][switch]$Help
 )
 
 function Resolve-SharedMcpLauncher {
@@ -128,28 +137,92 @@ function Get-SharedMcpTaskDefinition {
     [pscustomobject]@{ Action = $action; Triggers = $triggers; Settings = $settings; Principal = $principal }
 }
 
-function Get-ForeignListener {
-    <# Returns the PID listening on 127.0.0.1/any:<Port> unless it is a process this task started. #>
-    param([Parameter(Mandatory)][int]$Port, [string]$Executable)
-    $owners = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
-        Select-Object -ExpandProperty OwningProcess -Unique
-    foreach ($procId in $owners) {
-        $path = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).ExecutablePath
-        if (-not $Executable -or $path -ne $Executable) { return $procId }
+function Get-PortListener {
+    <# Returns the PIDs listening on <Port> (any local address). #>
+    param([Parameter(Mandatory)][int]$Port)
+    @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+}
+
+function Test-SharedMcpListenerOwner {
+    <#
+    .SYNOPSIS
+        True when the process listening on the port was started by this task's dtm-task-run.
+    .DESCRIPTION
+        Several services share one binary (one google-workspace-mcp per account), and a manual copy can run from the
+        same path. The executable path therefore proves nothing, so the check walks to the parent process and
+        requires the task's own launcher command line: --name "SharedMcp-<Name>".
+    #>
+    param([Parameter(Mandatory)][int]$ProcessId, [Parameter(Mandatory)][string]$TaskName)
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+    if (-not $proc) { return $false }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.ParentProcessId)" -ErrorAction SilentlyContinue
+    return [bool]($parent -and $parent.Name -eq 'dtm-task-run.exe' -and $parent.CommandLine -and
+        $parent.CommandLine.Contains("--name `"$TaskName`""))
+}
+
+function Save-SharedMcpTaskBackup {
+    <#
+    .SYNOPSIS
+        Exports the existing task and verifies the copy on disk before anything changes it. Throws on any failure.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$TaskName,
+        [string]$Directory = (Join-Path $env:USERPROFILE '.local\state\task-backups')
+    )
+    $exported = Export-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    if ($exported -isnot [string] -or [string]::IsNullOrWhiteSpace($exported)) { throw "Export of '$TaskName' was empty." }
+    $xml = [xml]$exported
+    $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+    $ns.AddNamespace('task', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    if (-not $xml.SelectSingleNode('/task:Task/task:Actions/*', $ns)) { throw "Export of '$TaskName' is not a task definition." }
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
+        New-Item -ItemType Directory -Path $Directory -ErrorAction Stop | Out-Null
     }
-    return $null
+    $path = Join-Path $Directory ("pre-register__{0}-{1}.xml" -f $TaskName, [Guid]::NewGuid().ToString('N'))
+    [IO.File]::WriteAllText($path, $exported, [Text.UTF8Encoding]::new($false))
+    if ([IO.File]::ReadAllText($path) -cne $exported) { throw "Backup readback of '$TaskName' did not match the export." }
+    return $path
 }
 
 function Invoke-SharedMcpRegistration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Name,
+        [string]$Executable,
+        [string[]]$ServerArgs = @(),
+        [int]$Port = 0,
+        [string]$HealthPath = '/health',
+        [string]$LauncherPath,
+        [switch]$Unregister,
+        [switch]$NoStart,
+        [switch]$DryRun,
+        [string]$BackupDirectory = (Join-Path $env:USERPROFILE '.local\state\task-backups'),
+        [int]$HealthTimeoutSeconds = 30
+    )
     $taskName = "SharedMcp-$Name"
-    if ($Unregister) {
-        if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
-            Write-Host "Scheduled task '$taskName' stopped and removed." -ForegroundColor Green
+
+    if ($DryRun) {
+        # Reads nothing from Task Scheduler and writes nothing anywhere.
+        if ($Unregister) {
+            Write-Output "Would back up and remove scheduled task '$taskName'."
         } else {
-            Write-Host "Scheduled task '$taskName' not found." -ForegroundColor Yellow
+            $launcher = if ($LauncherPath) { $LauncherPath } else { '<dtm-task-run.exe>' }
+            $spec = Get-SharedMcpTaskAction -TaskName $taskName -LauncherPath $launcher -Executable $Executable -ServerArgs $ServerArgs
+            Write-Output "Would register scheduled task '$taskName' (S4U, 1-minute IgnoreNew supervision, no time limit): $($spec.Execute) $($spec.Argument)"
+            if ($Port -gt 0) { Write-Output "Would require port $Port to be free and check http://127.0.0.1:$Port$HealthPath" }
         }
+        return
+    }
+
+    $existing = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($Unregister) {
+        if (-not $existing) { Write-Host "Scheduled task '$taskName' not found." -ForegroundColor Yellow; return }
+        $backup = Save-SharedMcpTaskBackup -TaskName $taskName -Directory $BackupDirectory
+        Write-Host "Verified task backup: $backup"
+        Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+        Write-Host "Scheduled task '$taskName' stopped and removed. Restore: Register-ScheduledTask -TaskName '$taskName' -Xml (Get-Content -Raw '$backup')" -ForegroundColor Green
         return
     }
 
@@ -161,22 +234,20 @@ function Invoke-SharedMcpRegistration {
         throw 'dtm-task-run is not deployed; a shared service needs it for hidden start, job containment and logs (docs/scheduled-tasks/LAUNCHER.md).'
     }
 
-    $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($existing) {
-        $backupDir = Join-Path $env:USERPROFILE '.local\state\task-backups'
-        New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-        Export-ScheduledTask -TaskName $taskName | Set-Content -LiteralPath (Join-Path $backupDir "pre-register__$taskName.xml") -Encoding utf8
-        # Re-registering replaces the definition; stop our own running instance so the port is free for the new one.
-        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        # Back up first; a failed backup stops here, before the running service is touched.
+        $backup = Save-SharedMcpTaskBackup -TaskName $taskName -Directory $BackupDirectory
+        Write-Host "Verified task backup: $backup"
         # The launcher's kill-on-close job ends the server; give the socket a moment to close.
+        Stop-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
         $until = (Get-Date).AddSeconds(10)
-        while ($Port -gt 0 -and (Get-Date) -lt $until -and (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)) {
-            Start-Sleep -Milliseconds 250
-        }
+        while ($Port -gt 0 -and (Get-Date) -lt $until -and (Get-PortListener -Port $Port)) { Start-Sleep -Milliseconds 250 }
     }
     if ($Port -gt 0) {
-        $foreign = Get-ForeignListener -Port $Port -Executable $Executable
-        if ($foreign) { throw "Port $Port is already in use by PID $foreign, which this task did not start; choose another port." }
+        # Our own task is stopped by now, so anything still listening belongs to someone else, even if it runs
+        # the same binary (another account's instance, or a manual copy).
+        $held = Get-PortListener -Port $Port
+        if ($held) { throw "Port $Port is in use by PID $($held -join ', '), which is not this task's running instance; choose another port." }
     }
 
     $spec = Get-SharedMcpTaskAction -TaskName $taskName -LauncherPath $launcher -Executable $Executable -ServerArgs $ServerArgs
@@ -186,33 +257,49 @@ function Invoke-SharedMcpRegistration {
     $mode = 'S4U'
     $def = Get-SharedMcpTaskDefinition -UserId $userId -Spec $spec -WorkingDirectory $workDir -LogonType S4U
     try {
-        Register-ScheduledTask -TaskName $taskName -Action $def.Action -Trigger $def.Triggers -Settings $def.Settings -Principal $def.Principal `
+        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $def.Action -Trigger $def.Triggers -Settings $def.Settings -Principal $def.Principal `
             -Description $description -Force -ErrorAction Stop | Out-Null
     } catch {
         $reason = $_.Exception.Message.Trim()
         Write-Warning "S4U registration was refused ($reason). Registering an Interactive task, which runs only while $userId is signed in."
         $def = Get-SharedMcpTaskDefinition -UserId $userId -Spec $spec -WorkingDirectory $workDir -LogonType Interactive
-        Register-ScheduledTask -TaskName $taskName -Action $def.Action -Trigger $def.Triggers -Settings $def.Settings -Principal $def.Principal `
+        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $def.Action -Trigger $def.Triggers -Settings $def.Settings -Principal $def.Principal `
             -Description $description -Force -ErrorAction Stop | Out-Null
         $mode = "Interactive (S4U refused: $reason)"
     }
     Write-Host "Scheduled task '$taskName' registered as ${mode}: $($spec.Execute) $($spec.Argument)" -ForegroundColor Green
 
     if ($NoStart) { return }
-    Start-ScheduledTask -TaskName $taskName
-    if ($Port -gt 0 -and $HealthPath) {
-        $url = "http://127.0.0.1:$Port$HealthPath"
-        $deadline = (Get-Date).AddSeconds(30)
-        while ((Get-Date) -lt $deadline) {
-            try {
-                $r = Invoke-WebRequest -Uri $url -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
-                if ($r.StatusCode -eq 200) { Write-Host "Healthy: $url" -ForegroundColor Green; return }
-            } catch { Start-Sleep -Milliseconds 500 }
-        }
-        $log = Join-Path $env:LOCALAPPDATA "dtm-tasks\logs\$taskName.log"
-        Write-Warning "No healthy answer from $url within 30 s; read $log"
+    Start-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
+    if ($Port -le 0 -or -not $HealthPath) { return }
+    $url = "http://127.0.0.1:$Port$HealthPath"
+    $deadline = (Get-Date).AddSeconds($HealthTimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $r = Invoke-WebRequest -Uri $url -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
+            $owner = @(Get-PortListener -Port $Port) | Where-Object { Test-SharedMcpListenerOwner -ProcessId $_ -TaskName $taskName }
+            if ($r.StatusCode -eq 200 -and $owner) { Write-Host "Healthy: $url (PID $($owner -join ', '))" -ForegroundColor Green; return }
+        } catch { Write-Verbose "Health probe: $($_.Exception.Message)" }
+        Start-Sleep -Milliseconds 500
     }
+    $log = Join-Path $env:LOCALAPPDATA "dtm-tasks\logs\$taskName.log"
+    Write-Warning "No healthy answer from this task's own listener at $url within $HealthTimeoutSeconds s; read $log"
 }
 
 # Dot-sourcing (the Pester tests) defines the functions without registering anything.
-if ($MyInvocation.InvocationName -ne '.') { Invoke-SharedMcpRegistration }
+if ($MyInvocation.InvocationName -ne '.') {
+    if ($Help -or $Name -in @('--help', '-h', '/?')) {
+        Write-Output 'Usage: Register-SharedMcpServiceTask.ps1 -Name <id> -Executable <exe> [-ServerArgs <args>] [-Port <n>] [-HealthPath </health>] [-LauncherPath <dtm-task-run.exe>] [-NoStart] [-DryRun]'
+        Write-Output '       Register-SharedMcpServiceTask.ps1 -Name <id> -Unregister [-DryRun]'
+        Write-Output '       Register-SharedMcpServiceTask.ps1 -Help | -h | --help'
+        Write-Output 'Details: docs/scheduled-tasks/SHARED_MCP.md'
+        exit 0
+    }
+    if (-not $Name) { throw '-Name is required (see --help).' }
+    $ErrorActionPreference = 'Stop'
+    $invoke = @{
+        Name = $Name; Executable = $Executable; ServerArgs = $ServerArgs; Port = $Port; HealthPath = $HealthPath
+        LauncherPath = $LauncherPath; Unregister = $Unregister; NoStart = $NoStart; DryRun = $DryRun
+    }
+    Invoke-SharedMcpRegistration @invoke
+}

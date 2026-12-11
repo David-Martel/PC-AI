@@ -101,22 +101,107 @@ Describe 'Resolve-SharedMcpLauncher' {
     }
 }
 
-Describe 'Get-ForeignListener' {
-    # Why: re-registering must not start a server on a port someone else owns, but must not refuse because of the
-    # instance this task itself started.
+Describe 'Get-PortListener and Test-SharedMcpListenerOwner' {
+    # Why: several services share one binary (one google-workspace-mcp per account), so an executable-path match
+    # cannot prove a listener is this task's. Ownership is the parent dtm-task-run's --name.
+    It 'reports a live loopback listener' {
+        $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $l.Start()
+        try { Get-PortListener -Port $l.LocalEndpoint.Port | Should -Contain $PID } finally { $l.Stop() }
+    }
+
+    It 'accepts only a listener whose parent is this task''s dtm-task-run' {
+        Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=10' } { [pscustomobject]@{ ParentProcessId = 20 } }
+        Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=20' } {
+            [pscustomobject]@{ Name = 'dtm-task-run.exe'; CommandLine = 'dtm-task-run.exe --name "SharedMcp-a" -- "C:\s\srv.exe"' }
+        }
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' | Should -BeTrue
+        # Same launcher and binary, another task: not ours.
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-b' | Should -BeFalse
+    }
+
+    It 'rejects a listener started outside a launcher (a manual copy of the same binary)' {
+        Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=10' } { [pscustomobject]@{ ParentProcessId = 30 } }
+        Mock Get-CimInstance -ParameterFilter { $Filter -eq 'ProcessId=30' } {
+            [pscustomobject]@{ Name = 'pwsh.exe'; CommandLine = 'pwsh.exe -c "srv.exe --name ""SharedMcp-a"""' }
+        }
+        Test-SharedMcpListenerOwner -ProcessId 10 -TaskName 'SharedMcp-a' | Should -BeFalse
+    }
+}
+
+Describe 'Invoke-SharedMcpRegistration' {
+    # Why: AGENTS.md requires write-capable scripts to offer a dry run that changes nothing, and Task Scheduler
+    # evidence to be preserved before it changes. These tests mock every mutating cmdlet and count the calls.
     BeforeAll {
-        $script:Listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-        $script:Listener.Start()
-        $script:Port = $script:Listener.LocalEndpoint.Port
         $script:Self = (Get-Process -Id $PID).Path
+        $script:Launcher = Join-Path $TestDrive 'dtm-task-run.exe'
+        Set-Content -LiteralPath $script:Launcher -Value 'x'
+        $script:TaskXml = '<?xml version="1.0" encoding="UTF-16"?><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>x.exe</Command></Exec></Actions></Task>'
     }
-    AfterAll { $script:Listener.Stop() }
-
-    It 'reports a listener started by another executable' {
-        Get-ForeignListener -Port $script:Port -Executable 'C:\nowhere\srv.exe' | Should -Be $PID
+    BeforeEach {
+        $script:Backups = Join-Path $TestDrive ("backups-" + [Guid]::NewGuid().ToString('N'))
+        Mock Register-ScheduledTask {}
+        Mock Start-ScheduledTask {}
+        Mock Stop-ScheduledTask {}
+        Mock Unregister-ScheduledTask {}
+        Mock Export-ScheduledTask { $script:TaskXml }
+        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'SharedMcp-t' } }
+        Mock Get-PortListener { @() }
     }
 
-    It 'ignores a listener that is the task''s own executable (positive control)' {
-        Get-ForeignListener -Port $script:Port -Executable $script:Self | Should -BeNullOrEmpty
+    It 'changes nothing on -DryRun, for registration and for removal' {
+        $out = Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -LauncherPath $script:Launcher -DryRun -BackupDirectory $script:Backups
+        $out -join "`n" | Should -Match 'Would register scheduled task ''SharedMcp-t'''
+        Invoke-SharedMcpRegistration -Name t -Unregister -DryRun -BackupDirectory $script:Backups | Should -Match 'Would back up and remove'
+        foreach ($cmd in 'Get-ScheduledTask', 'Export-ScheduledTask', 'Stop-ScheduledTask', 'Register-ScheduledTask', 'Start-ScheduledTask', 'Unregister-ScheduledTask') {
+            Should -Invoke $cmd -Times 0 -Exactly
+        }
+        Test-Path -LiteralPath $script:Backups | Should -BeFalse
+    }
+
+    It 'registers and starts when not a dry run (positive control for the mocks above)' {
+        Mock Get-ScheduledTask { $null }
+        Invoke-SharedMcpRegistration -Name t -Executable $script:Self -LauncherPath $script:Launcher -BackupDirectory $script:Backups
+        Should -Invoke Register-ScheduledTask -Times 1 -Exactly
+        Should -Invoke Start-ScheduledTask -Times 1 -Exactly
+    }
+
+    It 'stops before touching the running service when the backup fails' {
+        Mock Export-ScheduledTask { throw 'export refused' }
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
+            Should -Throw '*export refused*'
+        Should -Invoke Stop-ScheduledTask -Times 0 -Exactly
+        Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+    }
+
+    It 'refuses an empty export instead of treating it as a backup' {
+        Mock Export-ScheduledTask { '' }
+        { Invoke-SharedMcpRegistration -Name t -Unregister -BackupDirectory $script:Backups } | Should -Throw '*empty*'
+        Should -Invoke Unregister-ScheduledTask -Times 0 -Exactly
+    }
+
+    It 'writes a verified backup before replacing or removing the task' {
+        Invoke-SharedMcpRegistration -Name t -Unregister -BackupDirectory $script:Backups
+        $files = @(Get-ChildItem -LiteralPath $script:Backups -Filter 'pre-register__SharedMcp-t-*.xml')
+        $files.Count | Should -Be 1
+        [IO.File]::ReadAllText($files[0].FullName) | Should -BeExactly $script:TaskXml
+        Should -Invoke Unregister-ScheduledTask -Times 1 -Exactly
+    }
+
+    It 'refuses a port still held after our task stopped, even by the same binary' {
+        Mock Get-PortListener { @(4242) }
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -LauncherPath $script:Launcher -BackupDirectory $script:Backups } |
+            Should -Throw '*in use by PID 4242*'
+        Should -Invoke Register-ScheduledTask -Times 0 -Exactly
+    }
+}
+
+Describe 'Command line' {
+    It 'prints usage for --help and -h without -Name and without touching Task Scheduler' {
+        foreach ($flag in '--help', '-h') {
+            $out = & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Tool $flag 2>&1
+            $LASTEXITCODE | Should -Be 0
+            ($out -join "`n") | Should -Match 'Usage: Register-SharedMcpServiceTask.ps1'
+        }
     }
 }

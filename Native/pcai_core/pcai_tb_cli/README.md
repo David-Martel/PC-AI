@@ -83,12 +83,28 @@ pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19
 pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
 pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
 pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
+pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.json   # pcai.fleet-inventory/1
+pcai-tb inventory show --host example-gated --json --inventory ../../../Config/fleet-inventory.example.json
+pcai-tb inventory import --from-fleet-paths fleet-paths.json --from-thunderbolt-peers thunderbolt-peers.json [--prefer fleet-paths] [--out fleet-inventory.json]
 ```
 
 `connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
 LAN DNS and tailnet DNS, an RFC 8305 race, and a host-key check against `known_hosts` before ssh gets the stream. They
 are described in [fleet SSH resolution](../../../docs/networking/ssh-resolution.md); their test review register is
 [tests/ssh-resolver-review.json](tests/ssh-resolver-review.json).
+
+`inventory` is the single fleet host table that `connect`, `ssh-config` and the launchers will read in later changes: per-host
+names, host-key identity, ordered routes (USB4, LAN, 10 GbE LAN, IoT, tailnet, jump, Cloudflare tunnel) with locations and
+probe gates, service ports and Wake-on-LAN MACs. For now it validates, shows and imports; `connect` does not read it. The
+schema is [Config/fleet-inventory.schema.json](../../../Config/fleet-inventory.schema.json), the synthetic example is
+[Config/fleet-inventory.example.json](../../../Config/fleet-inventory.example.json) and the real values stay in
+`~/.machine/fleet-inventory.json`, never committed. Exit codes are 0 ok, 1 validation errors or a failed import, 2 usage.
+The inventory path is `--inventory`, then `PCAI_FLEET_INVENTORY`, then a per-OS default; the code carries no host data, and a
+test fails on any new real-looking address in this crate ([tests/address-allowlist.txt](tests/address-allowlist.txt) lists the
+older findings as counts). `inventory validate --headscale-nodes` cross-checks tailnet names against headscale-ops.
+See [fleet host inventory](../../../docs/networking/fleet-inventory.md) and the design with its reviewer comments,
+[fleet fabric routing](../../../docs/design/FLEET_FABRIC_ROUTING_DESIGN.md); the test review register is
+[tests/fleet-inventory-review.json](tests/fleet-inventory-review.json).
 
 Use `stream-preflight` to check local Linux USB4STREAM control and device visibility.
 It reports the observed `CONFIG_USB4_STREAM` setting from `/proc/config.gz` or

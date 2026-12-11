@@ -45,6 +45,8 @@ SUBCOMMANDS:
                   (pcai-tb connect --help; docs/networking/ssh-resolution.md)
   ssh-config      Render ~/.ssh/config.d/pcai-fleet.conf from the registry (--apply writes it)
   ssh-known-hosts --seed: copy already-trusted host keys to canonical host names (--apply appends)
+  inventory       validate | show | import | schema for the fleet host inventory (pcai.fleet-inventory/1;
+                  pcai-tb inventory --help; docs/networking/fleet-inventory.md)
 
 COMMON OPTIONS:
   --computer <name>          Target computer name (defaults to local hostname)
@@ -285,6 +287,14 @@ async fn main() -> Result<()> {
         Some("connect") => return pcai_tb::ssh_connect::run_connect(&args[1..]).await,
         Some("ssh-config") => return pcai_tb::ssh_config::run_ssh_config(&args[1..]),
         Some("ssh-known-hosts") => return pcai_tb::ssh_config::run_ssh_known_hosts(&args[1..]),
+        Some("inventory") => {
+            // The inventory subcommands own their exit codes (0 ok, 1 invalid, 2 usage) and their help.
+            let mut stdout = std::io::stdout().lock();
+            let code = pcai_tb::inventory::cli::run(&args[1..], &mut stdout, &mut std::io::stderr().lock());
+            std::io::Write::flush(&mut stdout)?;
+            drop(stdout);
+            std::process::exit(code);
+        }
         _ => {}
     }
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help" || a == "help") {

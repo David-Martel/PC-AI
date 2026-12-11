@@ -13,6 +13,10 @@ counts only once SSH presents the pinned key; the fastest working path wins) and
 candidate list per target). For the Windows fleet it supersedes the hand-written IP aliases in
 `~/.ssh/config` and `vigil_fleet_access.py` from sentinel-utils.
 
+The per-host routes that `connect` hard-codes today (USB4, LAN name, tailnet name) are moving into one
+[fleet host inventory](fleet-inventory.md) (`pcai.fleet-inventory/1`). That change added the schema, the validator and an importer
+only; `connect` still builds its candidates as described here.
+
 ## Install, build, test, run
 
 ```powershell

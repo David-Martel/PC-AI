@@ -6,8 +6,8 @@
   "Profile": {
     "sshAlias": "millylaptop1",
     "expectedHostname": "millylaptop1",
-    "localAddress": "192.0.2.24",
-    "peerAddress": "192.0.2.25",
+    "localAddress": "203.0.113.25",
+    "peerAddress": "203.0.113.26",
     "prefixLength": 30,
     "mtuBytes": 1500,
     "notes": "LAN SSH remains the recovery path. Requires an enumerated Thunderbolt peer link."
@@ -341,7 +341,7 @@
             "family": "inet",
             "local": "192.0.2.5",
             "prefixlen": 24,
-            "broadcast": "192.0.2.28",
+            "broadcast": "192.0.2.255",
             "scope": "global",
             "dynamic": true,
             "noprefixroute": true,
@@ -386,7 +386,7 @@
         "flags": []
       },
       {
-        "dst": "192.0.2.23/24",
+        "dst": "192.0.2.0/24",
         "dev": "enx00005e005301",
         "protocol": "kernel",
         "scope": "link",
@@ -456,7 +456,7 @@
       },
       {
         "type": "broadcast",
-        "dst": "192.0.2.28",
+        "dst": "192.0.2.255",
         "dev": "enx00005e005301",
         "table": "local",
         "protocol": "kernel",

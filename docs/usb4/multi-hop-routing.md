@@ -38,7 +38,7 @@ root router. Three things prevented traffic between Gen7 and Gen9:
   `USB4(TM) P2P Network Adapter #N`, with a new interface GUID, MAC, ifIndex and
   alias, for every parent router and port the cable passes through. Gen9 had
   seven such instances, with only `#12` present at that observation. Addresses that `register --apply`
-  put on an earlier instance vanished with it. The NUC kept `172.31.255.22/30`
+  put on an earlier instance vanished with it. The NUC kept `192.0.2.15/30`
   while Gen9's `.21` was gone, so the /30 was half-configured.
 - **Nothing routes between segments.** `register` adds only on-link addresses and
   routes for a directly connected peer. A host two hops away gets neither a
@@ -55,7 +55,7 @@ root router. Three things prevented traffic between Gen7 and Gen9:
 2. It gives each segment the /30 that `compute_commutative_pairwise_ipv4`
    derives from the two registered host names. That address is the same on
    every plug. It is also what `register --assign-pairwise-ipv4` uses. In the
-   November 21 observation, the NUC's `172.31.255.22` matched the derivation for
+   November 21 observation, the NUC's `192.0.2.15` matched the derivation for
    `dtm-p1gen9 <-> dtm-super-nuc`.
 3. It finds the shortest host path for each ordered pair. Only hosts listed in
    `transit_hosts` may appear between the two ends; adjacency never makes a

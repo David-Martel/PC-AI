@@ -54,7 +54,7 @@ Measured on 2026-12-01 from dtm-carbon-two:
 | `<host>.lan.dtmventures.com` | UDM records, TTL 0. gen9 and super-nuc: A and AAAA; dtm-work: A only; gen7: A | No record for carbon-two, ms01 or the NAS. AAAA can be dead (below) |
 | `<host>.vpn.dtmventures.com` | MagicDNS, A only, TTL 5 | Fine, slower path |
 | mDNS `<host>.local` | Foreign-VLAN prefixes, zone-less `fe80::`, USB4 addresses | Polluted; not used |
-| Hand-written `HostName <ip>` | Whatever was true when written | gen9's USB4 MAC changed `08-93-C1-7B-39-51` → `F0-1C-71-93-EB-7B` on a cable-path change (PC-AI#459) and every pinned alias broke |
+| Hand-written `HostName <ip>` | Whatever was true when written | gen9's USB4 MAC changed `00-00-5e-00-53-03` → `00-00-5e-00-53-04` on a cable-path change (PC-AI#459) and every pinned alias broke |
 
 Until 2026-12-01 14:06 local the LAN had a router-advertisement leak (dtm-work's Intel I219
 trunk port stripped VLAN tags), so hosts held foreign-VLAN prefixes and AAAA answers could name
@@ -77,7 +77,7 @@ it that way.
    - up to four link-local neighbours already resolved on that interface (for example the peer's
      EUI-64 address). These are leads, not identities; the key check decides who they are. They
      matter after a replug, before the peer has re-applied its deterministic addresses;
-   - the peer's ULAs (`fd00:7462:7032::<id>` and the hash form), **only with egress proof**: a
+   - the peer's ULAs (`fd00:db8:1::2<id>` and the hash form), **only with egress proof**: a
      connected UDP socket (which sends nothing) shows the source address the OS picks, and it must
      belong to a live USB4 interface. Windows uses the strong host model, so that source is on the
      egress interface. Without the proof a network that routes the same prefix could answer.
@@ -203,7 +203,7 @@ accounts can write; one under `~/.ssh` inherits the right ACL.
 ## Seeding host keys under host names
 
 `pcai-tb ssh-known-hosts --seed` copies keys that are **already trusted** under an alias or an
-address (`dtm-p1gen9-usb4-pinned`, `100.64.0.9`, `[100.64.0.2]:31415`, registry `lanAddresses`,
+address (`dtm-p1gen9-usb4-pinned`, `198.51.100.1`, `[198.51.100.2]:31415`, registry `lanAddresses`,
 `~/.machine/fleet-paths.json` tailnet and LAN entries) to the canonical name. It never contacts a
 host. Network names (addresses, LAN and tailnet names) are read only for the host's configured
 port: bare for port 22, `[name]:port` otherwise, so a key trusted for port 22 never becomes the
@@ -214,7 +214,7 @@ pins a different key. On
 dtm-carbon-two it found Gen9's ed25519, ECDSA and RSA keys and MS01's ed25519 key. It also
 reported conflicting ed25519 keys under addresses belonging to Super NUC and DTM-WORK.
 The fleet registry (your local `thunderbolt-peers.json`) assigns the wired reservation
-`10.10.15.38` to Gen7 and the verified LAN address `192.168.1.169` to Super NUC.
+`192.0.2.13` to Gen7 and the verified LAN address `192.0.2.14` to Super NUC.
 These entries describe ownership and do not establish current reachability. The
 [seeding contract](../../Native/pcai_core/pcai_tb_cli/tests/ssh_resolver_cli.rs)
 checks the canonical owner for both addresses with synthetic pins.
@@ -282,9 +282,9 @@ the session), so session times are mostly gen9's sshd.
 
 | Path class | Winner | TCP connect | Key probe | Selection total |
 | --- | --- | ---: | ---: | ---: |
-| usb4 | `[fe80::d700:9%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
-| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
-| tailnet | `100.64.0.9:22` | 8–40 ms | 159–765 ms | 199–786 ms |
+| usb4 | `[fe80::5e:53:3%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
+| lan | `[2001:db8:3::1]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
+| tailnet | `198.51.100.1:22` | 8–40 ms | 159–765 ms | 199–786 ms |
 | all | USB4 short link-local | 2–11 ms | 138–664 ms | 178–679 ms |
 
 `ssh -F <temp> <alias> hostname` returned `dtm-p1gen9` for `dtm-p1gen9`, `-tb`, `-lan` and `-ts`

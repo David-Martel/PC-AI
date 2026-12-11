@@ -108,6 +108,13 @@ debounce: a run that starts inside it waits out the rest and then observes, so a
 seconds after a disconnect is still checked rather than dropped. A boot trigger needs
 elevation, so the per-user task relies on logon; the owner's SYSTEM task adds boot.
 
+PowerShell peer identity and route withdrawal select the same ULA `/48`. An
+explicit `ulaPrefix` takes precedence over legacy `ipam.ulaPrefix`, then the
+built-in default applies. Withdrawal compares the first 48 bits of each `/128`
+destination and requires a positively evaluated USB4 interface. Padded or
+compressed IPv6 spellings leave ownership unchanged. See the
+[route ownership controls](../../Tests/Portable/usb4-route-ownership-review.md).
+
 The per-user tasks are registered with the S4U logon type: they run with the user's filtered
 (least-privilege) token whether or not the user is logged on, in session 0 without a console
 window, and without a stored password. That matters on hosts reached only over SSH (dtm-work,

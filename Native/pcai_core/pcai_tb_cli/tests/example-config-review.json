@@ -31,7 +31,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -70,7 +70,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -109,7 +109,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -148,7 +148,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -187,7 +187,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -226,7 +226,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -265,7 +265,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -304,7 +304,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -343,7 +343,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -382,7 +382,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -421,7 +421,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -460,7 +460,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -474,12 +474,12 @@
     },
     {
       "selector": "lifecycle::tests::route_ownership_is_bounded_by_the_registry_ula_prefix",
-      "disposition": "unreviewed",
-      "reviewer": null,
-      "reviewer_type": null,
-      "reviewed_utc": null,
-      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
-      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified parsed IPv6 /128 membership in the validated registry /48 and the unchanged IPv4 guards. The worker compiled the extracted production logic and passed the exact four selectors.",
       "source_files": [
         {
           "path": "tests/example_config_guard.rs",
@@ -499,7 +499,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -538,7 +538,7 @@
         },
         {
           "path": "src/lifecycle.rs",
-          "sha256": "e56a8bfe3e6d7f9c9a9c64a671b480eeaebd870cdc59de6c2861f0ba15a9af18"
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         },
         {
           "path": "tests/fixtures/registry-default-order.json",
@@ -547,6 +547,51 @@
         {
           "path": "../../../Config/thunderbolt-peers.example.json",
           "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::test_protected_default_route_guard_never_withdraws_default_or_lan_routes",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified the assertions. The fixture fails with the original text matcher and passes with the parsed /48 guard in an isolated Rust harness.",
+      "source_files": [
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::route_ownership_matches_equivalent_ipv6_spellings",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified the assertions. The fixture fails with the original text matcher and passes with the parsed /48 guard in an isolated Rust harness.",
+      "source_files": [
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::route_ownership_requires_a_valid_ula_host_route",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified the assertions. The fixture fails with the original text matcher and passes with the parsed /48 guard in an isolated Rust harness.",
+      "source_files": [
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
         }
       ]
     }

@@ -184,13 +184,7 @@ function Get-ThunderboltPeerIdentity {
         } else {
             @()
         }
-        $ulaPrefix = if ($registryData -and $registryData.PSObject.Properties['ulaPrefix'] -and $registryData.ulaPrefix) {
-            [string]$registryData.ulaPrefix
-        } elseif ($registryData -and $registryData.PSObject.Properties['ipam'] -and $registryData.ipam.PSObject.Properties['ulaPrefix'] -and $registryData.ipam.ulaPrefix) {
-            [string]$registryData.ipam.ulaPrefix
-        } else {
-            'fd00:7462:7032'
-        }
+        $ulaPrefix = Get-PcaiOwnedUlaPrefix -Registry $registryData
     }
 
     process {

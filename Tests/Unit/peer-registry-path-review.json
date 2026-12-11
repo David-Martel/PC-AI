@@ -15,7 +15,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -27,11 +27,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -46,7 +46,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -58,11 +58,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -77,7 +77,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -89,11 +89,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -108,7 +108,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -120,11 +120,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -139,7 +139,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -151,11 +151,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -170,7 +170,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -182,11 +182,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -201,7 +201,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -213,11 +213,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -232,7 +232,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -244,11 +244,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -263,7 +263,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -275,11 +275,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -294,7 +294,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -306,26 +306,26 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
     {
       "selector": "Get-ThunderboltPeerIdentity registry warning::warns once, naming the searched paths, when no default registry exists",
-      "disposition": "unreviewed",
-      "reviewer": null,
-      "reviewer_type": null,
-      "reviewed_utc": null,
-      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
-      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent review of the fresh identity dependency and exact source. Fixture installs the shared resolver. Standalone checks covered legacy, explicit, null and missing registry values; combined Pester passed.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -337,11 +337,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -356,7 +356,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -368,11 +368,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -387,7 +387,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -399,11 +399,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -418,7 +418,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -430,11 +430,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -449,7 +449,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -461,11 +461,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -480,7 +480,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -492,26 +492,26 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
     {
       "selector": "Shipped example files::loads the registry example through Get-ThunderboltPeerIdentity",
-      "disposition": "unreviewed",
-      "reviewer": null,
-      "reviewer_type": null,
-      "reviewed_utc": null,
-      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
-      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent review of the fresh identity dependency and exact source. Fixture installs the shared resolver. Standalone checks covered legacy, explicit, null and missing registry values; combined Pester passed.",
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -523,11 +523,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -542,7 +542,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -554,11 +554,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     },
@@ -573,7 +573,7 @@
       "source_files": [
         {
           "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
-          "sha256": "b7ae494981b6e2ba4c7b9c64ae3da3d7b32e63883351884eddbd6a6fca99aef1"
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
@@ -585,11 +585,11 @@
         },
         {
           "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
-          "sha256": "2760ac462f24d73d4550f8c7f3dbbc04ab9fc9e30b86ed872d2238da67e2c71f"
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
         },
         {
           "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
-          "sha256": "e5572e1c18c41869ec4a6f0737b2e583475b1d3237e57f72f70514b581269243"
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
         }
       ]
     }

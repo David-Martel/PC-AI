@@ -188,6 +188,7 @@ Describe 'Shipped example files' -Tag 'Unit', 'Portable' {
     # PowerShell reader no longer accepts. Needs: the example file. Breadcrumb: Get-ThunderboltPeerIdentity -RegistryPath.
     It 'loads the registry example through Get-ThunderboltPeerIdentity' {
         . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1')
+        . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1')
         . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1')
         $id = Get-ThunderboltPeerIdentity -ComputerName 'dtm-p1gen9' -PeerComputerName 'dtm-p1gen7' -RegistryPath $script:ExampleRegistry
         $id.IsKnownFleetPeer | Should -BeTrue
@@ -259,6 +260,7 @@ Describe 'Get-ThunderboltPeerIdentity registry warning' -Tag 'Unit', 'Portable' 
         try {
             Remove-Item Env:PCAI_TB_REGISTRY -ErrorAction SilentlyContinue
             . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1')
+            . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1')
             . (Join-Path $script:RepoRoot 'Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1')
             # A fresh import has never set the flag. Leaving it unset (not $false) is what proves the strict-mode read is safe.
             Remove-Variable -Name PcaiNoRegistryWarned -Scope Script -ErrorAction SilentlyContinue

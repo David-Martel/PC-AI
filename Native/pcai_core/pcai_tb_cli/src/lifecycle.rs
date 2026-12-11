@@ -1,9 +1,10 @@
 use crate::configure::{plan_and_apply_adapter_actions, CommandRunner, PlannedAction, StdCommandRunner};
 use crate::handshake::{discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, load_peer_registry_checked,
-    local_hostname, registry_ula_prefix, resolve_peer_identity, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass,
-    Usb4LifecyclePolicy, Usb4LifecycleState, DEFAULT_ULA_PREFIX,
+    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, ipv6_in_subnet,
+    load_peer_registry_checked, local_hostname, parse_ipv6_cidr, registry_ula_prefix, resolve_peer_identity,
+    validate_ula_prefix, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
+    Usb4LifecycleState, DEFAULT_ULA_PREFIX,
 };
 use crate::platform::{collect_platform_snapshot, PlatformThunderboltSnapshot, ThunderboltAdapterState};
 use anyhow::Result;
@@ -795,8 +796,18 @@ pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
     is_protected_default_or_non_owned_route_in(prefix, DEFAULT_ULA_PREFIX)
 }
 
-/// Like [`is_protected_default_or_non_owned_route`], with PC-AI's ULA space given as `ula_prefix`
-/// (three hextets, for example the registry's `ulaPrefix`).
+/// Returns whether a route must stay protected under the registry's ULA prefix.
+///
+/// An IPv6 route is owned only if it is a valid `/128` inside the three-hextet ULA prefix.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::lifecycle::is_protected_default_or_non_owned_route_in;
+///
+/// assert!(!is_protected_default_or_non_owned_route_in("fd00:db8::7/128", "fd00:0db8:0000"));
+/// assert!(is_protected_default_or_non_owned_route_in("fd00:db8::/64", "fd00:0db8:0000"));
+/// ```
 pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str) -> bool {
     let norm = prefix.trim().to_ascii_lowercase();
     if norm.is_empty()
@@ -811,9 +822,16 @@ pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str
     {
         return true;
     }
-    let owned_v6 = norm.starts_with(&format!("{}:", ula_prefix.to_ascii_lowercase()));
-    let owned_v4 = norm.starts_with("172.31.24") || norm.starts_with("172.31.25");
-    !(owned_v6 || owned_v4)
+    if norm.starts_with("172.31.24") || norm.starts_with("172.31.25") {
+        return false;
+    }
+    let Some(address) = norm.strip_suffix("/128").and_then(|address| address.parse().ok()) else {
+        return true;
+    };
+    if validate_ula_prefix(ula_prefix).is_err() {
+        return true;
+    }
+    !parse_ipv6_cidr(&format!("{ula_prefix}::/48")).is_ok_and(|subnet| ipv6_in_subnet(address, subnet))
 }
 
 /// Evaluates the lifecycle state for a single topology link using hardware state,
@@ -2998,6 +3016,54 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(!is_protected_default_or_non_owned_route_in(
             &builtin_route,
             DEFAULT_ULA_PREFIX
+        ));
+    }
+
+    // Protects withdrawal of owned host routes when Windows reports a different IPv6 spelling.
+    // Detects a text-prefix check that leaves a stale route or accepts a neighboring subnet.
+    // Needs no live adapters. Breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_matches_equivalent_ipv6_spellings() {
+        for (owned_prefix, route) in [
+            ("fd00:db8:1", "fd00:db8:1::7/128"),
+            ("fd00:0db8:0001", "fd00:db8:1::7/128"),
+            ("fd00:db8:1", "FD00:0DB8:0001:0000:0000:0000:0000:0007/128"),
+            ("fd00:db8:0", "fd00:db8::7/128"),
+            ("fd00:0:0", "fd00::7/128"),
+        ] {
+            assert!(
+                !is_protected_default_or_non_owned_route_in(route, owned_prefix),
+                "{route} must be owned by {owned_prefix}"
+            );
+        }
+        assert!(is_protected_default_or_non_owned_route_in(
+            "fd00:db8:0010::7/128",
+            "fd00:0db8:0001"
+        ));
+    }
+
+    // Protects larger or invalid IPv6 routes from stale host-route withdrawal.
+    // Detects acceptance of a non-host route or an invalid address or registry prefix.
+    // Needs no live adapters. Breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_requires_a_valid_ula_host_route() {
+        let owned_prefix = "fd00:db8:1";
+        for protected in [
+            "fd00:db8:1::7",
+            "fd00:db8:1::/48",
+            "fd00:db8:1::/64",
+            "fd00:db8:1::6/127",
+            "fd00:db8:1:not-ipv6/128",
+            "fd00:db8:1::7/129",
+        ] {
+            assert!(
+                is_protected_default_or_non_owned_route_in(protected, owned_prefix),
+                "{protected} must stay protected"
+            );
+        }
+        assert!(is_protected_default_or_non_owned_route_in(
+            "2001:db8:1::7/128",
+            "2001:db8:1"
         ));
     }
 

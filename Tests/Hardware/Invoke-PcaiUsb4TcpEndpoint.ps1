@@ -99,6 +99,15 @@ if ($Request.local.host -ne [Environment]::MachineName -or -not $Request.peer.ho
 $port = [int]$Request.tcp_port
 $seconds = [int]$Request.seconds
 $streams = [int]$Request.streams
+$direction = if ($Request.ContainsKey('direction')) { $Request.direction } else { 'bidir' }
+if ($direction -isnot [string] -or $direction -cnotin @('bidir', 'forward', 'reverse')) {
+    throw 'Expected a TCP direction of bidir, forward or reverse.'
+}
+if ($Request.ContainsKey('write_bytes') -and
+    (($Request.write_bytes -isnot [int] -and $Request.write_bytes -isnot [long]) -or
+        $Request.write_bytes -lt 512 -or $Request.write_bytes -gt 131072)) {
+    throw 'Expected a TCP write size of 512–131072 bytes.'
+}
 if ($port -lt 1024 -or $port -gt 65535 -or $seconds -lt 2 -or $seconds -gt 15 -or
     $streams -lt 1 -or $streams -gt 8 -or $Request.allow_temporary_firewall -isnot [bool]) {
     throw 'Expected a non-privileged TCP port, 2–15 seconds, 1–8 streams, and an explicit firewall choice.'
@@ -200,7 +209,11 @@ $arguments = @('-6', '-B', $source, '-p', "$port", '--json')
 if ($Request.role -eq 'listen') {
     $arguments += @('-s', '-1')
 } else {
-    $arguments += @('-c', $target, '--connect-timeout', '4000', '--bidir', '-P', "$streams", '-t', "$seconds")
+    $arguments += @('-c', $target, '--connect-timeout', '4000')
+    if ($direction -eq 'bidir') { $arguments += '--bidir' }
+    if ($direction -eq 'reverse') { $arguments += '-R' }
+    $arguments += @('-P', "$streams", '-t', "$seconds")
+    if ($Request.ContainsKey('write_bytes')) { $arguments += @('-l', [string]$Request.write_bytes) }
 }
 function Get-ProcessTimeout {
     # The listener waits for the rest of its budget, which the coordinator sizes to

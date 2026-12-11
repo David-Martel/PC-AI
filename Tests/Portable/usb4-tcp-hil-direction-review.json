@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "c81e192aee5e525e361bed3f7654774d65b09911",
+  "reviewedAtUtc": "2026-12-11T22:31:55Z",
+  "reviewer": "codex-fleet-fastforward",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF text. PowerShell selector is the function AST extent and Python selector is its AST source segment, each without the trailing newline.",
+  "sourceBindings": {
+    "Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1": "101cd9d3cd5ca7926409e8baff99e227f6fc52dd966f9d116e9542d038cff497",
+    "Tests/Hardware/usb4_tcp_hil.py": "3d7b0d06a1d2e6847c6aede2f797732d93478f491af1a2ab77ac784a39f44dab",
+    "Tests/Portable/Test-Usb4TcpEndpoint.ps1": "6fec44631d5dc7c671fcee2050e127e178b48d501afc245516450edaa3cc6a91",
+    "Tests/Portable/test_usb4_tcp_hil.py": "eab2f3a931d55d091dfc59faa2e00b1ce024ffd66f81fff17888b57f41ab37fa",
+    "docs/usb4/hardware-testing.md": "304c819bc0cad9cd8d4a48809d171e57966cb9691a97eb3f942617ba462b8952"
+  },
+  "selectors": [
+    {
+      "selector": "Test-ClientUsesExplicitDiagnosticDirectionAndWriteSize",
+      "source": "Tests/Portable/Test-Usb4TcpEndpoint.ps1",
+      "sha256": "036b3dfff7d475eec3a523e39dd3620f37ed1b6ff431650d8b2eb6a7479ba8ca",
+      "disposition": "keep",
+      "protects": "Scoped endpoint argv for one-way diagnostics.",
+      "detects": "Implicit duplex, reversed roles and invalid write-size or direction options reaching the runner.",
+      "needs": "PowerShell 7 with inert process and NIC providers.",
+      "breadcrumb": "Tests/Hardware/Invoke-PcaiUsb4TcpEndpoint.ps1"
+    },
+    {
+      "selector": "test_one_way_samples_use_only_the_requested_receiver",
+      "source": "Tests/Portable/test_usb4_tcp_hil.py",
+      "sha256": "70aa009bdf1b0a4637a4c2b1916a67fffa6c2d0c38c03cca6f1cf14db984742d",
+      "disposition": "keep",
+      "protects": "One-way receiver, socket, write size and counter evidence.",
+      "detects": "Relabeled direction, unmeasured rates, mismatched write length, extra sockets or invented MSS.",
+      "needs": "Synthetic iPerf JSON.",
+      "breadcrumb": "Tests/Hardware/usb4_tcp_hil.py::qualify"
+    },
+    {
+      "selector": "test_release_refuses_one_way_diagnostics_and_invalid_options",
+      "source": "Tests/Portable/test_usb4_tcp_hil.py",
+      "sha256": "debe73308933f851ecf8573ad3ac8a52d6f86f04e1dc63661ed6bdb495df0d1a",
+      "disposition": "keep",
+      "protects": "The bilateral release verification contract.",
+      "detects": "One-way diagnostics passing the release gate or invalid profile options reaching an endpoint.",
+      "needs": "Synthetic profiles and Python standard library.",
+      "breadcrumb": "Tests/Hardware/usb4_tcp_hil.py::verify_receipt"
+    }
+  ],
+  "validation": {
+    "baseline": "Existing coordinator ignored the new diagnostic options and the endpoint always supplied --bidir. The new fixtures reproduced both behaviors.",
+    "windows": "11 coordinator controls and 13 endpoint selectors passed. PSScriptAnalyzer error scan passed.",
+    "ubuntuWsl": "11 coordinator controls passed with the installed uv interpreter.",
+    "loopback": "iPerf 3.22 reported the requested 16384-byte write size in both process reports for all three modes. It reported one socket per endpoint for each one-way trial and two per endpoint for duplex. Tests used two seconds of rate-limited IPv6 loopback traffic per mode.",
+    "reviewScope": "The independent reviewer checked legacy duplex and source-bound receipt compatibility, explicit one-way receiver selection, release refusal, unchanged firewall scope and paired input validation."
+  }
+}

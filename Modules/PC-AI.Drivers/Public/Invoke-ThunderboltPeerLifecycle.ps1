@@ -28,7 +28,8 @@
     Optional USB4 interface alias filter.
 
 .PARAMETER RegistryPath
-    Optional path to Config/thunderbolt-peers.json.
+    Optional path to the peer registry (thunderbolt-peers.json). Defaults to PCAI_TB_REGISTRY, then the per-OS default
+    outside the repository.
 
 .PARAMETER EvidenceTtlSeconds
     Time-to-live in seconds for lifecycle evidence before re-verification is required.
@@ -378,14 +379,11 @@ function Invoke-ThunderboltPeerLifecycle {
         }
     }
 
-    if ([string]::IsNullOrWhiteSpace($RegistryPath)) {
-        $moduleRoot = Split-Path $PSScriptRoot -Parent
-        $repoRoot   = Split-Path (Split-Path $moduleRoot -Parent) -Parent
-        $RegistryPath = Join-Path $repoRoot 'Config\thunderbolt-peers.json'
-    }
+    # -RegistryPath, then PCAI_TB_REGISTRY, then the per-OS default; never a file inside the repository.
+    $RegistryPath = (Resolve-PcaiPeerRegistryPath -ExplicitPath $RegistryPath).Path
 
     $registry = $null
-    if (Test-Path -LiteralPath $RegistryPath) {
+    if ($RegistryPath -and (Test-Path -LiteralPath $RegistryPath)) {
         $registry = Get-Content -LiteralPath $RegistryPath -Raw -Encoding UTF8 | ConvertFrom-Json
     }
 
@@ -1009,6 +1007,9 @@ function Invoke-ThunderboltPeerLifecycle {
         }
     }
 
+    # Compare the same /48 used by identity, independent of IPv6 zero padding or compression.
+    $ownedUlaPrefix = Get-PcaiOwnedUlaPrefix -Registry $registry
+    $ownedUlaNetwork = [BitConverter]::ToString(([ipaddress]"${ownedUlaPrefix}::").GetAddressBytes(), 0, 6)
     foreach ($route in $netRoutes) {
         $dest = [string]$route.DestinationPrefix
         if ([string]::IsNullOrWhiteSpace($dest)) { continue }
@@ -1018,7 +1019,11 @@ function Invoke-ThunderboltPeerLifecycle {
             continue
         }
 
-        $isPcaiOwnedUlaHostRoute = $dest -match '^fd00:7462:7032:[0-9a-f:]+/128$'
+        $routeAddress = $null
+        $isPcaiOwnedUlaHostRoute = $dest -match '\A[0-9a-f:]+/128\z' -and
+            [ipaddress]::TryParse($dest.Substring(0, $dest.Length - 4), [ref]$routeAddress) -and
+            $routeAddress.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6 -and
+            [BitConverter]::ToString($routeAddress.GetAddressBytes(), 0, 6) -eq $ownedUlaNetwork
         $isPcaiOwnedPairwiseIpv4 = $dest -match '^172\.31\.(24\d|25[0-5])\.\d+/(30|32)$'
         if (-not $isPcaiOwnedUlaHostRoute -and -not $isPcaiOwnedPairwiseIpv4) {
             continue

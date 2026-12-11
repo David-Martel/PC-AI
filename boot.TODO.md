@@ -40,7 +40,8 @@ See [the topology maintenance review](Reports/usb4-topology-maintenance.md) and
         The local copy retried an absent peer for weeks: 1.86 MB of exit-255 log
         lines.
       - Read the peer address and host-key alias from
-        [`Config/thunderbolt-peers.json`](Config/thunderbolt-peers.json). Note:
+        your local peer registry (`~/.machine/thunderbolt-peers.json`; shape in
+        [`Config/thunderbolt-peers.example.json`](Config/thunderbolt-peers.example.json)). Note:
         `tbHostAlias` `dtm-carbon-two-tb` has no Host entry in the Gen9
         `~/.ssh/config`.
       - Start only on the [link-health](docs/usb4/link-health.md) PnP and
@@ -1424,6 +1425,9 @@ pwsh -File Tools\Test-ScheduledTaskHealth.ps1 -LocalOnly -FailOnIssue -OutputJso
 - [x] `CloudCache-MountWatchdog` — its 15-minute repetition never armed, because
   a repetition pattern arms only when its trigger fires and the task was
   registered after boot. Now armed at install time.
+- [ ] Qualify the [watchdog priority policy](docs/scheduled-tasks/PRIORITY.md) on a
+  Windows host using a throwaway task. Check priority readback and rollback before
+  applying it to the tasks named in the policy.
 - [ ] **`AgentHubRunner` has no trigger and cannot self-start** (dead since
   2026-08-04, `0x41306`). Decide whether it should run as a Windows service or
   carry a boot trigger. Note `agent-bus health` passing refers to the AgentHub

@@ -23,10 +23,12 @@ pose-worker, Windows/Linux and signal-provenance acceptance boundaries.
 - [x] Review PR182's canonical LLM-helper test admission repair. Its owner
   concurrently published the approved-name fix; preserve the tested alternate
   proposal and retire its owned temporary worktree.
-- [ ] Resolve PR182's nine integration conflicts and qualify its final head.
-  At `fac1d1a`, tests pass but the explicit coverage gate fails at 66.9936%
-  against 85%. Audit coverage selection/enforcement separately: successful
-  fleet CI reports 51.83%, unchanged by PR183; neither result meets the target.
+- [ ] Audit Windows coverage selection and enforcement against the 85% target
+  in [CI](.github/workflows/ci.yml). The archived integration drafts
+  [#182](https://github.com/David-Martel/PC-AI/pull/182) and
+  [#233](https://github.com/David-Martel/PC-AI/pull/233) are closed. Evaluate
+  any still-needed source from #233 as separately reviewed changes. See the
+  [fleet closeout](docs/windows-fleet-closeout.md#later-disposition).
 - [ ] Integrate Candle dependency upgrades together with media/CUDA coverage,
   and validate mistral.rs upgrades with that backend enabled. CPU-only green CI
   does not establish optional backend compatibility.
@@ -272,8 +274,6 @@ suspicion.
   duplicates sha2. #83/#78/#80/#81/#82/#91/#92 were closed as superseded.
   #88/#89/#90 were deferred, not judged: they target `Deploy`, which does not
   compile on `main` and which no CI job builds (see the `Deploy` items below).
-- [ ] Decide the fate of the two stale WIP-preservation PRs, #65
-  (`preserve/local-work-20260819`) and #57 (`chore/land-wip-vllm-...`).
 - [ ] `Tools\Invoke-DocPipeline.ps1` still reports the FunctionGemma router
   dataset step as an error locally: the CargoTools `cargo` shim's mandatory
   auto-fix phase invokes `cargo fix` with a stray `-` argument. CI is

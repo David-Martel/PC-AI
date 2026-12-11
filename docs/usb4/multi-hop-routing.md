@@ -88,7 +88,7 @@ segments that derive the same /30 stop the plan.
     ConvertTo-Json -Depth 12 -Compress | Set-Content -LiteralPath C:/private/obs-<host>.json
 # Merge the hosts arrays into one pcai.usb4-fabric-observation/v1 envelope, then:
 pcai-tb route-plan --input C:/private/observation.json --policy C:/private/route-policy.json `
-    --registry Config/thunderbolt-peers.json
+    --registry ~/.machine/thunderbolt-peers.json
 ```
 
 For a multi-hop plan, the policy names transit hosts explicitly

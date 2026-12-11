@@ -135,13 +135,14 @@ $tempPaths = @(Get-SweepTempPath)
 if ($Category -contains 'Docker') { Write-Warning 'Docker is report-only: Apply does not change Docker.' }
 $logPath = $null
 if (-not $WhatIfPreference) {
-    New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $ReportDir -Force -Confirm:$false | Out-Null
     $logPath = Join-Path $ReportDir ('apply-{0}-{1}.jsonl' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8))
 }
 $todo = @($rep.items | Where-Object { $_.Class -eq 'regenerable' -and $_.Category -in $Category -and $_.Category -in @('BuildOutput', 'Temp') })
 $results = New-Object System.Collections.Generic.List[object]
 if ($todo.Count -gt 0) {
-    $removeArgs = @{ Items = $todo; Roots = $Roots; TempPaths = $tempPaths; MinAgeDays = $MinAgeDays; TempMinAgeDays = $TempMinAgeDays; Confirm = $false }
+    $removeArgs = @{ Items = $todo; Roots = $Roots; TempPaths = $tempPaths; MinAgeDays = $MinAgeDays; TempMinAgeDays = $TempMinAgeDays }
+    $removeArgs.Confirm = [bool]$PSBoundParameters['Confirm']
     $removeArgs.WhatIf = [bool]$WhatIfPreference
     if ($logPath) { $removeArgs.LogPath = $logPath }
     foreach ($r in (Remove-StaleArtifact @removeArgs @procArgs)) { $results.Add($r) }

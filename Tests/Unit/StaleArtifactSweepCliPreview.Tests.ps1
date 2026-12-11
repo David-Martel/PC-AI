@@ -11,7 +11,9 @@ function Remove-StaleArtifact {
     # Model a module with its own preference scope and require the caller to bind WhatIf.
     $WhatIfPreference = $PSBoundParameters.ContainsKey('WhatIf') -and [bool]$PSBoundParameters['WhatIf']
     foreach ($item in $Items) {
-        $outcome = if ($PSCmdlet.ShouldProcess($item.Path, 'Apply fixture')) { 'would-mutate' } else { 'whatif' }
+        $outcome = if ($PSBoundParameters['Confirm']) { 'confirm-requested' }
+        elseif ($PSCmdlet.ShouldProcess($item.Path, 'Apply fixture')) { 'would-mutate' }
+        else { 'whatif' }
         [pscustomobject]@{ Result = $outcome; FreedGB = 0 }
     }
 }
@@ -28,9 +30,10 @@ Export-ModuleMember -Function Remove-StaleArtifact
         $script:exe = (Get-Process -Id $PID).Path
 
         function Invoke-FixtureSweep {
-            param([string]$ReportDirectory, [switch]$Preview)
+            param([string]$ReportDirectory, [switch]$Preview, [switch]$RequireConfirmation)
             $arguments = @('-NoProfile', '-NonInteractive', '-File', $script:entrypoint, '-Mode', 'Apply', '-Roots', $TestDrive, '-ReportPath', $script:plan, '-ReportDir', $ReportDirectory)
             if ($Preview) { $arguments += '-WhatIf' }
+            if ($RequireConfirmation) { $arguments += '-Confirm' }
             $previousLocalAppData = $env:LOCALAPPDATA
             try {
                 $env:LOCALAPPDATA = $TestDrive
@@ -58,5 +61,16 @@ Export-ModuleMember -Function Remove-StaleArtifact
         $apply = Invoke-FixtureSweep -ReportDirectory (Join-Path $TestDrive 'ordinary-logs')
         $apply.ExitCode | Should -Be 0
         $apply.Output | Should -Match '(?m)^would-mutate\s+n=\s*1\b'
+    }
+
+    # Protects: an explicit operator request to confirm each Apply action.
+    # Detects: the CLI overriding Confirm with a false value before calling the remover.
+    # Needs: child pwsh, a TestDrive report and a module fixture that records intent without prompting or deleting.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1
+    It 'forwards an explicit Apply Confirm to the removal command' {
+        $apply = Invoke-FixtureSweep -ReportDirectory (Join-Path $TestDrive 'confirmation-logs') -RequireConfirmation
+        $apply.ExitCode | Should -Be 0 -Because $apply.Output
+        $apply.Output | Should -Match '(?m)^confirm-requested\s+n=\s*1\b'
+        $apply.Output | Should -Not -Match '(?m)^would-mutate\s+n='
     }
 }

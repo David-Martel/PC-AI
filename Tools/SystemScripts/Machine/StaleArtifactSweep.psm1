@@ -690,7 +690,9 @@ function Remove-StaleArtifact {
             }
         }
         $obj = [pscustomobject]$row
-        if ($LogPath -and $row.Result -ne 'whatif') { ($obj | ConvertTo-Json -Compress) | Add-Content -LiteralPath $LogPath -Encoding UTF8 }
+        if ($LogPath -and -not $WhatIfPreference -and $row.Result -ne 'whatif') {
+            ($obj | ConvertTo-Json -Compress) | Add-Content -LiteralPath $LogPath -Encoding UTF8 -Confirm:$false
+        }
         $obj
     }
 }

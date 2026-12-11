@@ -73,6 +73,8 @@ Apply requires the report item to carry a hexadecimal `DirKey` that matches the 
 
 The Apply entry point passes `-WhatIf` directly to the removal module. The [CLI preview test](../Tests/Unit/StaleArtifactSweepCliPreview.Tests.ps1) checks that an eligible fixture reaches the module's `ShouldProcess` gate and produces a preview result without creating a log directory. Its ordinary Apply control reaches the same gate and emits `would-mutate` without removing files.
 
+Use `-Confirm` on Apply to confirm each eligible removal. The CLI forwards the explicit request to the removal command. Setting up the log directory and recording the result of a confirmed action use the existing Apply audit log without a separate prompt. The [confirmation fixture](../Tests/Unit/StaleArtifactSweepCliPreview.Tests.ps1) verifies the forwarding in a noninteractive process with a stand-in that records intent.
+
 ## Reconciling free space
 
 On a volume with VSS, deleting converts used space into shadow storage, so a free-space delta undercounts. Record `vssadmin list shadowstorage` before and after

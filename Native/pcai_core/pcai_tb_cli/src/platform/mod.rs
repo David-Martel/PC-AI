@@ -105,7 +105,6 @@ pub fn is_thunderbolt_or_usb4_adapter(alias: &str, description: &str) -> bool {
         || alias_lower.contains("thunderbolt")
         || alias_lower.contains("usb4")
         || alias_lower.starts_with("thunderbolt")
-        || alias_lower.starts_with("ms01-milly")
 }
 
 /// Zero is the schema's unknown-speed sentinel, never an invented measurement.
@@ -242,13 +241,26 @@ mod tests {
         ));
         assert!(is_thunderbolt_or_usb4_adapter("thunderbolt0", "thunderbolt-net"));
         assert!(is_thunderbolt_or_usb4_adapter(
-            "ms01-milly",
+            "ms01-peer-b",
             "Thunderbolt / USB4 Bridged Interface (ms01-usb4)"
         ));
         assert!(!is_thunderbolt_or_usb4_adapter(
             "Wi-Fi",
             "Intel(R) Wi-Fi 6E AX211 160MHz"
         ));
+    }
+
+    /// Why: `ms01-milly` was the control veth of a USB4 bridge to a laptop peer that left the
+    /// fleet (owner, 2026-12-08). Classifying that alias as USB4 by name alone would admit any
+    /// interface still carrying it. An adapter now qualifies only by description or a generic
+    /// USB4/Thunderbolt alias, never by a retired host's name.
+    #[test]
+    fn retired_peer_alias_is_not_a_usb4_adapter_by_name() {
+        assert!(!is_thunderbolt_or_usb4_adapter(
+            "ms01-milly",
+            "Virtual Ethernet Adapter"
+        ));
+        assert!(!is_thunderbolt_or_usb4_adapter("ms01-milly-old", "veth"));
     }
 
     #[test]
@@ -275,7 +287,7 @@ mod tests {
         std::fs::write(root.join("0-0/device_name"), "Gen12\n").unwrap();
 
         std::fs::create_dir_all(root.join("0-1")).unwrap();
-        std::fs::write(root.join("0-1/device_name"), "millylaptop1\n").unwrap();
+        std::fs::write(root.join("0-1/device_name"), "example-peer-b\n").unwrap();
         std::fs::write(root.join("0-1/unique_id"), "bab38780-0019-a9b4-ffff-ffffffffffff\n").unwrap();
 
         std::fs::create_dir_all(root.join("0-1.0")).unwrap();
@@ -287,7 +299,7 @@ mod tests {
 
         let peers = discover_xdomain_peers_in_dir(root);
         assert_eq!(peers.len(), 1);
-        assert_eq!(peers[0].device_name, "millylaptop1");
+        assert_eq!(peers[0].device_name, "example-peer-b");
         assert_eq!(peers[0].unique_id, "bab38780-0019-a9b4-ffff-ffffffffffff");
     }
 

@@ -620,7 +620,6 @@ pub type RelayPlan = (RelaySpec, anyhow::Result<(String, RelayCommand)>);
 ///
 /// # Errors
 /// Every phase's failure when nothing verified before `budgets.total`.
-#[allow(clippy::too_many_arguments)]
 pub async fn select_route<D: Dialer, L: RelayLauncher>(
     dialer: Arc<D>,
     launcher: Arc<L>,

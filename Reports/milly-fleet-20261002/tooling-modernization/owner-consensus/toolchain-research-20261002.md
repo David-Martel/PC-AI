@@ -167,7 +167,7 @@ rustc-link-arg = "-fuse-ld=mold"
 # On sparks, upgrade ccache.conf:
 echo "[remote]
 backend = redis
-server_host = asuspro13  # or 192.168.50.79 if LAN is fixed
+server_host = asuspro13  # or 192.0.2.13 if LAN is fixed
 server_port = 6379
 # or use: https://github.com/ccache/ccache-storage-redis helper
 " >> ~/.config/ccache/ccache.conf

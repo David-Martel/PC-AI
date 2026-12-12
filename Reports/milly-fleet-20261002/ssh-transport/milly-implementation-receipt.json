@@ -74,7 +74,7 @@
   "before": {
     "asuspro13": [
       "user damartel",
-      "hostname 192.168.50.2",
+      "hostname 192.0.2.6",
       "port 22",
       "batchmode yes",
       "compression no",
@@ -92,7 +92,7 @@
     ],
     "spark-0060": [
       "user damartel",
-      "hostname 192.168.50.86",
+      "hostname 192.0.2.12",
       "port 22",
       "batchmode yes",
       "compression no",
@@ -110,7 +110,7 @@
     ],
     "spark-3066": [
       "user damartel",
-      "hostname 10.60.4.3",
+      "hostname 192.0.2.9",
       "port 22",
       "batchmode yes",
       "compression no",
@@ -148,7 +148,7 @@
   "after": {
     "asuspro13": [
       "user damartel",
-      "hostname 192.168.50.2",
+      "hostname 192.0.2.6",
       "port 22",
       "batchmode yes",
       "compression no",
@@ -167,7 +167,7 @@
     ],
     "spark-0060": [
       "user damartel",
-      "hostname 192.168.50.86",
+      "hostname 192.0.2.12",
       "port 22",
       "batchmode yes",
       "compression no",
@@ -186,7 +186,7 @@
     ],
     "spark-3066": [
       "user damartel",
-      "hostname 10.60.4.3",
+      "hostname 192.0.2.9",
       "port 22",
       "batchmode yes",
       "compression no",

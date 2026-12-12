@@ -6163,6 +6163,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared_mcp_header"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "shlex"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

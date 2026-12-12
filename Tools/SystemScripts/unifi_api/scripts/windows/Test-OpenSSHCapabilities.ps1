@@ -1,8 +1,10 @@
 param(
     [string]$HostAlias = "udmpro-capability-test",
-    [string]$HostName = "192.168.1.1",
+    [string]$HostName = $env:PCAI_UDM_HOST,
     [string]$User = "root"
 )
+if ([string]::IsNullOrWhiteSpace($HostName)) { throw "Pass -HostName or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -11,7 +13,7 @@ $tmpCfg = Join-Path $env:TEMP "ssh-capabilities-$($PID).conf"
 
 $configText = @"
 Host jump-test
-  HostName 10.0.0.10
+  HostName 192.0.2.17
   User jump
 
 Host $HostAlias

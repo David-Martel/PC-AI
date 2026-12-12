@@ -1,6 +1,6 @@
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', '', Justification = 'Entry-point installer: the SMB password is passed verbatim as a positional argument to the remote samba setup shell script over SSH; a plaintext value is genuinely required downstream and SecureString would break the pass-through.')]
 param(
-    [string]$Target = "root@192.168.1.1",
+    [string]$Target = $(if ($env:PCAI_UDM_HOST) { "root@$env:PCAI_UDM_HOST" }),
     [string]$ShareName = "udmpro_data",
     [string]$SharePath = "/data/shared",
     [string]$AllowedSubnets = "127.0.0.0/8 10.0.0.0/8 192.168.0.0/16",
@@ -12,6 +12,8 @@ param(
     [switch]$InstallSamba,
     [switch]$NoImmediateRun
 )
+if ([string]::IsNullOrWhiteSpace($Target)) { throw "Pass -Target or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

@@ -47,10 +47,10 @@
     Ratio above which the link is called asymmetric. Default 2.0.
 
 .EXAMPLE
-    Test-NetPathHealth -Peer 10.60.4.1 -Port 5301
+    Test-NetPathHealth -Peer 192.0.2.4 -Port 5301
 
 .EXAMPLE
-    Test-NetPathHealth -Peer 10.60.4.1 -ControlPeer 10.60.4.2 -Port 5301
+    Test-NetPathHealth -Peer 192.0.2.4 -ControlPeer 192.0.2.5 -Port 5301
     Measures both directions to the peer, then holds the peer's transmit path constant
     against a second receiver to say which end is actually slow.
 

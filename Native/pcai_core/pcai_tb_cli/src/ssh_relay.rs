@@ -342,9 +342,6 @@ pub fn hand_over(cmd: &RelayCommand) -> ! {
     }
 }
 
-/// RED-PHASE STUB: relay phases switched off to record the failing controls. Removed in the next commit.
-const RELAY_PHASES: bool = false;
-
 /// One step of path selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
@@ -359,7 +356,7 @@ pub enum Phase {
 /// everything is one direct race as before.
 #[must_use]
 pub fn phase_plan(paths: &[PathClass], via: &[RelaySpec], depth_reached: bool) -> Vec<Phase> {
-    if via.is_empty() || depth_reached || !RELAY_PHASES {
+    if via.is_empty() || depth_reached {
         return vec![Phase::Direct(paths.to_vec())];
     }
     let direct: Vec<PathClass> = paths.iter().copied().filter(|c| *c != PathClass::Tailnet).collect();

@@ -1,0 +1,83 @@
+# Relays in `pcai-tb connect`: `--via`
+
+`pcai-tb connect` is the ssh `ProxyCommand` described in [fleet SSH resolution](ssh-resolution.md): it races a host's
+USB4, LAN and tailnet addresses and relays the first one whose host key matches the pins. `--via` adds a fourth path
+class, used when the direct USB4 and LAN paths fail: reach the host **through another fleet host**.
+
+Code: [`ssh_relay.rs`](../../Native/pcai_core/pcai_tb_cli/src/ssh_relay.rs) (relay class) and
+[`ssh_connect.rs`](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs) (`run_connect`). Test review register:
+[`tests/ssh-relay-review.json`](../../Native/pcai_core/pcai_tb_cli/tests/ssh-relay-review.json).
+
+## Install, build, test, run
+
+```powershell
+# Build and test (CargoTools, from Native/pcai_core)
+Import-Module CargoTools; Invoke-CargoWrapper test --package pcai-tb --lib ssh_relay
+
+# Run: which path would be used, as JSON (no session)
+pcai-tb connect example-target --via example-relay --resolve-only -v
+# As an ssh ProxyCommand
+ssh -o ProxyCommand="pcai-tb connect example-target --port %p --via example-relay --via example-other:lan" example-target
+```
+
+## Why
+
+A fleet with point-to-point USB4 cables has paths the direct race cannot see. If this host reaches host B over the LAN
+and B is cabled to host C, then C is reachable through B over the cable even when C's own LAN path is down. Before
+`--via`, `connect` went straight from a failed LAN race to the tailnet. [`pcai-tb fabric routes`](fabric-routes.md)
+finds such relays from the fleet inventory and link observations; `--via` is how they are dialled.
+
+## Order and budgets
+
+With at least one `--via` the selection runs in phases (`phase_plan`):
+
+1. **Direct USB4 and LAN** race, at most `--direct-budget-ms` (default 15000);
+2. **relays**, in the order given, each at most `--relay-timeout-ms` (default 15000);
+3. **the tailnet**, with whatever is left of `--deadline-ms` (default 50000).
+
+This is the owner's route order at home: USB4, LAN, jump, tailnet last. Each budget is cut to the time left, so a dead
+LAN or a hanging relay cannot use up the tailnet's time. Without `--via`, `connect` behaves exactly as before: one race
+over every allowed class. `--path` still restricts the direct classes; `--path tailnet --via x` tries the relay, then
+the tailnet.
+
+## How a relay is used
+
+For each relay, `connect` builds:
+
+```text
+ssh -o BatchMode=yes -o ConnectTimeout=<relay timeout s>
+    -o ProxyCommand="<this pcai-tb>" connect <relay> --port %p --path usb4,lan [--registry ..] [--known-hosts ..]
+    -W <second hop>:<port> <relay>
+```
+
+- **First hop.** ssh's own config for `<relay>` supplies the user, identity and known_hosts. Its `ProxyCommand` is
+  replaced by a direct-only `connect`, so the relay is never reached over the tailnet or through another relay.
+- **Second hop.** `<relay>` (or `<relay>:usb4`) dials the target's address on the relay's USB4 link: the pairwise /30
+  that both ends derive from the two host names (`compute_commutative_pairwise_ipv4` in `identity.rs`). No address is
+  stored. `<relay>:lan` dials `<target>.<lan domain>`, resolved on the relay.
+- **Verification.** A first tunnel reads the host key at the far end, using the same `ssh_wire` probe as direct
+  paths, and checks it against the pins for the target's `HostKeyAlias`. Each of these is logged and skipped:
+  - the relay cannot be reached;
+  - the target cannot be reached from the relay;
+  - the relay hangs past its budget;
+  - the far end presents another key (a warning on stderr).
+- **Session.** A second tunnel then carries the session with this process's stdio, and `connect` exits with its
+  status. ssh itself still authenticates the host with `StrictHostKeyChecking yes`.
+- **One hop deep.** Both tunnels run with `PCAI_TB_RELAY_DEPTH=1`; a `connect` that sees it ignores `--via`.
+
+`BatchMode=yes` matters: the ProxyCommand's stdio is the SSH stream, so a password or host-key prompt on the relay hop
+would corrupt it. A relay hop that needs one fails and the next path is tried.
+
+## `--resolve-only` output
+
+A relay win reports `selected: null`, `via` (the verified relay attempt: relay, second hop, what it dialled, probe
+time, fingerprint) and `relayAttempts` (every relay tried). A failure lists the direct `attempts` and the
+`relayAttempts`. The schema stays `pcai.ssh-resolve/v1`; both fields are omitted when no relay was tried.
+
+## Limits
+
+- The relay tunnel costs two ssh handshakes with the relay (probe, then session): about 2 to 3 s on the fleet, against
+  a failed LAN race. It is a fallback, not a fast path.
+- The relay's user and key come from the local ssh config for the relay's name; a relay without a working config
+  entry is skipped.
+- Generating `--via` lists from the route graph in `pcai-tb ssh-config` is a separate change.

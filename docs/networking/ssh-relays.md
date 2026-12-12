@@ -47,7 +47,7 @@ the tailnet.
 For each relay, `connect` builds:
 
 ```text
-ssh -o BatchMode=yes -o ConnectTimeout=<relay timeout s>
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=<relay timeout s>
     -o ProxyCommand="<this pcai-tb>" connect <relay> --port %p --path usb4,lan [--registry ..] [--known-hosts ..]
     -W <second hop>:<port> <relay>
 ```
@@ -57,6 +57,12 @@ ssh -o BatchMode=yes -o ConnectTimeout=<relay timeout s>
 - **Second hop.** `<relay>` (or `<relay>:usb4`) dials the target's address on the relay's USB4 link: the pairwise /30
   that both ends derive from the two host names (`compute_commutative_pairwise_ipv4` in `identity.rs`). No address is
   stored. `<relay>:lan` dials `<target>.<lan domain>`, resolved on the relay.
+- **Names.** A relay given by a registry alias is first mapped to its registry name, as the target is, so it
+  derives the same /30 and an alias of the target itself is refused.
+- **Quoting.** Paths in the relay's ProxyCommand are double-quoted with forward slashes and `%` doubled, because ssh
+  expands `%p` and the other tokens even inside quotes. A path holding `"`, `$`, a backquote or a control character
+  (or a backslash outside Windows) is refused, as `pcai-tb ssh-config` refuses it, and that relay is skipped with the
+  reason. `--lan-domain` must be a plain DNS name.
 - **Verification.** A first tunnel reads the host key at the far end, using the same `ssh_wire` probe as direct
   paths, and checks it against the pins for the target's `HostKeyAlias`. Each of these is logged and skipped:
   - the relay cannot be reached;

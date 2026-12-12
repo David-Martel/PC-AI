@@ -338,8 +338,10 @@ impl<'a> Graph<'a> {
                 },
             ));
         }
-        // A cabled link the target's routes do not mention (newly discovered) still counts.
-        if let (Some(source), false) = (link, usb4_listed) {
+        // A cabled link to a host that declares no USB4 route at all (newly discovered) still counts. A
+        // declared USB4 route that does not apply here (its `locations`) is not re-created without them.
+        let usb4_declared = target.routes.iter().any(|r| r.kind == RouteKind::Usb4);
+        if let (Some(source), false) = (link, usb4_listed || usb4_declared) {
             if let Some(pos) = self.order_pos(RouteKind::Usb4) {
                 out.push((
                     (pos, 0),

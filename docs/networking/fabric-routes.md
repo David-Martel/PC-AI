@@ -41,7 +41,9 @@ For each target:
 - **Direct routes.** The target's inventory routes that apply at the location (`usb4`, `lan10g`, `lan`, `iot`,
   `tailnet`, `cloudflare-tunnel`). A `usb4` route is listed only when a cable joins the origin and the target, because
   USB4 networking is point to point. A cable counts when the inventory declares it in `peerLinks` or an observation
-  reports it up, so a newly cabled pair shows up before anyone edits the inventory.
+  reports it up, so a newly cabled pair shows up before anyone edits the inventory. A cable to a host that declares
+  no `usb4` route is listed as one. A declared `usb4` route keeps its `locations`: where it does not apply, the cable
+  is not used, directly or as a relay hop.
 - **Relay routes**, class `relay`, at most one intermediate host:
   - every explicit `jump` route of the target (its `viaHost` and `address`), with a first hop that is not the tailnet
     or a tunnel;

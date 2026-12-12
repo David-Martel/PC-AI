@@ -351,3 +351,31 @@ fn a_down_usb4_first_hop_falls_back_to_the_lan_first_hop_of_the_same_relay() {
     assert_eq!(relay.hops[0].kind, RouteKind::Lan);
     assert_eq!(relay.hops[1].kind, RouteKind::Usb4);
 }
+
+// Protects: a declared USB4 route keeps its `locations` restriction. Planning away from a host cabled to
+// a target whose USB4 route is home-only lists no USB4 hop, directly or as a relay hop. Detects: the
+// fallback for undeclared cables re-creating the excluded route without its restriction (independent
+// review of #556 at 0e4f7fc5). Positive control: at home the same cable is the first route; a cable to a
+// host that declares no USB4 route still counts (an_observed_usb4_link_adds_a_direct_route_and_is_reported_as_drift).
+// Needs: nothing. Breadcrumb: Graph::direct_hops.
+#[test]
+fn a_usb4_route_restricted_to_home_is_not_recreated_when_planning_away() {
+    let mut inv = inventory("");
+    let host = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    host.routes
+        .iter_mut()
+        .find(|r| r.kind == RouteKind::Usb4)
+        .unwrap()
+        .locations = vec![Location::Home];
+    let first_hops = |location: Location| -> Vec<RouteKind> {
+        let report = plan_routes(&inv, "example-relay", location, &[], Some("example-target")).unwrap();
+        target(&report, "example-target")
+            .routes
+            .iter()
+            .flat_map(|r| r.hops.iter().map(|h| h.kind))
+            .collect()
+    };
+    assert_eq!(first_hops(Location::Home).first(), Some(&RouteKind::Usb4));
+    let away = first_hops(Location::Away);
+    assert!(!away.contains(&RouteKind::Usb4), "{away:?}");
+}

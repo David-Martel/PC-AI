@@ -33,7 +33,7 @@ function New-RetirementFixture {
         ExpectedAttemptId = 'original-attempt'; ExpectedPolicySha256 = ('A' * 64); ExpectedControllerSha256 = ('C' * 64) }
     $state.pendingTransaction.lastOperation = @{ name = 'Snapshot'; phase = 'Rollback'; completed = $false; arguments = @{} }
     $state.pendingTransaction.policy = @{ schemaVersion = 1; hostName = 'fixture'; mode = 'Consumer'; adapterMac = $state.adapterMac;
-        peerMac = '020000000002'; peerLinkLocal = 'fe80::2'; localIPv4 = '172.31.252.134'; peerIPv4 = '172.31.252.133'; prefixLength = 30;
+        peerMac = '020000000002'; peerLinkLocal = 'fe80::2'; localIPv4 = '172.31.240.82'; peerIPv4 = '172.31.240.81'; prefixLength = 30;
         sharing = @{ backend = 'ExistingWinNat'; natName = 'WSL'; natPrefix = '172.16.0.0/16'; providerAddress = '172.16.252.1'; consumerAddress = '172.16.252.2'; prefixLength = 30;
             dnsServers = @('1.1.1.1'); preferSharedInternet = $false; probeAddress = '1.1.1.1'; probePort = 443; routeMetric = 10; allowWirelessFallback = $false } }
     $state.pendingTransaction.preimage = @{ adapters = @(@{ guid = $state.interfaceGuid; mac = $state.adapterMac; index = 20 }); addresses = @() }
@@ -75,10 +75,10 @@ foreach ($case in @('PresentAddress', 'ForeignAddress', 'WrongMac', 'WrongGuid',
         'InFlightRoute' { $state.pendingTransaction.lastOperation.name = 'AddRoute' }
         'UnknownCustody' { $state.newOwnedResources = @() }
         'UnknownPending' { $state.pendingTransaction.newOwnedResources = @() }
-        'UntrackedAddress' { $snapshot.addresses = @(@{ address = '172.31.252.134'; index = 23 }) }
+        'UntrackedAddress' { $snapshot.addresses = @(@{ address = '172.31.240.82'; index = 23 }) }
         'MissingPreimage' { $state.pendingTransaction.Remove('preimage') }
-        'UntrackedUla' { $state.pendingTransaction.policy.localUla = 'fd00:7462:7032::9'; $state.pendingTransaction.policy.peerUla = 'fd00:7462:7032::7';
-            $snapshot.addresses = @(@{ address = 'fd00:7462:7032:0:0:0:0:9'; index = 23 }) }
+        'UntrackedUla' { $state.pendingTransaction.policy.localUla = 'fd00:db8:1::4'; $state.pendingTransaction.policy.peerUla = 'fd00:db8:1::5';
+            $snapshot.addresses = @(@{ address = 'fd00:db8:1:0:0:0:0:4'; index = 23 }) }
     }
     $refused = $false
     try { $null = Get-Usb4JournalRetirementPlan -State $state -Snapshot $snapshot @declarations } catch { $refused = $true }

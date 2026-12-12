@@ -20,29 +20,29 @@ BeforeAll {
         evaluated_at_utc = '2026-11-21T11:50:17Z'
         expires_at_utc = '2026-11-21T11:51:17Z'
         edges = @([pscustomobject]@{
-                subnet = '172.31.255.20/30'
+                subnet = '172.31.240.68/30'
                 endpoints = @(
-                    [pscustomobject]@{ host = 'hosta'; interface_index = 28; interface_guid = $guid; mac = $mac; ipv4_address = '172.31.255.21' },
-                    [pscustomobject]@{ host = 'hostb'; interface_index = 19; interface_guid = '99999999-2222-3333-4444-555555555555'; mac = '02-00-00-00-00-02'; ipv4_address = '172.31.255.22' })
+                    [pscustomobject]@{ host = 'hosta'; interface_index = 28; interface_guid = $guid; mac = $mac; ipv4_address = '172.31.240.69' },
+                    [pscustomobject]@{ host = 'hostb'; interface_index = 19; interface_guid = '99999999-2222-3333-4444-555555555555'; mac = '02-00-00-00-00-02'; ipv4_address = '172.31.240.70' })
             })
         paths = @(
-            [pscustomobject]@{ from = 'hosta'; to = 'hostb'; status = 'Direct'; destination_ipv4 = '172.31.255.22' },
-            [pscustomobject]@{ from = 'hosta'; to = 'hostc'; status = 'Routed'; destination_ipv4 = '172.31.248.197' },
-            [pscustomobject]@{ from = 'hostb'; to = 'hosta'; status = 'Direct'; destination_ipv4 = '172.31.255.21' })
+            [pscustomobject]@{ from = 'hosta'; to = 'hostb'; status = 'Direct'; destination_ipv4 = '172.31.240.70' },
+            [pscustomobject]@{ from = 'hosta'; to = 'hostc'; status = 'Routed'; destination_ipv4 = '172.31.240.73' },
+            [pscustomobject]@{ from = 'hostb'; to = 'hosta'; status = 'Direct'; destination_ipv4 = '172.31.240.69' })
         hosts = @([pscustomobject]@{
                 host = 'hosta'; transit = $false
                 guard = @("`$a = Get-NetAdapter -InterfaceIndex 28 -ErrorAction Stop; if (`$a.MacAddress -ne '$mac') { throw 'guard' }")
                 preflight = @('Get-NetIPAddress -InterfaceIndex 28 -AddressFamily IPv4')
                 actions = @(
-                    [pscustomobject]@{ kind = 'EdgeAddress'; interface_index = 28; target = '172.31.255.21/30'; already_present = $false; apply = "`$d = 'x'; $journal" },
-                    [pscustomobject]@{ kind = 'HostRoute'; interface_index = 28; target = '172.31.248.197/32 via 172.31.255.22'; already_present = $false; apply = "`$d = 'x'; $journal" })
+                    [pscustomobject]@{ kind = 'EdgeAddress'; interface_index = 28; target = '172.31.240.69/30'; already_present = $false; apply = "`$d = 'x'; $journal" },
+                    [pscustomobject]@{ kind = 'HostRoute'; interface_index = 28; target = '172.31.240.73/32 via 172.31.240.70'; already_present = $false; apply = "`$d = 'x'; $journal" })
             })
     }
     function New-TestAdapter {
-        param([int]$Index = 28, [string]$Guid = $guid, [string]$Mac = $mac, [string]$Status = 'Up', [string[]]$Ipv4 = @('172.31.255.21/30'), [string]$Forwarding = 'Disabled')
+        param([int]$Index = 28, [string]$Guid = $guid, [string]$Mac = $mac, [string]$Status = 'Up', [string[]]$Ipv4 = @('172.31.240.69/30'), [string]$Forwarding = 'Disabled')
         [pscustomobject]@{ InterfaceIndex = $Index; Name = 'Ethernet 18'; Description = 'USB4(TM) P2P Network Adapter'; Guid = $Guid; Mac = $Mac; Status = $Status; LinkSpeed = '20 Gbps'; Ipv4 = $Ipv4; Forwarding = $Forwarding }
     }
-    $script:Route = @([pscustomobject]@{ InterfaceIndex = 28; DestinationPrefix = '172.31.248.197/32'; NextHop = '172.31.255.22' })
+    $script:Route = @([pscustomobject]@{ InterfaceIndex = 28; DestinationPrefix = '172.31.240.73/32'; NextHop = '172.31.240.70' })
 }
 
 AfterAll {
@@ -130,7 +130,7 @@ Describe 'Compare-PcaiLinkPlan classifies the live USB4 state against the plan' 
     It 'reports Drift, with the missing items, when guards match but the address is gone (reboot or replug on the same port)' {
         $r = Compare-PcaiLinkPlan -Plan $Plan -HostName 'hosta' -Adapter @(New-TestAdapter -Ipv4 @()) -Route @()
         $r.State | Should -Be 'Drift'
-        @($r.Findings | Where-Object Status -eq 'Missing').Target | Should -Be @('172.31.255.21/30', '172.31.248.197/32 via 172.31.255.22')
+        @($r.Findings | Where-Object Status -eq 'Missing').Target | Should -Be @('172.31.240.69/30', '172.31.240.73/32 via 172.31.240.70')
     }
     It 'reports InstanceChanged when the planned ifIndex now names another adapter (new GUID and MAC after a hub-port change)' {
         $r = Compare-PcaiLinkPlan -Plan $Plan -HostName 'hosta' -Adapter @(New-TestAdapter -Guid 'aaaaaaaa-2222-3333-4444-555555555555' -Mac '02-00-00-00-00-09') -Route $Route
@@ -209,10 +209,10 @@ Describe 'The watcher reads a plan printed by pcai-tb route-plan' -Tag 'Unit', '
         $targets = Get-PcaiReachabilityTarget -Plan $RealPlan -HostName 'dtm-p1gen9'
         $routed = $targets | Where-Object Status -eq 'Routed'
         $direct = $targets | Where-Object Status -eq 'Direct'
-        $routed.SourceAddress | Should -Be '172.31.255.21'
+        $routed.SourceAddress | Should -Be '172.31.240.69'
         $routed.InterfaceIndex | Should -Be 28
-        $routed.NextHop | Should -Be '172.31.255.22'
-        $direct.SourceAddress | Should -Be '172.31.255.21'
+        $routed.NextHop | Should -Be '172.31.240.70'
+        $direct.SourceAddress | Should -Be '172.31.240.69'
         $direct.NextHop | Should -Be '0.0.0.0'
     }
     # Protects: only traffic routed through the enrolled USB4 adapter counts as healthy.
@@ -238,7 +238,7 @@ Describe 'The watcher reads a plan printed by pcai-tb route-plan' -Tag 'Unit', '
     # Needs: Windows, the fixture adapter and mocked route/probe calls. Breadcrumb: Invoke-PcaiLinkHealth.ps1::Test-PcaiPeerReachability.
     It 'probes a matching direct route from the planned source' -Skip:(-not $IsWindows) {
         Mock Find-NetRoute {
-            [pscustomobject]@{ InterfaceIndex = 28; IPAddress = '172.31.255.21' }
+            [pscustomobject]@{ InterfaceIndex = 28; IPAddress = '172.31.240.69' }
             [pscustomobject]@{ InterfaceIndex = 28; NextHop = '0.0.0.0' }
         }
         Mock Test-Connection { $true }
@@ -249,7 +249,7 @@ Describe 'The watcher reads a plan printed by pcai-tb route-plan' -Tag 'Unit', '
         $reach[0].RouteStatus | Should -Be 'Match'
         $reach[0].Ping | Should -BeTrue
         $reach[0].Tcp | Should -BeTrue
-        Should -Invoke Test-PcaiTcpPort -Times 1 -Exactly -ParameterFilter { $SourceAddress -eq '172.31.255.21' }
+        Should -Invoke Test-PcaiTcpPort -Times 1 -Exactly -ParameterFilter { $SourceAddress -eq '172.31.240.69' }
     }
     It 'reports InSync on <HostName> when every planned address and route is live' -ForEach @(
         @{ HostName = 'dtm-p1gen7' }, @{ HostName = 'dtm-super-nuc' }, @{ HostName = 'dtm-p1gen9' }
@@ -263,12 +263,12 @@ Describe 'The watcher reads a plan printed by pcai-tb route-plan' -Tag 'Unit', '
         $r.State | Should -Be 'Drift'
     }
     # Protects: Drift means the generated script can repair it. Detects: Drift reported for an
-    # address the plan relies on but does not own (apply null; the NUC's 172.31.255.22), which the
+    # address the plan relies on but does not own (apply null; the NUC's 172.31.240.70), which the
     # script cannot restore and whose prefix guard stops it (codex review of #344 at c463db6d).
     It 'reports NeedsRegeneration, and applies nothing, when a not-owned address is gone' {
         $r = Compare-PcaiLinkPlan -Plan $RealPlan -HostName 'dtm-super-nuc' -Adapter @(New-PlannedAdapter -Plan $RealPlan -HostName 'dtm-super-nuc' -NoAddress) -Route @()
         $r.State | Should -Be 'NeedsRegeneration'
-        @($r.Findings | Where-Object Status -eq 'MissingNotOwned').Target | Should -Be @('172.31.255.22/30')
+        @($r.Findings | Where-Object Status -eq 'MissingNotOwned').Target | Should -Be @('172.31.240.70/30')
         $policy = [pscustomobject]@{ Enabled = $true; Reason = 'enabled'; PlanPath = 'x' }
         (Get-PcaiAutoApplyDecision -RunMode 'Apply' -Elevated $true -Policy $policy -Comparison $r).Apply | Should -BeFalse
         Get-PcaiLinkHealthSeverity -State $r.State | Should -Be 'warn'
@@ -284,7 +284,7 @@ Describe 'Plan helpers' -Tag 'Unit', 'Portable' {
         Get-PcaiRoutePlanId -Plan $p | Should -Be '24851368c5f4eaa3'
     }
     It 'lists only this host''s reachability targets' {
-        @(Get-PcaiReachabilityTarget -Plan $Plan -HostName 'hosta' | ForEach-Object { $_ } | ForEach-Object Address) | Should -Be @('172.31.255.22', '172.31.248.197')
+        @(Get-PcaiReachabilityTarget -Plan $Plan -HostName 'hosta' | ForEach-Object { $_ } | ForEach-Object Address) | Should -Be @('172.31.240.70', '172.31.240.73')
     }
     # Protects: hardware identity and plan validity are checked before each generated mutation.
     # Detects: rendering a malformed script or moving deadline enforcement after an apply line.
@@ -625,7 +625,7 @@ Describe 'Linux reconnect monitor' -Tag 'Unit', 'Portable' {
         $log = Join-Path $TestDrive 'systemctl.log'
         # Fake `ip`: two events for a thunderbolt interface, then docker veth churn every 0.3 s until
         # the timeout kills it. Churn must neither start the unit nor postpone the start.
-        [IO.File]::WriteAllText((Join-Path $bin 'ip'), "#!/usr/bin/env bash`nprintf '7: thunderbolt0: <BROADCAST> state UP\n7: thunderbolt0    inet 172.31.255.21/30\n'`nwhile true; do printf '9: veth12ab@if8: <UP>\n'; sleep 0.3; done`n")
+        [IO.File]::WriteAllText((Join-Path $bin 'ip'), "#!/usr/bin/env bash`nprintf '7: thunderbolt0: <BROADCAST> state UP\n7: thunderbolt0    inet 172.31.240.69/30\n'`nwhile true; do printf '9: veth12ab@if8: <UP>\n'; sleep 0.3; done`n")
         [IO.File]::WriteAllText((Join-Path $bin 'systemctl'), "#!/usr/bin/env bash`necho `"`$*`" >> '$($log -replace '\\', '/')'`n")
         $script = Join-Path $repoRoot 'Tools/SystemScripts/Networking/pcai-link-health-monitor.sh'
         # Git Bash needs /c/... in PATH; cygpath is absent on Linux, where the path is already POSIX.

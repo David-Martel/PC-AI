@@ -371,3 +371,44 @@ fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
         ["-W", "example-target.lan.example.invalid:2222", "example-relay"]
     );
 }
+
+// Protects: a relay child never inherits the caller's Win32-OpenSSH fd table (`<guid>_POSIX_FD_STATE`)
+// and always carries the one-hop marker. Detects: the live failure in which `connect`, run as ssh's
+// ProxyCommand, passed the outer ssh's fd table to the probe ssh, which then read and wrote the outer
+// ssh's pipes instead of its own, so every relay timed out under ssh while it verified from a shell.
+// Positive control: an unrelated variable (PATH) is left to normal inheritance. Needs: nothing.
+// Breadcrumb: relay_process.
+#[test]
+fn relay_children_drop_the_callers_win32_openssh_fd_table() {
+    let spec = RelaySpec::parse("example-relay").unwrap();
+    let cmd = relay_command(
+        Path::new("ssh"),
+        Path::new("pcai-tb"),
+        &spec,
+        "example-target.lan.example.invalid",
+        22,
+        Duration::from_secs(10),
+        &RelayPassthrough::default(),
+    );
+    let caller = vec![
+        ("0123abcd_POSIX_FD_STATE".into(), "0:1;1:2".into()),
+        ("PATH".into(), "C:/bin".into()),
+    ];
+    let process = relay_process(&cmd, caller);
+    let set: Vec<(String, Option<String>)> = process
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert!(set.contains(&("0123abcd_POSIX_FD_STATE".to_string(), None)), "{set:?}");
+    assert!(
+        set.contains(&(RELAY_DEPTH_ENV.to_string(), Some("1".to_string()))),
+        "{set:?}"
+    );
+    assert!(!set.iter().any(|(k, _)| k == "PATH"), "{set:?}");
+    assert_eq!(process.get_args().count(), cmd.args.len());
+}

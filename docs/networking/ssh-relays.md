@@ -61,9 +61,17 @@ ssh -o BatchMode=yes -o ConnectTimeout=<relay timeout s>
   - the target cannot be reached from the relay;
   - the relay hangs past its budget;
   - the far end presents another key (a warning on stderr).
-- **Session.** A second tunnel then carries the session with this process's stdio, and `connect` exits with its
-  status. ssh itself still authenticates the host with `StrictHostKeyChecking yes`.
+- **Session.** A second tunnel then carries the session, and `connect` exits with its status. ssh itself still
+  authenticates the host with `StrictHostKeyChecking yes`.
+  - On Unix the tunnel replaces `connect` (`exec`).
+  - On Windows, `connect` first joins a kill-on-close job and then pumps bytes through pipes. When ssh ends its
+    ProxyCommand, it terminates that one process, and the job then takes the tunnel and the tunnel's own
+    ProxyCommand with it. Without the job, the orphaned tunnel held the caller's pipes open and the caller hung.
 - **One hop deep.** Both tunnels run with `PCAI_TB_RELAY_DEPTH=1`; a `connect` that sees it ignores `--via`.
+- **No inherited fd table.** Win32-OpenSSH hands a ProxyCommand its emulated POSIX fd table in
+  `<guid>_POSIX_FD_STATE`. A Win32-OpenSSH tunnel that inherits it maps its stdio onto the outer ssh's pipes instead
+  of its own, so every relay timed out under ssh while it verified from a shell. Relay children are started without
+  that variable (`relay_process`).
 
 `BatchMode=yes` matters: the ProxyCommand's stdio is the SSH stream, so a password or host-key prompt on the relay hop
 would corrupt it. A relay hop that needs one fails and the next path is tried.
@@ -76,8 +84,9 @@ time, fingerprint) and `relayAttempts` (every relay tried). A failure lists the 
 
 ## Limits
 
-- The relay tunnel costs two ssh handshakes with the relay (probe, then session): about 2 to 3 s on the fleet, against
-  a failed LAN race. It is a fallback, not a fast path.
+- The relay tunnel costs two ssh handshakes with the relay (probe, then session). Measured from a Windows host
+  through a relay's USB4 link, a whole `ssh <host> hostname` took about 4.6 s; the probe took 1.8 s of it. A relay
+  that cannot reach the target added about 4 s before the next one. It is a fallback, not a fast path.
 - The relay's user and key come from the local ssh config for the relay's name; a relay without a working config
   entry is skipped.
 - Generating `--via` lists from the route graph in `pcai-tb ssh-config` is a separate change.

@@ -165,6 +165,35 @@ pub fn relay_command(
     }
 }
 
+/// Suffix of the variable in which Win32-OpenSSH hands its emulated POSIX fd table to a child it spawns,
+/// such as a ProxyCommand ("<guid>_POSIX_FD_STATE").
+const WIN32_OPENSSH_FD_STATE_SUFFIX: &str = "_POSIX_FD_STATE";
+
+/// The process for a relay tunnel: the command, the one-hop marker, and none of the caller's Win32-OpenSSH
+/// fd state.
+///
+/// When connect is itself ssh's ProxyCommand, it inherits the outer ssh's fd table. A Win32-OpenSSH child
+/// that inherits it too maps its stdio from that table, i.e. onto the outer ssh's pipes, not the pipes it was
+/// given. Live, the probe then never saw a byte and the relay timed out every time it ran under ssh.
+#[must_use]
+pub fn relay_process(
+    cmd: &RelayCommand,
+    caller_env: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> std::process::Command {
+    let mut process = crate::platform::hidden_command(&cmd.program);
+    process.args(&cmd.args).env(RELAY_DEPTH_ENV, "1");
+    for (name, _) in caller_env {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .ends_with(WIN32_OPENSSH_FD_STATE_SUFFIX)
+        {
+            process.env_remove(name);
+        }
+    }
+    process
+}
+
 /// Starts relay tunnels. Production spawns ssh; tests use fakes.
 pub trait RelayLauncher: Send + Sync + 'static {
     /// Opens a tunnel with `cmd` and reads the host key at its far end.
@@ -177,10 +206,8 @@ pub struct SshRelayLauncher;
 impl RelayLauncher for SshRelayLauncher {
     fn probe(&self, cmd: RelayCommand, algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, String>> {
         Box::pin(async move {
-            let mut std_cmd = crate::platform::hidden_command(&cmd.program);
+            let mut std_cmd = relay_process(&cmd, std::env::vars_os());
             std_cmd
-                .args(&cmd.args)
-                .env(RELAY_DEPTH_ENV, "1")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null());
@@ -279,13 +306,23 @@ pub async fn try_relays<L: RelayLauncher>(
         let outcome = tokio::time::timeout(budget, launcher.probe(command.clone(), algorithms.clone())).await;
         let took = ms(started.elapsed());
         match outcome {
-            Err(_) => attempts.push(record(
-                Some(address),
-                format!("timed out after {took} ms"),
-                Some(took),
-                None,
-            )),
-            Ok(Err(e)) => attempts.push(record(Some(address), e, Some(took), None)),
+            Err(_) => {
+                if verbose {
+                    eprintln!("pcai-tb connect: relay {} timed out after {took} ms", spec.relay);
+                }
+                attempts.push(record(
+                    Some(address),
+                    format!("timed out after {took} ms"),
+                    Some(took),
+                    None,
+                ));
+            }
+            Ok(Err(e)) => {
+                if verbose {
+                    eprintln!("pcai-tb connect: relay {} failed after {took} ms: {e}", spec.relay);
+                }
+                attempts.push(record(Some(address), e, Some(took), None));
+            }
             Ok(Ok(probe)) => {
                 let fp = probe.fingerprint();
                 match verdict(pinned, &probe.key_blob) {
@@ -324,22 +361,123 @@ pub async fn try_relays<L: RelayLauncher>(
     Err(attempts)
 }
 
-/// Runs the verified relay tunnel with this process's stdio and exits with its status.
+/// Runs the verified relay tunnel as this ProxyCommand's stream and exits with its status.
+///
+/// ssh ends its ProxyCommand by terminating that one process, not its children. On Unix the
+/// tunnel therefore replaces this process (`exec`). On Windows, where there is no `exec`, this
+/// process first joins a kill-on-close job, which every child inherits. A terminated `connect`
+/// then takes the tunnel and the tunnel's own ProxyCommand with it, instead of leaving an orphan
+/// ssh that holds the caller's pipes open.
+///
+/// The bytes are pumped through pipes, as in the probe. A live run that handed the tunnel the
+/// inherited stdio directly timed out in the banner exchange.
 pub fn hand_over(cmd: &RelayCommand) -> ! {
-    let status = crate::platform::hidden_command(&cmd.program)
-        .args(&cmd.args)
-        .env(RELAY_DEPTH_ENV, "1")
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
+    let command = relay_process(cmd, std::env::vars_os());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut command = command;
+        let e = command.exec();
+        eprintln!("pcai-tb connect: could not start the relay tunnel: {e}");
+        std::process::exit(255)
+    }
+    #[cfg(not(unix))]
+    {
+        if !tie_descendants_to_this_process() {
+            eprintln!("pcai-tb connect: WARNING could not create a kill-on-close job; the relay tunnel may outlive this process");
+        }
+        pump_child(command)
+    }
+}
+
+#[cfg(not(unix))]
+fn pump_child(mut command: std::process::Command) -> ! {
+    use std::io::{Read, Write};
+    let spawned = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
-        .status();
-    match status {
-        Ok(s) => std::process::exit(s.code().unwrap_or(255)),
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
         Err(e) => {
             eprintln!("pcai-tb connect: could not start the relay tunnel: {e}");
             std::process::exit(255)
         }
+    };
+    let (Some(mut to_child), Some(mut from_child)) = (child.stdin.take(), child.stdout.take()) else {
+        eprintln!("pcai-tb connect: the relay tunnel has no stdio");
+        std::process::exit(255)
+    };
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if to_child.write_all(&buf[..n]).and_then(|()| to_child.flush()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        // Closing the pipe is the tunnel's end of input.
+        drop(to_child);
+    });
+    let mut stdout = std::io::stdout().lock();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match from_child.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if stdout.write_all(&buf[..n]).and_then(|()| stdout.flush()).is_err() {
+                    break;
+                }
+            }
+        }
     }
+    let _ = stdout.flush();
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(255);
+    std::process::exit(code)
+}
+
+/// Puts this process in a new job that kills all its processes when the last handle closes. The
+/// handle is kept open on purpose: the OS closes it when this process exits.
+#[cfg(windows)]
+fn tie_descendants_to_this_process() -> bool {
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: null attributes and name are allowed; the returned handle is checked before use.
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        return false;
+    }
+    // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is a valid "no limits" value.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let Ok(size) = u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()) else {
+        return false;
+    };
+    // SAFETY: `job` is a live job handle; `info` is a live, correctly sized struct for this class.
+    let set = unsafe {
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&info).cast(),
+            size,
+        )
+    };
+    // SAFETY: `job` is live and GetCurrentProcess returns a pseudo-handle valid in this process.
+    set != 0 && unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } != 0
+}
+
+#[cfg(all(not(unix), not(windows)))]
+fn tie_descendants_to_this_process() -> bool {
+    false
 }
 
 /// One step of path selection.

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "9d561ef9",
+  "reviewedAtUtc": "2026-12-12",
+  "reviewer": "/root/cache_repo",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and each complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Config/machine-profiles/dtm-p1gen9.json": "21c3c58c929bf3afe636736ae822e04f3b6c0cc85245d6f1eab57e8c885489f0",
+    "Tools/SystemScripts/Machine/MachinePath.psm1": "5ef81d05a2214516668a94d1aaee37a68aa55de21ace8536f922a7bbb1104340",
+    "Tools/SystemScripts/Machine/Sync-MachineEnvironment.ps1": "0f98481b1053bd5841e2a4e262dc208c64caf2244cf866e70b575372fb09fe11",
+    "Tests/Unit/MachinePath.Tests.ps1": "58713e2b80c827e08229425d561dff2975e1525c6e01766f0c1ad9ab57fba507",
+    "docs/MACHINE_PATH_POLICY.md": "18172294477a1927a3896266d85c406bde21691f33efd4c0f123b6d80b4b584e"
+  },
+  "selectors": [
+    {
+      "selector": "caps Gen9 native builds with the profiles used by machine synchronization",
+      "sha256": "136843b3f5e357890dcbbdef6a741bf3f0263d47907b0fe31e465969d54692b8",
+      "disposition": "keep",
+      "reviewScope": "Checks the Gen9 profile resolves to two jobs and an unprofiled host keeps the eight-job default."
+    }
+  ],
+  "validation": {
+    "baseline": "The pre-change checkout resolved Gen9 to eight jobs and failed the two-job assertion.",
+    "candidate": "All 115 MachinePath tests passed. The Gen9 schema validated, live CargoTools saw two jobs, and the environment synchronizer dry run selected two jobs.",
+    "scope": "The independent reviewer validated the schema, selector values and source hashes. The workload limit applies per new invocation."
+  }
+}

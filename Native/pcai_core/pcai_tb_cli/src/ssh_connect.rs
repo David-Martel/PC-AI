@@ -205,7 +205,7 @@ impl PeerTarget {
 const MAX_NEIGHBOR_LEADS: usize = 4;
 
 /// Builds the USB4 candidates: per live interface, the peer's end of the pairwise /30 when this host's end
-/// is on that interface, then the deterministic link-locals and neighbour leads (scoped to the interface's
+/// is on that interface and the OS routes the peer's end out from it, then the deterministic link-locals and neighbour leads (scoped to the interface's
 /// current index); then ULAs that pass the egress proof. The /30 is tried first because a cable that
 /// carries only IPv4 would otherwise fail every attempt.
 pub fn usb4_candidates(
@@ -217,7 +217,12 @@ pub fn usb4_candidates(
     for iface in interfaces {
         let own: HashSet<IpAddr> = iface.addresses.iter().copied().collect();
         if let Some((local, peer_v4)) = peer.pairwise_v4 {
-            if own.contains(&IpAddr::V4(local)) && !own.contains(&IpAddr::V4(peer_v4)) {
+            // Holding this host's end is not enough: a more specific LAN or VPN route could still carry
+            // the peer's end, so the OS must pick this host's end as the source (the ULA egress proof).
+            if own.contains(&IpAddr::V4(local))
+                && !own.contains(&IpAddr::V4(peer_v4))
+                && egress_source(IpAddr::V4(peer_v4)) == Some(IpAddr::V4(local))
+            {
                 out.push(Candidate {
                     addr: SocketAddr::new(IpAddr::V4(peer_v4), peer.port),
                     class: PathClass::Usb4,

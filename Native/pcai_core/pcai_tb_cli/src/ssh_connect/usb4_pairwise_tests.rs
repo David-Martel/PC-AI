@@ -28,6 +28,11 @@ fn peer() -> PeerTarget {
     }
 }
 
+/// An egress lookup that routes the peer's end of the /30 out from this host's end, as over the cable.
+fn over_the_cable(local: Ipv4Addr) -> impl Fn(IpAddr) -> Option<IpAddr> {
+    move |dst| matches!(dst, IpAddr::V4(_)).then_some(IpAddr::V4(local))
+}
+
 fn iface(index: u32, v4: Option<Ipv4Addr>) -> Usb4Interface {
     let mut addresses = vec![IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0xd700, 1))];
     addresses.extend(v4.map(IpAddr::V4));
@@ -51,7 +56,7 @@ fn the_pairwise_ipv4_end_is_the_first_usb4_candidate_on_the_cabled_interface() {
     let (local, peer_v4) = pair().expect("the pair derives");
     let target = peer().with_pairwise_v4(LOCAL);
     assert_eq!(target.pairwise_v4, Some((local, peer_v4)));
-    let got = usb4_candidates(&target, &[iface(29, Some(local))], &|_| None);
+    let got = usb4_candidates(&target, &[iface(29, Some(local))], &over_the_cable(local));
     let first = got.first().expect("candidates");
     assert_eq!(first.source, CandidateSource::Usb4PairwiseIpv4, "{got:?}");
     assert_eq!(first.addr, SocketAddr::new(IpAddr::V4(peer_v4), 22));
@@ -69,18 +74,45 @@ fn the_pairwise_ipv4_end_is_the_first_usb4_candidate_on_the_cabled_interface() {
 fn the_pairwise_ipv4_candidate_needs_this_hosts_end_on_the_interface() {
     let (local, _) = pair().expect("the pair derives");
     let target = peer().with_pairwise_v4(LOCAL);
-    let elsewhere = usb4_candidates(&target, &[iface(7, None)], &|_| None);
+    let elsewhere = usb4_candidates(&target, &[iface(7, None)], &over_the_cable(local));
     assert!(
         elsewhere.iter().all(|c| c.source != CandidateSource::Usb4PairwiseIpv4),
         "{elsewhere:?}"
     );
     let same_name = peer().with_pairwise_v4(PEER);
     assert_eq!(same_name.pairwise_v4, None);
-    let cabled = usb4_candidates(&target, &[iface(7, None), iface(8, Some(local))], &|_| None);
+    let cabled = usb4_candidates(
+        &target,
+        &[iface(7, None), iface(8, Some(local))],
+        &over_the_cable(local),
+    );
     let v4: Vec<&Candidate> = cabled
         .iter()
         .filter(|c| c.source == CandidateSource::Usb4PairwiseIpv4)
         .collect();
     assert_eq!(v4.len(), 1, "{cabled:?}");
     assert_eq!(v4[0].interface.as_ref().map(|i| i.index), Some(8));
+}
+
+// Protects: the /30 is a USB4 candidate only when the OS would send to the peer's end from this host's end.
+// Holding the address on the cabled interface is not enough: a more specific LAN or VPN route can carry the
+// peer's end elsewhere, and the TCP dial passes only the destination. Detects: `--path usb4` connecting over
+// another transport and caching it as USB4 when the pinned key matches anyway (codex review of #563).
+// Positive control: the same interface with egress from this host's end gets the candidate. Needs: nothing
+// (the egress lookup is injected). Breadcrumb: usb4_candidates, os_egress_source.
+#[test]
+fn the_pairwise_ipv4_candidate_needs_egress_from_this_hosts_end() {
+    let (local, _) = pair().expect("the pair derives");
+    let target = peer().with_pairwise_v4(LOCAL);
+    let cabled = [iface(29, Some(local))];
+    let lan_source = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 50));
+    let has_v4 = |c: &[Candidate]| c.iter().any(|c| c.source == CandidateSource::Usb4PairwiseIpv4);
+    assert!(
+        !has_v4(&usb4_candidates(&target, &cabled, &|_| Some(lan_source))),
+        "wrong interface"
+    );
+    assert!(!has_v4(&usb4_candidates(&target, &cabled, &|_| None)), "no route");
+    let got = usb4_candidates(&target, &cabled, &over_the_cable(local));
+    assert!(has_v4(&got), "{got:?}");
+    assert!(got.iter().any(|c| c.source == CandidateSource::Usb4ShortLinkLocal));
 }

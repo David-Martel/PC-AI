@@ -22,7 +22,10 @@
 //! stderr and the candidate is discarded. ssh itself then authenticates the host with
 //! `StrictHostKeyChecking yes`; the probe only selects the path.
 
-use crate::identity::{load_peer_registry_checked, resolve_peer_identity, ThunderboltPeerIdentity};
+use crate::identity::{
+    canonicalize_peer_name, compute_commutative_pairwise_ipv4, load_peer_registry_checked, local_hostname,
+    resolve_peer_identity, ThunderboltPeerIdentity,
+};
 use crate::known_hosts::{
     default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
 };
@@ -34,7 +37,7 @@ use crate::ssh_wire::{host_key_algorithms_for, probe_host_key, HostKeyProbe, Pro
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::future::Future;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -82,6 +85,8 @@ pub enum CandidateSource {
     Usb4HashLinkLocal,
     Usb4Neighbor,
     Usb4Ula,
+    /// The peer's end of the pairwise /30 both hosts derive from their names.
+    Usb4PairwiseIpv4,
     LanDns,
     TailnetDns,
 }
@@ -151,6 +156,8 @@ pub struct PeerTarget {
     /// Short alias first, then the hash-derived address.
     pub link_locals: Vec<(Ipv6Addr, CandidateSource)>,
     pub ulas: Vec<Ipv6Addr>,
+    /// This host's and the peer's ends of their pairwise /30, when this host's name is known.
+    pub pairwise_v4: Option<(Ipv4Addr, Ipv4Addr)>,
 }
 
 impl PeerTarget {
@@ -179,15 +186,28 @@ impl PeerTarget {
             port,
             link_locals,
             ulas,
+            pairwise_v4: None,
         }
+    }
+
+    /// Adds the pairwise /30 between local (this host's canonical name) and the peer. A cable between
+    /// the two carries it when this host's end is on the USB4 interface; see [`usb4_candidates`].
+    #[must_use]
+    pub fn with_pairwise_v4(mut self, local: &str) -> Self {
+        self.pairwise_v4 = compute_commutative_pairwise_ipv4(local, &self.canonical)
+            .ok()
+            .and_then(|p| Some((p.local_ipv4_address.parse().ok()?, p.peer_ipv4_address.parse().ok()?)));
+        self
     }
 }
 
 /// Most neighbour leads tried per interface.
 const MAX_NEIGHBOR_LEADS: usize = 4;
 
-/// Builds the USB4 candidates: deterministic link-locals and neighbour leads per live interface
-/// (scoped to the interface's current index), then ULAs that pass the egress proof.
+/// Builds the USB4 candidates: per live interface, the peer's end of the pairwise /30 when this host's end
+/// is on that interface and the OS routes the peer's end out from it, then the deterministic link-locals and neighbour leads (scoped to the interface's
+/// current index); then ULAs that pass the egress proof. The /30 is tried first because a cable that
+/// carries only IPv4 would otherwise fail every attempt.
 pub fn usb4_candidates(
     peer: &PeerTarget,
     interfaces: &[Usb4Interface],
@@ -196,6 +216,22 @@ pub fn usb4_candidates(
     let mut out = Vec::new();
     for iface in interfaces {
         let own: HashSet<IpAddr> = iface.addresses.iter().copied().collect();
+        if let Some((local, peer_v4)) = peer.pairwise_v4 {
+            // Holding this host's end is not enough: a more specific LAN or VPN route could still carry
+            // the peer's end, so the OS must pick this host's end as the source (the ULA egress proof).
+            if own.contains(&IpAddr::V4(local))
+                && !own.contains(&IpAddr::V4(peer_v4))
+                && egress_source(IpAddr::V4(peer_v4)) == Some(IpAddr::V4(local))
+            {
+                out.push(Candidate {
+                    addr: SocketAddr::new(IpAddr::V4(peer_v4), peer.port),
+                    class: PathClass::Usb4,
+                    source: CandidateSource::Usb4PairwiseIpv4,
+                    interface: Some(iface.reference()),
+                    hinted: false,
+                });
+            }
+        }
         for (ip, source) in &peer.link_locals {
             if own.contains(&IpAddr::V6(*ip)) {
                 continue;
@@ -1064,6 +1100,8 @@ pub struct ConnectArgs {
     pub ssh_program: PathBuf,
     /// `--location away`: the tailnet before the relays (owner route order away from home).
     pub away: bool,
+    /// True when `--location` was given; otherwise [`LOCATION_ENV`] decides.
+    pub location_explicit: bool,
 }
 
 /// Usage for `connect`; printed to stderr so stdout stays an SSH stream.
@@ -1089,9 +1127,45 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
   --direct-budget-ms <ms>    With --via: time for the direct usb4/lan race (default 15000)
   --relay-timeout-ms <ms>    With --via: time for each relay, including its host-key probe (default 15000)
   --ssh-program <path>       ssh client for relay tunnels (default: ssh on PATH)
-  --location home|away       With --via: home (default) tries relays before the tailnet, away after it
+  --location home|away       With --via: home (default) tries relays before the tailnet, away after it.
+                             Without the flag, env PCAI_FLEET_LOCATION (home|away) decides
   --resolve-only             Print the verified path as JSON instead of relaying
   -v                         Diagnostics on stderr";
+
+/// Environment variable that sets `--location` when the flag is absent, so the static ssh config that
+/// `ssh-config` writes can follow a roaming host (gateway-MAC detection is not wired in yet).
+pub const LOCATION_ENV: &str = "PCAI_FLEET_LOCATION";
+
+/// `--location` when given, else [`LOCATION_ENV`] (`home` or `away`; unset or empty is home).
+///
+/// # Errors
+/// Fails on any other value of the variable: a mistyped location must not silently pick the home order.
+pub fn resolve_away(flag: Option<bool>, env: Option<&str>) -> anyhow::Result<bool> {
+    if let Some(away) = flag {
+        return Ok(away);
+    }
+    match env.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("" | "home") => Ok(false),
+        Some("away") => Ok(true),
+        Some(other) => anyhow::bail!("{LOCATION_ENV} must be home or away, not '{other}'"),
+    }
+}
+
+/// The route order a `connect` run uses. The location only orders relays against the tailnet, so it is
+/// read (and [`LOCATION_ENV`] validated) only when relays apply: `--via` given, outside a relay hop. A
+/// mistyped variable then fails only the relayed aliases, not every ssh to the fleet.
+///
+/// # Errors
+/// Fails when relays apply and the variable holds something other than `home` or `away`.
+pub fn effective_away(args: &ConnectArgs, depth_reached: bool, env: Option<&str>) -> anyhow::Result<bool> {
+    if args.via.is_empty() || depth_reached {
+        return Ok(args.away);
+    }
+    resolve_away(args.location_explicit.then_some(args.away), env)
+}
+
+#[cfg(test)]
+mod location_tests;
 
 /// Parses `connect` arguments (everything after the subcommand).
 ///
@@ -1118,6 +1192,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         relay_timeout: Duration::from_millis(15_000),
         ssh_program: PathBuf::from("ssh"),
         away: false,
+        location_explicit: false,
     };
     let mut i = 0;
     let mut verify_explicit = false;
@@ -1184,6 +1259,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--relay-timeout-ms" => parsed.relay_timeout = millis(value(&mut i, flag)?, flag)?,
             "--ssh-program" => parsed.ssh_program = PathBuf::from(value(&mut i, flag)?),
             "--location" => {
+                parsed.location_explicit = true;
                 parsed.away = match value(&mut i, flag)?.to_ascii_lowercase().as_str() {
                     "home" => false,
                     "away" => true,
@@ -1247,6 +1323,16 @@ pub struct ResolveReport {
 ///
 /// # Errors
 /// Fails on bad arguments or registry errors; selection failures exit with status 255.
+/// This host's canonical fleet name: the OS host name matched against the registry, as `ssh-config` and the
+/// handshake derive it, so both ends compute the same pairwise /30.
+fn local_canonical(registry: Option<&Path>) -> String {
+    let peers = load_peer_registry_checked(registry)
+        .ok()
+        .and_then(|(r, _)| r)
+        .map(|r| r.fleet_peers)
+        .unwrap_or_default();
+    canonicalize_peer_name(&local_hostname(), &peers)
+}
 pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if raw_args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!("{CONNECT_USAGE}");
@@ -1257,7 +1343,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let diag = Diagnostics { verbose: args.verbose };
     let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
     let port = args.port.unwrap_or(id.ssh_port);
-    let target = PeerTarget::from_identity(&id, port);
+    let target = PeerTarget::from_identity(&id, port).with_pairwise_v4(&local_canonical(args.registry.as_deref()));
     let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
@@ -1279,7 +1365,8 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if depth_reached && !args.via.is_empty() {
         diag.verbose(|| "inside a relay's first hop: --via ignored (relays are one hop deep)".to_string());
     }
-    let phases = phase_plan(&args.paths, &args.via, depth_reached, args.away);
+    let away = effective_away(&args, depth_reached, std::env::var(LOCATION_ENV).ok().as_deref())?;
+    let phases = phase_plan(&args.paths, &args.via, depth_reached, away);
     let interfaces = if args.paths.contains(&PathClass::Usb4) {
         live_usb4_interfaces()
     } else {
@@ -1525,6 +1612,9 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     }
 }
 
+#[cfg(test)]
+mod usb4_pairwise_tests;
+
 /// Tests for candidate building, hints and the race. Review register:
 /// tests/ssh-resolver-review.json.
 #[cfg(test)]
@@ -1547,6 +1637,7 @@ mod tests {
                 (ll("fe80::d700:c546:83ee:7cdf"), CandidateSource::Usb4HashLinkLocal),
             ],
             ulas: vec![ll("fd00:7462:7032::9")],
+            pairwise_v4: None,
         }
     }
 

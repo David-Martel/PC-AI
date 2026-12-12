@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 bytes with CRLF converted to LF",
+  "author": "claude-ssh-relay",
+  "guide": "docs/networking/ssh-relays.md",
+  "reviews": [
+    {
+      "selector": "ssh_relay::tests::direct_lan_down_selects_the_relay_before_the_tailnet",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "9d561ef9f8f5a2ca4cbd1648cc536163b93d6875",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::a_relay_reaching_the_wrong_key_is_skipped_for_the_next_relay",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "9d561ef9f8f5a2ca4cbd1648cc536163b93d6875",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::a_hanging_relay_is_bounded_by_its_own_budget",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "9d561ef9f8f5a2ca4cbd1648cc536163b93d6875",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::phases_put_relays_between_the_lan_and_the_tailnet_and_stop_at_one_hop",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "9d561ef9f8f5a2ca4cbd1648cc536163b93d6875",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::relay_specs_derive_the_second_hop_and_restrict_the_first",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "9d561ef9f8f5a2ca4cbd1648cc536163b93d6875",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::relay_children_drop_the_callers_win32_openssh_fd_table",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "9d561ef9f8f5a2ca4cbd1648cc536163b93d6875",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+        }
+      ]
+    }
+  ]
+}

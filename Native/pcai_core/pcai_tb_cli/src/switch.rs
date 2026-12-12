@@ -3132,7 +3132,7 @@ mod tests {
             sfp_ports: vec![SfpPortSpec {
                 name: "enp2s0f0np0".to_string(),
                 pci: "0000:02:00.0".to_string(),
-                mac: "58:47:ca:7b:6d:98".to_string(),
+                mac: "00:00:5e:00:53:01".to_string(),
                 vendor: "0x8086".to_string(),
                 device: "0x1572".to_string(),
                 driver: "i40e".to_string(),
@@ -3151,9 +3151,9 @@ mod tests {
                 peer_name: "example-peer-b".to_string(),
                 driver: "thunderbolt-net".to_string(),
                 control_subnet: "10.254.253.0/30".to_string(),
-                local_control_ipv4: "10.254.253.1".to_string(),
-                peer_control_ipv4: "10.254.253.2".to_string(),
-                bridged_lan_ipv4: Some("192.168.50.91".to_string()),
+                local_control_ipv4: "192.0.2.5".to_string(),
+                peer_control_ipv4: "192.0.2.6".to_string(),
+                bridged_lan_ipv4: Some("192.0.2.7".to_string()),
             }],
         };
 
@@ -3161,13 +3161,13 @@ mod tests {
             {
                 "ifindex": 2,
                 "ifname": "sw0",
-                "address": "58:47:ca:7b:6d:98",
+                "address": "00:00:5e:00:53:01",
                 "ifalias": "ms01-switch:abc"
             },
             {
                 "ifindex": 4,
                 "ifname": "enp2s0f0np0",
-                "address": "58:47:ca:7b:6d:98",
+                "address": "00:00:5e:00:53:01",
                 "master": "sw0",
                 "ifalias": "ms01-switch:abc",
                 "operstate": "UP",
@@ -3210,7 +3210,7 @@ mod tests {
         let root_addrs: serde_json::Value = serde_json::json!([
             {
                 "ifname": "ms01-peer-b",
-                "addr_info": [{ "local": "10.254.253.1", "prefixlen": 30 }]
+                "addr_info": [{ "local": "192.0.2.5", "prefixlen": 30 }]
             }
         ]);
 
@@ -3220,7 +3220,7 @@ mod tests {
             "owner": "abc",
             "inode": 4026532830u64,
             "original": {
-                "enp2s0f0np0": { "ifindex": 4, "mac": "58:47:ca:7b:6d:98" }
+                "enp2s0f0np0": { "ifindex": 4, "mac": "00:00:5e:00:53:01" }
             },
             "phase": "running"
         });
@@ -3246,7 +3246,7 @@ mod tests {
             "owner": "def",
             "parent_owner": "abc",
             "parent_inode": 4026532830u64,
-            "bridge_mac": "58:47:ca:7b:6d:98",
+            "bridge_mac": "00:00:5e:00:53:01",
             "peer_uuid": "bab38780-0019-a9b4-ffff-ffffffffffff",
             "path": "/sys/devices/pci0000:00/0000:00:0d.2/domain0/0-0/0-1/0-1.0",
             "driver": "thunderbolt-net",
@@ -3299,7 +3299,7 @@ mod tests {
             "owner": "de",
             "parent_owner": "abc",
             "parent_inode": 4026532830u64,
-            "bridge_mac": "58:47:ca:7b:6d:98",
+            "bridge_mac": "00:00:5e:00:53:01",
             "phase": "running"
         });
         let ext_prefix_collision = evaluate_linux_usb4_extension_custody_from_json(
@@ -3379,15 +3379,15 @@ IPv4 Route Table
 ===========================================================================
 Active Routes:
 Network Destination        Netmask          Gateway       Interface  Metric
-          0.0.0.0          0.0.0.0     192.168.50.1    192.168.50.90     35
-     10.254.253.0  255.255.255.252  192.168.50.119    192.168.50.90     15
+          0.0.0.0          0.0.0.0     192.0.2.8    192.0.2.6     35
+     10.254.253.0  255.255.255.252  192.0.2.5    192.0.2.6     15
 ===========================================================================
 Persistent Routes:
   None
 ";
         let net_ip: Ipv4Addr = "10.254.253.0".parse().unwrap();
-        let good_gw: Ipv4Addr = "192.168.50.119".parse().unwrap();
-        let wrong_gw: Ipv4Addr = "192.168.50.1".parse().unwrap();
+        let good_gw: Ipv4Addr = "192.0.2.5".parse().unwrap();
+        let wrong_gw: Ipv4Addr = "192.0.2.8".parse().unwrap();
 
         assert!(windows_route_print_has_exact_route(
             win_route_sample,
@@ -3417,14 +3417,14 @@ Persistent Routes:
 
         // IPv6 exact matching: ::9 must NOT match ::99
         let netsh_v6_sample = "\
-Address fd5f:743d:6f55:50::99 Parameters
+Address fd00:db8:101::99 Parameters
 ---------------------------------------------------------
 Interface Luid     : Ethernet 2
 Scope Id           : 0.0
 DAD State          : Preferred
 ";
-        let ip_9: Ipv6Addr = "fd5f:743d:6f55:50::9".parse().unwrap();
-        let ip_99: Ipv6Addr = "fd5f:743d:6f55:50::99".parse().unwrap();
+        let ip_9: Ipv6Addr = "fd00:db8:1::9".parse().unwrap();
+        let ip_99: Ipv6Addr = "fd00:db8:101::99".parse().unwrap();
         assert!(!windows_netsh_output_has_exact_ipv6(netsh_v6_sample, ip_9));
         assert!(windows_netsh_output_has_exact_ipv6(netsh_v6_sample, ip_99));
     }
@@ -3522,7 +3522,7 @@ DAD State          : Preferred
 
         // Route mutation must remain unconditionally disabled pending Slice C transaction admission
         let net_ip: Ipv4Addr = "10.60.4.0".parse().unwrap();
-        assert!(apply_ipv4_subnet_route("10.60.4.0/29", net_ip, 29, "192.168.50.79").is_err());
+        assert!(apply_ipv4_subnet_route("10.60.4.0/29", net_ip, 29, "192.0.2.2").is_err());
 
         // Windows netsh interface ipv4 show interfaces header validation
         let valid_netsh_hdr = "\
@@ -3558,9 +3558,9 @@ Idx     Met         MTU          State                Name
                 peer_name: "example-peer-b".to_string(),
                 driver: "thunderbolt-net".to_string(),
                 control_subnet: "10.254.253.0/30".to_string(),
-                local_control_ipv4: "10.254.253.1".to_string(),
-                peer_control_ipv4: "10.254.253.2".to_string(),
-                bridged_lan_ipv4: Some("192.168.50.91".to_string()),
+                local_control_ipv4: "192.0.2.5".to_string(),
+                peer_control_ipv4: "192.0.2.6".to_string(),
+                bridged_lan_ipv4: Some("192.0.2.7".to_string()),
             }],
         };
 

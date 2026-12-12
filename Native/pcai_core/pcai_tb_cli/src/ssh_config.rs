@@ -747,20 +747,20 @@ mod tests {
     // being missed. Needs: nothing. Breadcrumb: seed_sources.
     #[test]
     fn seed_sources_include_aliases_addresses_and_bracketed_ports() {
-        let fp = serde_json::json!({"hosts": {"dtm-work": {"tailnet": "100.64.0.2", "lan": ["192.0.2.133"]}}});
+        let fp = serde_json::json!({"hosts": {"dtm-work": {"tailnet": "198.51.100.3", "lan": ["192.0.2.133"]}}});
         let s = seed_sources(&[peer("dtm-work", 31415, None)], Some(&fp));
         let names = &s[0].names;
         for n in [
             "dtm-work-ts",
             "dtm-work-usb4-pinned",
-            "[100.64.0.2]:31415",
+            "[198.51.100.3]:31415",
             "[192.0.2.133]:31415",
             "[dtm-work]:31415",
         ] {
             assert!(names.iter().any(|x| x == n), "missing {n}: {names:?}");
         }
         // A non-22 host takes no bare address: that form names the port-22 service.
-        for n in ["100.64.0.2", "192.0.2.133"] {
+        for n in ["198.51.100.3", "192.0.2.133"] {
             assert!(!names.iter().any(|x| x == n), "bare {n} for port 31415: {names:?}");
         }
     }
@@ -803,14 +803,14 @@ mod tests {
         assert_eq!(plan.additions[0].line, format!("dtm-work ssh-ed25519 {}", key(31)));
 
         let fp = serde_json::json!({"hosts": {"dtm-work": {
-            "tailnet": "100.64.0.2", "magicDns": "dtm-work.tail0.ts.net", "lan": ["192.0.2.133"]
+            "tailnet": "198.51.100.3", "magicDns": "dtm-work.tail0.ts.net", "lan": ["192.0.2.133"]
         }}});
         let work = seed_sources(&[peer("dtm-work", 31415, None)], Some(&fp));
         let names = &work[0].names;
         for bare in [
             "192.0.2.90",
             "192.0.2.133",
-            "100.64.0.2",
+            "198.51.100.3",
             "dtm-work.local",
             "dtm-work.tail0.ts.net",
             "dtm-work.lan.dtmventures.com",

@@ -622,7 +622,7 @@ pub fn detect_l2_bridge_cycles(links: &[TopologyLinkSpec]) -> Result<()> {
     Ok(())
 }
 
-/// Checks a registry `ulaPrefix`: exactly three hextets of one to four hex digits, inside `fd00::/8`.
+/// Checks a registry `ulaPrefix`: exactly three hextets of one to four hex digits, inside `fd00:db8:1::3/8`.
 ///
 /// The prefix decides which `/128` routes PC-AI treats as its own and may withdraw, so a short or non-ULA value
 /// (which would claim a wider part of the host's routing table) is refused rather than trusted.
@@ -650,7 +650,10 @@ pub fn validate_ula_prefix(prefix: &str) -> Result<()> {
         "ulaPrefix '{prefix}' must be exactly three hextets such as fd00:1234:5678"
     );
     let first = u16::from_str_radix(hextets[0], 16)?;
-    anyhow::ensure!(first & 0xff00 == 0xfd00, "ulaPrefix '{prefix}' must be inside fd00::/8");
+    anyhow::ensure!(
+        first & 0xff00 == 0xfd00,
+        "ulaPrefix '{prefix}' must be inside fd00:db8:1::3/8"
+    );
     Ok(())
 }
 
@@ -1726,7 +1729,7 @@ mod tests {
         assert_eq!(b.computer_name, "dtm-super-nuc");
         assert_ne!(a.deterministic_ula, b.deterministic_ula);
         assert!(a.deterministic_link_local.starts_with("fe80::d700:"));
-        assert!(a.deterministic_ula.starts_with("fd00:7462:7032:d700::"));
+        assert!(a.deterministic_ula.starts_with(&format!("{DEFAULT_ULA_PREFIX}:d700:")));
         assert!(a.deterministic_link_local.parse::<std::net::Ipv6Addr>().is_ok());
         assert!(a.deterministic_ula.parse::<std::net::Ipv6Addr>().is_ok());
 
@@ -1920,7 +1923,7 @@ mod tests {
     }
 
     // Protects: the route-ownership boundary. The registry ulaPrefix decides which /128 routes PC-AI may withdraw,
-    // so only exactly three hextets inside fd00::/8 are accepted. Detects a short, long or non-ULA prefix (which
+    // so only exactly three hextets inside fd00:db8:1::3/8 are accepted. Detects a short, long or non-ULA prefix (which
     // would claim a wider part of the routing table) passing validation, and a good prefix being refused.
     // Needs nothing; breadcrumb: validate_ula_prefix, validate_peer_registry.
     #[test]
@@ -1940,7 +1943,7 @@ mod tests {
             "fc00:db8:1",
             "fd00:db8:zz",
             "fd00:db8:12345",
-            "fd00::",
+            "fd00:db8:1::3",
             ":fd00:1",
         ] {
             assert!(validate_ula_prefix(bad).is_err(), "{bad:?} should be refused");
@@ -1973,22 +1976,22 @@ mod tests {
             "fleetPeers": [
                 {
                     "name": "dtm-p1gen7",
-                    "shortLinkLocal": "fe80::d700:7",
-                    "shortUla": "fd00:7462:7032::7",
-                    "lanAddresses": ["100.64.0.3"]
+                    "shortLinkLocal": "fe80::5e:53:2",
+                    "shortUla": "fd00:db8:1::5",
+                    "lanAddresses": ["198.51.100.1"]
                 },
                 {
                     "name": "example-peer-c",
                     "shortLinkLocal": "fe80::d700:13",
-                    "shortUla": "fd00:7462:7032::13",
-                    "lanAddresses": ["100.64.0.3"]
+                    "shortUla": "fd00:db8:100::13",
+                    "lanAddresses": ["198.51.100.1"]
                 }
             ]
         }"#;
         let parsed: PeerRegistryFile = serde_json::from_str(bad_lan_json).unwrap();
         let err = parsed.normalize_and_validate().unwrap_err();
         assert!(
-            err.to_string().contains("Duplicate LAN/Tailscale IP '100.64.0.3'"),
+            err.to_string().contains("Duplicate LAN/Tailscale IP '198.51.100.1'"),
             "unexpected error: {err}"
         );
 
@@ -1997,11 +2000,11 @@ mod tests {
             "fleetPeers": [
                 {
                     "name": "host-a",
-                    "shortUla": "fd00:7462:7032::7"
+                    "shortUla": "fd00:db8:1::5"
                 },
                 {
                     "name": "host-b",
-                    "shortUla": "fd00:7462:7032::7"
+                    "shortUla": "fd00:db8:1::5"
                 }
             ]
         }"#;
@@ -2019,13 +2022,13 @@ mod tests {
             "schemaVersion": 1,
             "peers": {
                 "peerA": {
-                    "localAddress": "172.31.240.1",
-                    "peerAddress": "172.31.240.2",
+                    "localAddress": "172.31.240.73",
+                    "peerAddress": "172.31.240.74",
                     "prefixLength": 30
                 },
                 "peerB": {
-                    "localAddress": "172.31.240.2",
-                    "peerAddress": "172.31.240.1",
+                    "localAddress": "172.31.240.74",
+                    "peerAddress": "172.31.240.73",
                     "prefixLength": 30
                 }
             },
@@ -2044,8 +2047,8 @@ mod tests {
         let overlapping_ula_json = r#"{
             "schemaVersion": 1,
             "ipamAllocations": {
-                "p2pThunderboltUlaPrefix": "fd00:7462:7032::/48",
-                "bridgedLanCanaryUlaPrefix": "fd00:7462:7032:50::/64",
+                "p2pThunderboltUlaPrefix": "fd00:db8:1::/48",
+                "bridgedLanCanaryUlaPrefix": "fd00:db8:1:50::/64",
                 "bridgedLanPolicyTable": 6150,
                 "bridgedLanCanaryEndpoints": []
             },
@@ -2061,8 +2064,8 @@ mod tests {
         let reserved_table_json = r#"{
             "schemaVersion": 1,
             "ipamAllocations": {
-                "p2pThunderboltUlaPrefix": "fd00:7462:7032::/48",
-                "bridgedLanCanaryUlaPrefix": "fd5f:743d:6f55:50::/64",
+                "p2pThunderboltUlaPrefix": "fd00:db8:1::/48",
+                "bridgedLanCanaryUlaPrefix": "fd00:db8:2::/64",
                 "bridgedLanPolicyTable": 254,
                 "bridgedLanCanaryEndpoints": []
             },
@@ -2087,7 +2090,7 @@ mod tests {
                         {
                             "name": "enp2s0f0np0",
                             "pci": "0000:02:00.0",
-                            "mac": "58:47:ca:7b:6d:98",
+                            "mac": "00:00:5e:00:53:01",
                             "vendor": "0x8086",
                             "device": "0x1572",
                             "driver": "i40e",
@@ -2096,7 +2099,7 @@ mod tests {
                         {
                             "name": "enp2s0f1np1",
                             "pci": "0000:02:00.1",
-                            "mac": "58:47:CA:7B:6D:98",
+                            "mac": "00:00:5e:00:53:01",
                             "vendor": "0x8086",
                             "device": "0x1572",
                             "driver": "i40e",
@@ -2209,20 +2212,20 @@ mod tests {
         let overlap_shared_json = r#"{
             "schemaVersion": 1,
             "ipamAllocations": {
-                "p2pThunderboltUlaPrefix": "fd00:7462:7032::/48",
-                "bridgedLanCanaryUlaPrefix": "fd5f:743d:6f55:50::/64",
+                "p2pThunderboltUlaPrefix": "fd00:db8:1::/48",
+                "bridgedLanCanaryUlaPrefix": "fd00:db8:2::/64",
                 "bridgedLanCanaryEndpoints": [],
                 "sharedSwitchSubnets": [
                     {
                         "subnet": "10.254.253.0/30",
                         "gatewayHost": "minisforum",
-                        "gatewayIpv4": "192.168.50.119",
+                        "gatewayIpv4": "192.0.2.5",
                         "role": "usb4-ctrl-a"
                     },
                     {
                         "subnet": "10.254.253.0/29",
                         "gatewayHost": "minisforum",
-                        "gatewayIpv4": "192.168.50.119",
+                        "gatewayIpv4": "192.0.2.5",
                         "role": "usb4-ctrl-b"
                     }
                 ]

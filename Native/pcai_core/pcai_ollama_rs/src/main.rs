@@ -1108,8 +1108,8 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
     #[test]
     fn leaves_a_routable_address_alone() {
         // Only the unspecified address is rewritten; a real remote host is not.
-        let (host, port) = split_base_url("http://192.168.50.79:11434").unwrap();
-        assert_eq!(host, "http://192.168.50.79");
+        let (host, port) = split_base_url("http://192.0.2.2:11434").unwrap();
+        assert_eq!(host, "http://192.0.2.2");
         assert_eq!(port, 11434);
     }
 

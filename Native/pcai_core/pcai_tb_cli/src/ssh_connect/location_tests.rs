@@ -29,3 +29,18 @@ fn the_environment_sets_the_location_when_the_flag_is_absent() {
     assert!(!implicit.location_explicit);
     assert!(resolve_away(implicit.location_explicit.then_some(implicit.away), Some("away")).expect("env"));
 }
+
+// Protects: the location variable matters only where relays apply, so only there is it read. A
+// mistyped PCAI_FLEET_LOCATION fails an alias that carries `--via` (where a wrong order would cost the
+// relay budget silently) but not an alias without relays, nor a relay's own first hop. Detects: one bad
+// environment variable breaking every ssh to the fleet. Positive control: the same value with `--via`
+// is an error. Needs: nothing. Breadcrumb: effective_away, run_connect.
+#[test]
+fn a_bad_location_variable_fails_only_relayed_connects() {
+    let plain = parse_connect_args(&argv(&["example-target"])).expect("parses");
+    assert!(!effective_away(&plain, false, Some("roaming")).expect("no relays: not read"));
+    let relayed = parse_connect_args(&argv(&["example-target", "--via", "example-relay"])).expect("parses");
+    assert!(effective_away(&relayed, false, Some("roaming")).is_err());
+    assert!(!effective_away(&relayed, true, Some("roaming")).expect("inside a relay hop: not read"));
+    assert!(effective_away(&relayed, false, Some("away")).expect("relays: read"));
+}

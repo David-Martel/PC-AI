@@ -57,13 +57,22 @@ fn plain_host_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
+/// The `--via` spelling of a hop kind `connect` dials for the same address `fabric discover` verified.
+fn dialable(kind: RouteKind) -> Option<&'static str> {
+    match kind {
+        RouteKind::Usb4 => Some("usb4"),
+        RouteKind::Lan => Some("lan"),
+        _ => None,
+    }
+}
+
 /// Picks each target's relays from a `fabric routes` report: relay routes that are viable **and**
 /// verified (an observation saw the pinned key on both hops), in rank order, at most `max` per
 /// target, one per relay host. Host names are mapped to registry names, because `--via <relay>`
 /// is dialled as the relay's ssh alias; a relay or target not in the registry is skipped. A
-/// first hop other than USB4 or a LAN kind is skipped, since `connect` reaches a relay over those
-/// only; so is a second hop other than USB4 or `lan` (`lan10g` included), since `--via` names only
-/// those two and a `lan` second hop dials the target's LAN name, not the verified 10G address.
+/// route with either hop other than USB4 or `lan` is skipped: `connect` dials a relay, and a relay
+/// dials the target, at the /30 or the registry's LAN name, so a `lan10g`, `iot`, tailnet or jump hop
+/// was verified at an address the ProxyCommand would not use.
 #[must_use]
 pub fn relays_from_routes(report: &RoutesReport, peers: &[PeerRegistryEntry], max: usize) -> RelayMap {
     let in_registry = |raw: &str| {
@@ -88,14 +97,10 @@ pub fn relays_from_routes(report: &RoutesReport, peers: &[PeerRegistryEntry], ma
             let (Some(via), [first, second]) = (route.via.as_deref(), route.hops.as_slice()) else {
                 continue;
             };
-            // `connect` reaches a relay over its direct USB4 or LAN paths only (`--path usb4,lan`).
-            if !matches!(first.kind, RouteKind::Usb4 | RouteKind::Lan | RouteKind::Lan10g) {
+            // One rule for both hops: `connect` dials a relay, and a relay dials the target, over USB4 (the
+            // /30) or the registry's LAN name. A `lan10g` or `iot` hop was verified at another address.
+            let (Some(_), Some(kind)) = (dialable(first.kind), dialable(second.kind)) else {
                 continue;
-            }
-            let kind = match second.kind {
-                RouteKind::Usb4 => "usb4",
-                RouteKind::Lan => "lan",
-                _ => continue,
             };
             let Some(relay) = in_registry(via).filter(|r| *r != host && plain_host_name(r)) else {
                 continue;
@@ -485,10 +490,46 @@ fn plan_relays(
     for file in links {
         observations.extend(read_links(file).map_err(|e| anyhow::anyhow!(e))?);
     }
-    // Relay order does not depend on the location; only the tailnet's place does, and `connect
-    // --location` sets that at run time.
-    let report = plan_routes(&inv, origin, Location::Home, &observations, None)
+    // The registry and the inventory may spell a host differently (an alias on either side): find the
+    // origin under any registry spelling, and give every host in the report its registry name.
+    let spellings: Vec<&str> = std::iter::once(origin)
+        .chain(
+            peers
+                .iter()
+                .filter(|p| p.name.eq_ignore_ascii_case(origin))
+                .flat_map(|p| p.aliases.iter().map(String::as_str)),
+        )
+        .collect();
+    let inv_origin = spellings
+        .iter()
+        .find_map(|s| inv.find_host(s))
+        .map(|h| h.name.clone())
+        .ok_or_else(|| anyhow::anyhow!("fabric routes from '{origin}': no inventory host has that name or alias"))?;
+    // Relay order does not depend on the location; only the tailnet's place does, and `connect` reads
+    // that at run time (`--location`, else PCAI_FLEET_LOCATION).
+    let mut report = plan_routes(&inv, &inv_origin, Location::Home, &observations, None)
         .map_err(|e| anyhow::anyhow!("fabric routes from '{origin}': {e}"))?;
+    let registry_name = |inv_name: &str| -> String {
+        let aliases = inv
+            .find_host(inv_name)
+            .map(|h| h.aliases.as_slice())
+            .unwrap_or_default();
+        std::iter::once(inv_name)
+            .chain(aliases.iter().map(String::as_str))
+            .find_map(|n| {
+                let name = canonicalize_peer_name(n, peers);
+                peers.iter().any(|p| p.name.eq_ignore_ascii_case(&name)).then_some(name)
+            })
+            .unwrap_or_else(|| inv_name.to_string())
+    };
+    for target in &mut report.targets {
+        target.host = registry_name(&target.host);
+        for route in &mut target.routes {
+            if let Some(via) = route.via.as_mut() {
+                *via = registry_name(via);
+            }
+        }
+    }
     let newest = observations
         .iter()
         .filter_map(|o| o.observed_at_utc.as_deref())
@@ -514,7 +555,8 @@ const SSH_CONFIG_USAGE: &str = "USAGE: pcai-tb ssh-config [OPTIONS]
   --lan-domain <d>         Display HostName domain (default lan.dtmventures.com)
   --registry <path>        thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
   --include-self           Also emit the local host
-  --from <host>            Render as this fleet host (default: this computer): the host skipped and the relays' origin
+  --from <host>            Render as this fleet host (default: this computer): the host skipped and the relays' origin.
+                           Dry run only: refused with --apply unless it names this computer
   --links <file>           pcai.fabric-links/1 observations (repeatable). With at least one, each host's bare
                            alias gets `--via` relays: `fabric routes` relay routes seen verified on both hops
   --inventory <file>       Fleet inventory for the relays (then $PCAI_FLEET_INVENTORY, then the per-OS default)
@@ -597,7 +639,13 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
     };
     let ssh_dir = home_dir().unwrap_or_default().join(".ssh");
     let output = output.unwrap_or_else(|| ssh_dir.join("config.d").join(FRAGMENT_NAME));
-    let local = canonicalize_peer_name(&from.unwrap_or_else(local_hostname), &reg.fleet_peers);
+    let this_host = canonicalize_peer_name(&local_hostname(), &reg.fleet_peers);
+    let local = from.map_or_else(|| this_host.clone(), |f| canonicalize_peer_name(&f, &reg.fleet_peers));
+    // A fragment rendered as another host skips that host, not this one, and plans its relays: never install it.
+    anyhow::ensure!(
+        !apply || local == this_host,
+        "--from {local} renders another host's fragment; it cannot be combined with --apply on {this_host}"
+    );
     let (relays, relay_source) = if links.is_empty() || max_relays == 0 {
         (RelayMap::new(), None)
     } else {

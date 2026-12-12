@@ -1115,6 +1115,19 @@ pub fn resolve_away(flag: Option<bool>, env: Option<&str>) -> anyhow::Result<boo
     }
 }
 
+/// The route order a `connect` run uses. The location only orders relays against the tailnet, so it is
+/// read (and [`LOCATION_ENV`] validated) only when relays apply: `--via` given, outside a relay hop. A
+/// mistyped variable then fails only the relayed aliases, not every ssh to the fleet.
+///
+/// # Errors
+/// Fails when relays apply and the variable holds something other than `home` or `away`.
+pub fn effective_away(args: &ConnectArgs, depth_reached: bool, env: Option<&str>) -> anyhow::Result<bool> {
+    if args.via.is_empty() || depth_reached {
+        return Ok(args.away);
+    }
+    resolve_away(args.location_explicit.then_some(args.away), env)
+}
+
 #[cfg(test)]
 mod location_tests;
 
@@ -1306,10 +1319,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if depth_reached && !args.via.is_empty() {
         diag.verbose(|| "inside a relay's first hop: --via ignored (relays are one hop deep)".to_string());
     }
-    let away = resolve_away(
-        args.location_explicit.then_some(args.away),
-        std::env::var(LOCATION_ENV).ok().as_deref(),
-    )?;
+    let away = effective_away(&args, depth_reached, std::env::var(LOCATION_ENV).ok().as_deref())?;
     let phases = phase_plan(&args.paths, &args.via, depth_reached, away);
     let interfaces = if args.paths.contains(&PathClass::Usb4) {
         live_usb4_interfaces()

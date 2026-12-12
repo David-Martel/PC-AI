@@ -49,11 +49,11 @@ fn relay(rank: usize, via: &str, second: RouteKind, status: RouteStatus, verifie
     }
 }
 
-/// A verified relay route whose first hop is the tailnet, which `connect` never uses to reach a relay.
-fn tailnet_first(rank: usize, via: &str) -> RankedRoute {
+/// A verified relay route whose first hop is of `kind`.
+fn first_hop(rank: usize, via: &str, kind: RouteKind) -> RankedRoute {
     let mut route = relay(rank, via, RouteKind::Usb4, RouteStatus::Viable, true);
     if let Some(first) = route.hops.first_mut() {
-        first.kind = RouteKind::Tailnet;
+        first.kind = kind;
     }
     route
 }
@@ -118,8 +118,9 @@ fn options(relays: RelayMap, identity: Option<&str>) -> RenderOptions {
 
 // Protects: a host's relays are the relay routes `fabric routes` ranks viable AND verified, in
 // rank order, one per relay host, capped, with the second hop's class (`:usb4` or `:lan`). A
-// route that is unverified, link-down, through a host the registry does not know, whose first hop
-// is the tailnet, or whose second hop is the tailnet is left out. Detects: a fragment that dials relays nobody has seen
+// route that is unverified, link-down, through a host the registry does not know, or with either hop
+// other than USB4 or `lan` (tailnet, `lan10g`: verified at an address the ProxyCommand does not dial) is
+// left out. Detects: a fragment that dials relays nobody has seen
 // work (each costs its 15 s relay budget before the tailnet), or that names a relay ssh has no
 // alias for. Positive control: the verified USB4 and LAN relays are both present, in rank order.
 // Needs: nothing. Breadcrumb: relays_from_routes.
@@ -134,7 +135,9 @@ fn relays_are_the_verified_viable_relay_routes_in_rank_order() {
         relay(6, "example-relay-a", RouteKind::Lan, RouteStatus::Viable, true),
         relay(7, "example-relay-b", RouteKind::Tailnet, RouteStatus::Viable, true),
         relay(8, "example-relay-c", RouteKind::Lan, RouteStatus::Viable, true),
-        tailnet_first(9, "example-relay-b"),
+        first_hop(9, "example-relay-b", RouteKind::Tailnet),
+        first_hop(10, "example-relay-b", RouteKind::Lan10g),
+        relay(11, "example-relay-b", RouteKind::Lan10g, RouteStatus::Viable, true),
     ];
     let got = relays_from_routes(&report(routes.clone()), &fleet(), 3);
     assert_eq!(

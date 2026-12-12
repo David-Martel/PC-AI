@@ -234,13 +234,14 @@ fn seed_maps_gen7_and_nuc_addresses_to_their_owners() {
 }
 
 /// A registry for the example inventory's hosts: the shipped example registry with its `fleetPeers` replaced.
+/// The names differ from the inventory's on purpose: `desk` and `srv` are only inventory aliases, and`n/// `roamer` reaches its inventory name only through a registry alias.
 fn example_fleet_registry(dir: &std::path::Path) -> PathBuf {
     let mut reg: serde_json::Value =
         serde_json::from_slice(&std::fs::read(registry()).expect("example registry")).expect("registry JSON");
     reg["fleetPeers"] = serde_json::json!([
-        { "name": "example-roamer", "sshPort": 22, "sshUser": "example" },
-        { "name": "example-desktop", "sshPort": 22, "sshUser": "example" },
-        { "name": "example-server", "sshPort": 22, "sshUser": "example" }
+        { "name": "roamer", "aliases": ["example-roamer"], "sshPort": 22, "sshUser": "example" },
+        { "name": "desk", "sshPort": 22, "sshUser": "example" },
+        { "name": "srv", "sshPort": 22, "sshUser": "example" }
     ]);
     let path = dir.join("thunderbolt-peers.json");
     std::fs::write(&path, serde_json::to_vec(&reg).unwrap()).unwrap();
@@ -250,7 +251,8 @@ fn example_fleet_registry(dir: &std::path::Path) -> PathBuf {
 // Protects: the whole `ssh-config --links` path (example inventory + observation file + registry ->
 // fragment): the target cabled to a relay gets `--via <relay>:usb4` on its bare alias once both hops
 // are observed with the pinned key, and the header names the inputs. Detects: --links, --inventory or
-// --from ignored, inventory and registry names not mapped, or a relay rendered from an unverified route.
+// --from ignored, inventory and registry names not mapped (the fixture spells all three hosts differently),
+// a relay rendered from an unverified route, or --from installing another host's fragment with --apply.
 // Positive control: the same call with the relay's first hop unverified renders no `--via`. Needs: the
 // built binary; the shipped example inventory and registry. Breadcrumb: src/ssh_config.rs plan_relays.
 #[test]
@@ -258,7 +260,7 @@ fn ssh_config_links_render_the_verified_relay_on_the_bare_alias() {
     let dir = tempfile::tempdir().unwrap();
     let reg = example_fleet_registry(dir.path());
     let inv = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../Config/fleet-inventory.example.json");
-    let run = |first_hop_check: &str| {
+    let run = |first_hop_check: &str, extra: &[&str]| {
         let links = dir.path().join(format!("links-{first_hop_check}.json"));
         let body = serde_json::json!({
             "schema": "pcai.fabric-links/1",
@@ -284,29 +286,30 @@ fn ssh_config_links_render_the_verified_relay_on_the_bare_alias() {
                 "--known-hosts",
                 dir.path().join("known_hosts").to_str().unwrap(),
             ])
+            .args(extra)
             .env_remove("PCAI_FLEET_INVENTORY")
             .output()
             .expect("run pcai-tb")
     };
-    let out = run("match");
+    let out = run("match", &[]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8_lossy(&out.stdout);
     let bare = text
         .lines()
-        .skip_while(|l| *l != "Host example-server")
+        .skip_while(|l| *l != "Host srv")
         .nth(1)
         .expect("bare alias block");
-    assert!(bare.contains(" --via example-desktop:usb4 "), "{text}");
+    assert!(bare.contains(" --via desk:usb4 "), "{text}");
     assert!(text.contains("newest observation 2026-12-12T00:00:01Z"), "{text}");
-    assert!(!text.contains("Host example-roamer"), "the --from host is skipped");
+    assert!(!text.contains("Host roamer"), "the --from host is skipped");
     let tb = text
         .lines()
-        .skip_while(|l| *l != "Host example-server-tb")
+        .skip_while(|l| *l != "Host srv-tb")
         .nth(1)
         .expect("tb alias block");
     assert!(!tb.contains("--via"), "{tb}");
 
-    let unverified = run("unpinned");
+    let unverified = run("unpinned", &[]);
     assert!(unverified.status.success());
     let text = String::from_utf8_lossy(&unverified.stdout);
     assert!(
@@ -314,4 +317,10 @@ fn ssh_config_links_render_the_verified_relay_on_the_bare_alias() {
         "{text}"
     );
     assert!(text.contains("# Relays (--via): 0 host(s)"), "{text}");
+
+    let fragment = dir.path().join("pcai-fleet.conf");
+    let applied = run("match", &["--apply", "--output", fragment.to_str().unwrap()]);
+    assert!(!applied.status.success(), "--from with --apply must be refused");
+    assert!(String::from_utf8_lossy(&applied.stderr).contains("--apply"));
+    assert!(!fragment.exists());
 }

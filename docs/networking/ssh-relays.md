@@ -37,7 +37,8 @@ With at least one `--via` the selection runs in phases (`phase_plan`):
 
 This is the owner's route order at home: USB4, LAN, jump, tailnet last. Away from home the order is USB4, tailnet,
 jump: `--location away` moves the tailnet before the relays. Without the flag, the `PCAI_FLEET_LOCATION` environment
-variable (`home` or `away`; unset means home) decides, which is how the generated ssh config follows a roaming host. A roaming host that cannot reach the relays' LANs
+variable (`home` or `away`; unset means home) decides, which is how the generated ssh config follows a roaming host.
+It is read only when `--via` is given, so a mistyped value fails only relayed connections. A roaming host that cannot reach the relays' LANs
 then pays for none of them; measured, a host-to-tailnet selection took 4.1 s away against 8.3 s with the home order. Each budget is cut to the time left, so a dead
 LAN or a hanging relay cannot use up the tailnet's time. Without `--via`, `connect` behaves exactly as before: one race
 over every allowed class. `--path` still restricts the direct classes; `--path tailnet --via x` tries the relay, then

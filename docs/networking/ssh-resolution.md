@@ -203,12 +203,17 @@ Host example-target
 - **Observations are a snapshot.** A relay nobody has seen verified is left out. The fragment's header names the
   inventory, the number of observation files and the newest observation time, so regenerate after a cabling change.
   Without `--links` no relays are written.
-- **Only hops `connect` can dial.** A relay route whose first hop is not USB4 or a LAN kind is skipped, and so is one
-  whose second hop is not `usb4` or `lan`. That includes a `lan10g` second hop: `--via <relay>:lan` dials the target's
-  LAN name, not the 10G address that was verified.
-- **Location comes from the environment.** The fragment carries no `--location`. With relays present, `connect`
+- **Only hops `connect` dials.** A relay route with either hop other than USB4 or `lan` is skipped. `connect` dials
+  a relay, and a relay dials the target, at the pairwise /30 or the registry's LAN name. A `lan10g`, `iot`, tailnet or
+  jump hop was verified at an address the ProxyCommand would not use.
+- **Names are mapped.** The registry and the inventory may spell a host differently. A registry alias or an inventory
+  alias is enough to match them, for the origin, the relays and the targets.
+- **Location comes from the environment.** The fragment carries no `--location`. On an alias with relays, `connect`
   reads `PCAI_FLEET_LOCATION` (`home` or `away`; unset means home). Set it to `away` on a host that has left home, so
-  the tailnet is tried before the relays. Gateway-MAC detection is not wired in yet.
+  the tailnet is tried before the relays. A mistyped value fails only the aliases with relays. Gateway-MAC detection is
+  not wired in yet.
+- **`--from` is a dry run.** It is refused with `--apply` unless it names this computer, so another host's fragment is
+  never installed here.
 
 `--identity-file <key>` adds `IdentityFile`, `IdentitiesOnly yes` and `IdentityAgent none` to every shared block.
 Windows ssh-agent answers "agent refused operation" to an ssh started inside an sshd (network-logon) session, as on a

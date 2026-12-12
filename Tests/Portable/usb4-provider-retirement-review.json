@@ -1,0 +1,59 @@
+{
+  "SchemaVersion": 1,
+  "Reviewer": null,
+  "ReviewerType": null,
+  "ReviewedUtc": null,
+  "Disposition": "UNREVIEWED",
+  "Author": "claude (pcai-fabric-discovery)",
+  "Scope": "Provider retirement path added to Resolve-Usb4PeerJournal.ps1 for an ExistingWinNat provider interrupted inside a rollback RemoveAddress. Consumer admission logic is unchanged; its observation and address-absence checks moved into shared helpers.",
+  "previousRecords": [
+    "Tests/Portable/usb4-journal-publication-review.json",
+    "Tests/Portable/usb4-retirement-help-review.json"
+  ],
+  "HashConvention": "SHA256 of complete file bytes with CRLF normalized to LF",
+  "SourceBindings": {
+    "Tools/SystemScripts/Networking/Resolve-Usb4PeerJournal.ps1": "82be7b97a4425b55de5ba3b548614b59bab5174bd8bd708cc91dcc4fb559babc",
+    "Tools/SystemScripts/Networking/Invoke-Usb4PeerNetwork.ps1": "cf5b68777379d8c7284f4ec1a9d97481f021a78585999f1aefca1a23fa7f9e99",
+    "Tests/Portable/Test-Usb4JournalRetirement.ps1": "9b7baa13c1527935a8f21f1d21b95ef6d24dd05b9f6b0b7876b9e0d50204e6cd",
+    "docs/usb4/peer-networking.md": "d212ae210e5e16f8eefe1375814f948112d63b46257ed0ab55bd7ce60851797f"
+  },
+  "Selectors": [
+    {
+      "Id": "Test-Usb4JournalRetirement.ps1::ProviderAdmitted",
+      "Protects": "Retirement of a provider journal whose rollback stopped inside RemoveAddress after all custody is gone, on a replugged adapter",
+      "Detects": "Refusal of an admissible provider, or a plan that loses a custody count, the attempt or claims a network change",
+      "Needs": "pwsh and inert fixtures",
+      "Breadcrumb": "Resolve-Usb4PeerJournal.ps1::Get-Usb4ProviderRetirementPlan"
+    },
+    {
+      "Id": "Test-Usb4JournalRetirement.ps1::ProviderRefusals[30 cases]",
+      "Protects": "Each relaxed gate: ExistingWinNat provider shape, unfinished rollback RemoveAddress, address/route/forwarding/NAT custody not in effect, disabled task",
+      "Detects": "Admission, or refusal for a different reason than the case names, when a resource behind a gate is present, changed or unknown",
+      "Needs": "pwsh and inert fixtures",
+      "Breadcrumb": "Get-Usb4ProviderRetirementPlan, Assert-Usb4RetirementObservation, Assert-Usb4RetiredAddressAbsence"
+    },
+    {
+      "Id": "Test-Usb4JournalRetirement.ps1::ForwardingAdapterChange",
+      "Protects": "A changed hardware address on an owned forwarding interface needs an exact reviewed GUID declaration",
+      "Detects": "Silent acceptance of a changed device, a declaration matching no observed change or no owned custody, or a declaration on the consumer path",
+      "Needs": "pwsh and inert fixtures",
+      "Breadcrumb": "Get-Usb4ProviderRetirementPlan forwarding loop; Get-Usb4JournalRetirementPlan consumer guard"
+    },
+    {
+      "Id": "Test-Usb4JournalRetirement.ps1::ProviderApply",
+      "Protects": "Evidence-first file-only retirement of an undamaged provider journal (both declared hashes equal)",
+      "Detects": "A provider retirement that skips the archive, keeps custody, takes no lease or reports a network change",
+      "Needs": "pwsh, temp files and injected OS boundaries",
+      "Breadcrumb": "Invoke-Usb4JournalRetirement"
+    }
+  ],
+  "AuthorEvidence": {
+    "Green": "Test-Usb4JournalRetirement.ps1: 107 assertions pass (34 before this change), run on a Windows host, not CI",
+    "RedRuns": "20 single-guard mutations of Resolve-Usb4PeerJournal.ps1 each fail the named case: backend gate, operation name, unfinished-only, owned target, original index, recorded error, route absence, route normalization, route/NAT inventory, forwarding before, MAC-change declaration, declared-not-observed, declared-not-owned, consumer declaration, live NAT unchanged, NAT child, reservation identity, DNS/ICS custody, provider candidates, task disabled",
+    "LiveDryRun": "Read-only plan (no Apply) of these sources against one real interrupted provider journal on a Windows host with the task disabled: refused without a declaration because an owned forwarding interface changed hardware address; with that interface's GUID declared, status Plan, mode Provider, RemoveAddress, 3 addresses, 1 route, 2 forwarding entries, NAT reservation, 1 declared adapter change, changesNetworking false. Journal hash unchanged, no archive created, task still disabled."
+  },
+  "Limits": [
+    "Fixture evidence does not qualify a live deployment or the snapshot provider's Windows queries (Get-NetIPInterface, Get-NetRoute, Get-NetNat).",
+    "Needs two independent approvals (HIGH-risk path) before the record can become KEEP."
+  ]
+}

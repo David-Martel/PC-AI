@@ -304,17 +304,33 @@ exercise controller-created history against real installer admission.
 Keep journal-recovery archives outside the installation root, for example under
 its sibling `journal-recovery` directory; the installer does not adopt them.
 
-For the narrow case of a disabled ExistingWinNat consumer interrupted while
-observing its rollback, [Resolve-Usb4PeerJournal.ps1](../../Tools/SystemScripts/Networking/Resolve-Usb4PeerJournal.ps1)
-provides an explicit file-only retirement. Declare the exact host, adapter,
-interrupted attempt, installed controller/policy hashes and damaged/trusted state
-hashes. Run with `-DryRun` first. An incomplete identity, unknown custody field,
-in-flight mutation, non-address ownership, or any remaining possibly owned
-address refuses retirement. The tool archives the exact damaged bytes, pending
-backup and disabled task, writes a prepared receipt, and reobserves absence under
-both mutexes before publishing `{}`. It leaves the task disabled and preserves
-foreign network settings. An existing archive requires explicit review of the
-interrupted recovery; it is never overwritten automatically.
+For two narrow interrupted shapes, [Resolve-Usb4PeerJournal.ps1](../../Tools/SystemScripts/Networking/Resolve-Usb4PeerJournal.ps1)
+provides an explicit file-only retirement of a disabled controller's journal:
+
+- An ExistingWinNat **consumer** interrupted while observing its rollback, which
+  owns only addresses.
+- An ExistingWinNat **provider** whose rollback stopped inside `RemoveAddress` of
+  one of its own addresses on the enrolled adapter's original index. Its other
+  custody is retired only when live state shows none of it in effect: every owned
+  and policy address is absent on every interface, every owned route (destination
+  and next hop) is absent on every interface, each owned forwarding interface reads
+  its pre-transition value, the approved NAT existed before the transaction and is
+  unchanged, and no address inside the reserved NAT child remains on the host. DNS
+  or ICS custody, any other in-flight mutation, or a recorded operation error
+  refuses. A forwarding interface whose hardware address changed is a different
+  device; it is refused unless its GUID is declared with
+  `-AcceptForwardingAdapterChange` after review, and the receipt records both
+  addresses.
+
+Declare the exact host, adapter, interrupted attempt, installed controller/policy
+hashes and damaged/trusted state hashes; for an undamaged journal, back it up and
+declare the same hash for both. Run with `-DryRun` first. An incomplete identity,
+unknown custody field, or any remaining possibly owned address refuses
+retirement. The tool archives the exact damaged bytes, pending backup and disabled
+task, writes a prepared receipt, and reobserves absence under both mutexes before
+publishing `{}`. It leaves the task disabled and preserves foreign network
+settings. An existing archive requires explicit review of the interrupted
+recovery; it is never overwritten automatically.
 
 The [publication and retirement tests](../../Tests/Portable/Test-Usb4StatePublication.ps1)
 exercise actual temporary-file publication, locks, byte preservation and refusal;

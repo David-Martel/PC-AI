@@ -27,6 +27,28 @@ registration, and a reboot after setting the flag need separate lab evidence on
 each host. The preflight writes no configuration, installs no provider and runs
 no network probe.
 
+The `rdmaDeviceInterfaces` observation counts currently present interfaces for
+the USB4 RDMA class used by Microsoft's provider. The local Windows probe reads
+the class through Configuration Manager using the system DLL. It returns
+**Present** with a count, **Absent** for a successful empty list, or
+**Unavailable** when the query or list validation fails. It bounds allocation
+and retries if a device arrives while the list is being read. The report omits
+device paths and uses **NotCollected** on Linux.
+[Windows Configuration Manager](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_interface_listw) ·
+[Microsoft provider enumeration](https://github.com/microsoft/windows-usb4-rdma/blob/v0.1.1/src/ndprov/ndprov.cpp#L4695-L4774).
+
+The count is host-scoped. The provider matches each RDMA interface's LUID to
+the selected local IP when it resolves an adapter. Inspect the Winsock provider
+registration and query the exact USB4 address before testing the chosen edge.
+The preflight leaves admission and transfer qualification independent of the
+count. For a local cross-check, run the following Windows inventory command.
+[Provider address resolution](https://github.com/microsoft/windows-usb4-rdma/blob/v0.1.1/src/ndprov/ndprov.cpp#L4832-L4884) ·
+[PnPUtil syntax](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pnputil-command-syntax).
+
+```powershell
+pnputil.exe /enum-interfaces /enabled /class '{F2E7CE00-5BD5-4E0C-B4A0-4A2D3FCCE7A3}'
+```
+
 ## Test sequence
 
 Start with the [USB4NET TCP hardware test](hardware-testing.md) on a direct, qualified
@@ -124,4 +146,5 @@ The [preflight unit tests](../../Tests/Unit/PcaiUsb4RdmaReadiness.Tests.ps1) use
 a sanitized route-plan fixture and simulated Windows interfaces. They require
 PowerShell 7.2 or later and can run on Windows or Linux. They exercise blocked
 and matched direct routes without a live driver, network or provider.
-[Test review](../../Tests/Unit/pcai-usb4-rdma-preflight-review.json).
+[Preflight test review](../../Tests/Unit/pcai-usb4-rdma-preflight-review.json) ·
+[Device-interface test review](../../Tests/Unit/pcai-usb4-rdma-interface-review.json).

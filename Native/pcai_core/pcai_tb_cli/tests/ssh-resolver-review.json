@@ -257,7 +257,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -280,7 +280,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -303,7 +303,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -326,7 +326,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -349,7 +349,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -372,7 +372,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -395,7 +395,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -418,7 +418,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -441,7 +441,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -464,7 +464,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -487,7 +487,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -510,7 +510,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -533,7 +533,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -556,7 +556,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         }
       ]
     },
@@ -571,7 +571,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -594,7 +594,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_wire.rs",
@@ -617,7 +617,7 @@
       "source_files": [
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/known_hosts.rs",
@@ -636,7 +636,7 @@
       "source_files": [
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/known_hosts.rs",
@@ -655,7 +655,7 @@
       "source_files": [
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/known_hosts.rs",
@@ -674,7 +674,7 @@
       "source_files": [
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/known_hosts.rs",
@@ -693,7 +693,7 @@
       "source_files": [
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/known_hosts.rs",
@@ -712,19 +712,19 @@
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         }
       ]
     },
@@ -739,19 +739,19 @@
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         }
       ]
     },
@@ -766,19 +766,19 @@
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         }
       ]
     },
@@ -793,34 +793,34 @@
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         }
       ]
     },
     {
       "selector": "ssh_connect::tests::retries_shortened_hedge_when_untried_paths_fail",
-      "disposition": "keep",
-      "reviewer": "codex-p1gen9-backlog",
-      "reviewer_type": "agent",
-      "reviewed_utc": "2026-12-02T19:25:03Z",
-      "base_commit": "c0ce24a6cea2128f0b2759d1f39a551f446aa9d4",
-      "rationale": "Independent review verified the paused-clock sole-viable hedge, refused alternative, unresolved lookup variant, exact retry sequence, and deadline.",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Reset to unreviewed: the 'keep' review by codex-p1gen9-backlog (12/02/2026 19:25:03, base c0ce24a6) covered earlier source; src/ssh_connect.rs changed since. Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "762f5b082cc49a4b4e01ae2fc0dd2fe899847009a13f21e4962d6aa08e57c99b"
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         }
       ]
     },
@@ -835,96 +835,153 @@
       "source_files": [
         {
           "path": "src/configure.rs",
-          "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
+          "sha256": "af8013b0959539ec768ad6fcf4f314f522ec1ee9471314de72c8985f6565ee93"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         }
       ]
     },
     {
       "selector": "ssh_resolver_cli::ssh_config_binds_every_alias_to_the_selected_registry",
-      "disposition": "keep",
-      "reviewer": "codex-p1gen9-backlog",
-      "reviewer_type": "agent",
-      "reviewed_utc": "2026-12-02T20:15:27Z",
-      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
-      "rationale": "Independent review verified one absolute path per alias. Two OpenSSH clients passed the relative-path, spaces and percent controls locally.",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Reset to unreviewed: the 'keep' review by codex-p1gen9-backlog (12/02/2026 20:15:27, base 40479984) covered earlier source; tests/ssh_resolver_cli.rs, src/ssh_config.rs, src/main.rs changed since. Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         }
       ]
     },
     {
       "selector": "ssh_resolver_cli::ssh_config_refuses_shell_expansion_in_the_registry_path",
-      "disposition": "keep",
-      "reviewer": "codex-p1gen9-backlog",
-      "reviewer_type": "agent",
-      "reviewed_utc": "2026-12-02T20:15:27Z",
-      "base_commit": "40479984541739e70253a5a1763e248db86b7b35",
-      "rationale": "Independent review verified portable quoting rejects shell expansion and leaves the requested output absent.",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Reset to unreviewed: the 'keep' review by codex-p1gen9-backlog (12/02/2026 20:15:27, base 40479984) covered earlier source; tests/ssh_resolver_cli.rs, src/ssh_config.rs, src/main.rs changed since. Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "3ac7fa99674de16d660ff434599344453f826fe2cd04c4a9f526bd7cc9a55e4c"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "d913cd8cbb5edfb715e97c0a59e96d5fe56af81d2444f3e6d04554806af5cf77"
+          "sha256": "266065f218a850d65cef6fbc6de0f24b00bf0c327f68ded5d5a3f10bcd408965"
         },
         {
           "path": "src/main.rs",
-          "sha256": "443513f4e44d9afed86a9c913e1d7fd661ee588905585192063a89bae44261f7"
+          "sha256": "88decde9564432c2d953fe117fb704b973f3b32c998466679aa1dfa4f46c1c42"
         }
       ]
     },
     {
       "selector": "ssh_resolver_cli::seed_maps_gen7_and_nuc_addresses_to_their_owners",
-      "disposition": "keep",
-      "reviewer": "fleet_inventory",
-      "reviewer_type": "agent",
-      "reviewed_utc": "2026-12-10T19:52:56Z",
-      "base_commit": "450540d1a2326f83bff8deaf9f8a55a8db54f251",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
       "selector_sha256": "2929c3fe5e64e7e3efc74b50557428f681dbcf01cf8ac3d8fa0d1ceabb87e1f5",
-      "rationale": "The reviewer verified the fleet ownership evidence, isolated seed plan, one canonical owner per address, and unchanged temporary file. The prior registry assigned the Gen7 test pin to Super NUC.",
+      "rationale": "Reset to unreviewed: the 'keep' review by fleet_inventory (12/10/2026 19:52:56, base 450540d1) covered earlier source; tests/ssh_resolver_cli.rs, ../../../Config/thunderbolt-peers.json changed since. Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "tests/ssh_resolver_cli.rs",
-          "sha256": "5ef61709bd9608460f390c7c8c990aae027effa9f96169c3f87765ef853df8fc"
+          "sha256": "635465bb70286c1ce8ce26b360f715f93c8fd9305695803378c46ae9419b0ebe"
         },
         {
-          "path": "../../../Config/thunderbolt-peers.json",
-          "sha256": "a2aacbb3fe8675bad53935fc1a8735f9494e3a5784f07fbaae06a3b04b638290"
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
         }
       ]
     },
     {
       "selector": "handshake::tests::repair_discovery_requires_a_link_local_target_on_the_exact_adapter",
-      "disposition": "keep",
-      "reviewer": "codex-p1gen9-backlog",
-      "reviewer_type": "agent",
-      "reviewed_utc": "2026-12-02T22:07:09Z",
-      "base_commit": "6e6f51d72bd1fd7d9a57d7fd3ed5a36ddbd783cb",
-      "rationale": "Independent review verified exact link-local scope admission before both discovery tiers. A live read-only repair report also confirmed scoped observations on both connected USB4 links.",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Reset to unreviewed: the 'keep' review by codex-p1gen9-backlog (12/02/2026 22:07:09, base 6e6f51d7) covered earlier source; src/handshake.rs, src/configure.rs changed since. Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
       "source_files": [
         {
           "path": "src/handshake.rs",
-          "sha256": "9ec259301b05d2e6a6e6825dfa736850a36ad6867b507e12a3a7f22ed08fc89e"
+          "sha256": "150d7ce707adae028dc568cce1d02da067bc5bf6e5e616a187c377a1c144a001"
         },
         {
           "path": "src/configure.rs",
-          "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
+          "sha256": "af8013b0959539ec768ad6fcf4f314f522ec1ee9471314de72c8985f6565ee93"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::usb4_pairwise_tests::the_pairwise_ipv4_end_is_the_first_usb4_candidate_on_the_cabled_interface",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect/usb4_pairwise_tests.rs",
+          "sha256": "4500adcc7491ac5796b87f6fc859d4c9b4a21e596984277377dad99de8ccd20b"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::usb4_pairwise_tests::the_pairwise_ipv4_candidate_needs_this_hosts_end_on_the_interface",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect/usb4_pairwise_tests.rs",
+          "sha256": "4500adcc7491ac5796b87f6fc859d4c9b4a21e596984277377dad99de8ccd20b"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::usb4_pairwise_tests::the_pairwise_ipv4_candidate_needs_egress_from_this_hosts_end",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect/usb4_pairwise_tests.rs",
+          "sha256": "4500adcc7491ac5796b87f6fc859d4c9b4a21e596984277377dad99de8ccd20b"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "ea9e3fa4c1ee7804ce5ba85bdb5a70403d58eef61843d296b8cf6663e7b32937"
         }
       ]
     }

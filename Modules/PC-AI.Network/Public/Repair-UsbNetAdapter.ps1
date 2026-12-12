@@ -53,7 +53,7 @@
 
 .EXAMPLE
     Repair-UsbNetAdapter -InterfaceGuid '{2222E1D5-9E2E-4B08-B751-3A92F8079347}' `
-                         -TestPeer 10.60.4.1 -TestPort 5301 -MinAcceptableMbits 700
+                         -TestPeer 192.0.2.4 -TestPort 5301 -MinAcceptableMbits 700
 
 .EXAMPLE
     Repair-UsbNetAdapter -InterfaceGuid $guid -WhatIf

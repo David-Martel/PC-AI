@@ -35,6 +35,7 @@ pcai-tb ssh-known-hosts --seed                     # plan: which already-trusted
 pcai-tb ssh-known-hosts --seed --apply             # append them (backup: known_hosts.before-pcai-<sha8>)
 pcai-tb ssh-config                                 # print the fragment
 pcai-tb ssh-config --apply --install-include       # write ~/.ssh/config.d/pcai-fleet.conf and the Include
+pcai-tb ssh-config --links <observations.json> --identity-file ~/.ssh/<key>   # with verified relays and the fleet key
 
 # Run
 ssh dtm-p1gen9 hostname                            # any path
@@ -184,6 +185,48 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
     CheckHostIP no
     ConnectTimeout 60
 ```
+
+### Relays and the fleet identity
+
+`--links <file>` (repeatable; `pcai.fabric-links/1` observations, as `pcai-tb fabric discover` writes them) adds
+relays to each host's bare alias. `ssh-config` ranks routes from this host with
+[`fabric routes`](fabric-routes.md) (inventory from `--inventory`, then `PCAI_FLEET_INVENTORY`, then the per-OS
+default). It keeps the relay routes that are viable **and** verified on both hops, in rank order, one per relay host,
+at most `--max-relays` (default 2). `--from <host>` renders the fragment as another fleet host (that host is
+skipped and its relays are planned), so one machine can check what another would get. Each becomes `--via <relay>:<usb4|lan>` on the `connect` ProxyCommand
+([relays](ssh-relays.md)):
+
+```text
+Host example-target
+    ProxyCommand "…/pcai-tb.exe" connect example-target --port %p --via example-relay:usb4 --registry "…" --known-hosts "…" --deadline-ms 55000
+```
+
+- **Not `ProxyJump`.** `connect` reaches the relay over a direct path only, checks its pinned key, and then checks the
+  target's key on the second hop. `ssh -G` still runs nothing. Relays are one hop deep (a two-hop path); `connect`
+  ignores `--via` inside a relay.
+- **Bare alias only.** `-tb`, `-lan` and `-ts` stay one path class each.
+- **Two relays by default.** The direct race and each relay get 15 s, so two relays leave the tailnet about 10 s of the
+  55 s deadline.
+- **Observations are a snapshot.** A relay nobody has seen verified is left out. The fragment's header names the
+  inventory, the number of observation files and the newest observation time, so regenerate after a cabling change.
+  Without `--links` no relays are written.
+- **Only hops `connect` dials.** A relay route with either hop other than USB4 or `lan` is skipped. `connect` dials
+  a relay, and a relay dials the target, at the pairwise /30 or the registry's LAN name. A `lan10g`, `iot`, tailnet or
+  jump hop was verified at an address the ProxyCommand would not use.
+- **Names are mapped.** The registry and the inventory may spell a host differently. A registry alias or an inventory
+  alias is enough to match them, for the origin, the relays and the targets.
+- **Location comes from the environment.** The fragment carries no `--location`. On an alias with relays, `connect`
+  reads `PCAI_FLEET_LOCATION` (`home` or `away`; unset means home). Set it to `away` on a host that has left home, so
+  the tailnet is tried before the relays. A mistyped value fails only the aliases with relays. Gateway-MAC detection is
+  not wired in yet.
+- **`--from` is a dry run.** It is refused with `--apply` unless it names this computer, so another host's fragment is
+  never installed here.
+
+`--identity-file <key>` adds `IdentityFile`, `IdentitiesOnly yes` and `IdentityAgent none` to every shared block.
+Windows ssh-agent answers "agent refused operation" to an ssh started inside an sshd (network-logon) session, as on a
+host driven over ssh by an agent or a script. The relay ssh that `connect` starts inherits that session. With the key
+on disk every hop authenticates. Without the option none of the three lines is written, and the agent and any
+hand-written `IdentityFile` apply as before. The key path stays in local config; `%` tokens are refused.
 
 Every generated alias passes the absolute path of the registry that `ssh-config` loaded.
 Regenerate the fragment after moving that registry. The generator supports spaces and literal

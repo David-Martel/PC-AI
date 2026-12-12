@@ -114,7 +114,11 @@ impl HostPins {
 /// USB4 is probed at the target's end of the pairwise /30 only when this host's end of that /30 is in
 /// `usb4_local`, the addresses on its live USB4 interfaces: a cable to the target puts it there. Without
 /// that check, a /30 reachable over a routed or transit path would be recorded as a cable. The target's
-/// own USB4 route, if it declares one, must also apply at the location.
+/// own USB4 route, if it declares one, must also apply at the location. A `usb4` peer link between the
+/// two hosts whose /30 is not there is recorded down without a dial (see [`NO_CABLE_NOTE`]).
+///
+/// `usb4_local` is `None` when USB4 was not measured (`--no-usb4`, or no live USB4 interface could be
+/// read): then nothing about USB4 is planned, because "not measured" must not read as "down".
 ///
 /// # Errors
 /// [`PlanError::UnknownHost`] when `origin` or `only` is not in the inventory.
@@ -122,7 +126,7 @@ pub fn probe_plan(
     inv: &Inventory,
     origin: &str,
     location: Location,
-    usb4_local: &HashSet<IpAddr>,
+    usb4_local: Option<&HashSet<IpAddr>>,
     only: Option<&str>,
 ) -> Result<Vec<Probe>, PlanError> {
     let origin = inv
@@ -167,22 +171,22 @@ pub fn probe_plan(
         }
         let usb4_declared: Vec<_> = host.routes.iter().filter(|r| r.kind == RouteKind::Usb4).collect();
         let usb4_applies = usb4_declared.is_empty() || usb4_declared.iter().any(|r| applies(&r.locations, location));
-        if usb4_applies && allowed(RouteKind::Usb4) {
+        if let (Some(usb4_local), true) = (usb4_local, usb4_applies && allowed(RouteKind::Usb4)) {
             let pair = compute_commutative_pairwise_ipv4(&origin, &to).ok();
             let cabled = pair
                 .as_ref()
                 .and_then(|p| p.local_ipv4_address.parse::<IpAddr>().ok())
                 .is_some_and(|local| usb4_local.contains(&local));
-            // A link the inventory declares (a USB4 route on the target, or a USB4 peer link between the
-            // two) but with no cable here is recorded down, so the planner does not rank it on trust.
-            let declared = !usb4_declared.is_empty()
-                || inv.peer_links.iter().any(|l| {
-                    let end = |n: &str| inv.find_host(n).map(|h| h.name.to_ascii_lowercase());
-                    let (a, b) = (end(&l.a), end(&l.b));
-                    l.kind == PeerLinkKind::Usb4
-                        && ((a.as_deref() == Some(origin.as_str()) && b.as_deref() == Some(to.as_str()))
-                            || (a.as_deref() == Some(to.as_str()) && b.as_deref() == Some(origin.as_str())))
-                });
+            // A USB4 peer link the inventory declares between these two hosts, with no cable here, is
+            // recorded down so the planner does not rank it on trust. A `usb4` route on the target names
+            // no peer, so it alone does not declare a cable to this host.
+            let declared = inv.peer_links.iter().any(|l| {
+                let end = |n: &str| inv.find_host(n).map(|h| h.name.to_ascii_lowercase());
+                let (a, b) = (end(&l.a), end(&l.b));
+                l.kind == PeerLinkKind::Usb4
+                    && ((a.as_deref() == Some(origin.as_str()) && b.as_deref() == Some(to.as_str()))
+                        || (a.as_deref() == Some(to.as_str()) && b.as_deref() == Some(origin.as_str())))
+            });
             if let Some(pair) = pair.filter(|_| cabled || declared) {
                 out.push(Probe {
                     to: to.clone(),

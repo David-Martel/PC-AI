@@ -111,9 +111,10 @@ inventory host that is not `retiring`:
   host's end of that /30 is on one of its live USB4 interfaces. That address is there only when the cable is, so a /30
   reachable over a routed or transit path is not mistaken for a cable. The probe does not need a `peerLinks` entry, so
   a cable nobody declared is found and `fabric routes` reports it under `linkDrift`. A target whose own `usb4` routes
-  all name other locations is skipped. A USB4 link the inventory declares (a `usb4` route on the target, or a `usb4`
-  peer link between the two hosts) whose cable is absent here is recorded `down` with that reason and is not dialled,
-  so the planner marks it link-down instead of ranking it first on trust.
+  all name other locations is skipped. A `usb4` peer link between the two hosts whose cable is absent here is recorded
+  `down` with that reason and is not dialled, so the planner marks it link-down instead of ranking it first on trust.
+  With `--no-usb4`, or when no live USB4 interface can be read, USB4 is not measured and the file holds no USB4 entry
+  at all: a host that cannot see its interfaces must not mark a working cable down for everyone.
 
 A probe opens TCP to the SSH port and reads the host key, with the same code `pcai-tb connect` uses; it never runs the
 ssh client and never logs in. The hop is `up` when a key arrived within `--timeout-ms` (default 3000) and `down`

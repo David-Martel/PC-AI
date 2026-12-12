@@ -100,7 +100,7 @@ pub const DISCOVER_USAGE: &str = "USAGE: pcai-tb fabric discover [OPTIONS]
   --target <host>       Only this target
   --known-hosts <path>  known_hosts file for pins (repeatable; default ~/.ssh/known_hosts files)
   --timeout-ms <n>      Per-probe budget, 100..=60000 (default 3000)
-  --no-usb4             Skip USB4 probes even when a USB4 interface is up
+  --no-usb4             Do not measure USB4: no USB4 probes or observations at all
   --out <path>          Write the file here (replaced atomically) instead of stdout
   --compact             Single-line JSON
   Exit codes: 0 written (down hops are data, not errors), 1 invalid input or unwritable output, 2 usage.
@@ -213,13 +213,22 @@ pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Wr
         );
         return EXIT_USAGE;
     };
-    // This host's addresses on live USB4 interfaces: a USB4 probe needs its end of the /30 here.
-    let usb4_local: std::collections::HashSet<std::net::IpAddr> = if parsed.usb4 {
-        live_usb4_interfaces().into_iter().flat_map(|i| i.addresses).collect()
+    // This host's addresses on live USB4 interfaces: a USB4 probe needs its end of the /30 here. With
+    // `--no-usb4`, or no live USB4 interface read, USB4 is not measured and nothing about it is recorded.
+    let live = if parsed.usb4 {
+        live_usb4_interfaces()
     } else {
-        std::collections::HashSet::new()
+        Vec::new()
     };
-    let probes = match probe_plan(&inv, &origin, parsed.location, &usb4_local, parsed.target.as_deref()) {
+    let usb4_local: Option<std::collections::HashSet<std::net::IpAddr>> =
+        (!live.is_empty()).then(|| live.into_iter().flat_map(|i| i.addresses).collect());
+    let probes = match probe_plan(
+        &inv,
+        &origin,
+        parsed.location,
+        usb4_local.as_ref(),
+        parsed.target.as_deref(),
+    ) {
         Ok(p) => p,
         Err(e) => {
             let _ = writeln!(err, "pcai-tb fabric discover: {e}");
@@ -247,12 +256,17 @@ pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Wr
         .collect();
     let _ = writeln!(
         err,
-        "pcai-tb fabric discover: {} probes from {origin} ({} over cabled USB4)",
+        "pcai-tb fabric discover: {} probes from {origin} ({} over cabled USB4{})",
         probes.len(),
         probes
             .iter()
             .filter(|p| p.kind == crate::inventory::RouteKind::Usb4 && p.absent.is_none())
-            .count()
+            .count(),
+        if usb4_local.is_none() {
+            "; USB4 not measured"
+        } else {
+            ""
+        }
     );
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let links = observe(

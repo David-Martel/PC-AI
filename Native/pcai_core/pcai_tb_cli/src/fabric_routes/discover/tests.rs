@@ -149,7 +149,7 @@ fn usb4_local(from: &str, cabled: &[&str]) -> HashSet<std::net::IpAddr> {
 }
 
 async fn discover(inv: &Inventory, from: &str, cabled: &[&str], dialer: FakeDialer) -> Vec<LinkObservation> {
-    let probes = probe_plan(inv, from, Location::Home, &usb4_local(from, cabled), None).unwrap();
+    let probes = probe_plan(inv, from, Location::Home, Some(&usb4_local(from, cabled)), None).unwrap();
     observe(
         Arc::new(dialer),
         resolver(),
@@ -298,7 +298,7 @@ fn the_probe_plan_follows_location_cables_and_target() {
     let inv = inventory();
     let none = HashSet::new();
     let kinds = |location, only| -> Vec<(String, RouteKind)> {
-        probe_plan(&inv, "example-origin", location, &none, only)
+        probe_plan(&inv, "example-origin", location, Some(&none), only)
             .unwrap()
             .into_iter()
             .map(|p| (p.to, p.kind))
@@ -311,7 +311,7 @@ fn the_probe_plan_follows_location_cables_and_target() {
     assert!(away.iter().all(|(_, k)| *k == RouteKind::Tailnet), "{away:?}");
     // Cabled to the target only: USB4 to the target, none to the relay.
     let local = usb4_local("example-origin", &["example-target"]);
-    let plan = probe_plan(&inv, "example-origin", Location::Home, &local, None).unwrap();
+    let plan = probe_plan(&inv, "example-origin", Location::Home, Some(&local), None).unwrap();
     let usb4: Vec<&Probe> = plan.iter().filter(|p| p.kind == RouteKind::Usb4).collect();
     assert_eq!(usb4.len(), 1, "{plan:?}");
     assert_eq!(usb4[0].to, "example-target");
@@ -321,10 +321,17 @@ fn the_probe_plan_follows_location_cables_and_target() {
             .unwrap()
             .peer_ipv4_address
     );
-    let only = probe_plan(&inv, "example-origin", Location::Home, &local, Some("example-target")).unwrap();
+    let only = probe_plan(
+        &inv,
+        "example-origin",
+        Location::Home,
+        Some(&local),
+        Some("example-target"),
+    )
+    .unwrap();
     assert!(only.iter().all(|p| p.to == "example-target"));
-    assert!(probe_plan(&inv, "example-nobody", Location::Home, &none, None).is_err());
-    assert!(probe_plan(&inv, "example-origin", Location::Home, &none, Some("example-nobody")).is_err());
+    assert!(probe_plan(&inv, "example-nobody", Location::Home, None, None).is_err());
+    assert!(probe_plan(&inv, "example-origin", Location::Home, None, Some("example-nobody")).is_err());
 }
 
 // Protects: a host that accepts TCP but never sends a key is recorded down within the timeout,
@@ -410,4 +417,37 @@ async fn a_declared_link_without_its_cable_is_down_without_a_dial() {
         .find(|o| o.to == "example-target" && o.kind == RouteKind::Usb4)
         .unwrap();
     assert_eq!((usb4.state, usb4.key_check), (LinkState::Up, Some(KeyCheck::Match)));
+}
+
+// Protects: "not measured" never reads as "down". With USB4 not measured (`--no-usb4`, or no live USB4
+// interface read, as on a host whose platform snapshot fails), a declared peer link gets no observation
+// at all, so one such file cannot mark a working cable link-down for the whole merged graph. Also: a
+// `usb4` route on a host names no peer, so it alone does not make a link to that host "declared" from
+// every origin. Detects: treating an empty measurement as "no cable here", and declaring links from
+// route kinds. Positive control: the same peer link, measured with no cable, is recorded down.
+// Needs: nothing. Breadcrumb: probe_plan (`usb4_local: Option`, `declared`).
+#[test]
+fn unmeasured_usb4_records_nothing_and_only_peer_links_declare_a_cable() {
+    let inv = inventory_with_links(
+        r#"[{ "id": "example-cable", "kind": "usb4", "a": "example-origin", "b": "example-target" }]"#,
+    );
+    let unmeasured = probe_plan(&inv, "example-origin", Location::Home, None, None).unwrap();
+    assert!(unmeasured.iter().all(|p| p.kind != RouteKind::Usb4), "{unmeasured:?}");
+
+    let none = HashSet::new();
+    let measured = probe_plan(&inv, "example-origin", Location::Home, Some(&none), None).unwrap();
+    let usb4: Vec<&Probe> = measured.iter().filter(|p| p.kind == RouteKind::Usb4).collect();
+    assert_eq!(usb4.len(), 1, "{measured:?}");
+    assert_eq!(usb4[0].to, "example-target");
+    assert_eq!(usb4[0].absent.as_deref(), Some(NO_CABLE_NOTE));
+
+    // The relay has no peer link to the origin; a usb4 route on it must not declare one.
+    let mut with_route = inventory();
+    let relay = with_route.hosts.iter_mut().find(|h| h.name == "example-relay").unwrap();
+    let mut usb4_route = relay.routes[0].clone();
+    usb4_route.kind = RouteKind::Usb4;
+    usb4_route.address = None;
+    relay.routes.push(usb4_route);
+    let plan = probe_plan(&with_route, "example-origin", Location::Home, Some(&none), None).unwrap();
+    assert!(plan.iter().all(|p| p.kind != RouteKind::Usb4), "{plan:?}");
 }

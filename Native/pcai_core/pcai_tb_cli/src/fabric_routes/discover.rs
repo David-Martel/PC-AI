@@ -255,7 +255,7 @@ pub async fn observe<D: Dialer, R: Resolve>(
             if let Some(why) = probe.absent.clone() {
                 return (i, probe, LinkState::Down, None, None, Some(why));
             }
-            let result = tokio::time::timeout(timeout, probe_one(dialer, resolver, &probe, &host_pins)).await;
+            let result = tokio::time::timeout(timeout, probe_one(dialer, resolver, &probe, &host_pins, timeout)).await;
             let (state, fingerprint, key_check, notes) = match result {
                 Ok(Ok(found)) => (
                     LinkState::Up,
@@ -301,6 +301,7 @@ async fn probe_one<D: Dialer, R: Resolve>(
     resolver: Arc<R>,
     probe: &Probe,
     pins: &HostPins,
+    budget: Duration,
 ) -> Result<HostKeyProbe, String> {
     let addrs = resolver.resolve(probe.address.clone(), probe.port).await;
     if addrs.is_empty() {
@@ -308,7 +309,9 @@ async fn probe_one<D: Dialer, R: Resolve>(
     }
     // Race the first four answers, each started ADDRESS_STAGGER after the previous one. A key that matches
     // the pins wins at once; a mismatching key is kept and returned only when no address matches, so a
-    // stale record pointing at another host cannot hide the right one.
+    // stale record pointing at another host cannot hide the right one. Each attempt ends by nine tenths
+    // of the budget, so a black-holed answer cannot outlast the probe and drop a mismatch already found.
+    let attempts_end = budget.saturating_sub(budget / 10);
     let mut attempts = tokio::task::JoinSet::new();
     for (n, addr) in addrs.into_iter().take(4).enumerate() {
         let dialer = Arc::clone(&dialer);
@@ -316,7 +319,12 @@ async fn probe_one<D: Dialer, R: Resolve>(
         let delay = ADDRESS_STAGGER * u32::try_from(n).unwrap_or(u32::MAX);
         attempts.spawn(async move {
             tokio::time::sleep(delay).await;
-            (n, probe_addr(&*dialer, addr, &pins).await)
+            let left = attempts_end.saturating_sub(delay);
+            let result = match tokio::time::timeout(left, probe_addr(&*dialer, addr, &pins)).await {
+                Ok(r) => r.map_err(|e| e.to_string()),
+                Err(_) => Err(format!("no host key within {} ms from {addr}", left.as_millis())),
+            };
+            (n, result)
         });
     }
     let mut mismatched: Option<(usize, HostKeyProbe)> = None;
@@ -332,7 +340,7 @@ async fn probe_one<D: Dialer, R: Resolve>(
                     mismatched = Some((n, found));
                 }
             }
-            Ok((n, Err(e))) => errors.push((n, e.to_string())),
+            Ok((n, Err(e))) => errors.push((n, e)),
             Err(_) => {}
         }
     }

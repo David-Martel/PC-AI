@@ -131,8 +131,9 @@ pinned, each other key type is asked for in turn before the hop is recorded as a
 
 A name with several addresses (up to four) has them raced inside the one timeout, each started 250 ms after the
 previous one, as `connect` does. A key that matches the pins wins at once. A mismatching key is recorded only when no
-address matches. A black-holed first answer therefore cannot use up the budget, and a stale record that points at
-another host cannot hide the right one.
+address matches. Every attempt ends by nine tenths of the timeout. A black-holed answer therefore cannot use up the
+budget, nor outlast the probe and drop a mismatch that another answer returned. A stale record that points at another
+host cannot hide the right one.
 
 ```powershell
 # On each host, then merge every file on the host that plans

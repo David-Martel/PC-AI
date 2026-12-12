@@ -665,7 +665,8 @@ fn target_pins(pinned: u8) -> BTreeMap<String, HostPins> {
 // inside the one probe budget, and a key that matches the pins wins over an earlier answer with another
 // key. Detects: sequential probing, where a black-holed first answer used up the budget and recorded a
 // working route down, and first-answer-wins, where a stale record pointing at another host hid the right
-// one (codex review of #560 at 3642924d). Positive control: a name whose only address is black-holed is
+// one (codex review of #560 at 3642924d), and a black-holed answer outlasting the probe so that a mismatch
+// another answer already returned was lost and the hop recorded down. Positive control: a name whose only address is black-holed is
 // still down with the timeout note. Needs: nothing (paused clock). Breadcrumb: discover::probe_one.
 #[tokio::test(start_paused = true)]
 async fn every_address_of_a_name_is_raced_and_the_pinned_key_wins() {
@@ -698,6 +699,12 @@ async fn every_address_of_a_name_is_raced_and_the_pinned_key_wins() {
     assert_eq!(behind_other.key_check, Some(KeyCheck::Match), "{behind_other:#?}");
     let only_other = run(vec![other]).await;
     assert_eq!(only_other.key_check, Some(KeyCheck::Mismatch), "{only_other:#?}");
+    let silent_and_other = run(vec![silent, other]).await;
+    assert_eq!(
+        (silent_and_other.state, silent_and_other.key_check),
+        (LinkState::Up, Some(KeyCheck::Mismatch)),
+        "{silent_and_other:#?}"
+    );
     let only_silent = run(vec![silent]).await;
     assert_eq!(only_silent.state, LinkState::Down);
     assert!(only_silent

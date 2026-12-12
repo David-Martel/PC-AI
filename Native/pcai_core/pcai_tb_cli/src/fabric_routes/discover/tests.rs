@@ -129,8 +129,22 @@ fn usb4_addr(a: &str, b: &str) -> SocketAddr {
     at(&compute_commutative_pairwise_ipv4(a, b).unwrap().peer_ipv4_address)
 }
 
-async fn discover(inv: &Inventory, from: &str, usb4_live: bool, dialer: FakeDialer) -> Vec<LinkObservation> {
-    let probes = probe_plan(inv, from, Location::Home, usb4_live, None).unwrap();
+/// `from`'s own ends of the /30s to `cabled`, as a live USB4 interface would carry them.
+fn usb4_local(from: &str, cabled: &[&str]) -> HashSet<std::net::IpAddr> {
+    cabled
+        .iter()
+        .map(|peer| {
+            compute_commutative_pairwise_ipv4(from, peer)
+                .unwrap()
+                .local_ipv4_address
+                .parse()
+                .unwrap()
+        })
+        .collect()
+}
+
+async fn discover(inv: &Inventory, from: &str, cabled: &[&str], dialer: FakeDialer) -> Vec<LinkObservation> {
+    let probes = probe_plan(inv, from, Location::Home, &usb4_local(from, cabled), None).unwrap();
     observe(
         Arc::new(dialer),
         resolver(),
@@ -144,19 +158,21 @@ async fn discover(inv: &Inventory, from: &str, usb4_live: bool, dialer: FakeDial
 }
 
 // Protects: PC-AI finds a multi-hop path by itself. Discovery on the relay finds its undeclared USB4
-// cable to the target; discovery on the origin finds the target's LAN down. With both files the
-// planner selects the relay (LAN to the relay, then the cable), verified by key on both hops, before
-// the tailnet. Detects: a planner fed only the inventory, which never offers the relay (the red run
-// stubbed `observe` to return nothing: no cable was observed and this test and the two below failed).
-// Positive control: without observations the LAN is selected and no relay is listed. Needs: nothing (fake
-// dialer and resolver). Breadcrumb: discover::probe_plan, discover::observe, Graph::new.
+// cable to the target; discovery on the origin finds the target's LAN down; discovery on the target sees
+// the same cable from its end, with the relay's key. With all three files the planner selects the relay
+// (LAN to the relay, then the cable), verified by key on both hops, before the tailnet. Detects: a
+// planner fed only the inventory, which never offers the relay (the red run stubbed `observe` to return
+// nothing: no cable was observed and this test and the two below failed), and a reverse observation
+// judged against the wrong end's pins. Positive control: without observations the LAN is selected and no
+// relay is listed. Needs: nothing (fake dialer and resolver). Breadcrumb: discover::probe_plan,
+// discover::observe, Graph::new.
 #[tokio::test(start_paused = true)]
 async fn discovery_on_each_host_finds_the_relay_over_an_undeclared_cable() {
     let inv = inventory();
     let on_relay = discover(
         &inv,
         "example-relay",
-        true,
+        &["example-target"],
         FakeDialer {
             keys: HashMap::from([(usb4_addr("example-relay", "example-target"), TARGET_KEY)]),
             ..FakeDialer::default()
@@ -172,20 +188,35 @@ async fn discovery_on_each_host_finds_the_relay_over_an_undeclared_cable() {
     let on_origin = discover(
         &inv,
         "example-origin",
-        false,
+        &[],
         FakeDialer {
             keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY), (at("203.0.113.30"), TARGET_KEY)]),
             ..FakeDialer::default()
         },
     )
     .await;
+    let on_target = discover(
+        &inv,
+        "example-target",
+        &["example-relay"],
+        FakeDialer {
+            keys: HashMap::from([(usb4_addr("example-target", "example-relay"), RELAY_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let back = on_target
+        .iter()
+        .find(|o| o.to == "example-relay" && o.kind == RouteKind::Usb4)
+        .expect("the target probes its end of the cable");
+    assert_eq!((back.state, back.key_check), (LinkState::Up, Some(KeyCheck::Match)));
     let lan = on_origin
         .iter()
         .find(|o| o.to == "example-target" && o.kind == RouteKind::Lan)
         .unwrap();
     assert_eq!(lan.state, LinkState::Down);
 
-    let all: Vec<LinkObservation> = on_relay.into_iter().chain(on_origin).collect();
+    let all: Vec<LinkObservation> = on_relay.into_iter().chain(on_origin).chain(on_target).collect();
     let report = plan_routes(&inv, "example-origin", Location::Home, &all, Some("example-target")).unwrap();
     let t = &report.targets[0];
     let selected = &t.routes[t.selected.expect("a route is selected") - 1];
@@ -212,7 +243,7 @@ async fn a_cable_presenting_another_key_is_a_mismatch_and_is_not_selected() {
     let on_relay = discover(
         &inv,
         "example-relay",
-        true,
+        &["example-target"],
         FakeDialer {
             keys: HashMap::from([(usb4_addr("example-relay", "example-target"), IMPOSTOR_KEY)]),
             ..FakeDialer::default()
@@ -232,7 +263,7 @@ async fn a_cable_presenting_another_key_is_a_mismatch_and_is_not_selected() {
     let on_origin = discover(
         &inv,
         "example-origin",
-        false,
+        &[],
         FakeDialer {
             keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY), (at("203.0.113.30"), TARGET_KEY)]),
             ..FakeDialer::default()
@@ -252,35 +283,43 @@ async fn a_cable_presenting_another_key_is_a_mismatch_and_is_not_selected() {
 }
 
 // Protects: what is probed. Every other host's LAN kinds and tailnet that apply at the location; USB4
-// at the derived pairwise address only when this host has a live USB4 interface; never this host;
-// `--target` narrows the set; an unknown host is refused. Detects: probing home-only LAN names away,
-// or USB4 probes from a host with no cable. Needs: nothing. Breadcrumb: probe_plan.
+// at the derived pairwise address only to a host whose /30 has this host's end on a live USB4
+// interface; never this host; `--target` narrows the set; an unknown host is refused. Detects: probing
+// home-only LAN names away, USB4 probes from a host with no cable, and a USB4 probe to a /30 this host
+// could reach only over a routed or transit path (it would be recorded as a cable). Positive control:
+// the cabled target is probed over USB4 in the same plan. Needs: nothing. Breadcrumb: probe_plan.
 #[test]
 fn the_probe_plan_follows_location_cables_and_target() {
     let inv = inventory();
-    let kinds = |location, usb4_live, only| -> Vec<(String, RouteKind)> {
-        probe_plan(&inv, "example-origin", location, usb4_live, only)
+    let none = HashSet::new();
+    let kinds = |location, only| -> Vec<(String, RouteKind)> {
+        probe_plan(&inv, "example-origin", location, &none, only)
             .unwrap()
             .into_iter()
             .map(|p| (p.to, p.kind))
             .collect()
     };
-    let home = kinds(Location::Home, false, None);
+    let home = kinds(Location::Home, None);
     assert_eq!(home.len(), 4, "{home:?}");
     assert!(!home.iter().any(|(to, _)| to == "example-origin"));
-    let away = kinds(Location::Away, false, None);
+    let away = kinds(Location::Away, None);
     assert!(away.iter().all(|(_, k)| *k == RouteKind::Tailnet), "{away:?}");
-    let cabled = probe_plan(&inv, "example-origin", Location::Home, true, Some("example-target")).unwrap();
-    let usb4 = cabled.iter().find(|p| p.kind == RouteKind::Usb4).expect("usb4 probed");
+    // Cabled to the target only: USB4 to the target, none to the relay.
+    let local = usb4_local("example-origin", &["example-target"]);
+    let plan = probe_plan(&inv, "example-origin", Location::Home, &local, None).unwrap();
+    let usb4: Vec<&Probe> = plan.iter().filter(|p| p.kind == RouteKind::Usb4).collect();
+    assert_eq!(usb4.len(), 1, "{plan:?}");
+    assert_eq!(usb4[0].to, "example-target");
     assert_eq!(
-        usb4.address,
+        usb4[0].address,
         compute_commutative_pairwise_ipv4("example-origin", "example-target")
             .unwrap()
             .peer_ipv4_address
     );
-    assert!(cabled.iter().all(|p| p.to == "example-target"));
-    assert!(probe_plan(&inv, "example-nobody", Location::Home, false, None).is_err());
-    assert!(probe_plan(&inv, "example-origin", Location::Home, false, Some("example-nobody")).is_err());
+    let only = probe_plan(&inv, "example-origin", Location::Home, &local, Some("example-target")).unwrap();
+    assert!(only.iter().all(|p| p.to == "example-target"));
+    assert!(probe_plan(&inv, "example-nobody", Location::Home, &none, None).is_err());
+    assert!(probe_plan(&inv, "example-origin", Location::Home, &none, Some("example-nobody")).is_err());
 }
 
 // Protects: a host that accepts TCP but never sends a key is recorded down within the timeout,
@@ -293,7 +332,7 @@ async fn a_silent_host_is_down_within_the_timeout() {
     let found = discover(
         &inv,
         "example-origin",
-        false,
+        &[],
         FakeDialer {
             keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY)]),
             hang: HashSet::from([at("203.0.113.30")]),

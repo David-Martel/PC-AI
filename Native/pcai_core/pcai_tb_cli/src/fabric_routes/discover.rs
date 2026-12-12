@@ -22,8 +22,8 @@ use crate::inventory::{HostStatus, Inventory, Location, RouteKind};
 use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
 use crate::ssh_connect::{BoxFuture, Dialer};
 use crate::ssh_wire::{host_key_algorithms_for, HostKeyProbe};
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::collections::{BTreeMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -103,9 +103,12 @@ impl HostPins {
 }
 
 /// The probes from `origin` at `location`, sorted by host and kind, each to the target's primary SSH
-/// port (`services.ssh.ports[0]`, else 22) and only over the kinds its `services.ssh.via` allows. USB4
-/// is probed only when `usb4_live` (this host has a live USB4 interface) and the target's own USB4
-/// route, if it declares one, applies at the location.
+/// port (`services.ssh.ports[0]`, else 22) and only over the kinds its `services.ssh.via` allows.
+///
+/// USB4 is probed at the target's end of the pairwise /30 only when this host's end of that /30 is in
+/// `usb4_local`, the addresses on its live USB4 interfaces: a cable to the target puts it there. Without
+/// that check, a /30 reachable over a routed or transit path would be recorded as a cable. The target's
+/// own USB4 route, if it declares one, must also apply at the location.
 ///
 /// # Errors
 /// [`PlanError::UnknownHost`] when `origin` or `only` is not in the inventory.
@@ -113,7 +116,7 @@ pub fn probe_plan(
     inv: &Inventory,
     origin: &str,
     location: Location,
-    usb4_live: bool,
+    usb4_local: &HashSet<IpAddr>,
     only: Option<&str>,
 ) -> Result<Vec<Probe>, PlanError> {
     let origin = inv
@@ -157,8 +160,13 @@ pub fn probe_plan(
         }
         let usb4_declared: Vec<_> = host.routes.iter().filter(|r| r.kind == RouteKind::Usb4).collect();
         let usb4_applies = usb4_declared.is_empty() || usb4_declared.iter().any(|r| applies(&r.locations, location));
-        if usb4_live && usb4_applies && allowed(RouteKind::Usb4) {
-            if let Ok(pair) = compute_commutative_pairwise_ipv4(&origin, &to) {
+        if usb4_applies && allowed(RouteKind::Usb4) {
+            let pair = compute_commutative_pairwise_ipv4(&origin, &to).ok();
+            let cabled = pair
+                .as_ref()
+                .and_then(|p| p.local_ipv4_address.parse::<IpAddr>().ok())
+                .is_some_and(|local| usb4_local.contains(&local));
+            if let (Some(pair), true) = (pair, cabled) {
                 out.push(Probe {
                     to: to.clone(),
                     kind: RouteKind::Usb4,

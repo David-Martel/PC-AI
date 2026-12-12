@@ -87,8 +87,8 @@ fn parse(args: &[String]) -> Result<Option<Args>, String> {
 pub const DISCOVER_USAGE: &str = "USAGE: pcai-tb fabric discover [OPTIONS]
   Probes every other inventory host from this one and prints a pcai.fabric-links/1 file for
   `fabric routes --links`. Each LAN-kind and tailnet route that applies at the location is probed at its
-  address; USB4 is probed at the pairwise /30 address of a cable between the two hosts when this host has
-  a live USB4 interface, so a cable no inventory entry declares is found too. A probe reads the SSH host
+  address. USB4 is probed at the other end of the pairwise /30 of the two hosts when this host's end is on
+  one of its live USB4 interfaces, so a cable no inventory entry declares is found too. A probe reads the SSH host
   key over TCP (no ssh client, no login) and is `up` only when a key arrived within --timeout-ms. The key
   is judged against the host's hostKeyFingerprints, else the known_hosts pins for its alias.
   Run it on every host and pass every file to `fabric routes`: a relay is only offered where the relay's
@@ -212,8 +212,13 @@ pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Wr
         );
         return EXIT_USAGE;
     };
-    let usb4_live = parsed.usb4 && !live_usb4_interfaces().is_empty();
-    let probes = match probe_plan(&inv, &origin, parsed.location, usb4_live, parsed.target.as_deref()) {
+    // This host's addresses on live USB4 interfaces: a USB4 probe needs its end of the /30 here.
+    let usb4_local: std::collections::HashSet<std::net::IpAddr> = if parsed.usb4 {
+        live_usb4_interfaces().into_iter().flat_map(|i| i.addresses).collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let probes = match probe_plan(&inv, &origin, parsed.location, &usb4_local, parsed.target.as_deref()) {
         Ok(p) => p,
         Err(e) => {
             let _ = writeln!(err, "pcai-tb fabric discover: {e}");
@@ -241,9 +246,12 @@ pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Wr
         .collect();
     let _ = writeln!(
         err,
-        "pcai-tb fabric discover: {} probes from {origin} (usb4 {})",
+        "pcai-tb fabric discover: {} probes from {origin} ({} over cabled USB4)",
         probes.len(),
-        if usb4_live { "on" } else { "off" }
+        probes
+            .iter()
+            .filter(|p| p.kind == crate::inventory::RouteKind::Usb4)
+            .count()
     );
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let links = observe(

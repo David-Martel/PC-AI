@@ -107,9 +107,11 @@ Files larger than 1 MiB or with another schema are refused (exit 1).
 inventory host that is not `retiring`:
 
 - each `lan`, `lan10g`, `iot` and `tailnet` route that applies at `--location`, at the route's address;
-- USB4, when this host has a live USB4 interface, at the target's end of the pairwise /30 the two hosts derive from
-  their names (`pcai-tb identity`). The probe does not need a `peerLinks` entry, so a cable nobody declared is found and
-  `fabric routes` reports it under `linkDrift`. A target whose own `usb4` routes all name other locations is skipped.
+- USB4, at the target's end of the pairwise /30 the two hosts derive from their names (`pcai-tb identity`), when this
+  host's end of that /30 is on one of its live USB4 interfaces. That address is there only when the cable is, so a /30
+  reachable over a routed or transit path is not mistaken for a cable. The probe does not need a `peerLinks` entry, so
+  a cable nobody declared is found and `fabric routes` reports it under `linkDrift`. A target whose own `usb4` routes
+  all name other locations is skipped.
 
 A probe opens TCP to the SSH port and reads the host key, with the same code `pcai-tb connect` uses; it never runs the
 ssh client and never logs in. The hop is `up` when a key arrived within `--timeout-ms` (default 3000) and `down`

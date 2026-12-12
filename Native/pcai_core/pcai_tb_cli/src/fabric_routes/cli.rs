@@ -251,7 +251,7 @@ pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Wr
         probes.len(),
         probes
             .iter()
-            .filter(|p| p.kind == crate::inventory::RouteKind::Usb4)
+            .filter(|p| p.kind == crate::inventory::RouteKind::Usb4 && p.absent.is_none())
             .count()
     );
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);

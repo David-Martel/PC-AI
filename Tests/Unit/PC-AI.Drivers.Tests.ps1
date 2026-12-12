@@ -1452,9 +1452,9 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
             $res.Adapters[0].ifIndex | Should -Be 95
             $res.Adapters[0].WmiIndex | Should -Be 28
             $res.LocalAddresses.Count | Should -Be 1
-            $res.LocalAddresses[0].IPAddress | Should -Be '203.0.113.1'
+            $res.LocalAddresses[0].IPAddress | Should -Be '169.254.100.1'
             $res.Neighbors.Count | Should -Be 1
-            $res.Neighbors[0].IPAddress | Should -Be '203.0.113.2'
+            $res.Neighbors[0].IPAddress | Should -Be '169.254.100.2'
             $res.Usb4Topology.Count | Should -Be 1
             $res.Usb4Topology[0].Role | Should -Be 'HostRouter'
         }

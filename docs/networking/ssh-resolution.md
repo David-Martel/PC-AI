@@ -69,6 +69,13 @@ it that way.
 
 1. **USB4**, for each USB4/Thunderbolt interface that is Up now
    ([`usb4_candidates`](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs)):
+   - the peer's end of the pairwise IPv4 /30 that both hosts derive from their names
+     ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)), but only on the interface that holds
+     this host's end of it, and only when the OS would send to the peer's end from this host's end (the
+     same egress proof as the ULAs). Holding the address is not enough, because a more specific LAN or VPN
+     route could carry the peer's end elsewhere, and the dial names only the destination. It comes first because a cable that carries only IPv4 fails every
+     IPv6 attempt. This host's name is the OS host name matched against the registry, as `ssh-config` and
+     the handshake derive it;
    - the peer's registry short link-local `fe80::d700:<nodeIdHex>` and its SHA-256-derived
      `fe80::d700:<h0>:<h1>:<h2>` ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)),
      each scoped to the interface's **current** index. ssh would reject a zone by name

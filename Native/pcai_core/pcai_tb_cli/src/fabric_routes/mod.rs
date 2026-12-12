@@ -377,10 +377,17 @@ impl<'a> Graph<'a> {
             if via == origin || via == target {
                 continue;
             }
-            let Some((first_key, first)) = self
+            // The best first hop that nothing rules out, else the best one (reported with its reason).
+            let firsts: Vec<_> = self
                 .direct_hops(origin, &via, false)
                 .into_iter()
-                .find(|(_, h)| !matches!(h.kind, RouteKind::Tailnet | RouteKind::CloudflareTunnel))
+                .filter(|(_, h)| !matches!(h.kind, RouteKind::Tailnet | RouteKind::CloudflareTunnel))
+                .collect();
+            let Some((first_key, first)) = firsts
+                .iter()
+                .find(|(_, h)| self.hop_viable(h))
+                .or_else(|| firsts.first())
+                .cloned()
             else {
                 continue;
             };
@@ -404,24 +411,31 @@ impl<'a> Graph<'a> {
             }
             let firsts = self.direct_hops(origin, &via, true);
             let seconds = self.direct_hops(&via, target, true);
-            let mut best: Option<(RankKey, Vec<Hop>)> = None;
+            // One route per relay: the best pair of hops that nothing rules out, else the best pair
+            // (listed with its reason). A down USB4 first hop must not hide a working LAN first hop.
+            let mut best: Option<(bool, RankKey, Vec<Hop>)> = None;
             for (fk, first) in &firsts {
                 for (sk, second) in &seconds {
                     if first.kind != RouteKind::Usb4 && second.kind != RouteKind::Usb4 {
                         continue;
                     }
+                    let blocked = !(self.hop_viable(first) && self.hop_viable(second));
                     let key = (jump_pos, sk.0, fk.0, via.clone());
-                    if best.as_ref().is_none_or(|(k, _)| key < *k) {
-                        best = Some((key, vec![first.clone(), second.clone()]));
+                    if best.as_ref().is_none_or(|(b, k, _)| (blocked, &key) < (*b, k)) {
+                        best = Some((blocked, key, vec![first.clone(), second.clone()]));
                     }
                 }
             }
-            if let Some(b) = best {
-                out.push(b);
+            if let Some((_, key, hops)) = best {
+                out.push((key, hops));
             }
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
+    }
+
+    fn hop_viable(&self, hop: &Hop) -> bool {
+        self.hop_status(hop).0 == RouteStatus::Viable
     }
 
     /// Status of a hop from the observations: down wins over everything, then a key mismatch.

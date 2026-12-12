@@ -49,6 +49,10 @@ For each target:
     Each hop of an inferred relay is USB4 or a LAN kind. A relay built only from LAN or tailnet hops is never better
     than the origin's own LAN or tailnet path, so it is not listed.
 
+  Each relay host gives one route: the best-ranked pair of hops that no observation rules out, or, when every pair is
+  ruled out, the best-ranked pair with its reason. A stale USB4 link to the relay therefore does not hide a working
+  LAN-then-USB4 path through it.
+
 A USB4 hop carries no address. The connector finds it on the live link at connect time: link-local, ULA, or the
 pairwise /30 that both ends derive from the two host names (see `compute_commutative_pairwise_ipv4` in `identity.rs`).
 No real address is stored anywhere in the repository.

@@ -317,3 +317,37 @@ fn a_reasoned_tailnet_first_route_outranks_the_lan_and_an_unreasoned_one_does_no
     tailnet.tailnet_first_reason = Some("roams between sites".into());
     assert_eq!(classes(&inv), ["tailnet", "lan", "relay"]);
 }
+
+// Protects: a relay whose best-ranked first hop is observed down is still offered over its next
+// first hop (here the LAN) when that one works. Detects: a planner that keeps only the best-ranked
+// pair of hops per relay, so a stale USB4 link to the relay hides a working LAN-then-USB4 relay
+// (seen on real data: a declared but uncabled USB4 link to the relay marked the whole relay down).
+// Positive control: without the observation the USB4 first hop is used. Needs: nothing.
+// Breadcrumb: Graph::relay_routes, Graph::hop_viable.
+#[test]
+fn a_down_usb4_first_hop_falls_back_to_the_lan_first_hop_of_the_same_relay() {
+    let inv = inventory(r#", { "id": "origin-relay", "kind": "usb4", "a": "example-origin", "b": "example-relay" }"#);
+    let relay_of = |report: &RoutesReport| -> RankedRoute {
+        target(report, "example-target")
+            .routes
+            .iter()
+            .find(|r| r.class == "relay")
+            .cloned()
+            .expect("a relay is listed")
+    };
+    let report = plan_routes(&inv, "example-origin", Location::Home, &[], Some("example-target")).unwrap();
+    assert_eq!(relay_of(&report).hops[0].kind, RouteKind::Usb4);
+
+    let down = [obs(
+        "example-origin",
+        "example-relay",
+        RouteKind::Usb4,
+        LinkState::Down,
+        None,
+    )];
+    let report = plan_routes(&inv, "example-origin", Location::Home, &down, Some("example-target")).unwrap();
+    let relay = relay_of(&report);
+    assert_eq!(relay.status, RouteStatus::Viable, "{relay:#?}");
+    assert_eq!(relay.hops[0].kind, RouteKind::Lan);
+    assert_eq!(relay.hops[1].kind, RouteKind::Usb4);
+}

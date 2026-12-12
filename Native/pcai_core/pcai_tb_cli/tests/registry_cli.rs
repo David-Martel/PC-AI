@@ -476,7 +476,7 @@ fn cli_vnv_subcommand_emits_vigil_hil_device_evidence() {
         {
             "subnet": "10.254.253.0/30",
             "gatewayHost": "dtm-p1gen9",
-            "gatewayIpv4": "192.168.50.90",
+            "gatewayIpv4": "192.0.2.6",
             "role": "local-gw-fixture"
         }
     ]);

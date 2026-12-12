@@ -1391,10 +1391,10 @@ mod tests {
             known: true,
             port: 22,
             link_locals: vec![
-                (ll("fe80::d700:9"), CandidateSource::Usb4ShortLinkLocal),
-                (ll("fe80::d700:c546:83ee:7cdf"), CandidateSource::Usb4HashLinkLocal),
+                (ll("fe80::5e:53:1"), CandidateSource::Usb4ShortLinkLocal),
+                (ll("fe80::5e:53:3"), CandidateSource::Usb4HashLinkLocal),
             ],
-            ulas: vec![ll("fd00:7462:7032::9")],
+            ulas: vec![ll("fd00:db8:1::1")],
         }
     }
 
@@ -1403,7 +1403,7 @@ mod tests {
             index,
             guid: guid.to_string(),
             alias: format!("Ethernet {index}"),
-            addresses: vec![IpAddr::V6(ll("fe80::d700:c2")), IpAddr::V6(ll("fd00:7462:7032::c2"))],
+            addresses: vec![IpAddr::V6(ll("fe80::5e:53:4")), IpAddr::V6(ll("fd00:db8:1::8"))],
             neighbors: neighbors.iter().map(|n| ll(n)).collect(),
         }
     }
@@ -1422,9 +1422,7 @@ mod tests {
     // Breadcrumb: src/ssh_connect.rs usb4_candidates.
     #[test]
     fn replug_moves_link_local_candidates_to_the_new_interface_index() {
-        let before = usb4_candidates(&gen9(), &[usb4(6, "old-guid", &["fe80::fe1f:b2ff:fe29:eb8a"])], &|_| {
-            None
-        });
+        let before = usb4_candidates(&gen9(), &[usb4(6, "old-guid", &["fe80::5e:53:5"])], &|_| None);
         assert!(before.iter().all(|c| scope_of(c) == 6));
         assert_eq!(before[0].source, CandidateSource::Usb4ShortLinkLocal);
         assert_eq!(before[1].source, CandidateSource::Usb4HashLinkLocal);
@@ -1448,7 +1446,7 @@ mod tests {
     #[test]
     fn ula_requires_egress_proof_over_a_live_usb4_interface() {
         let ifaces = [usb4(6, "g", &[])];
-        let via_usb4 = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("fd00:7462:7032::c2"))));
+        let via_usb4 = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("fd00:db8:1::8"))));
         assert!(via_usb4.iter().any(|c| c.source == CandidateSource::Usb4Ula));
         let via_lan = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("2001:db8::5"))));
         assert!(!via_lan.iter().any(|c| c.source == CandidateSource::Usb4Ula));
@@ -1550,7 +1548,7 @@ mod tests {
     #[test]
     fn hint_is_dropped_when_the_interface_instance_changes() {
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
-        let h = hint(Some("old-guid"), Some(6), "fe80::d700:9", PathClass::Usb4);
+        let h = hint(Some("old-guid"), Some(6), "fe80::5e:53:1", PathClass::Usb4);
         let (c, s) = hint_candidate(&h, 22, &all, &[usb4(6, "old-guid", &[])], &[]);
         assert_eq!(s, HintStatus::Used);
         assert_eq!(scope_of(&c.unwrap()), 6);
@@ -1565,7 +1563,7 @@ mod tests {
         let (_, s) = hint_candidate(&h, 2222, &all, &[usb4(6, "old-guid", &[])], &[]);
         assert_eq!(s, HintStatus::DroppedPortChanged);
         // A tailnet fallback hint is not tried first once a USB4 link is live again.
-        let ts = hint(None, None, "100.64.0.9", PathClass::Tailnet);
+        let ts = hint(None, None, "198.51.100.2", PathClass::Tailnet);
         let (c, s) = hint_candidate(&ts, 22, &all, &[usb4(6, "old-guid", &[])], &[]);
         assert!(c.is_none());
         assert_eq!(s, HintStatus::SkippedUsb4Available);
@@ -1584,7 +1582,7 @@ mod tests {
     #[test]
     fn usb4_ula_hint_requires_this_runs_egress_proof() {
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
-        let mut h = hint(Some("g"), Some(6), "fd00:7462:7032::9", PathClass::Usb4);
+        let mut h = hint(Some("g"), Some(6), "fd00:db8:1::1", PathClass::Usb4);
         h.source = CandidateSource::Usb4Ula;
         let ifaces = [usb4(6, "g", &[])];
         // Egress proof failed: usb4_candidates built only the link-locals.
@@ -1593,10 +1591,10 @@ mod tests {
         assert!(c.is_none(), "{c:?}");
         assert_eq!(s, HintStatus::DroppedEgressUnproven);
         // Egress proof passed: the hint is the proven candidate, moved first.
-        let proven = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("fd00:7462:7032::c2"))));
+        let proven = usb4_candidates(&gen9(), &ifaces, &|_| Some(IpAddr::V6(ll("fd00:db8:1::8"))));
         let (c, s) = hint_candidate(&h, 22, &all, &ifaces, &proven);
         assert_eq!(s, HintStatus::Used);
-        assert_eq!(c.unwrap().addr.ip(), IpAddr::V6(ll("fd00:7462:7032::9")));
+        assert_eq!(c.unwrap().addr.ip(), IpAddr::V6(ll("fd00:db8:1::1")));
     }
 
     // Protects: hints round-trip and a drop removes only that host. Detects: a corrupt or shared
@@ -1605,7 +1603,7 @@ mod tests {
     fn hint_file_round_trips_and_drops_per_host() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("hints.json");
-        let h = hint(None, None, "100.64.0.9", PathClass::Tailnet);
+        let h = hint(None, None, "198.51.100.2", PathClass::Tailnet);
         write_hint(&path, "dtm-p1gen9", Some(&h)).unwrap();
         write_hint(&path, "dtm-work", Some(&h)).unwrap();
         assert_eq!(read_hint(&path, "DTM-P1GEN9"), Some(h.clone()));
@@ -1727,12 +1725,12 @@ mod tests {
             probe_ms: 20,
             key: Some(crate::ssh_wire::tests::ed25519_blob(66)),
         };
-        let dialer = FakeDialer::new(&[("[fe80::d700:9%6]:22", wrong), ("[2001:db8::9]:22", good(10, 30))]);
+        let dialer = FakeDialer::new(&[("[fe80::5e:53:1%6]:22", wrong), ("[2001:db8::9]:22", good(10, 30))]);
         let win = race(
             dialer.clone(),
             vec![
                 cand(
-                    "[fe80::d700:9%6]:22",
+                    "[fe80::5e:53:1%6]:22",
                     PathClass::Usb4,
                     CandidateSource::Usb4ShortLinkLocal,
                 ),
@@ -1763,7 +1761,7 @@ mod tests {
     async fn dead_lan_aaaa_loses_the_race_to_a_live_address() {
         let dialer = FakeDialer::new(&[
             (
-                "[2600:1702:7220:fb52::9]:22",
+                "[2001:db8:100:1::9]:22",
                 Behaviour {
                     connect: Conn::Hang,
                     probe_ms: 0,
@@ -1778,7 +1776,7 @@ mod tests {
             Vec::new(),
             vec![Box::pin(async {
                 vec![
-                    cand("[2600:1702:7220:fb52::9]:22", PathClass::Lan, CandidateSource::LanDns),
+                    cand("[2001:db8:100:1::9]:22", PathClass::Lan, CandidateSource::LanDns),
                     cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns),
                 ]
             })],
@@ -1804,11 +1802,11 @@ mod tests {
     // preferring LAN/tailnet over a working USB4 link. Needs: nothing. Breadcrumb: race.
     #[tokio::test(start_paused = true)]
     async fn usb4_link_local_is_preferred_when_it_connects() {
-        let dialer = FakeDialer::new(&[("[fe80::d700:9%23]:22", good(40, 100)), ("192.0.2.9:22", good(1, 1))]);
+        let dialer = FakeDialer::new(&[("[fe80::5e:53:1%23]:22", good(40, 100)), ("192.0.2.9:22", good(1, 1))]);
         let win = race(
             dialer.clone(),
             vec![cand(
-                "[fe80::d700:9%23]:22",
+                "[fe80::5e:53:1%23]:22",
                 PathClass::Usb4,
                 CandidateSource::Usb4ShortLinkLocal,
             )],
@@ -1853,32 +1851,32 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn slow_verification_is_hedged_by_a_second_path() {
         let dialer = FakeDialer::new(&[
-            ("[fe80::d700:9%6]:22", good(5, 20_000)),
+            ("[fe80::5e:53:1%6]:22", good(5, 20_000)),
             (
-                "[fe80::d700:c546:83ee:7cdf%6]:22",
+                "[fe80::5e:53:3%6]:22",
                 Behaviour {
                     connect: Conn::Refused(2),
                     probe_ms: 0,
                     key: None,
                 },
             ),
-            ("100.64.0.9:22", good(30, 500)),
+            ("198.51.100.2:22", good(30, 500)),
         ]);
         let started = Instant::now();
         let win = race(
             dialer.clone(),
             vec![
                 cand(
-                    "[fe80::d700:9%6]:22",
+                    "[fe80::5e:53:1%6]:22",
                     PathClass::Usb4,
                     CandidateSource::Usb4ShortLinkLocal,
                 ),
                 cand(
-                    "[fe80::d700:c546:83ee:7cdf%6]:22",
+                    "[fe80::5e:53:3%6]:22",
                     PathClass::Usb4,
                     CandidateSource::Usb4HashLinkLocal,
                 ),
-                cand("100.64.0.9:22", PathClass::Tailnet, CandidateSource::TailnetDns),
+                cand("198.51.100.2:22", PathClass::Tailnet, CandidateSource::TailnetDns),
             ],
             Vec::new(),
             &gen9_pins(),
@@ -1897,9 +1895,9 @@ mod tests {
     // Needs: a fake dialer and paused Tokio clock. Breadcrumb: race.
     #[tokio::test(start_paused = true)]
     async fn stalled_hedge_leaves_time_for_later_candidate() {
-        let primary = "[fe80::d700:9%6]:22";
+        let primary = "[fe80::5e:53:1%6]:22";
         let hedge = "192.0.2.9:22";
-        let fallback = "100.64.0.9:22";
+        let fallback = "198.51.100.2:22";
         let dialer = FakeDialer::new(&[
             (primary, good(5, 60_000)),
             (hedge, good(5, 60_000)),
@@ -1937,9 +1935,9 @@ mod tests {
     // Needs: a fake dialer and paused Tokio clock. Breadcrumb: race.
     #[tokio::test(start_paused = true)]
     async fn retries_shortened_hedge_when_untried_paths_fail() {
-        let primary = "[fe80::d700:9%6]:22";
+        let primary = "[fe80::5e:53:1%6]:22";
         let hedge = "192.0.2.9:22";
-        let fallback = "100.64.0.9:22";
+        let fallback = "198.51.100.2:22";
         let deadline = Duration::from_secs(10);
         let cfg = RaceConfig {
             verify_timeout: deadline,

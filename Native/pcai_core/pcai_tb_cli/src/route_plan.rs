@@ -971,7 +971,7 @@ mod tests {
     }
 
     // Protects: deterministic addressing agrees with what `register` already applied on the
-    // NUC (172.31.255.22/30 toward Gen9) and leaves that address unowned. Detects: a
+    // NUC (172.31.240.70/30 toward Gen9) and leaves that address unowned. Detects: a
     // derivation change that would renumber live links, or a rollback that removes state
     // this plan did not create. Needs: the recorded NUC address. Breadcrumb: EdgeAddress.
     #[test]
@@ -983,19 +983,19 @@ mod tests {
             .iter()
             .find(|a| a.kind == RouteActionKind::EdgeAddress && a.interface_index == 19)
             .unwrap();
-        assert_eq!(existing.target, "172.31.255.22/30");
+        assert_eq!(existing.target, "172.31.240.70/30");
         assert!(existing.already_present && existing.apply.is_none() && existing.rollback.is_none());
         assert!(nuc
             .guard
             .iter()
-            .any(|g| g.contains("-IPAddress 172.31.255.22 ") && g.contains("PrefixLength -ne 30")));
+            .any(|g| g.contains("-IPAddress 172.31.240.70 ") && g.contains("PrefixLength -ne 30")));
         let gen9 = host(&plan, "dtm-p1gen9");
         let missing = gen9
             .actions
             .iter()
             .find(|a| a.kind == RouteActionKind::EdgeAddress)
             .unwrap();
-        assert_eq!(missing.target, "172.31.255.21/30");
+        assert_eq!(missing.target, "172.31.240.69/30");
         assert!(!missing.already_present);
         assert!(missing
             .rollback
@@ -1189,12 +1189,12 @@ mod tests {
     #[test]
     fn foreign_pool_address_on_an_endpoint_is_reported() {
         let mut obs = observation();
-        obs.hosts[2].interfaces[0].addresses.push("172.31.252.133".into());
+        obs.hosts[2].interfaces[0].addresses.push("172.31.240.77".into());
         let plan = build_route_plan(&obs, &policy(&["dtm-super-nuc"]), &fleet(), now()).unwrap();
         assert!(plan
             .warnings
             .iter()
-            .any(|w| w.contains("dtm-p1gen9 ifIndex 28 holds pool address 172.31.252.133")));
+            .any(|w| w.contains("dtm-p1gen9 ifIndex 28 holds pool address 172.31.240.77")));
     }
 
     fn chain_interface(

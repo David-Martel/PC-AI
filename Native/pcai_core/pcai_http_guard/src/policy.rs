@@ -124,7 +124,7 @@ impl SecurityPolicy {
     /// let loopback = "127.0.0.1:8080".parse()?;
     /// assert!(SecurityPolicy::new(loopback, &SecurityOptions::default()).is_ok());
     ///
-    /// let lan = "192.168.1.20:8080".parse()?;
+    /// let lan = "192.0.2.1:8080".parse()?;
     /// let refused = SecurityPolicy::new(lan, &SecurityOptions::default());
     /// assert!(matches!(refused, Err(SecurityError::TokenRequired { .. })));
     /// # Ok::<(), std::net::AddrParseError>(())
@@ -331,7 +331,7 @@ mod tests {
         for address in [
             "0.0.0.0:80",
             "[::]:80",
-            "192.168.1.20:80",
+            "192.0.2.1:80",
             "[2001:db8::1]:80",
             "[fe80::1%3]:80",
         ] {
@@ -399,11 +399,11 @@ mod tests {
     // what to do, or that echoes the token.
     #[test]
     fn token_required_message_names_the_remedy() {
-        let message = SecurityPolicy::new(bind("192.168.1.20:80"), &options(None))
+        let message = SecurityPolicy::new(bind("192.0.2.1:80"), &options(None))
             .expect_err("refused")
             .to_string();
         assert!(
-            message.contains("192.168.1.20:80") && message.contains("token"),
+            message.contains("192.0.2.1:80") && message.contains("token"),
             "{message}"
         );
     }

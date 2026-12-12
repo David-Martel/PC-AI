@@ -381,7 +381,7 @@ fn gather_candidates_for_adapter(
         }
     }
 
-    // 1b. Active /30 Point-to-Point Peer IPv4 (e.g. 10.254.253.1/30 <-> 10.254.253.2/30)
+    // 1b. Active /30 Point-to-Point Peer IPv4 (e.g. 192.0.2.3/30 <-> 192.0.2.4/30)
     for addr in &adapter.addresses {
         if addr.address_family == "IPv4" && addr.prefix_length == 30 {
             if let Some(peer_v4) = peer_ipv4_in_slash30(&addr.address) {
@@ -729,14 +729,14 @@ mod tests {
     #[test]
     fn repair_discovery_requires_a_link_local_target_on_the_exact_adapter() {
         for (target, interface_index, expected) in [
-            ("fd00:7462:7032::9", 40, false),
-            ("fd00:7462:7032::9%40", 40, false),
+            ("fd00:db8:1::1", 40, false),
+            ("fd00:db8:1::1%40", 40, false),
             ("169.254.17.6", 40, false),
-            ("fe80::d700:9", 40, false),
-            ("fe80::d700:9%0", 40, false),
-            ("fe80::d700:9%22", 40, false),
-            ("fe80::d700:9%40", 40, true),
-            ("[fe80::d700:9%22]", 22, true),
+            ("fe80::5e:53:1", 40, false),
+            ("fe80::5e:53:1%0", 40, false),
+            ("fe80::5e:53:1%22", 40, false),
+            ("fe80::5e:53:1%40", 40, true),
+            ("[fe80::5e:53:1%22]", 22, true),
         ] {
             assert_eq!(
                 repair_probe_has_interface_scope(target, interface_index),
@@ -920,14 +920,14 @@ mod tests {
 
     #[test]
     fn test_parse_sockaddr_with_scope_and_slash30_peer() {
-        let sa_v4 = parse_sockaddr_with_scope("10.254.253.2", 22).expect("IPv4");
+        let sa_v4 = parse_sockaddr_with_scope("192.0.2.4", 22).expect("IPv4");
         assert!(sa_v4.is_ipv4());
         assert_eq!(sa_v4.port(), 22);
 
-        let sa_ula = parse_sockaddr_with_scope("fd00:7462:7032::9", 22).expect("ULA");
+        let sa_ula = parse_sockaddr_with_scope("fd00:db8:1::1", 22).expect("ULA");
         assert!(sa_ula.is_ipv6());
 
-        let sa_scoped = parse_sockaddr_with_scope("fe80::d700:9%19", 22).expect("Scoped LLA");
+        let sa_scoped = parse_sockaddr_with_scope("fe80::5e:53:1%19", 22).expect("Scoped LLA");
         match sa_scoped {
             SocketAddr::V6(v6) => assert_eq!(v6.scope_id(), 19),
             _ => panic!("expected SocketAddr::V6"),
@@ -939,12 +939,12 @@ mod tests {
             _ => panic!("expected SocketAddr::V6"),
         }
 
-        assert!(parse_sockaddr_with_scope("fe80::d700:9%0", 22).is_none());
-        assert!(parse_sockaddr_with_scope("fe80::d700:9%", 22).is_none());
-        assert!(parse_sockaddr_with_scope("fe80::d700:9%nonexistent_if_999999", 22).is_none());
+        assert!(parse_sockaddr_with_scope("fe80::5e:53:1%0", 22).is_none());
+        assert!(parse_sockaddr_with_scope("fe80::5e:53:1%", 22).is_none());
+        assert!(parse_sockaddr_with_scope("fe80::5e:53:1%nonexistent_if_999999", 22).is_none());
 
-        assert_eq!(peer_ipv4_in_slash30("10.254.253.1").as_deref(), Some("10.254.253.2"));
-        assert_eq!(peer_ipv4_in_slash30("10.254.253.2").as_deref(), Some("10.254.253.1"));
+        assert_eq!(peer_ipv4_in_slash30("192.0.2.3").as_deref(), Some("192.0.2.4"));
+        assert_eq!(peer_ipv4_in_slash30("192.0.2.4").as_deref(), Some("192.0.2.3"));
         assert_eq!(peer_ipv4_in_slash30("10.254.253.0"), None);
         assert_eq!(peer_ipv4_in_slash30("10.254.253.3"), None);
     }

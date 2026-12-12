@@ -81,6 +81,7 @@ pcai-tb vnv --output vnv-evidence.json --compact
 pcai-tb route-plan --input observation.json --policy route-policy.json
 pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19
 pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
+pcai-tb connect example-target --via example-relay -v  # after direct usb4/lan, before the tailnet: through a fleet host
 pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
 pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
 pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.json   # pcai.fleet-inventory/1
@@ -93,7 +94,9 @@ pcai-tb fabric discover --location home --out links.json   # probes the network 
 `connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
 LAN DNS and tailnet DNS, an RFC 8305 race, and a host-key check against `known_hosts` before ssh gets the stream. They
 are described in [fleet SSH resolution](../../../docs/networking/ssh-resolution.md); their test review register is
-[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json).
+[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json). `connect --via` adds a relay path class (through another
+fleet host, over its USB4 link or the LAN), described in [relays](../../../docs/networking/ssh-relays.md) with the
+register [tests/ssh-relay-review.json](tests/ssh-relay-review.json).
 
 `inventory` is the single fleet host table that `connect`, `ssh-config` and the launchers will read in later changes: per-host
 names, host-key identity, ordered routes (USB4, LAN, 10 GbE LAN, IoT, tailnet, jump, Cloudflare tunnel) with locations and

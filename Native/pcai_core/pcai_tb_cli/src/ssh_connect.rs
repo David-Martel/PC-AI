@@ -22,9 +22,13 @@
 //! stderr and the candidate is discarded. ssh itself then authenticates the host with
 //! `StrictHostKeyChecking yes`; the probe only selects the path.
 
-use crate::identity::{resolve_peer_identity, ThunderboltPeerIdentity};
+use crate::identity::{load_peer_registry_checked, resolve_peer_identity, ThunderboltPeerIdentity};
 use crate::known_hosts::{
     default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
+};
+use crate::ssh_relay::{
+    contain_relay_children, hand_over, phase_plan, relay_command, relay_depth_reached, select_route, Budgets, Phase,
+    RelayAttempt, RelayPassthrough, RelayPlan, RelaySpec, Selected, SshRelayLauncher,
 };
 use crate::ssh_wire::{host_key_algorithms_for, probe_host_key, HostKeyProbe, ProbeError};
 use serde::{Deserialize, Serialize};
@@ -1050,6 +1054,16 @@ pub struct ConnectArgs {
     pub lan_domain: String,
     pub tailnet_domain: String,
     pub race: RaceConfig,
+    /// Relays to try after the direct USB4 and LAN paths and before the tailnet (`--via`).
+    pub via: Vec<RelaySpec>,
+    /// Budget of a direct phase that is followed by relays.
+    pub direct_budget: Duration,
+    /// Budget of each relay.
+    pub relay_timeout: Duration,
+    /// The ssh client that runs relay tunnels.
+    pub ssh_program: PathBuf,
+    /// `--location away`: the tailnet before the relays (owner route order away from home).
+    pub away: bool,
 }
 
 /// Usage for `connect`; printed to stderr so stdout stays an SSH stream.
@@ -1068,6 +1082,14 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
                              uses a shorter timeout while other candidates are waiting)
   --deadline-ms <ms>         Whole selection budget (default 50000); keep below ssh ConnectTimeout
   --stagger-ms <ms>          RFC 8305 connection attempt delay (default 250)
+  --via <relay>[:usb4|:lan]  After direct usb4/lan and before the tailnet, reach the host through this fleet host
+                             (repeatable, tried in order). usb4 (default): the relay dials the pairwise /30 of its
+                             USB4 link to the host; lan: the host's LAN name. The relay's own first hop is
+                             direct usb4/lan only. Ignored inside a relay hop (one hop deep).
+  --direct-budget-ms <ms>    With --via: time for the direct usb4/lan race (default 15000)
+  --relay-timeout-ms <ms>    With --via: time for each relay, including its host-key probe (default 15000)
+  --ssh-program <path>       ssh client for relay tunnels (default: ssh on PATH)
+  --location home|away       With --via: home (default) tries relays before the tailnet, away after it
   --resolve-only             Print the verified path as JSON instead of relaying
   -v                         Diagnostics on stderr";
 
@@ -1091,6 +1113,11 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         lan_domain: DEFAULT_LAN_DOMAIN.to_string(),
         tailnet_domain: DEFAULT_TAILNET_DOMAIN.to_string(),
         race: RaceConfig::default(),
+        via: Vec::new(),
+        direct_budget: Duration::from_millis(15_000),
+        relay_timeout: Duration::from_millis(15_000),
+        ssh_program: PathBuf::from("ssh"),
+        away: false,
     };
     let mut i = 0;
     let mut verify_explicit = false;
@@ -1147,6 +1174,22 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             }
             "--deadline-ms" => parsed.race.deadline = millis(value(&mut i, flag)?, flag)?,
             "--stagger-ms" => parsed.race.stagger = millis(value(&mut i, flag)?, flag)?,
+            "--via" => {
+                let spec = RelaySpec::parse(&value(&mut i, flag)?)?;
+                if !parsed.via.contains(&spec) {
+                    parsed.via.push(spec);
+                }
+            }
+            "--direct-budget-ms" => parsed.direct_budget = millis(value(&mut i, flag)?, flag)?,
+            "--relay-timeout-ms" => parsed.relay_timeout = millis(value(&mut i, flag)?, flag)?,
+            "--ssh-program" => parsed.ssh_program = PathBuf::from(value(&mut i, flag)?),
+            "--location" => {
+                parsed.away = match value(&mut i, flag)?.to_ascii_lowercase().as_str() {
+                    "home" => false,
+                    "away" => true,
+                    other => anyhow::bail!("--location must be home or away, not '{other}'"),
+                }
+            }
             "--resolve-only" => parsed.resolve_only = true,
             "-v" | "--verbose" => parsed.verbose = true,
             other if other.starts_with('-') => anyhow::bail!("unknown connect option '{other}'"),
@@ -1192,6 +1235,12 @@ pub struct ResolveReport {
     pub total_ms: u64,
     pub error: Option<String>,
     pub attempts: Vec<AttemptRecord>,
+    /// The relay that carried the session (--via), when one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<RelayAttempt>,
+    /// Every relay tried, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub relay_attempts: Vec<RelayAttempt>,
 }
 
 /// Runs `pcai-tb connect`. On success with relaying this never returns.
@@ -1226,13 +1275,13 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         )
     });
 
+    let depth_reached = relay_depth_reached();
+    if depth_reached && !args.via.is_empty() {
+        diag.verbose(|| "inside a relay's first hop: --via ignored (relays are one hop deep)".to_string());
+    }
+    let phases = phase_plan(&args.paths, &args.via, depth_reached, args.away);
     let interfaces = if args.paths.contains(&PathClass::Usb4) {
         live_usb4_interfaces()
-    } else {
-        Vec::new()
-    };
-    let mut initial = if args.paths.contains(&PathClass::Usb4) {
-        usb4_candidates(&target, &interfaces, &os_egress_source)
     } else {
         Vec::new()
     };
@@ -1242,50 +1291,149 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         args.hint_file.clone().or_else(default_hint_file)
     };
     let key = hint_key(&target.canonical, &args.paths);
+    let hint = hint_path.as_deref().and_then(|p| read_hint(p, &key));
     let mut hint_status = HintStatus::None;
     let mut hinted_addr = None;
-    if let Some(path) = &hint_path {
-        if let Some(hint) = read_hint(path, &key) {
-            let (cand, status) = hint_candidate(&hint, port, &args.paths, &interfaces, &initial);
-            hint_status = status.clone();
-            if let Some(c) = cand {
-                hinted_addr = Some(c.addr);
-                initial.retain(|x| x.addr != c.addr);
-                initial.insert(0, c);
-            } else if !matches!(
-                status,
-                HintStatus::DroppedPathExcluded | HintStatus::SkippedUsb4Available
-            ) {
-                diag.verbose(|| format!("hint dropped: {status:?}"));
-                let _ = write_hint(path, &key, None);
+    // Builds one direct phase's candidates. The hint joins the first phase that allows its class.
+    let candidates_for = |classes: &[PathClass]| -> (Vec<Candidate>, Vec<LateCandidates>) {
+        let mut initial = if classes.contains(&PathClass::Usb4) {
+            usb4_candidates(&target, &interfaces, &os_egress_source)
+        } else {
+            Vec::new()
+        };
+        if let (Some(path), Some(h)) = (&hint_path, &hint) {
+            if hinted_addr.is_none() {
+                let (cand, status) = hint_candidate(h, port, classes, &interfaces, &initial);
+                if status != HintStatus::DroppedPathExcluded || hint_status == HintStatus::None {
+                    hint_status = status.clone();
+                }
+                if let Some(c) = cand {
+                    hinted_addr = Some(c.addr);
+                    initial.retain(|x| x.addr != c.addr);
+                    initial.insert(0, c);
+                } else if !matches!(
+                    status,
+                    HintStatus::DroppedPathExcluded | HintStatus::SkippedUsb4Available
+                ) {
+                    diag.verbose(|| format!("hint dropped: {status:?}"));
+                    let _ = write_hint(path, &key, None);
+                }
             }
         }
-    }
-    let mut late = dns_lookups(
-        Arc::new(SystemResolver),
-        &target.canonical,
-        port,
-        &args.paths,
-        &args.lan_domain,
-        &args.tailnet_domain,
-    );
-    if args.paths.contains(&PathClass::Usb4) {
-        if let Some(w) = wake_and_rescan(target.clone(), interfaces.clone(), Duration::from_millis(600)) {
-            late.push(w);
+        let mut late = dns_lookups(
+            Arc::new(SystemResolver),
+            &target.canonical,
+            port,
+            classes,
+            &args.lan_domain,
+            &args.tailnet_domain,
+        );
+        if classes.contains(&PathClass::Usb4) {
+            if let Some(w) = wake_and_rescan(target.clone(), interfaces.clone(), Duration::from_millis(600)) {
+                late.push(w);
+            }
         }
-    }
-    diag.verbose(|| {
-        format!(
-            "{} usb4 interface(s), {} immediate candidate(s), hint {hint_status:?}",
-            interfaces.len(),
-            initial.len()
-        )
-    });
+        diag.verbose(|| {
+            format!(
+                "phase {classes:?}: {} usb4 interface(s), {} immediate candidate(s)",
+                interfaces.len(),
+                initial.len()
+            )
+        });
+        (initial, late)
+    };
+    let relay_plans: Vec<RelayPlan> = if phases.contains(&Phase::Relays) {
+        let self_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pcai-tb"));
+        let pass = RelayPassthrough {
+            registry: args.registry.clone(),
+            known_hosts: args.known_hosts.clone(),
+            lan_domain: (args.lan_domain != DEFAULT_LAN_DOMAIN).then(|| args.lan_domain.clone()),
+        };
+        // Aliases resolve to the registry name, as the target did, before any address is derived.
+        let known_peers = load_peer_registry_checked(args.registry.as_deref())?
+            .0
+            .map(|r| r.fleet_peers)
+            .unwrap_or_default();
+        args.via
+            .iter()
+            .map(|spec| {
+                let spec = spec.clone().canonicalized(&known_peers);
+                let plan = spec
+                    .target_address(&target.canonical, &args.lan_domain)
+                    .and_then(|address| {
+                        let cmd = relay_command(
+                            &args.ssh_program,
+                            &self_exe,
+                            &spec,
+                            &address,
+                            port,
+                            args.relay_timeout,
+                            &pass,
+                        )?;
+                        Ok((address, cmd))
+                    });
+                (spec, plan)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let budgets = Budgets {
+        total: args.race.deadline,
+        direct: args.direct_budget,
+        per_relay: args.relay_timeout,
+    };
 
-    let outcome = race(Arc::new(TcpDialer), initial, late, &pinned, &args.race, &diag).await;
+    if phases.contains(&Phase::Relays) {
+        contain_relay_children();
+    }
+    let outcome = select_route(
+        Arc::new(TcpDialer),
+        Arc::new(SshRelayLauncher),
+        &phases,
+        candidates_for,
+        relay_plans,
+        &pinned,
+        &args.race,
+        &budgets,
+        &diag,
+    )
+    .await;
+    diag.verbose(|| format!("hint {hint_status:?}"));
     let total_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
     match outcome {
-        Ok(win) => {
+        Ok(Selected::Relay(win)) => {
+            diag.verbose(|| {
+                format!(
+                    "selected relay {} ({:?}) in {total_ms} ms",
+                    win.spec.relay, win.spec.second_hop
+                )
+            });
+            if args.resolve_only {
+                let report = ResolveReport {
+                    schema: "pcai.ssh-resolve/v1",
+                    host: target.canonical,
+                    host_key_alias: alias,
+                    port,
+                    paths: args.paths,
+                    hint: hint_status,
+                    fingerprint: Some(win.probe.fingerprint()),
+                    server_ident: Some(win.probe.server_ident.clone()),
+                    selected: None,
+                    via: win.attempts.last().cloned(),
+                    connect_ms: None,
+                    verify_ms: Some(win.probe_ms),
+                    total_ms,
+                    error: None,
+                    attempts: Vec::new(),
+                    relay_attempts: win.attempts,
+                };
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(());
+            }
+            hand_over(&win.command)
+        }
+        Ok(Selected::Direct(win, relays_tried)) => {
             if let Some(path) = &hint_path {
                 let hint = PathHint {
                     class: win.candidate.class,
@@ -1318,11 +1466,13 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
                     fingerprint: Some(win.probe.fingerprint()),
                     server_ident: Some(win.probe.server_ident.clone()),
                     selected: Some(win.candidate),
+                    via: None,
                     connect_ms: Some(win.connect_ms),
                     verify_ms: Some(win.verify_ms),
                     total_ms,
                     error: None,
                     attempts: win.attempts,
+                    relay_attempts: relays_tried,
                 };
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 return Ok(());
@@ -1333,7 +1483,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         }
         Err(failure) => {
             if let (Some(path), Some(addr)) = (&hint_path, hinted_addr) {
-                if failure.attempts.iter().any(|a| a.candidate.addr == addr) {
+                if failure.direct_attempts().iter().any(|a| a.candidate.addr == addr) {
                     let _ = write_hint(path, &key, None);
                 }
             }
@@ -1346,21 +1496,23 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
                     paths: args.paths.clone(),
                     hint: hint_status,
                     selected: None,
+                    via: None,
                     fingerprint: None,
                     server_ident: None,
                     connect_ms: None,
                     verify_ms: None,
                     total_ms,
-                    error: Some(failure.reason.clone()),
-                    attempts: failure.attempts.clone(),
+                    error: Some(failure.reason()),
+                    attempts: failure.direct_attempts(),
+                    relay_attempts: failure.relays.clone(),
                 };
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
             eprintln!(
                 "pcai-tb connect: no verified path to {} (alias {alias}, port {port}) after {total_ms} ms: {}; {} attempt(s){}",
                 target.canonical,
-                failure.reason,
-                failure.attempts.len(),
+                failure.reason(),
+                failure.direct_attempts().len() + failure.relays.len(),
                 if args.verbose { "" } else { "; rerun with -v for details" }
             );
             if pinned.accepted.is_empty() {

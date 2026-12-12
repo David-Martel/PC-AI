@@ -18,6 +18,7 @@ pub mod platform;
 pub mod route_plan;
 pub mod ssh_config;
 pub mod ssh_connect;
+pub mod ssh_relay;
 pub mod ssh_wire;
 pub mod status_record;
 pub mod stream_preflight;

@@ -35,6 +35,7 @@ pcai-tb ssh-known-hosts --seed                     # plan: which already-trusted
 pcai-tb ssh-known-hosts --seed --apply             # append them (backup: known_hosts.before-pcai-<sha8>)
 pcai-tb ssh-config                                 # print the fragment
 pcai-tb ssh-config --apply --install-include       # write ~/.ssh/config.d/pcai-fleet.conf and the Include
+pcai-tb ssh-config --links <observations.json> --identity-file ~/.ssh/<key>   # with verified relays and the fleet key
 
 # Run
 ssh dtm-p1gen9 hostname                            # any path
@@ -177,6 +178,36 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
     CheckHostIP no
     ConnectTimeout 60
 ```
+
+### Relays and the fleet identity
+
+`--links <file>` (repeatable; `pcai.fabric-links/1` observations, as `pcai-tb fabric discover` writes them) adds
+relays to each host's bare alias. `ssh-config` ranks routes from this host with
+[`fabric routes`](fabric-routes.md) (inventory from `--inventory`, then `PCAI_FLEET_INVENTORY`, then the per-OS
+default). It keeps the relay routes that are viable **and** verified on both hops, in rank order, one per relay host,
+at most `--max-relays` (default 2). Each becomes `--via <relay>:<usb4|lan>` on the `connect` ProxyCommand
+([relays](ssh-relays.md)):
+
+```text
+Host example-target
+    ProxyCommand "…/pcai-tb.exe" connect example-target --port %p --via example-relay:usb4 --registry "…" --known-hosts "…" --deadline-ms 55000
+```
+
+- **Not `ProxyJump`.** `connect` reaches the relay over a direct path only, checks its pinned key, and then checks the
+  target's key on the second hop. `ssh -G` still runs nothing. Relays are one hop deep (a two-hop path); `connect`
+  ignores `--via` inside a relay.
+- **Bare alias only.** `-tb`, `-lan` and `-ts` stay one path class each.
+- **Two relays by default.** The direct race and each relay get 15 s, so two relays leave the tailnet about 10 s of the
+  55 s deadline.
+- **Observations are a snapshot.** A relay nobody has seen verified is left out. The fragment's header names the
+  inventory, the number of observation files and the newest observation time, so regenerate after a cabling change.
+  Without `--links` no relays are written.
+
+`--identity-file <key>` adds `IdentityFile`, `IdentitiesOnly yes` and `IdentityAgent none` to every shared block.
+Windows ssh-agent answers "agent refused operation" inside an sshd (network-logon) session, and that is where a
+relay's nested ssh runs. With the key on disk the relay hop authenticates. Without the option none of the three lines
+is written, and the agent and any hand-written `IdentityFile` apply as before. The key path stays in local config;
+`%` tokens are refused.
 
 Every generated alias passes the absolute path of the registry that `ssh-config` loaded.
 Regenerate the fragment after moving that registry. The generator supports spaces and literal

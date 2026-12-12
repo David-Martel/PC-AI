@@ -927,6 +927,63 @@
           "sha256": "4329654bc53552993be58f5251a9b7c30b67e15723278eb9af065ec59c7b7717"
         }
       ]
+    },
+    {
+      "selector": "ssh_config::relay_tests::relays_are_the_verified_viable_relay_routes_in_rank_order",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_config/relay_tests.rs",
+          "sha256": "fa114f177dfbff85b29035da412093a7cfec2cbf7883ac3640e06cd65a5f88b0"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "7b96c4c5f80382aae6ef05c007557d13db2e404d13fa42658bf6437fbc3dda87"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::relay_tests::a_fleet_identity_turns_the_agent_off_in_the_shared_block",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_config/relay_tests.rs",
+          "sha256": "fa114f177dfbff85b29035da412093a7cfec2cbf7883ac3640e06cd65a5f88b0"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "7b96c4c5f80382aae6ef05c007557d13db2e404d13fa42658bf6437fbc3dda87"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::relay_tests::relays_go_on_the_bare_alias_as_via_options",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_config/relay_tests.rs",
+          "sha256": "fa114f177dfbff85b29035da412093a7cfec2cbf7883ac3640e06cd65a5f88b0"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "7b96c4c5f80382aae6ef05c007557d13db2e404d13fa42658bf6437fbc3dda87"
+        }
+      ]
     }
   ]
 }

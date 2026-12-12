@@ -151,6 +151,17 @@ fn usb4_addr(a: &str, b: &str) -> SocketAddr {
     at(&compute_commutative_pairwise_ipv4(a, b).unwrap().peer_ipv4_address)
 }
 
+/// The source a connected /30 route picks for `dst`: the other usable address of its /30, as over the cable.
+fn connected(dst: std::net::IpAddr) -> Option<std::net::IpAddr> {
+    let std::net::IpAddr::V4(v4) = dst else {
+        return None;
+    };
+    let o = v4.octets();
+    let base = o[3] & !3;
+    let other = if o[3] - base == 1 { base + 2 } else { base + 1 };
+    Some(std::net::IpAddr::V4(std::net::Ipv4Addr::new(o[0], o[1], o[2], other)))
+}
+
 /// `from`'s own ends of the /30s to `cabled`, as a live USB4 interface would carry them.
 fn usb4_local(from: &str, cabled: &[&str]) -> HashSet<std::net::IpAddr> {
     cabled
@@ -166,7 +177,15 @@ fn usb4_local(from: &str, cabled: &[&str]) -> HashSet<std::net::IpAddr> {
 }
 
 async fn discover(inv: &Inventory, from: &str, cabled: &[&str], dialer: FakeDialer) -> Vec<LinkObservation> {
-    let probes = probe_plan(inv, from, Location::Home, Some(&usb4_local(from, cabled)), None).unwrap();
+    let probes = probe_plan(
+        inv,
+        from,
+        Location::Home,
+        Some(&usb4_local(from, cabled)),
+        None,
+        &connected,
+    )
+    .unwrap();
     observe(
         Arc::new(dialer),
         resolver(),
@@ -315,7 +334,7 @@ fn the_probe_plan_follows_location_cables_and_target() {
     let inv = inventory();
     let none = HashSet::new();
     let kinds = |location, only| -> Vec<(String, RouteKind)> {
-        probe_plan(&inv, "example-origin", location, Some(&none), only)
+        probe_plan(&inv, "example-origin", location, Some(&none), only, &connected)
             .unwrap()
             .into_iter()
             .map(|p| (p.to, p.kind))
@@ -328,7 +347,7 @@ fn the_probe_plan_follows_location_cables_and_target() {
     assert!(away.iter().all(|(_, k)| *k == RouteKind::Tailnet), "{away:?}");
     // Cabled to the target only: USB4 to the target, none to the relay.
     let local = usb4_local("example-origin", &["example-target"]);
-    let plan = probe_plan(&inv, "example-origin", Location::Home, Some(&local), None).unwrap();
+    let plan = probe_plan(&inv, "example-origin", Location::Home, Some(&local), None, &connected).unwrap();
     let usb4: Vec<&Probe> = plan.iter().filter(|p| p.kind == RouteKind::Usb4).collect();
     assert_eq!(usb4.len(), 1, "{plan:?}");
     assert_eq!(usb4[0].to, "example-target");
@@ -344,11 +363,20 @@ fn the_probe_plan_follows_location_cables_and_target() {
         Location::Home,
         Some(&local),
         Some("example-target"),
+        &connected,
     )
     .unwrap();
     assert!(only.iter().all(|p| p.to == "example-target"));
-    assert!(probe_plan(&inv, "example-nobody", Location::Home, None, None).is_err());
-    assert!(probe_plan(&inv, "example-origin", Location::Home, None, Some("example-nobody")).is_err());
+    assert!(probe_plan(&inv, "example-nobody", Location::Home, None, None, &connected).is_err());
+    assert!(probe_plan(
+        &inv,
+        "example-origin",
+        Location::Home,
+        None,
+        Some("example-nobody"),
+        &connected
+    )
+    .is_err());
 }
 
 // Protects: a host that accepts TCP but never sends a key is recorded down within the timeout,
@@ -450,11 +478,11 @@ fn unmeasured_usb4_records_nothing_and_only_peer_links_declare_a_cable() {
     let inv = inventory_with_links(
         r#"[{ "id": "example-cable", "kind": "usb4", "a": "example-origin", "b": "example-target" }]"#,
     );
-    let unmeasured = probe_plan(&inv, "example-origin", Location::Home, None, None).unwrap();
+    let unmeasured = probe_plan(&inv, "example-origin", Location::Home, None, None, &connected).unwrap();
     assert!(unmeasured.iter().all(|p| p.kind != RouteKind::Usb4), "{unmeasured:?}");
 
     let none = HashSet::new();
-    let measured = probe_plan(&inv, "example-origin", Location::Home, Some(&none), None).unwrap();
+    let measured = probe_plan(&inv, "example-origin", Location::Home, Some(&none), None, &connected).unwrap();
     let usb4: Vec<&Probe> = measured.iter().filter(|p| p.kind == RouteKind::Usb4).collect();
     assert_eq!(usb4.len(), 1, "{measured:?}");
     assert_eq!(usb4[0].to, "example-target");
@@ -467,7 +495,15 @@ fn unmeasured_usb4_records_nothing_and_only_peer_links_declare_a_cable() {
     usb4_route.kind = RouteKind::Usb4;
     usb4_route.address = None;
     relay.routes.push(usb4_route);
-    let plan = probe_plan(&with_route, "example-origin", Location::Home, Some(&none), None).unwrap();
+    let plan = probe_plan(
+        &with_route,
+        "example-origin",
+        Location::Home,
+        Some(&none),
+        None,
+        &connected,
+    )
+    .unwrap();
     assert!(plan.iter().all(|p| p.kind != RouteKind::Usb4), "{plan:?}");
 }
 
@@ -539,7 +575,15 @@ async fn a_route_ssh_override_sets_its_port_and_kinds() {
         }),
         ..Services::default()
     });
-    let plan = probe_plan(&inv, "example-origin", Location::Home, None, Some("example-target")).unwrap();
+    let plan = probe_plan(
+        &inv,
+        "example-origin",
+        Location::Home,
+        None,
+        Some("example-target"),
+        &connected,
+    )
+    .unwrap();
     let ports: Vec<(RouteKind, u16)> = plan.iter().map(|p| (p.kind, p.port)).collect();
     assert_eq!(ports, [(RouteKind::Lan, 2222), (RouteKind::Tailnet, 22)], "{plan:#?}");
 
@@ -760,4 +804,69 @@ async fn a_pinned_p384_or_p521_key_is_offered_and_found() {
     }
     let other = run(P384_KEY, vec![("ecdsa-sha2-nistp384", ED_KEY)]).await;
     assert_eq!(other.key_check, Some(KeyCheck::Mismatch), "{other:#?}");
+}
+
+// Protects: a USB4 /30 is probed only when the OS sends to the peer's end from this host's end. When this
+// host's end is on a live USB4 interface but the OS routes the peer's end out another interface (a more
+// specific LAN or VPN route), or has no route, USB4 is recorded down without a dial. Detects: a probe that
+// crossed the LAN recorded as a verified cable, which `ssh-config` would then render as a USB4 relay hop
+// (the egress gap codex found on #563 applies here too). Positive control: with egress from this host's
+// end, the same plan dials the /30. Needs: nothing (egress injected). Breadcrumb: probe_plan.
+#[test]
+fn a_usb4_end_the_os_routes_elsewhere_is_down_without_a_dial() {
+    let inv = inventory();
+    let local = usb4_local("example-origin", &["example-target"]);
+    let usb4 = |egress: &dyn Fn(std::net::IpAddr) -> Option<std::net::IpAddr>| -> Vec<Probe> {
+        probe_plan(&inv, "example-origin", Location::Home, Some(&local), None, egress)
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.kind == RouteKind::Usb4)
+            .collect()
+    };
+    let lan_source = std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 50));
+    let wrong_interface = usb4(&|_| Some(lan_source));
+    assert_eq!(wrong_interface.len(), 1, "{wrong_interface:?}");
+    assert_eq!(wrong_interface[0].absent.as_deref(), Some(NOT_OVER_CABLE_NOTE));
+    let no_route = usb4(&|_| None);
+    assert_eq!(no_route.len(), 1, "{no_route:?}");
+    assert_eq!(no_route[0].absent.as_deref(), Some(NOT_OVER_CABLE_NOTE));
+    let over_cable = usb4(&connected);
+    assert_eq!(over_cable.len(), 1, "{over_cable:?}");
+    assert_eq!(over_cable[0].absent, None);
+}
+// Protects: the stagger delay counts against each attempt's deadline. With a short budget, a late
+// address whose start alone reaches the deadline still ends before the probe does, so a mismatch an
+// earlier address returned is kept. Detects: a third address sleeping past nine tenths of a 400 ms
+// budget, so the outer timeout fired first and the hop was recorded down (advisor review of edb92096).
+// Positive control: the same addresses with a 5 s budget give the same mismatch. Needs: paused clock.
+// Breadcrumb: discover::probe_one (`attempts_end`).
+#[tokio::test(start_paused = true)]
+async fn a_late_start_cannot_outlast_a_short_probe_budget() {
+    let (other, silent_a, silent_b) = (at("198.51.100.41"), at("198.51.100.42"), at("198.51.100.43"));
+    let run = |budget_ms: u64| async move {
+        let dialer = FakeDialer {
+            keys: HashMap::from([(other, IMPOSTOR_KEY)]),
+            hang: HashSet::from([silent_a, silent_b]),
+            ..FakeDialer::default()
+        };
+        observe(
+            Arc::new(dialer),
+            Arc::new(MultiResolve(vec![other, silent_a, silent_b])),
+            "example-origin",
+            vec![lan_probe()],
+            &target_pins(TARGET_KEY),
+            Duration::from_millis(budget_ms),
+            "2026-12-12T00:00:00Z",
+        )
+        .await
+        .remove(0)
+    };
+    for budget_ms in [400, 5_000] {
+        let got = run(budget_ms).await;
+        assert_eq!(
+            (got.state, got.key_check),
+            (LinkState::Up, Some(KeyCheck::Mismatch)),
+            "budget {budget_ms} ms: {got:#?}"
+        );
+    }
 }

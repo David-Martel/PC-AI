@@ -61,6 +61,11 @@ pub struct Probe {
 /// Note on a declared USB4 link that has no cable here now.
 pub const NO_CABLE_NOTE: &str = "declared, but this host's end of the USB4 /30 is not on a live USB4 interface";
 
+/// Note on a USB4 /30 whose end is on a live USB4 interface here while the OS routes the peer's end out
+/// another interface, so a probe would not cross the cable.
+pub const NOT_OVER_CABLE_NOTE: &str =
+    "this host's end of the USB4 /30 is on a live USB4 interface, but the OS routes the peer's end elsewhere";
+
 /// Resolves a name or literal. Production uses the system resolver; tests use fakes.
 pub trait Resolve: Send + Sync + 'static {
     fn resolve(&self, host: String, port: u16) -> BoxFuture<Vec<SocketAddr>>;
@@ -140,8 +145,10 @@ fn ssh_port(host: &Host, route: Option<&Route>, kind: RouteKind) -> Option<u16> 
 /// the route (see [`ssh_port`]) and only over the kinds that SSH service allows.
 ///
 /// USB4 is probed at the target's end of the pairwise /30 only when this host's end of that /30 is in
-/// `usb4_local`, the addresses on its live USB4 interfaces: a cable to the target puts it there. Without
-/// that check, a /30 reachable over a routed or transit path would be recorded as a cable. The target's
+/// `usb4_local`, the addresses on its live USB4 interfaces (a cable to the target puts it there), and
+/// `egress_source` says the OS sends to the target's end from it. Without those checks, a /30 reachable
+/// over a routed or transit path would be recorded as a cable. When this host's end is there but the OS
+/// routes the target's end elsewhere, USB4 is recorded down without a dial (see [`NOT_OVER_CABLE_NOTE`]). The target's
 /// own USB4 route, if it declares one, must also apply at the location. A `usb4` peer link between the
 /// two hosts whose /30 is not there is recorded down without a dial (see [`NO_CABLE_NOTE`]).
 ///
@@ -156,6 +163,7 @@ pub fn probe_plan(
     location: Location,
     usb4_local: Option<&HashSet<IpAddr>>,
     only: Option<&str>,
+    egress_source: &dyn Fn(IpAddr) -> Option<IpAddr>,
 ) -> Result<Vec<Probe>, PlanError> {
     let origin = inv
         .find_host(origin)
@@ -205,10 +213,15 @@ pub fn probe_plan(
         };
         if let (Some(usb4_local), Some(port)) = (usb4_local, usb4_port) {
             let pair = compute_commutative_pairwise_ipv4(&origin, &to).ok();
-            let cabled = pair
+            let local_end = pair
                 .as_ref()
                 .and_then(|p| p.local_ipv4_address.parse::<IpAddr>().ok())
-                .is_some_and(|local| usb4_local.contains(&local));
+                .filter(|local| usb4_local.contains(local));
+            let peer_end = pair.as_ref().and_then(|p| p.peer_ipv4_address.parse::<IpAddr>().ok());
+            // Holding this host's end is not enough: the OS must also send to the peer's end from it, or a
+            // more specific LAN or VPN route would carry the probe and record another path as the cable.
+            let routed_elsewhere = local_end.is_some() && peer_end.and_then(egress_source) != local_end;
+            let cabled = local_end.is_some() && !routed_elsewhere;
             // A USB4 peer link the inventory declares between these two hosts, with no cable here, is
             // recorded down so the planner does not rank it on trust. A `usb4` route on the target names
             // no peer, so it alone does not declare a cable to this host.
@@ -219,13 +232,19 @@ pub fn probe_plan(
                     && ((a.as_deref() == Some(origin.as_str()) && b.as_deref() == Some(to.as_str()))
                         || (a.as_deref() == Some(to.as_str()) && b.as_deref() == Some(origin.as_str())))
             });
-            if let Some(pair) = pair.filter(|_| cabled || declared) {
+            if let Some(pair) = pair.filter(|_| cabled || declared || routed_elsewhere) {
                 out.push(Probe {
                     to: to.clone(),
                     kind: RouteKind::Usb4,
                     address: pair.peer_ipv4_address,
                     port,
-                    absent: (!cabled).then(|| NO_CABLE_NOTE.to_string()),
+                    absent: if cabled {
+                        None
+                    } else if routed_elsewhere {
+                        Some(NOT_OVER_CABLE_NOTE.to_string())
+                    } else {
+                        Some(NO_CABLE_NOTE.to_string())
+                    },
                 });
             }
         }
@@ -318,11 +337,17 @@ async fn probe_one<D: Dialer, R: Resolve>(
         let pins = pins.clone();
         let delay = ADDRESS_STAGGER * u32::try_from(n).unwrap_or(u32::MAX);
         attempts.spawn(async move {
-            tokio::time::sleep(delay).await;
-            let left = attempts_end.saturating_sub(delay);
-            let result = match tokio::time::timeout(left, probe_addr(&*dialer, addr, &pins)).await {
-                Ok(r) => r.map_err(|e| e.to_string()),
-                Err(_) => Err(format!("no host key within {} ms from {addr}", left.as_millis())),
+            // The stagger delay counts against the deadline too, so a late start cannot outlast the probe.
+            let attempt = async {
+                tokio::time::sleep(delay).await;
+                probe_addr(&*dialer, addr, &pins).await.map_err(|e| e.to_string())
+            };
+            let result = match tokio::time::timeout(attempts_end, attempt).await {
+                Ok(r) => r,
+                Err(_) => Err(format!(
+                    "no host key within {} ms from {addr}",
+                    attempts_end.as_millis()
+                )),
             };
             (n, result)
         });

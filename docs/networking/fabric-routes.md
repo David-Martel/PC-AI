@@ -109,8 +109,9 @@ inventory host that is not `retiring`:
 
 - each `lan`, `lan10g`, `iot` and `tailnet` route that applies at `--location`, at the route's address;
 - USB4, at the target's end of the pairwise /30 the two hosts derive from their names (`pcai-tb identity`), when this
-  host's end of that /30 is on one of its live USB4 interfaces. That address is there only when the cable is, so a /30
-  reachable over a routed or transit path is not mistaken for a cable. The probe does not need a `peerLinks` entry, so
+  host's end of that /30 is on one of its live USB4 interfaces and the OS sends to the target's end from it. Holding the
+  address is not enough: a more specific LAN or VPN route could carry the probe, so a /30 the OS routes elsewhere, or
+  not at all, is recorded `down` without a dial, and a routed or transit path is not mistaken for a cable. The probe does not need a `peerLinks` entry, so
   a cable nobody declared is found and `fabric routes` reports it under `linkDrift`. A target whose own `usb4` routes
   all name other locations is skipped. A `usb4` peer link between the two hosts whose cable is absent here is recorded
   `down` with that reason and is not dialled, so the planner marks it link-down instead of ranking it first on trust.

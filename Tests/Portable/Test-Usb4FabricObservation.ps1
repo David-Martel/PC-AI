@@ -26,13 +26,13 @@ function Reset-Fixture {
         addressOutcomes = @{}
         adapters = @([pscustomobject]@{
             PnPDeviceID = 'USB4\VEN_045E&PROT_USB4NET\edge-a'; Name = 'Ethernet 14'; ifIndex = 77
-            InterfaceGuid = '19a70777-e51c-4b8f-97e7-1dbf1d9f3bd4'; MacAddress = '88-b9-b3-c9-54-dc'
+            InterfaceGuid = '19a70777-e51c-4b8f-97e7-1dbf1d9f3bd4'; MacAddress = '00-00-5e-00-53-40'
             InterfaceOperationalStatus = 1; AdminStatus = 1
         })
         present = @('USB4\VEN_045E&PROT_USB4NET\edge-a', 'USB4\ROOT_DEVICE_ROUTER\root-a')
         parent = @{ 'USB4\VEN_045E&PROT_USB4NET\edge-a' = 'USB4\ROOT_DEVICE_ROUTER\root-a' }
         addresses = @([pscustomobject]@{ IPAddress = 'fe80::1'; AddressState = 'Preferred' })
-        neighbors = @([pscustomobject]@{ IPAddress = 'fe80::2'; State = 'Reachable'; LinkLayerAddress = '10-C5-05-C4-3A-54' })
+        neighbors = @([pscustomobject]@{ IPAddress = 'fe80::2'; State = 'Reachable'; LinkLayerAddress = '00-00-5E-00-53-41' })
     }
 }
 function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden)
@@ -136,7 +136,7 @@ function Test-PresentIdentityExcludesPhantomsAndAliasDecoys {
     if ($hostObservation.interfaces.Count -ne 1 -or $hostObservation.source -cne 'management-ssh') { throw 'Non-present or alias-only candidate admitted.' }
     $edge = $hostObservation.interfaces[0]
     if ($edge.interface_guid -cne '19a70777-e51c-4b8f-97e7-1dbf1d9f3bd4' -or $edge.interface_index -ne 77 -or
-        $edge.mac -cne '88-B9-B3-C9-54-DC' -or $edge.root_router_id -cne 'USB4\ROOT_DEVICE_ROUTER\root-a' -or
+        $edge.mac -cne '00-00-5E-00-53-40' -or $edge.root_router_id -cne 'USB4\ROOT_DEVICE_ROUTER\root-a' -or
         $edge.addresses.Count -ne 1 -or $edge.addresses[0] -cne 'fe80::1' -or -not $edge.up) { throw 'Present identity or address scope changed.' }
 }
 
@@ -179,7 +179,7 @@ function Test-AddressNotFoundBoundaryPreservesHealthyAdapter {
     $healthy.PnPDeviceID = 'USB4\VEN_045E&PROT_USB4NET\edge-b'
     $healthy.Name = 'Healthy USB4'; $healthy.ifIndex = 78; $healthy.AdminStatus = 1
     $healthy.InterfaceGuid = '19a70778-e51c-4b8f-97e7-1dbf1d9f3bd4'
-    $healthy.MacAddress = '88-b9-b3-c9-54-dd'
+    $healthy.MacAddress = '00-00-5e-00-53-42'
     $script:fixture.adapters += @($healthy)
     $script:fixture.present += @($healthy.PnPDeviceID, 'USB4\ROOT_DEVICE_ROUTER\root-b')
     $script:fixture.parent[$healthy.PnPDeviceID] = 'USB4\ROOT_DEVICE_ROUTER\root-b'
@@ -189,14 +189,14 @@ function Test-AddressNotFoundBoundaryPreservesHealthyAdapter {
     $empty = $actual.interfaces[0]; $retained = $actual.interfaces[1]
     if ($empty.interface_index -ne 77 -or $empty.up -or $empty.addresses.Count -ne 0 -or
         $empty.interface_guid -cne '19a70777-e51c-4b8f-97e7-1dbf1d9f3bd4' -or
-        $empty.mac -cne '88-B9-B3-C9-54-DC' -or
+        $empty.mac -cne '00-00-5E-00-53-40' -or
         $empty.root_router_id -cne 'USB4\ROOT_DEVICE_ROUTER\root-a') {
         throw 'Addressless adapter identity/down evidence was changed.'
     }
     if ($retained.interface_index -ne 78 -or -not $retained.up -or $retained.addresses.Count -ne 1 -or
         $retained.addresses[0] -cne 'fe80::1' -or
         $retained.interface_guid -cne '19a70778-e51c-4b8f-97e7-1dbf1d9f3bd4' -or
-        $retained.mac -cne '88-B9-B3-C9-54-DD' -or
+        $retained.mac -cne '00-00-5E-00-53-42' -or
         $retained.root_router_id -cne 'USB4\ROOT_DEVICE_ROUTER\root-b') {
         throw 'Healthy adapter identity/address was lost after an empty address result.'
     }
@@ -233,8 +233,8 @@ function Test-NeighborsFilterUnusableEntries {
         [pscustomobject]@{ IPAddress='fe80::3'; State='Reachable'; LinkLayerAddress='00-00-00-00-00-00' },
         [pscustomobject]@{ IPAddress='ff02::1'; State='Permanent'; LinkLayerAddress='33-33-00-00-00-01' },
         [pscustomobject]@{ IPAddress='fe80::4'; State='Reachable'; LinkLayerAddress='' },
-        [pscustomobject]@{ IPAddress='fe80::5'; State='Unreachable'; LinkLayerAddress='10-C5-05-C4-3A-55' },
-        [pscustomobject]@{ IPAddress='fe80::6'; State='Stale'; LinkLayerAddress='10:c5:05:c4:3a:56' }
+        [pscustomobject]@{ IPAddress='fe80::5'; State='Unreachable'; LinkLayerAddress='00-00-5E-00-53-43' },
+        [pscustomobject]@{ IPAddress='fe80::6'; State='Stale'; LinkLayerAddress='00:00:5e:00:53:44' }
     )
     $actual = (Get-Usb4FabricHost).interfaces[0].neighbors
     if ($actual.Count -ne 2 -or $actual[0].address -cne 'fe80::2' -or $actual[1].address -cne 'fe80::6') {
@@ -253,7 +253,7 @@ function Test-ProviderCardinalityAndAncestryBounds {
     Assert-Refused { Get-Usb4FabricHost } '*Present-device inventory exceeds its bound*'
     Reset-Fixture; $script:fixture.addresses = @(1..65 | ForEach-Object { [pscustomobject]@{ IPAddress='fe80::1'; AddressState='Preferred' } })
     Assert-Refused { Get-Usb4FabricHost } '*address/neighbor inventory exceeds its bound*'
-    Reset-Fixture; $script:fixture.neighbors = @(1..65 | ForEach-Object { [pscustomobject]@{ IPAddress='fe80::2'; State='Reachable'; LinkLayerAddress='10-C5-05-C4-3A-54' } })
+    Reset-Fixture; $script:fixture.neighbors = @(1..65 | ForEach-Object { [pscustomobject]@{ IPAddress='fe80::2'; State='Reachable'; LinkLayerAddress='00-00-5E-00-53-41' } })
     Assert-Refused { Get-Usb4FabricHost } '*address/neighbor inventory exceeds its bound*'
     Reset-Fixture; $script:fixture.neighbors = @(1..4097 | ForEach-Object { [pscustomobject]@{ IPAddress='ff02::1'; State='Permanent'; LinkLayerAddress='33-33-00-00-00-01' } })
     Assert-Refused { Get-Usb4FabricHost } '*raw neighbor-cache inventory exceeds its bound*'
@@ -279,11 +279,11 @@ function Test-RecordedHubNeighborCacheIsCollected {
     $failed = @(1..12 | ForEach-Object {
         [pscustomobject]@{ IPAddress = ('169.254.1.{0}' -f $_); State = 'Unreachable'; LinkLayerAddress = '00-00-00-00-00-00' } })
     $script:fixture.neighbors = @($multicast + $failed + @(
-        [pscustomobject]@{ IPAddress = 'fe80::82b5:5547:19c5:35c9'; State = 'Stale'; LinkLayerAddress = '02-A4-26-26-24-63' },
-        [pscustomobject]@{ IPAddress = '172.31.255.22'; State = 'Stale'; LinkLayerAddress = '02-A4-26-26-24-63' }))
+        [pscustomobject]@{ IPAddress = 'fe80::5e:53:2'; State = 'Stale'; LinkLayerAddress = '00-00-5E-00-53-45' },
+        [pscustomobject]@{ IPAddress = '172.31.240.70'; State = 'Stale'; LinkLayerAddress = '00-00-5E-00-53-45' }))
     if ($script:fixture.neighbors.Count -ne 65) { throw 'Recorded neighbor-cache fixture lost its shape.' }
     $actual = (Get-Usb4FabricHost).interfaces[0].neighbors
-    if ($actual.Count -ne 2 -or $actual[0].address -cne 'fe80::82b5:5547:19c5:35c9' -or $actual[1].address -cne '172.31.255.22') {
+    if ($actual.Count -ne 2 -or $actual[0].address -cne 'fe80::5e:53:2' -or $actual[1].address -cne '172.31.240.70') {
         throw 'A live-shaped neighbor cache was refused or its unicast evidence was lost.'
     }
 }

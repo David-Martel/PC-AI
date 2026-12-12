@@ -89,10 +89,10 @@ $now = [DateTimeOffset]::Parse('2026-01-01T00:00:30Z')
 $node = '11111111-1111-1111-1111-111111111111'
 $peer = @{ node_id = '22222222-2222-2222-2222-222222222222'; controller_uuids = @('33333333-3333-3333-3333-333333333333');
     minimum_epoch = 1; host_key_alias = 'fixture-peer'; ssh_user = 'fixture'; identity_file = 'fixture-key'; known_hosts_file = 'fixture-hosts';
-    local_root_ids = @('USB4\ROOT_DEVICE_ROUTER\fixture'); ula_pool = 'fd00:7462:7032::/48' }
+    local_root_ids = @('USB4\ROOT_DEVICE_ROUTER\fixture'); ula_pool = 'fd00:db8:1::/48' }
 $edge = @{ edge_id = ('usb4-' + ('a' * 64)); peer_node_id = $node; local_controller_uuid = $peer.controller_uuids[0];
-    remote_controller_uuid = '44444444-4444-4444-4444-444444444444'; local_ula = 'fd00:7462:7032:1234::2';
-    peer_ula = 'fd00:7462:7032:1234::1'; prefix_len = 64; mtu = 1500 }
+    remote_controller_uuid = '44444444-4444-4444-4444-444444444444'; local_ula = 'fd00:db8:1:1234::2';
+    peer_ula = 'fd00:db8:1:1234::1'; prefix_len = 64; mtu = 1500 }
 $observation = @{ schema = 1; epoch = 1; policy_sha256 = ('b' * 64); boot_id = '55555555-5555-5555-5555-555555555555';
     observed_at = '2026-01-01T00:00:20Z'; namespace = 'net:[42]'; namespace_inventory_complete = $false;
     edges = @(@{ state = 'ENROLLED_UNVERIFIED'; ifindex = 342; interface = 'renamed-peer'; edge = $edge }) }
@@ -132,7 +132,7 @@ Write-Output 'PASS: StaleFutureAndEpochReplayRefused'
 # Needs fixture data; breadcrumb: Confirm-Usb4PartnerProof and Get-Usb4AddressDisposition.
 $wrong = $frame.Clone(); $dup = $observation.Clone(); $dup.edges = @($observation.edges[0],$observation.edges[0]); $wrong.observation = $dup
 Assert-Refused { Get-Proof $wrong }
-$outside=$edge.Clone();$outside.peer_ula='fd01:7462:7032:1234::1'
+$outside=$edge.Clone();$outside.peer_ula='fd01:db8:1:1234::1'
 $outsideObservation=$observation.Clone();$outsideObservation.edges=@(@{state='ENROLLED_UNVERIFIED';ifindex=342;interface='renamed-peer';edge=$outside})
 $wrong=$frame.Clone();$wrong.observation=$outsideObservation;Assert-Refused { Get-Proof $wrong }
 $adapter = @{ interface_guid='77777777-7777-7777-7777-777777777777'; interface_index=28; mac='00-00-00-00-00-01'; root_id=$peer.local_root_ids[0] }

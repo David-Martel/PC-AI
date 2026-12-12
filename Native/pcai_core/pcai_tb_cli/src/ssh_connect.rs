@@ -1100,6 +1100,8 @@ pub struct ConnectArgs {
     pub ssh_program: PathBuf,
     /// `--location away`: the tailnet before the relays (owner route order away from home).
     pub away: bool,
+    /// True when `--location` was given; otherwise [`LOCATION_ENV`] decides.
+    pub location_explicit: bool,
 }
 
 /// Usage for `connect`; printed to stderr so stdout stays an SSH stream.
@@ -1125,9 +1127,45 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
   --direct-budget-ms <ms>    With --via: time for the direct usb4/lan race (default 15000)
   --relay-timeout-ms <ms>    With --via: time for each relay, including its host-key probe (default 15000)
   --ssh-program <path>       ssh client for relay tunnels (default: ssh on PATH)
-  --location home|away       With --via: home (default) tries relays before the tailnet, away after it
+  --location home|away       With --via: home (default) tries relays before the tailnet, away after it.
+                             Without the flag, env PCAI_FLEET_LOCATION (home|away) decides
   --resolve-only             Print the verified path as JSON instead of relaying
   -v                         Diagnostics on stderr";
+
+/// Environment variable that sets `--location` when the flag is absent, so the static ssh config that
+/// `ssh-config` writes can follow a roaming host (gateway-MAC detection is not wired in yet).
+pub const LOCATION_ENV: &str = "PCAI_FLEET_LOCATION";
+
+/// `--location` when given, else [`LOCATION_ENV`] (`home` or `away`; unset or empty is home).
+///
+/// # Errors
+/// Fails on any other value of the variable: a mistyped location must not silently pick the home order.
+pub fn resolve_away(flag: Option<bool>, env: Option<&str>) -> anyhow::Result<bool> {
+    if let Some(away) = flag {
+        return Ok(away);
+    }
+    match env.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("" | "home") => Ok(false),
+        Some("away") => Ok(true),
+        Some(other) => anyhow::bail!("{LOCATION_ENV} must be home or away, not '{other}'"),
+    }
+}
+
+/// The route order a `connect` run uses. The location only orders relays against the tailnet, so it is
+/// read (and [`LOCATION_ENV`] validated) only when relays apply: `--via` given, outside a relay hop. A
+/// mistyped variable then fails only the relayed aliases, not every ssh to the fleet.
+///
+/// # Errors
+/// Fails when relays apply and the variable holds something other than `home` or `away`.
+pub fn effective_away(args: &ConnectArgs, depth_reached: bool, env: Option<&str>) -> anyhow::Result<bool> {
+    if args.via.is_empty() || depth_reached {
+        return Ok(args.away);
+    }
+    resolve_away(args.location_explicit.then_some(args.away), env)
+}
+
+#[cfg(test)]
+mod location_tests;
 
 /// Parses `connect` arguments (everything after the subcommand).
 ///
@@ -1154,6 +1192,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         relay_timeout: Duration::from_millis(15_000),
         ssh_program: PathBuf::from("ssh"),
         away: false,
+        location_explicit: false,
     };
     let mut i = 0;
     let mut verify_explicit = false;
@@ -1220,6 +1259,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--relay-timeout-ms" => parsed.relay_timeout = millis(value(&mut i, flag)?, flag)?,
             "--ssh-program" => parsed.ssh_program = PathBuf::from(value(&mut i, flag)?),
             "--location" => {
+                parsed.location_explicit = true;
                 parsed.away = match value(&mut i, flag)?.to_ascii_lowercase().as_str() {
                     "home" => false,
                     "away" => true,
@@ -1325,7 +1365,8 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if depth_reached && !args.via.is_empty() {
         diag.verbose(|| "inside a relay's first hop: --via ignored (relays are one hop deep)".to_string());
     }
-    let phases = phase_plan(&args.paths, &args.via, depth_reached, args.away);
+    let away = effective_away(&args, depth_reached, std::env::var(LOCATION_ENV).ok().as_deref())?;
+    let phases = phase_plan(&args.paths, &args.via, depth_reached, away);
     let interfaces = if args.paths.contains(&PathClass::Usb4) {
         live_usb4_interfaces()
     } else {

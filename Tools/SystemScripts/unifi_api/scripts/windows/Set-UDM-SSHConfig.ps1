@@ -1,7 +1,7 @@
 param(
     [string]$ConfigPath = (Join-Path $HOME ".ssh/config"),
     [string]$UdmAlias = "udmpro",
-    [string]$UdmHost = "192.168.1.1",
+    [string]$UdmHost = $env:PCAI_UDM_HOST,
     [string]$UdmUser = "root",
     [string]$IdentityFile = "~/.ssh/id_ed25519",
     [string]$UnvrAlias = "unvr",
@@ -9,6 +9,8 @@ param(
     [string]$UnvrUser = "root",
     [switch]$IncludeProxyTemplate = $true
 )
+if ([string]::IsNullOrWhiteSpace($UdmHost)) { throw "Pass -UdmHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

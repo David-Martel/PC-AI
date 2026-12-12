@@ -1,8 +1,10 @@
 param(
-    [string]$Target = "root@192.168.1.1",
+    [string]$Target = $(if ($env:PCAI_UDM_HOST) { "root@$env:PCAI_UDM_HOST" }),
     [string]$BackupPath = "/data/scripts/backups/samba/smb.conf.pre_unifi_api",
     [switch]$RestartServices = $true
 )
+if ([string]::IsNullOrWhiteSpace($Target)) { throw "Pass -Target or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

@@ -5,7 +5,7 @@ param(
     [string]$InterfaceAlias,
 
     [Parameter()]
-    [string]$IPv4Address = '172.31.240.1',
+    [string]$IPv4Address = $env:PCAI_USB4_LOCAL_ADDRESS,
 
     [Parameter()]
     [ValidateRange(8, 30)]
@@ -22,6 +22,8 @@ param(
     [Parameter()]
     [switch]$SetPrivateProfile = $true
 )
+if ([string]::IsNullOrWhiteSpace($IPv4Address)) { throw "Pass -IPv4Address or set PCAI_USB4_LOCAL_ADDRESS to the address this host takes on the USB4 link (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -112,6 +114,6 @@ $profile = if ($profileJson) { $profileJson | ConvertFrom-Json } else { $null }
     Adapter           = $status
     IPv4              = @($ipv4)
     ConnectionProfile = $profile
-    SuggestedPeerIP   = '172.31.240.2'
+    SuggestedPeerIP   = $env:PCAI_USB4_PEER_ADDRESS
     RemoteBootstrap   = 'C:\codedev\PC_AI\Tools\Bootstrap-ThunderboltPeerRemote.ps1'
 }

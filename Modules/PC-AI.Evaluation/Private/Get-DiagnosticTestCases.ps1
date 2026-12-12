@@ -54,7 +54,7 @@ Adapters:
 - Hyper-V Virtual Switch: Connected
 
 DNS: 8.8.8.8 (responding)
-Gateway: 192.168.1.1 (responding)
+Gateway: 192.0.2.3 (responding)
 "@
             ExpectedOutput = @"
 Network is healthy with Wi-Fi connected. Ethernet disconnected is normal if not plugged in.

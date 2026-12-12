@@ -155,7 +155,7 @@ source reviewed. These controls do not qualify physical unplug, reboot or sleep.
 
 `src/switch.rs` tests fail-closed evaluation for:
 - Exact Linux custody `ifalias` equality (`ms01-switch:<owner>` and `ms01-usb4:<owner>`), rejecting prefix collisions (`ms01-switch:<owner>-extra`), wrong `phase`, missing displaced interfaces, or mismatched veth peer `ifindex`/`link_index`.
-- Shared `flock(LOCK_SH | LOCK_NB)` acquisition and root-owned non-symlink directory/file mode verification before reading `/var/lib/ms01-network-switch/current.json` and `/var/lib/ms01-network-switch/usb4-milly/current.json`.
+- Shared `flock(LOCK_SH | LOCK_NB)` acquisition and root-owned non-symlink directory/file mode verification before reading `/var/lib/ms01-network-switch/current.json` and `/var/lib/ms01-network-switch/<interface>/current.json`.
 - Read-only invocation and validation of `/usr/local/sbin/ms01-usb4-extension check` (`schema: "vigil.ms01-usb4-check/v1"`), distinct from PC-AI's internal `PcaiLinuxUsb4Observation` (`schema: "pcai.linux-usb4-observation/v1"`).
 - Exact IPv4 route destination + netmask + gateway verification (`Active Routes:` on Windows, `ip -4 -j route show` on Linux) and exact IPv6 address token matching on Windows (`::9` does not match `::99`).
 - Fail-closed Windows interface metric hierarchy checks when `entries`/`connected` is empty or any connected `usb4-p2p`/`wired-lan`/`wifi` interface has `metric: None`.

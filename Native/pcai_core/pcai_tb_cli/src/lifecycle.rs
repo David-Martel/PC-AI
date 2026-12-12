@@ -3068,7 +3068,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
     }
 
     #[test]
-    fn test_lifecycle_transitions_and_stale_route_withdrawal_preserves_gen7_gen9_and_milly_bridge() {
+    fn test_lifecycle_transitions_and_stale_route_withdrawal_preserves_gen7_gen9_and_peer_b_bridge() {
         let known = sample_known_peers();
         let adapter = sample_gen9_adapter();
         let power = Usb4AdapterPowerCapabilities::evaluate(
@@ -3114,11 +3114,11 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             ..Default::default()
         };
 
-        let milly_bridge_link = TopologyLinkSpec {
-            link_id: "ms01-milly-usb4-bridge".to_string(),
+        let peer_b_bridge_link = TopologyLinkSpec {
+            link_id: "ms01-peer-b-usb4-bridge".to_string(),
             source_host: "minisforum".to_string(),
-            source_interface: "usb4-milly".to_string(),
-            target_host: "millylaptop1".to_string(),
+            source_interface: "usb4-peer-b".to_string(),
+            target_host: "example-peer-b".to_string(),
             target_interface: "Ethernet 4".to_string(),
             link_intent: "transparent-bridge".to_string(),
             bridge_domain: Some("ms01-switch/sw0".to_string()),
@@ -3242,11 +3242,11 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert_eq!(state_ms01, Usb4LifecycleState::Disconnected);
         assert!(!transit_ms01);
 
-        let milly_canary = IdentityBoundCanaryResult {
-            expected_peer: "millylaptop1".to_string(),
-            observed_peer: Some("millylaptop1".to_string()),
+        let peer_b_canary = IdentityBoundCanaryResult {
+            expected_peer: "example-peer-b".to_string(),
+            observed_peer: Some("example-peer-b".to_string()),
             interface_index: None,
-            interface_alias: Some("usb4-milly".to_string()),
+            interface_alias: Some("usb4-peer-b".to_string()),
             target_address: None,
             scope_id: None,
             handshake_method: Some("ExternalBridgeCustodyPreserved".to_string()),
@@ -3255,19 +3255,19 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             canary_passed: true,
             failure_reason: None,
         };
-        let (state_milly, _, _) = evaluate_link_lifecycle_state(
-            &milly_bridge_link,
+        let (state_peer_b, _, _) = evaluate_link_lifecycle_state(
+            &peer_b_bridge_link,
             "dtm-p1gen9",
             None,
             None,
             &standby_awake,
             &ev_fresh,
-            &milly_canary,
+            &peer_b_canary,
             false,
         );
-        assert_eq!(state_milly, Usb4LifecycleState::Ready);
+        assert_eq!(state_peer_b, Usb4LifecycleState::Ready);
 
-        // Verify route withdrawal withdraws stale minisforum USB4 routes while preserving gen7-gen9 and Milly bridge
+        // Verify route withdrawal withdraws stale minisforum USB4 routes while preserving gen7-gen9 and peer-b bridge
         let peer_links = vec![
             PeerLinkLifecycleStatus {
                 link_id: gen7_link.link_id.clone(),
@@ -3350,13 +3350,13 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 canary: ms01_canary,
             },
             PeerLinkLifecycleStatus {
-                link_id: milly_bridge_link.link_id.clone(),
+                link_id: peer_b_bridge_link.link_id.clone(),
                 local_host: "dtm-p1gen9".to_string(),
-                local_interface: "usb4-milly".to_string(),
-                peer_host: "millylaptop1".to_string(),
+                local_interface: "usb4-peer-b".to_string(),
+                peer_host: "example-peer-b".to_string(),
                 peer_interface: "Ethernet 4".to_string(),
                 link_intent: "transparent-bridge".to_string(),
-                lifecycle_state: state_milly,
+                lifecycle_state: state_peer_b,
                 always_on_transit_capable: false,
                 transit_prohibition_reasons: Vec::new(),
                 preserve_existing_pair: false,
@@ -3387,7 +3387,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 link_speed_is_hardware_maximum: false,
                 measured_payload_gbps_samples: Vec::new(),
                 evidence: ev_fresh,
-                canary: milly_canary,
+                canary: peer_b_canary,
             },
         ];
 
@@ -3413,10 +3413,10 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(withdrawals
             .iter()
             .any(|w| w.peer_name == "dtm-p1gen7" && w.preserved && !w.withdrawn));
-        // Milly bridge must be preserved
+        // peer-b bridge must be preserved
         assert!(withdrawals
             .iter()
-            .any(|w| w.link_id == "ms01-milly-usb4-bridge" && w.preserved && !w.withdrawn));
+            .any(|w| w.link_id == "ms01-peer-b-usb4-bridge" && w.preserved && !w.withdrawn));
         // Disconnected minisforum USB4 ULA route must be withdrawn
         assert!(withdrawals.iter().any(|w| w.peer_name == "minisforum"
             && w.route_prefix == "fd00:7462:7032::1/128"

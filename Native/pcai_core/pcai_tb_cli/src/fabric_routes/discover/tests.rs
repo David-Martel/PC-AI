@@ -16,6 +16,11 @@ const IMPOSTOR_KEY: u8 = 9;
 /// Origin and relay share a LAN; the target is cabled to the relay over USB4, but no `peerLinks`
 /// entry says so: only discovery can find the cable.
 fn inventory() -> Inventory {
+    inventory_with_links("[]")
+}
+
+/// The same fleet with `peer_links` as its `peerLinks` JSON array.
+fn inventory_with_links(peer_links: &str) -> Inventory {
     let fp_target = fingerprint(&ed25519_blob(TARGET_KEY));
     let fp_relay = fingerprint(&ed25519_blob(RELAY_KEY));
     let text = format!(
@@ -47,7 +52,7 @@ fn inventory() -> Inventory {
          {{ "kind": "lan", "address": "example-target.lan.example.invalid", "priority": 30, "locations": ["home"] }},
          {{ "kind": "tailnet", "address": "example-target.ts.example.invalid", "priority": 60 }} ] }}
   ],
-  "peerLinks": []
+  "peerLinks": {peer_links}
 }}"#
     );
     parse_inventory(text.as_bytes()).expect("fixture parses")
@@ -355,4 +360,54 @@ async fn a_silent_host_is_down_within_the_timeout() {
         .find(|o| o.to == "example-relay" && o.kind == RouteKind::Lan)
         .unwrap();
     assert_eq!(relay_lan.state, LinkState::Up);
+}
+
+// Protects: a USB4 link the inventory declares but whose cable is absent here (this host's end of the
+// /30 is on no live USB4 interface) is recorded `down` with the reason, without dialling, so the
+// planner marks the declared hop link-down instead of ranking it first on trust. Detects: skipping the
+// probe silently, which left a stale declared link `viable` above the LAN in a live run. Positive
+// control: the same plan with the cable live dials it and records it up. Needs: nothing (the hang set
+// would turn a dial into a timeout note). Breadcrumb: probe_plan (`absent`), observe.
+#[tokio::test(start_paused = true)]
+async fn a_declared_link_without_its_cable_is_down_without_a_dial() {
+    let inv = inventory_with_links(
+        r#"[{ "id": "example-cable", "kind": "usb4", "a": "example-origin", "b": "example-target" }]"#,
+    );
+    let addr = usb4_addr("example-origin", "example-target");
+    let run = |cabled: &'static [&'static str], hang: bool| {
+        let inv = &inv;
+        async move {
+            let dialer = FakeDialer {
+                keys: HashMap::from([(addr, TARGET_KEY)]),
+                hang: if hang { HashSet::from([addr]) } else { HashSet::new() },
+            };
+            discover(inv, "example-origin", cabled, dialer).await
+        }
+    };
+    let found = run(&[], true).await;
+    let usb4 = found
+        .iter()
+        .find(|o| o.to == "example-target" && o.kind == RouteKind::Usb4)
+        .expect("a declared link is recorded even without its cable");
+    assert_eq!(usb4.state, LinkState::Down);
+    assert_eq!(usb4.notes.as_deref(), Some(NO_CABLE_NOTE), "dialled instead: {usb4:?}");
+    assert!(!found
+        .iter()
+        .any(|o| o.to == "example-relay" && o.kind == RouteKind::Usb4));
+
+    let report = plan_routes(&inv, "example-origin", Location::Home, &found, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    let direct = t
+        .routes
+        .iter()
+        .find(|r| r.class == "usb4")
+        .expect("declared usb4 listed");
+    assert_eq!(direct.status, RouteStatus::LinkDown, "{t:#?}");
+
+    let live = run(&["example-target"], false).await;
+    let usb4 = live
+        .iter()
+        .find(|o| o.to == "example-target" && o.kind == RouteKind::Usb4)
+        .unwrap();
+    assert_eq!((usb4.state, usb4.key_check), (LinkState::Up, Some(KeyCheck::Match)));
 }

@@ -88,7 +88,8 @@ pub const DISCOVER_USAGE: &str = "USAGE: pcai-tb fabric discover [OPTIONS]
   Probes every other inventory host from this one and prints a pcai.fabric-links/1 file for
   `fabric routes --links`. Each LAN-kind and tailnet route that applies at the location is probed at its
   address. USB4 is probed at the other end of the pairwise /30 of the two hosts when this host's end is on
-  one of its live USB4 interfaces, so a cable no inventory entry declares is found too. A probe reads the SSH host
+  one of its live USB4 interfaces, so a cable no inventory entry declares is found too; a declared USB4 link
+  whose cable is absent is recorded down without a dial. A probe reads the SSH host
   key over TCP (no ssh client, no login) and is `up` only when a key arrived within --timeout-ms. The key
   is judged against the host's hostKeyFingerprints, else the known_hosts pins for its alias.
   Run it on every host and pass every file to `fabric routes`: a relay is only offered where the relay's

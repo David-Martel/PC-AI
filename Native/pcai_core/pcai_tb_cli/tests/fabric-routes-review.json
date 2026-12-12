@@ -190,7 +190,7 @@
         },
         {
           "path": "src/fabric_routes/cli.rs",
-          "sha256": "9402aee9b62bbc09c935daec987235eba39fa9be63fd5a7849f6d04355c4d1e0"
+          "sha256": "5cedb9de55da0348a4271649a1e06c793c373130e5e60b9da190ef6c668f7a2e"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -217,7 +217,7 @@
         },
         {
           "path": "src/fabric_routes/cli.rs",
-          "sha256": "9402aee9b62bbc09c935daec987235eba39fa9be63fd5a7849f6d04355c4d1e0"
+          "sha256": "5cedb9de55da0348a4271649a1e06c793c373130e5e60b9da190ef6c668f7a2e"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -240,11 +240,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "8d95178b570e1db786997754c4fc5eeec493ac31f20e9a0ce01fb34882e73a96"
+          "sha256": "92a61c69fa21bdaed0e75a0055e03000019c6d13e7356da8ff5b2dfefb2c65ff"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "210149d0b00e620a691d538096fdb3457fcc6ea71f3588bbbfb3f168c4c40e07"
+          "sha256": "aecaf0b5e2aa91427ff7dee2765e848884d8427ae5693284124e2020ac1ea6e1"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -263,11 +263,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "8d95178b570e1db786997754c4fc5eeec493ac31f20e9a0ce01fb34882e73a96"
+          "sha256": "92a61c69fa21bdaed0e75a0055e03000019c6d13e7356da8ff5b2dfefb2c65ff"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "210149d0b00e620a691d538096fdb3457fcc6ea71f3588bbbfb3f168c4c40e07"
+          "sha256": "aecaf0b5e2aa91427ff7dee2765e848884d8427ae5693284124e2020ac1ea6e1"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -286,11 +286,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "8d95178b570e1db786997754c4fc5eeec493ac31f20e9a0ce01fb34882e73a96"
+          "sha256": "92a61c69fa21bdaed0e75a0055e03000019c6d13e7356da8ff5b2dfefb2c65ff"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "210149d0b00e620a691d538096fdb3457fcc6ea71f3588bbbfb3f168c4c40e07"
+          "sha256": "aecaf0b5e2aa91427ff7dee2765e848884d8427ae5693284124e2020ac1ea6e1"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -309,11 +309,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "8d95178b570e1db786997754c4fc5eeec493ac31f20e9a0ce01fb34882e73a96"
+          "sha256": "92a61c69fa21bdaed0e75a0055e03000019c6d13e7356da8ff5b2dfefb2c65ff"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "210149d0b00e620a691d538096fdb3457fcc6ea71f3588bbbfb3f168c4c40e07"
+          "sha256": "aecaf0b5e2aa91427ff7dee2765e848884d8427ae5693284124e2020ac1ea6e1"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -336,11 +336,11 @@
         },
         {
           "path": "src/fabric_routes/cli.rs",
-          "sha256": "9402aee9b62bbc09c935daec987235eba39fa9be63fd5a7849f6d04355c4d1e0"
+          "sha256": "5cedb9de55da0348a4271649a1e06c793c373130e5e60b9da190ef6c668f7a2e"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "210149d0b00e620a691d538096fdb3457fcc6ea71f3588bbbfb3f168c4c40e07"
+          "sha256": "aecaf0b5e2aa91427ff7dee2765e848884d8427ae5693284124e2020ac1ea6e1"
         },
         {
           "path": "src/main.rs",
@@ -363,11 +363,11 @@
         },
         {
           "path": "src/fabric_routes/cli.rs",
-          "sha256": "9402aee9b62bbc09c935daec987235eba39fa9be63fd5a7849f6d04355c4d1e0"
+          "sha256": "5cedb9de55da0348a4271649a1e06c793c373130e5e60b9da190ef6c668f7a2e"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "210149d0b00e620a691d538096fdb3457fcc6ea71f3588bbbfb3f168c4c40e07"
+          "sha256": "aecaf0b5e2aa91427ff7dee2765e848884d8427ae5693284124e2020ac1ea6e1"
         },
         {
           "path": "src/main.rs",

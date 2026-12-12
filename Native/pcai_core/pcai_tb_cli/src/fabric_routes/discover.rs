@@ -18,7 +18,7 @@
 
 use super::{applies, KeyCheck, LinkObservation, LinkState, PlanError};
 use crate::identity::compute_commutative_pairwise_ipv4;
-use crate::inventory::{HostStatus, Inventory, Location, RouteKind};
+use crate::inventory::{HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
 use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
 use crate::ssh_connect::{BoxFuture, Dialer};
 use crate::ssh_wire::{host_key_algorithms_for, HostKeyProbe};
@@ -42,7 +42,13 @@ pub struct Probe {
     /// A DNS name or an address literal.
     pub address: String,
     pub port: u16,
+    /// Set when the hop is known to be absent without dialling (a declared USB4 link whose /30 is not on
+    /// this host's live USB4 interfaces); the observation is `down` with this reason.
+    pub absent: Option<String>,
 }
+
+/// Note on a declared USB4 link that has no cable here now.
+pub const NO_CABLE_NOTE: &str = "declared, but this host's end of the USB4 /30 is not on a live USB4 interface";
 
 /// Resolves a name or literal. Production uses the system resolver; tests use fakes.
 pub trait Resolve: Send + Sync + 'static {
@@ -155,6 +161,7 @@ pub fn probe_plan(
                     kind: r.kind,
                     address: address.to_string(),
                     port,
+                    absent: None,
                 });
             }
         }
@@ -166,12 +173,23 @@ pub fn probe_plan(
                 .as_ref()
                 .and_then(|p| p.local_ipv4_address.parse::<IpAddr>().ok())
                 .is_some_and(|local| usb4_local.contains(&local));
-            if let (Some(pair), true) = (pair, cabled) {
+            // A link the inventory declares (a USB4 route on the target, or a USB4 peer link between the
+            // two) but with no cable here is recorded down, so the planner does not rank it on trust.
+            let declared = !usb4_declared.is_empty()
+                || inv.peer_links.iter().any(|l| {
+                    let end = |n: &str| inv.find_host(n).map(|h| h.name.to_ascii_lowercase());
+                    let (a, b) = (end(&l.a), end(&l.b));
+                    l.kind == PeerLinkKind::Usb4
+                        && ((a.as_deref() == Some(origin.as_str()) && b.as_deref() == Some(to.as_str()))
+                            || (a.as_deref() == Some(to.as_str()) && b.as_deref() == Some(origin.as_str())))
+                });
+            if let Some(pair) = pair.filter(|_| cabled || declared) {
                 out.push(Probe {
                     to: to.clone(),
                     kind: RouteKind::Usb4,
                     address: pair.peer_ipv4_address,
                     port,
+                    absent: (!cabled).then(|| NO_CABLE_NOTE.to_string()),
                 });
             }
         }
@@ -198,6 +216,9 @@ pub async fn observe<D: Dialer, R: Resolve>(
         let dialer = Arc::clone(&dialer);
         let resolver = Arc::clone(&resolver);
         tasks.spawn(async move {
+            if let Some(why) = probe.absent.clone() {
+                return (i, probe, LinkState::Down, None, None, Some(why));
+            }
             let result = tokio::time::timeout(timeout, probe_one(dialer, resolver, &probe, &host_pins)).await;
             let (state, fingerprint, key_check, notes) = match result {
                 Ok(Ok(found)) => (

@@ -18,10 +18,10 @@
 
 use super::{applies, KeyCheck, LinkObservation, LinkState, PlanError};
 use crate::identity::compute_commutative_pairwise_ipv4;
-use crate::inventory::{HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
+use crate::inventory::{Host, HostStatus, Inventory, Location, PeerLinkKind, Route, RouteKind};
 use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
 use crate::ssh_connect::{BoxFuture, Dialer};
-use crate::ssh_wire::{host_key_algorithms_for, HostKeyProbe};
+use crate::ssh_wire::{host_key_algorithms_for, HostKeyProbe, ProbeError};
 use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -79,9 +79,12 @@ pub struct HostPins {
 }
 
 impl HostPins {
+    /// Host-key algorithms to offer first. The inventory's fingerprints govern when it lists any, and they
+    /// carry no key type, so every type is offered: a stale known_hosts entry of another type must not narrow
+    /// the negotiation away from the pinned key.
     fn algorithms(&self) -> Vec<String> {
         let types = self.known.key_types();
-        if types.is_empty() {
+        if types.is_empty() || !self.fingerprints.is_empty() {
             let all: Vec<String> = ALL_KEY_TYPES.iter().map(|s| (*s).to_string()).collect();
             host_key_algorithms_for(&all)
         } else {
@@ -108,8 +111,22 @@ impl HostPins {
     }
 }
 
-/// The probes from `origin` at `location`, sorted by host and kind, each to the target's primary SSH
-/// port (`services.ssh.ports[0]`, else 22) and only over the kinds its `services.ssh.via` allows.
+/// The SSH port to probe `host` on over `route` (of `kind`), or `None` when its SSH service does not allow
+/// that kind. The route's own `services.ssh` replaces the host's when it sets one; the port is that
+/// service's primary port, else 22.
+fn ssh_port(host: &Host, route: Option<&Route>, kind: RouteKind) -> Option<u16> {
+    let ssh = route
+        .and_then(|r| r.services.as_ref())
+        .and_then(|s| s.ssh.as_ref())
+        .or(host.services.ssh.as_ref());
+    if ssh.is_some_and(|s| !s.via.is_empty() && !s.via.contains(&kind)) {
+        return None;
+    }
+    Some(ssh.and_then(|s| s.ports.first().copied()).unwrap_or(SSH_PORT))
+}
+
+/// The probes from `origin` at `location`, sorted by host and kind, each to the SSH port that applies to
+/// the route (see [`ssh_port`]) and only over the kinds that SSH service allows.
 ///
 /// USB4 is probed at the target's end of the pairwise /30 only when this host's end of that /30 is in
 /// `usb4_local`, the addresses on its live USB4 interfaces: a cable to the target puts it there. Without
@@ -150,15 +167,14 @@ pub fn probe_plan(
         {
             continue;
         }
-        // The host's SSH service: its primary port, and the route kinds it is limited to (if any).
-        let ssh = host.services.ssh.as_ref();
-        let port = ssh.and_then(|s| s.ports.first().copied()).unwrap_or(SSH_PORT);
-        let allowed = |kind: RouteKind| ssh.is_none_or(|s| s.via.is_empty() || s.via.contains(&kind));
         for r in &host.routes {
             let probed_kind = r.kind.is_lan_family() || r.kind == RouteKind::Tailnet;
-            if !probed_kind || !allowed(r.kind) || !applies(&r.locations, location) {
+            if !probed_kind || !applies(&r.locations, location) {
                 continue;
             }
+            let Some(port) = ssh_port(host, Some(r), r.kind) else {
+                continue;
+            };
             if let Some(address) = r.address.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
                 out.push(Probe {
                     to: to.clone(),
@@ -170,8 +186,13 @@ pub fn probe_plan(
             }
         }
         let usb4_declared: Vec<_> = host.routes.iter().filter(|r| r.kind == RouteKind::Usb4).collect();
-        let usb4_applies = usb4_declared.is_empty() || usb4_declared.iter().any(|r| applies(&r.locations, location));
-        if let (Some(usb4_local), true) = (usb4_local, usb4_applies && allowed(RouteKind::Usb4)) {
+        let usb4_route = usb4_declared.iter().copied().find(|r| applies(&r.locations, location));
+        let usb4_port = if usb4_declared.is_empty() || usb4_route.is_some() {
+            ssh_port(host, usb4_route, RouteKind::Usb4)
+        } else {
+            None
+        };
+        if let (Some(usb4_local), Some(port)) = (usb4_local, usb4_port) {
             let pair = compute_commutative_pairwise_ipv4(&origin, &to).ok();
             let cabled = pair
                 .as_ref()
@@ -254,6 +275,7 @@ pub async fn observe<D: Dialer, R: Resolve>(
             from: origin.to_string(),
             to: probe.to,
             kind: probe.kind,
+            address: Some(probe.address),
             state,
             fingerprint,
             key_check,
@@ -275,12 +297,38 @@ async fn probe_one<D: Dialer, R: Resolve>(
     }
     let mut last = String::new();
     for addr in addrs.into_iter().take(4) {
-        match dialer.probe(addr, pins.algorithms()).await {
+        match probe_addr(&*dialer, addr, pins).await {
             Ok(found) => return Ok(found),
             Err(e) => last = format!("{e}"),
         }
     }
     Err(last)
+}
+
+/// Reads `addr`'s host key. The server picks one of the offered algorithms, so when the inventory pins
+/// fingerprints and the key it chose is not among them, each other key type is asked for in turn: a host
+/// with an ed25519 and an RSA key, pinned by its RSA fingerprint, is still found. The first key read is
+/// returned when none matches, so the observation records the mismatch.
+async fn probe_addr<D: Dialer>(dialer: &D, addr: SocketAddr, pins: &HostPins) -> Result<HostKeyProbe, ProbeError> {
+    let first = dialer.probe(addr, pins.algorithms()).await?;
+    if pins.fingerprints.is_empty() || pins.fingerprints.contains(&first.fingerprint()) {
+        return Ok(first);
+    }
+    // RSA keys negotiate as `rsa-sha2-*`; the key type is `ssh-rsa`.
+    let first_type = if first.algorithm.starts_with("rsa-sha2-") {
+        "ssh-rsa"
+    } else {
+        first.algorithm.as_str()
+    };
+    for key_type in ALL_KEY_TYPES.iter().filter(|t| **t != first_type) {
+        let only = host_key_algorithms_for(&[(*key_type).to_string()]);
+        if let Ok(found) = dialer.probe(addr, only).await {
+            if pins.fingerprints.contains(&found.fingerprint()) {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(first)
 }
 
 #[cfg(test)]

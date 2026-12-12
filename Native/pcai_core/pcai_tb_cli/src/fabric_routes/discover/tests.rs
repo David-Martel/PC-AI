@@ -97,11 +97,14 @@ fn resolver() -> Arc<FakeResolve> {
     ])))
 }
 
-/// An address answers with the key of its seed; one in `hang` never answers; others refuse.
+/// An address answers with the key of its seed; one in `hang` never answers; others refuse. An address in
+/// `typed` holds several keys, `(algorithm, seed)` in the server's order of preference, and answers with
+/// the first one the client offers (none offered: no shared algorithm).
 #[derive(Default)]
 struct FakeDialer {
     keys: HashMap<SocketAddr, u8>,
     hang: HashSet<SocketAddr>,
+    typed: HashMap<SocketAddr, Vec<(&'static str, u8)>>,
 }
 
 impl Dialer for FakeDialer {
@@ -109,12 +112,26 @@ impl Dialer for FakeDialer {
     fn connect(&self, _addr: SocketAddr) -> BoxFuture<std::io::Result<()>> {
         Box::pin(async { Ok(()) })
     }
-    fn probe(&self, addr: SocketAddr, _algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>> {
+    fn probe(&self, addr: SocketAddr, algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>> {
         let seed = self.keys.get(&addr).copied();
         let hang = self.hang.contains(&addr);
+        let typed = self.typed.get(&addr).map(|keys| {
+            keys.iter()
+                .find(|(alg, _)| algorithms.iter().any(|a| a == alg))
+                .copied()
+        });
         Box::pin(async move {
             if hang {
                 tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+            if let Some(chosen) = typed {
+                return chosen
+                    .map(|(alg, s)| HostKeyProbe {
+                        server_ident: "SSH-2.0-fake".into(),
+                        algorithm: alg.into(),
+                        key_blob: ed25519_blob(s),
+                    })
+                    .ok_or_else(|| ProbeError::NoCommonHostKeyAlgorithm { server: Vec::new() });
             }
             seed.map(|s| HostKeyProbe {
                 server_ident: "SSH-2.0-fake".into(),
@@ -348,6 +365,7 @@ async fn a_silent_host_is_down_within_the_timeout() {
         FakeDialer {
             keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY)]),
             hang: HashSet::from([at("203.0.113.30")]),
+            ..FakeDialer::default()
         },
     )
     .await;
@@ -387,6 +405,7 @@ async fn a_declared_link_without_its_cable_is_down_without_a_dial() {
             let dialer = FakeDialer {
                 keys: HashMap::from([(addr, TARGET_KEY)]),
                 hang: if hang { HashSet::from([addr]) } else { HashSet::new() },
+                ..FakeDialer::default()
             };
             discover(inv, "example-origin", cabled, dialer).await
         }
@@ -450,4 +469,164 @@ fn unmeasured_usb4_records_nothing_and_only_peer_links_declare_a_cable() {
     relay.routes.push(usb4_route);
     let plan = probe_plan(&with_route, "example-origin", Location::Home, Some(&none), None).unwrap();
     assert!(plan.iter().all(|p| p.kind != RouteKind::Usb4), "{plan:?}");
+}
+
+// Protects: each address of a host is judged on its own. The target has two LAN routes; the first address
+// is dead and the second answers with the pinned key. The observation carries the probed address, so the
+// dead address makes only its own route link-down and the second LAN route is selected, verified. Detects:
+// observations matched by ends and kind alone, where one failed address blocked every LAN route to the
+// host (codex review of #560). Positive control: the dead address's route is still listed link-down.
+// Needs: nothing. Breadcrumb: observe (`address`), Graph::hop_status (`address_matches`).
+#[tokio::test(start_paused = true)]
+async fn each_lan_address_is_judged_on_its_own() {
+    let mut inv = inventory();
+    let target = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    let mut second = target.routes[0].clone();
+    second.address = Some("198.51.100.31".into());
+    second.priority = 40;
+    target.routes.push(second);
+    let found = discover(
+        &inv,
+        "example-origin",
+        &[],
+        FakeDialer {
+            keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY), (at("198.51.100.31"), TARGET_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let lan: Vec<&LinkObservation> = found
+        .iter()
+        .filter(|o| o.to == "example-target" && o.kind == RouteKind::Lan)
+        .collect();
+    assert_eq!(lan.len(), 2, "{found:#?}");
+    assert!(lan.iter().all(|o| o.address.is_some()), "{lan:#?}");
+
+    let report = plan_routes(&inv, "example-origin", Location::Home, &found, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    let selected = &t.routes[t.selected.expect("a route is selected") - 1];
+    assert_eq!(selected.class, "lan", "{t:#?}");
+    assert_eq!(selected.hops[0].address.as_deref(), Some("198.51.100.31"));
+    assert!(selected.verified, "{selected:#?}");
+    let dead = t
+        .routes
+        .iter()
+        .find(|r| r.hops[0].address.as_deref() == Some("example-target.lan.example.invalid"))
+        .expect("the dead address is listed");
+    assert_eq!(dead.status, RouteStatus::LinkDown, "{t:#?}");
+}
+
+// Protects: a route's own `services.ssh` replaces the host's when that route is used. The target's SSH is
+// tailnet-only on port 22 at host level, but its LAN route declares SSH on 2222, so the LAN is probed on
+// 2222 and recorded up. Detects: ports and allowed kinds read from the host alone, which skipped the LAN
+// route (or probed it on 22 and recorded a healthy route down) (codex review of #560). Positive control:
+// the tailnet route, with no override, is still probed on the host's port 22. Needs: nothing.
+// Breadcrumb: discover::ssh_port.
+#[tokio::test(start_paused = true)]
+async fn a_route_ssh_override_sets_its_port_and_kinds() {
+    use crate::inventory::{Service, Services};
+    let mut inv = inventory();
+    let target = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    target.services.ssh = Some(Service {
+        ports: vec![22],
+        via: vec![RouteKind::Tailnet],
+        ..Service::default()
+    });
+    target.routes[0].services = Some(Services {
+        ssh: Some(Service {
+            ports: vec![2222],
+            ..Service::default()
+        }),
+        ..Services::default()
+    });
+    let plan = probe_plan(&inv, "example-origin", Location::Home, None, Some("example-target")).unwrap();
+    let ports: Vec<(RouteKind, u16)> = plan.iter().map(|p| (p.kind, p.port)).collect();
+    assert_eq!(ports, [(RouteKind::Lan, 2222), (RouteKind::Tailnet, 22)], "{plan:#?}");
+
+    let lan_2222 = SocketAddr::new("198.51.100.30".parse().unwrap(), 2222);
+    let found = observe(
+        Arc::new(FakeDialer {
+            keys: HashMap::from([(lan_2222, TARGET_KEY)]),
+            ..FakeDialer::default()
+        }),
+        resolver(),
+        "example-origin",
+        plan,
+        &pins(&inv),
+        Duration::from_secs(5),
+        "2026-12-11T00:00:00Z",
+    )
+    .await;
+    let lan = found.iter().find(|o| o.kind == RouteKind::Lan).unwrap();
+    assert_eq!(
+        (lan.state, lan.key_check),
+        (LinkState::Up, Some(KeyCheck::Match)),
+        "{lan:#?}"
+    );
+}
+
+// Protects: the inventory's fingerprints, not a known_hosts entry of another type, decide which key is
+// read. Case 1: known_hosts holds only an old RSA key; the inventory pins the ed25519 key; the server holds
+// both. Case 2: the inventory pins the RSA key and the server prefers ed25519. Both are recorded up and
+// matched. Detects: negotiation narrowed to the known_hosts key types (case 1 read the RSA key and recorded
+// a mismatch), and a single probe that stops at the server's preferred key (case 2) (codex review of
+// #560). Positive control: a server holding neither pinned key is still a mismatch. Needs: nothing.
+// Breadcrumb: HostPins::algorithms, discover::probe_addr.
+#[tokio::test(start_paused = true)]
+async fn the_inventory_pinned_key_is_found_whatever_type_known_hosts_holds() {
+    const ED_KEY: u8 = 21;
+    const RSA_KEY: u8 = 22;
+    let addr = at("198.51.100.30");
+    let probe = Probe {
+        to: "example-target".into(),
+        kind: RouteKind::Lan,
+        address: "198.51.100.30".into(),
+        port: 22,
+        absent: None,
+    };
+    let run = |pinned: u8, server: Vec<(&'static str, u8)>| {
+        let probe = probe.clone();
+        async move {
+            let pins = BTreeMap::from([(
+                "example-target".to_string(),
+                HostPins {
+                    fingerprints: vec![fingerprint(&ed25519_blob(pinned))],
+                    known: PinnedKeys {
+                        accepted: vec![("ssh-rsa".to_string(), ed25519_blob(RSA_KEY))],
+                        revoked: Vec::new(),
+                    },
+                },
+            )]);
+            let dialer = FakeDialer {
+                typed: HashMap::from([(addr, server)]),
+                ..FakeDialer::default()
+            };
+            observe(
+                Arc::new(dialer),
+                resolver(),
+                "example-origin",
+                vec![probe],
+                &pins,
+                Duration::from_secs(5),
+                "2026-12-11T00:00:00Z",
+            )
+            .await
+            .remove(0)
+        }
+    };
+    let both = vec![("ssh-ed25519", ED_KEY), ("rsa-sha2-512", RSA_KEY)];
+    let stale_rsa = run(ED_KEY, both.clone()).await;
+    assert_eq!(
+        (stale_rsa.state, stale_rsa.key_check),
+        (LinkState::Up, Some(KeyCheck::Match)),
+        "{stale_rsa:#?}"
+    );
+    let rsa_pinned = run(RSA_KEY, both).await;
+    assert_eq!(
+        (rsa_pinned.state, rsa_pinned.key_check),
+        (LinkState::Up, Some(KeyCheck::Match)),
+        "{rsa_pinned:#?}"
+    );
+    let impostor = run(ED_KEY, vec![("ssh-ed25519", IMPOSTOR_KEY)]).await;
+    assert_eq!(impostor.key_check, Some(KeyCheck::Mismatch), "{impostor:#?}");
 }

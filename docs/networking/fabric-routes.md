@@ -81,7 +81,7 @@ through the tailnet.
   "schema": "pcai.fabric-links/1",
   "links": [
     { "from": "example-roamer", "to": "example-server", "kind": "lan10g", "state": "down" },
-    { "from": "example-desktop", "to": "example-server", "kind": "usb4", "state": "up",
+    { "from": "example-desktop", "to": "example-server", "kind": "usb4", "address": "192.0.2.6", "state": "up",
       "fingerprint": "SHA256:...", "keyCheck": "match", "observedAtUtc": "2026-01-01T00:00:00Z" }
   ]
 }
@@ -90,7 +90,8 @@ through the tailnet.
 Hosts may be named by name or alias. `keyCheck` is the prober's own verdict against its known_hosts (`match`,
 `mismatch`, `unpinned`); `fingerprint` is also compared with the target's `identity.hostKeyFingerprints` in the
 inventory. A hop is matched by its two ends and kind (an observation of any non-tailnet kind applies to a `jump`
-second hop).
+second hop). `address`, when present, is the address probed as the inventory route names it, and the observation then
+applies only to a hop at that address: a host with two LAN addresses, one dead, keeps its working LAN route.
 
 - A hop observed `down` makes its route `link-down`.
 - A hop whose key is a mismatch, by the prober's verdict or against the inventory pins, makes its route
@@ -116,11 +117,17 @@ inventory host that is not `retiring`:
   With `--no-usb4`, or when no live USB4 interface can be read, USB4 is not measured and the file holds no USB4 entry
   at all: a host that cannot see its interfaces must not mark a working cable down for everyone.
 
+The SSH port and the kinds SSH may use come from the route's own `services.ssh` when it sets one, else from the host's
+`services.ssh`; the port is that service's first port, else 22.
+
 A probe opens TCP to the SSH port and reads the host key, with the same code `pcai-tb connect` uses; it never runs the
 ssh client and never logs in. The hop is `up` when a key arrived within `--timeout-ms` (default 3000) and `down`
 otherwise, with the reason in `notes`. All probes run at once, so a run takes about one timeout. The key is judged
 against the target's `identity.hostKeyFingerprints` when the inventory lists any, else against the known_hosts pins for
-its `hostKeyAlias` (`--known-hosts`, default the user's files); with neither it is `unpinned`.
+its `hostKeyAlias` (`--known-hosts`, default the user's files); with neither it is `unpinned`. When the inventory lists
+fingerprints, every key type is offered (they carry no type, so a known_hosts entry of another type must not narrow the
+choice), and if the key the server picks is not pinned, each other key type is asked for in turn before the hop is
+recorded as a mismatch.
 
 ```powershell
 # On each host, then merge every file on the host that plans

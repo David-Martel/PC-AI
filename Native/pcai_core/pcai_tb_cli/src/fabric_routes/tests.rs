@@ -62,6 +62,7 @@ fn obs(from: &str, to: &str, kind: RouteKind, state: LinkState, fp: Option<&str>
         from: from.into(),
         to: to.into(),
         kind,
+        address: None,
         state,
         fingerprint: fp.map(str::to_string),
         key_check: None,

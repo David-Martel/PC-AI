@@ -18,6 +18,9 @@ Invoke-CargoWrapper test --package pcai-tb --test fabric_routes_cli
 # Run against the synthetic example in the repository
 pcai-tb fabric routes --inventory ../../Config/fleet-inventory.example.json --from example-roamer --location home
 pcai-tb fabric routes --from example-roamer --target example-server --links links.json --compact
+
+# Observe this host's links (probes the network; see "Discovery" below)
+pcai-tb fabric discover --location home --out links.json
 ```
 
 Without `--inventory` the file is found as for `pcai-tb inventory` (`$PCAI_FLEET_INVENTORY`, then the per-OS private
@@ -78,7 +81,7 @@ through the tailnet.
   "schema": "pcai.fabric-links/1",
   "links": [
     { "from": "example-roamer", "to": "example-server", "kind": "lan10g", "state": "down" },
-    { "from": "example-desktop", "to": "example-server", "kind": "usb4", "state": "up",
+    { "from": "example-desktop", "to": "example-server", "kind": "usb4", "address": "192.0.2.6", "state": "up",
       "fingerprint": "SHA256:...", "keyCheck": "match", "observedAtUtc": "2026-01-01T00:00:00Z" }
   ]
 }
@@ -87,7 +90,8 @@ through the tailnet.
 Hosts may be named by name or alias. `keyCheck` is the prober's own verdict against its known_hosts (`match`,
 `mismatch`, `unpinned`); `fingerprint` is also compared with the target's `identity.hostKeyFingerprints` in the
 inventory. A hop is matched by its two ends and kind (an observation of any non-tailnet kind applies to a `jump`
-second hop).
+second hop). `address`, when present, is the address probed as the inventory route names it, and the observation then
+applies only to a hop at that address: a host with two LAN addresses, one dead, keeps its working LAN route.
 
 - A hop observed `down` makes its route `link-down`.
 - A hop whose key is a mismatch, by the prober's verdict or against the inventory pins, makes its route
@@ -96,6 +100,52 @@ second hop).
 - Anything else leaves the route `viable`. `verified` is true only when an observation saw the pinned key on every hop.
 
 Files larger than 1 MiB or with another schema are refused (exit 1).
+
+## Discovery: `pcai-tb fabric discover`
+
+`fabric discover` writes the observation file from the host it runs on
+([`fabric_routes/discover.rs`](../../Native/pcai_core/pcai_tb_cli/src/fabric_routes/discover.rs)). It probes every other
+inventory host that is not `retiring`:
+
+- each `lan`, `lan10g`, `iot` and `tailnet` route that applies at `--location`, at the route's address;
+- USB4, at the target's end of the pairwise /30 the two hosts derive from their names (`pcai-tb identity`), when this
+  host's end of that /30 is on one of its live USB4 interfaces and the OS sends to the target's end from it. Holding the
+  address is not enough: a more specific LAN or VPN route could carry the probe, so a /30 the OS routes elsewhere, or
+  not at all, is recorded `down` without a dial, and a routed or transit path is not mistaken for a cable. The probe does not need a `peerLinks` entry, so
+  a cable nobody declared is found and `fabric routes` reports it under `linkDrift`. A target whose own `usb4` routes
+  all name other locations is skipped. A `usb4` peer link between the two hosts whose cable is absent here is recorded
+  `down` with that reason and is not dialled, so the planner marks it link-down instead of ranking it first on trust.
+  With `--no-usb4`, or when no live USB4 interface can be read, USB4 is not measured and the file holds no USB4 entry
+  at all: a host that cannot see its interfaces must not mark a working cable down for everyone.
+
+The SSH port and the kinds SSH may use come from the route's own `services.ssh` when it sets one, else from the host's
+`services.ssh`; the port is that service's first port, else 22.
+
+A probe opens TCP to the SSH port and reads the host key, with the same code `pcai-tb connect` uses; it never runs the
+ssh client and never logs in. The hop is `up` when a key arrived within `--timeout-ms` (default 3000) and `down`
+otherwise, with the reason in `notes`. All probes run at once, so a run takes about one timeout. The key is judged
+against the target's `identity.hostKeyFingerprints` when the inventory lists any, else against the known_hosts pins for
+its `hostKeyAlias` (`--known-hosts`, default the user's files); with neither it is `unpinned`. When the inventory lists
+fingerprints, every host key type the probe can name is offered: ed25519, ECDSA P-256, P-384 and P-521, and RSA. They
+carry no type, so a known_hosts entry of another type must not narrow the choice. If the key the server picks is not
+pinned, each other key type is asked for in turn before the hop is recorded as a mismatch.
+
+A name with several addresses (up to four) has them raced inside the one timeout, each started 250 ms after the
+previous one, as `connect` does. A key that matches the pins wins at once. A mismatching key is recorded only when no
+address matches. Every attempt ends by nine tenths of the timeout. A black-holed answer therefore cannot use up the
+budget, nor outlast the probe and drop a mismatch that another answer returned. A stale record that points at another
+host cannot hide the right one.
+
+```powershell
+# On each host, then merge every file on the host that plans
+pcai-tb fabric discover --location home --out links-<host>.json
+pcai-tb fabric routes --links links-a.json --links links-b.json --links links-c.json
+```
+
+A relay is offered only when a file shows the relay's cable to the target, and only the relay can probe that cable, so
+run discovery on every host. The files hold addresses, fingerprints and host names: keep them in local state, not in
+the repository. Exit codes: 0 written (down hops are data, not errors); 1 unreadable inventory or unwritable `--out`;
+2 usage error or a host not in the inventory.
 
 ## Report: `pcai.fabric-routes/1`
 
@@ -119,5 +169,5 @@ location). stdout carries only the JSON; diagnostics go to stderr.
 
 - `pcai-tb connect --via <relay>`: a relay path class in the SSH connector, so the ranked relays are dialled with the
   same bounded timeouts and host-key pinning as direct paths, and `pcai-tb ssh-config` renders them from this graph.
-- A `fabric discover` collector that writes `pcai.fabric-links/1` from key-verified probes on the local host.
+- Rendering `--via <relay>` into `pcai-tb ssh-config` only for relays a discovery file shows working.
 - Location detection by gateway MAC (`policy.location`) instead of `--location`.

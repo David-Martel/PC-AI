@@ -21,9 +21,11 @@
 //! never selected. A route nothing contradicts stays selectable; whether a key was actually seen is
 //! reported per route (`verified`).
 //!
-//! Pure: this module never touches the network. Design: `docs/networking/fabric-routes.md`.
+//! Pure: this module never touches the network; [`discover`] makes the observations it reads.
+//! Design: `docs/networking/fabric-routes.md`.
 
 pub mod cli;
+pub mod discover;
 
 use crate::inventory::{Host, HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
 use serde::{Deserialize, Serialize};
@@ -63,6 +65,10 @@ pub struct LinkObservation {
     pub to: String,
     /// Route kind of the hop.
     pub kind: RouteKind,
+    /// The address probed, as the inventory route names it. When set, the observation applies only to hops
+    /// at that address, so one failed address of several does not block the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     /// Whether the hop answered.
     pub state: LinkState,
     /// SHA-256 fingerprint (OpenSSH form) the far end presented, when one was read.
@@ -448,11 +454,16 @@ impl<'a> Graph<'a> {
             .unwrap_or_default();
         let kind_matches =
             |o: &LinkObservation| o.kind == hop.kind || (hop.kind == RouteKind::Jump && o.kind != RouteKind::Tailnet);
+        // An observation that names its address applies only to a hop at that address.
+        let address_matches = |o: &LinkObservation| match (o.address.as_deref(), hop.address.as_deref()) {
+            (Some(seen), Some(hop)) => seen.trim().eq_ignore_ascii_case(hop.trim()),
+            _ => true,
+        };
         let mut verified = false;
         for o in self
             .links
             .iter()
-            .filter(|o| o.from == hop.from && o.to == hop.to && kind_matches(o))
+            .filter(|o| o.from == hop.from && o.to == hop.to && kind_matches(o) && address_matches(o))
         {
             if o.state == LinkState::Down {
                 return (

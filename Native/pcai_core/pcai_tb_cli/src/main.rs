@@ -47,6 +47,8 @@ SUBCOMMANDS:
   ssh-known-hosts --seed: copy already-trusted host keys to canonical host names (--apply appends)
   inventory       validate | show | import | schema for the fleet host inventory (pcai.fleet-inventory/1;
                   pcai-tb inventory --help; docs/networking/fleet-inventory.md)
+  fabric          routes: rank direct and one-hop relay routes from the inventory and link observations
+                  (pcai-tb fabric --help; docs/networking/fabric-routes.md)
 
 COMMON OPTIONS:
   --computer <name>          Target computer name (defaults to local hostname)
@@ -291,6 +293,14 @@ async fn main() -> Result<()> {
             // The inventory subcommands own their exit codes (0 ok, 1 invalid, 2 usage) and their help.
             let mut stdout = std::io::stdout().lock();
             let code = pcai_tb::inventory::cli::run(&args[1..], &mut stdout, &mut std::io::stderr().lock());
+            std::io::Write::flush(&mut stdout)?;
+            drop(stdout);
+            std::process::exit(code);
+        }
+        Some("fabric") => {
+            // `fabric routes` owns its exit codes (0 ok, 1 invalid input, 2 usage) and its help.
+            let mut stdout = std::io::stdout().lock();
+            let code = pcai_tb::fabric_routes::cli::run(&args[1..], &mut stdout, &mut std::io::stderr().lock());
             std::io::Write::flush(&mut stdout)?;
             drop(stdout);
             std::process::exit(code);

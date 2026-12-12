@@ -87,6 +87,7 @@ pcai-tb ssh-known-hosts --seed                         # copy already-trusted ho
 pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.json   # pcai.fleet-inventory/1
 pcai-tb inventory show --host example-gated --json --inventory ../../../Config/fleet-inventory.example.json
 pcai-tb inventory import --from-fleet-paths fleet-paths.json --from-thunderbolt-peers thunderbolt-peers.json [--prefer fleet-paths] [--out fleet-inventory.json]
+pcai-tb fabric routes --from example-roamer --location home [--links links.json] --inventory ../../../Config/fleet-inventory.example.json
 ```
 
 `connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
@@ -108,6 +109,12 @@ older findings as counts). `inventory validate --headscale-nodes` cross-checks t
 See [fleet host inventory](../../../docs/networking/fleet-inventory.md) and the design with its reviewer comments,
 [fleet fabric routing](../../../docs/design/FLEET_FABRIC_ROUTING_DESIGN.md); the test review register is
 [tests/fleet-inventory-review.json](tests/fleet-inventory-review.json).
+
+`fabric routes` reads the inventory and optional `pcai.fabric-links/1` observations and ranks every route from one host to
+each other host: direct routes, and one-hop relays through a fleet host when one hop of the relay is a cabled USB4 link. Hops
+observed down or presenting an unpinned host key are reported but never selected; USB4 links observed but not declared are
+reported as drift. It never touches the network. See [fleet route graph](../../../docs/networking/fabric-routes.md); the
+test review register is [tests/fabric-routes-review.json](tests/fabric-routes-review.json).
 
 Use `stream-preflight` to check local Linux USB4STREAM control and device visibility.
 It reports the observed `CONFIG_USB4_STREAM` setting from `/proc/config.gz` or

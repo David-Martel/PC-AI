@@ -939,11 +939,11 @@
       "source_files": [
         {
           "path": "src/ssh_config/relay_tests.rs",
-          "sha256": "fa114f177dfbff85b29035da412093a7cfec2cbf7883ac3640e06cd65a5f88b0"
+          "sha256": "17d9b2e92e00b7eb8dcbfd3a59648fd952b3b892d56aae5ed72151bfbc1cb803"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "7b96c4c5f80382aae6ef05c007557d13db2e404d13fa42658bf6437fbc3dda87"
+          "sha256": "bad3d33195bd27dfa4e22dc4a6568e3831adac484a3f7f12f6de60164b598217"
         }
       ]
     },
@@ -958,11 +958,11 @@
       "source_files": [
         {
           "path": "src/ssh_config/relay_tests.rs",
-          "sha256": "fa114f177dfbff85b29035da412093a7cfec2cbf7883ac3640e06cd65a5f88b0"
+          "sha256": "17d9b2e92e00b7eb8dcbfd3a59648fd952b3b892d56aae5ed72151bfbc1cb803"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "7b96c4c5f80382aae6ef05c007557d13db2e404d13fa42658bf6437fbc3dda87"
+          "sha256": "bad3d33195bd27dfa4e22dc4a6568e3831adac484a3f7f12f6de60164b598217"
         }
       ]
     },
@@ -977,11 +977,49 @@
       "source_files": [
         {
           "path": "src/ssh_config/relay_tests.rs",
-          "sha256": "fa114f177dfbff85b29035da412093a7cfec2cbf7883ac3640e06cd65a5f88b0"
+          "sha256": "17d9b2e92e00b7eb8dcbfd3a59648fd952b3b892d56aae5ed72151bfbc1cb803"
         },
         {
           "path": "src/ssh_config.rs",
-          "sha256": "7b96c4c5f80382aae6ef05c007557d13db2e404d13fa42658bf6437fbc3dda87"
+          "sha256": "bad3d33195bd27dfa4e22dc4a6568e3831adac484a3f7f12f6de60164b598217"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::location_tests::the_environment_sets_the_location_when_the_flag_is_absent",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect/location_tests.rs",
+          "sha256": "376572e369aa2f3763823bc494eedbacd0f3849484bc64dc67f2b63f555d916c"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "8cc20e1ef443805b92a3fb2f232a5997ad0d7e45beea2861a0e03ca93d1c20df"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::ssh_config_links_render_the_verified_relay_on_the_bare_alias",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "1b9e12945d86c68f2560fa84108f22748efb6287a4bed14b656d41e3da35f113"
+        },
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "bad3d33195bd27dfa4e22dc4a6568e3831adac484a3f7f12f6de60164b598217"
         }
       ]
     }

@@ -84,6 +84,7 @@ pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --re
 pcai-tb connect example-target --via example-relay -v  # after direct usb4/lan, before the tailnet: through a fleet host
 pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
 pcai-tb ssh-config --links <obs.json> --identity-file <key>   # plus verified --via relays and IdentityAgent none
+pcai-tb ssh-config --from <host> --links <obs.json>           # render as another fleet host (dry run for that host)
 pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
 pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.json   # pcai.fleet-inventory/1
 pcai-tb inventory show --host example-gated --json --inventory ../../../Config/fleet-inventory.example.json

@@ -49,6 +49,15 @@ fn relay(rank: usize, via: &str, second: RouteKind, status: RouteStatus, verifie
     }
 }
 
+/// A verified relay route whose first hop is the tailnet, which `connect` never uses to reach a relay.
+fn tailnet_first(rank: usize, via: &str) -> RankedRoute {
+    let mut route = relay(rank, via, RouteKind::Usb4, RouteStatus::Viable, true);
+    if let Some(first) = route.hops.first_mut() {
+        first.kind = RouteKind::Tailnet;
+    }
+    route
+}
+
 fn direct(rank: usize, kind: RouteKind) -> RankedRoute {
     RankedRoute {
         rank,
@@ -109,8 +118,8 @@ fn options(relays: RelayMap, identity: Option<&str>) -> RenderOptions {
 
 // Protects: a host's relays are the relay routes `fabric routes` ranks viable AND verified, in
 // rank order, one per relay host, capped, with the second hop's class (`:usb4` or `:lan`). A
-// route that is unverified, link-down, through a host the registry does not know, or whose
-// second hop is the tailnet is left out. Detects: a fragment that dials relays nobody has seen
+// route that is unverified, link-down, through a host the registry does not know, whose first hop
+// is the tailnet, or whose second hop is the tailnet is left out. Detects: a fragment that dials relays nobody has seen
 // work (each costs its 15 s relay budget before the tailnet), or that names a relay ssh has no
 // alias for. Positive control: the verified USB4 and LAN relays are both present, in rank order.
 // Needs: nothing. Breadcrumb: relays_from_routes.
@@ -125,6 +134,7 @@ fn relays_are_the_verified_viable_relay_routes_in_rank_order() {
         relay(6, "example-relay-a", RouteKind::Lan, RouteStatus::Viable, true),
         relay(7, "example-relay-b", RouteKind::Tailnet, RouteStatus::Viable, true),
         relay(8, "example-relay-c", RouteKind::Lan, RouteStatus::Viable, true),
+        tailnet_first(9, "example-relay-b"),
     ];
     let got = relays_from_routes(&report(routes.clone()), &fleet(), 3);
     assert_eq!(
@@ -185,10 +195,10 @@ fn relays_go_on_the_bare_alias_as_via_options() {
 }
 
 // Protects: with a fleet identity, the shared Host block sets IdentityFile, IdentitiesOnly yes
-// and IdentityAgent none, so a relay's nested ssh (run inside an sshd network-logon session, where
-// Windows ssh-agent refuses to sign) authenticates with the key on disk; without one, none of
-// the three is written. Detects: "agent refused operation" on every relay hop from a Windows
-// host, seen on a lab host on 2026-12-12. Positive control: the no-identity render has none of
+// and IdentityAgent none, so ssh started from an sshd network-logon session (a host driven over
+// ssh, where Windows ssh-agent refuses to sign) authenticates with the key on disk, relay hops
+// included; without one, none of the three is written. Detects: "agent refused operation" on
+// every hop from a Windows host driven over ssh, seen on a lab host on 2026-12-12. Positive control: the no-identity render has none of
 // the lines. Needs: nothing. Breadcrumb: render_fragment.
 #[test]
 fn a_fleet_identity_turns_the_agent_off_in_the_shared_block() {

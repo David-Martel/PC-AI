@@ -185,7 +185,8 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
 relays to each host's bare alias. `ssh-config` ranks routes from this host with
 [`fabric routes`](fabric-routes.md) (inventory from `--inventory`, then `PCAI_FLEET_INVENTORY`, then the per-OS
 default). It keeps the relay routes that are viable **and** verified on both hops, in rank order, one per relay host,
-at most `--max-relays` (default 2). Each becomes `--via <relay>:<usb4|lan>` on the `connect` ProxyCommand
+at most `--max-relays` (default 2). `--from <host>` renders the fragment as another fleet host (that host is
+skipped and its relays are planned), so one machine can check what another would get. Each becomes `--via <relay>:<usb4|lan>` on the `connect` ProxyCommand
 ([relays](ssh-relays.md)):
 
 ```text
@@ -202,12 +203,18 @@ Host example-target
 - **Observations are a snapshot.** A relay nobody has seen verified is left out. The fragment's header names the
   inventory, the number of observation files and the newest observation time, so regenerate after a cabling change.
   Without `--links` no relays are written.
+- **Only hops `connect` can dial.** A relay route whose first hop is not USB4 or a LAN kind is skipped, and so is one
+  whose second hop is not `usb4` or `lan`. That includes a `lan10g` second hop: `--via <relay>:lan` dials the target's
+  LAN name, not the 10G address that was verified.
+- **Location comes from the environment.** The fragment carries no `--location`. With relays present, `connect`
+  reads `PCAI_FLEET_LOCATION` (`home` or `away`; unset means home). Set it to `away` on a host that has left home, so
+  the tailnet is tried before the relays. Gateway-MAC detection is not wired in yet.
 
 `--identity-file <key>` adds `IdentityFile`, `IdentitiesOnly yes` and `IdentityAgent none` to every shared block.
-Windows ssh-agent answers "agent refused operation" inside an sshd (network-logon) session, and that is where a
-relay's nested ssh runs. With the key on disk the relay hop authenticates. Without the option none of the three lines
-is written, and the agent and any hand-written `IdentityFile` apply as before. The key path stays in local config;
-`%` tokens are refused.
+Windows ssh-agent answers "agent refused operation" to an ssh started inside an sshd (network-logon) session, as on a
+host driven over ssh by an agent or a script. The relay ssh that `connect` starts inherits that session. With the key
+on disk every hop authenticates. Without the option none of the three lines is written, and the agent and any
+hand-written `IdentityFile` apply as before. The key path stays in local config; `%` tokens are refused.
 
 Every generated alias passes the absolute path of the registry that `ssh-config` loaded.
 Regenerate the fragment after moving that registry. The generator supports spaces and literal

@@ -44,8 +44,9 @@ pub struct RenderOptions {
     /// One comment line saying where the relays came from, for the header.
     pub relay_source: Option<String>,
     /// Client key for every fleet host. With it the shared block sets `IdentityFile`,
-    /// `IdentitiesOnly yes` and `IdentityAgent none`: Windows ssh-agent refuses to sign inside an
-    /// sshd (network logon) session, which is where a relay's nested ssh runs.
+    /// `IdentitiesOnly yes` and `IdentityAgent none`: Windows ssh-agent refuses to sign for an ssh
+    /// started inside an sshd (network logon) session, as on a host driven over ssh by an agent or a
+    /// script; the relay ssh that `connect` starts inherits that session too.
     pub identity_file: Option<PathBuf>,
 }
 
@@ -60,7 +61,9 @@ fn plain_host_name(name: &str) -> bool {
 /// verified (an observation saw the pinned key on both hops), in rank order, at most `max` per
 /// target, one per relay host. Host names are mapped to registry names, because `--via <relay>`
 /// is dialled as the relay's ssh alias; a relay or target not in the registry is skipped. A
-/// second hop other than USB4 or LAN is skipped too, since `connect` relays only those.
+/// first hop other than USB4 or a LAN kind is skipped, since `connect` reaches a relay over those
+/// only; so is a second hop other than USB4 or `lan` (`lan10g` included), since `--via` names only
+/// those two and a `lan` second hop dials the target's LAN name, not the verified 10G address.
 #[must_use]
 pub fn relays_from_routes(report: &RoutesReport, peers: &[PeerRegistryEntry], max: usize) -> RelayMap {
     let in_registry = |raw: &str| {
@@ -82,9 +85,13 @@ pub fn relays_from_routes(report: &RoutesReport, peers: &[PeerRegistryEntry], ma
             if route.class != "relay" || route.status != RouteStatus::Viable || !route.verified {
                 continue;
             }
-            let (Some(via), [_, second]) = (route.via.as_deref(), route.hops.as_slice()) else {
+            let (Some(via), [first, second]) = (route.via.as_deref(), route.hops.as_slice()) else {
                 continue;
             };
+            // `connect` reaches a relay over its direct USB4 or LAN paths only (`--path usb4,lan`).
+            if !matches!(first.kind, RouteKind::Usb4 | RouteKind::Lan | RouteKind::Lan10g) {
+                continue;
+            }
             let kind = match second.kind {
                 RouteKind::Usb4 => "usb4",
                 RouteKind::Lan => "lan",
@@ -507,6 +514,7 @@ const SSH_CONFIG_USAGE: &str = "USAGE: pcai-tb ssh-config [OPTIONS]
   --lan-domain <d>         Display HostName domain (default lan.dtmventures.com)
   --registry <path>        thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
   --include-self           Also emit the local host
+  --from <host>            Render as this fleet host (default: this computer): the host skipped and the relays' origin
   --links <file>           pcai.fabric-links/1 observations (repeatable). With at least one, each host's bare
                            alias gets `--via` relays: `fabric routes` relay routes seen verified on both hops
   --inventory <file>       Fleet inventory for the relays (then $PCAI_FLEET_INVENTORY, then the per-OS default)
@@ -535,6 +543,7 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
     let mut inventory = None;
     let mut max_relays = DEFAULT_MAX_RELAYS;
     let mut identity_file = None;
+    let mut from: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
@@ -572,6 +581,7 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
                     .filter(|n| *n <= 3)
                     .ok_or_else(|| anyhow::anyhow!("{flag} must be 0..=3, not '{raw}'"))?;
             }
+            "--from" => from = Some(arg_value(args, &mut i, flag)?),
             "--identity-file" => identity_file = Some(PathBuf::from(arg_value(args, &mut i, flag)?)),
             other => anyhow::bail!("unknown ssh-config option '{other}'"),
         }
@@ -587,7 +597,7 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
     };
     let ssh_dir = home_dir().unwrap_or_default().join(".ssh");
     let output = output.unwrap_or_else(|| ssh_dir.join("config.d").join(FRAGMENT_NAME));
-    let local = canonicalize_peer_name(&local_hostname(), &reg.fleet_peers);
+    let local = canonicalize_peer_name(&from.unwrap_or_else(local_hostname), &reg.fleet_peers);
     let (relays, relay_source) = if links.is_empty() || max_relays == 0 {
         (RelayMap::new(), None)
     } else {

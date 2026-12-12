@@ -125,9 +125,14 @@ ssh client and never logs in. The hop is `up` when a key arrived within `--timeo
 otherwise, with the reason in `notes`. All probes run at once, so a run takes about one timeout. The key is judged
 against the target's `identity.hostKeyFingerprints` when the inventory lists any, else against the known_hosts pins for
 its `hostKeyAlias` (`--known-hosts`, default the user's files); with neither it is `unpinned`. When the inventory lists
-fingerprints, every key type is offered (they carry no type, so a known_hosts entry of another type must not narrow the
-choice), and if the key the server picks is not pinned, each other key type is asked for in turn before the hop is
-recorded as a mismatch.
+fingerprints, every host key type the probe can name is offered: ed25519, ECDSA P-256, P-384 and P-521, and RSA. They
+carry no type, so a known_hosts entry of another type must not narrow the choice. If the key the server picks is not
+pinned, each other key type is asked for in turn before the hop is recorded as a mismatch.
+
+A name with several addresses (up to four) has them raced inside the one timeout, each started 250 ms after the
+previous one, as `connect` does. A key that matches the pins wins at once. A mismatching key is recorded only when no
+address matches. A black-holed first answer therefore cannot use up the budget, and a stale record that points at
+another host cannot hide the right one.
 
 ```powershell
 # On each host, then merge every file on the host that plans

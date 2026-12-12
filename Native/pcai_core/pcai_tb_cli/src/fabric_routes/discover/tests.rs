@@ -630,3 +630,127 @@ async fn the_inventory_pinned_key_is_found_whatever_type_known_hosts_holds() {
     let impostor = run(ED_KEY, vec![("ssh-ed25519", IMPOSTOR_KEY)]).await;
     assert_eq!(impostor.key_check, Some(KeyCheck::Mismatch), "{impostor:#?}");
 }
+
+/// Answers every name with the same addresses, in order (one name with several A/AAAA records).
+struct MultiResolve(Vec<SocketAddr>);
+
+impl Resolve for MultiResolve {
+    fn resolve(&self, _host: String, _port: u16) -> BoxFuture<Vec<SocketAddr>> {
+        let addrs = self.0.clone();
+        Box::pin(async move { addrs })
+    }
+}
+
+fn lan_probe() -> Probe {
+    Probe {
+        to: "example-target".into(),
+        kind: RouteKind::Lan,
+        address: "example-target.lan.example.invalid".into(),
+        port: 22,
+        absent: None,
+    }
+}
+
+fn target_pins(pinned: u8) -> BTreeMap<String, HostPins> {
+    BTreeMap::from([(
+        "example-target".to_string(),
+        HostPins {
+            fingerprints: vec![fingerprint(&ed25519_blob(pinned))],
+            known: PinnedKeys::default(),
+        },
+    )])
+}
+
+// Protects: when a name has several addresses, they are raced (each started 250 ms after the previous)
+// inside the one probe budget, and a key that matches the pins wins over an earlier answer with another
+// key. Detects: sequential probing, where a black-holed first answer used up the budget and recorded a
+// working route down, and first-answer-wins, where a stale record pointing at another host hid the right
+// one (codex review of #560 at 3642924d). Positive control: a name whose only address is black-holed is
+// still down with the timeout note. Needs: nothing (paused clock). Breadcrumb: discover::probe_one.
+#[tokio::test(start_paused = true)]
+async fn every_address_of_a_name_is_raced_and_the_pinned_key_wins() {
+    let (silent, good, other) = (at("198.51.100.31"), at("198.51.100.32"), at("198.51.100.33"));
+    let run = |addrs: Vec<SocketAddr>| async move {
+        let dialer = FakeDialer {
+            keys: HashMap::from([(good, TARGET_KEY), (other, IMPOSTOR_KEY)]),
+            hang: HashSet::from([silent]),
+            ..FakeDialer::default()
+        };
+        observe(
+            Arc::new(dialer),
+            Arc::new(MultiResolve(addrs)),
+            "example-origin",
+            vec![lan_probe()],
+            &target_pins(TARGET_KEY),
+            Duration::from_secs(5),
+            "2026-12-12T00:00:00Z",
+        )
+        .await
+        .remove(0)
+    };
+    let behind_silent = run(vec![silent, good]).await;
+    assert_eq!(
+        (behind_silent.state, behind_silent.key_check),
+        (LinkState::Up, Some(KeyCheck::Match)),
+        "{behind_silent:#?}"
+    );
+    let behind_other = run(vec![other, good]).await;
+    assert_eq!(behind_other.key_check, Some(KeyCheck::Match), "{behind_other:#?}");
+    let only_other = run(vec![other]).await;
+    assert_eq!(only_other.key_check, Some(KeyCheck::Mismatch), "{only_other:#?}");
+    let only_silent = run(vec![silent]).await;
+    assert_eq!(only_silent.state, LinkState::Down);
+    assert!(only_silent
+        .notes
+        .as_deref()
+        .unwrap_or_default()
+        .contains("no host key within"));
+}
+
+// Protects: when the inventory's fingerprints govern, every host key type the shared probe can name is
+// offered and tried, ECDSA P-384 and P-521 included: a host with only a pinned P-384 key, and one that
+// prefers ed25519 but is pinned by its P-384 key, are both recorded up and matched. Detects: a key-type
+// list that stops at P-256, so a correctly pinned P-384 host was recorded down (no shared algorithm) or
+// mismatched (codex review of #560 at 3642924d). Positive control: a P-384 host holding another key is a
+// mismatch. Needs: nothing. Breadcrumb: ALL_KEY_TYPES, HostPins::algorithms, discover::probe_addr.
+#[tokio::test(start_paused = true)]
+async fn a_pinned_p384_or_p521_key_is_offered_and_found() {
+    const ED_KEY: u8 = 31;
+    const P384_KEY: u8 = 32;
+    const P521_KEY: u8 = 33;
+    let addr = at("198.51.100.30");
+    let run = |pinned: u8, server: Vec<(&'static str, u8)>| async move {
+        let dialer = FakeDialer {
+            typed: HashMap::from([(addr, server)]),
+            ..FakeDialer::default()
+        };
+        observe(
+            Arc::new(dialer),
+            Arc::new(MultiResolve(vec![addr])),
+            "example-origin",
+            vec![lan_probe()],
+            &target_pins(pinned),
+            Duration::from_secs(5),
+            "2026-12-12T00:00:00Z",
+        )
+        .await
+        .remove(0)
+    };
+    for (pinned, server) in [
+        (P384_KEY, vec![("ecdsa-sha2-nistp384", P384_KEY)]),
+        (P521_KEY, vec![("ecdsa-sha2-nistp521", P521_KEY)]),
+        (
+            P384_KEY,
+            vec![("ssh-ed25519", ED_KEY), ("ecdsa-sha2-nistp384", P384_KEY)],
+        ),
+    ] {
+        let seen = run(pinned, server.clone()).await;
+        assert_eq!(
+            (seen.state, seen.key_check),
+            (LinkState::Up, Some(KeyCheck::Match)),
+            "{server:?}: {seen:#?}"
+        );
+    }
+    let other = run(P384_KEY, vec![("ecdsa-sha2-nistp384", ED_KEY)]).await;
+    assert_eq!(other.key_check, Some(KeyCheck::Mismatch), "{other:#?}");
+}

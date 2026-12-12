@@ -30,8 +30,19 @@ use std::time::Duration;
 /// The SSH port used when a route names none.
 const SSH_PORT: u16 = 22;
 
-/// Key types asked for when nothing is pinned, best first.
-const ALL_KEY_TYPES: [&str; 3] = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"];
+/// Host key types asked for when nothing is pinned or the inventory's fingerprints govern, best first:
+/// every host key type the shared probe can name ([`host_key_algorithms_for`]).
+const ALL_KEY_TYPES: [&str; 5] = [
+    "ssh-ed25519",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "ssh-rsa",
+];
+
+/// Delay between starting attempts at successive addresses of one name, as `connect` staggers them
+/// (RFC 8305 "Connection Attempt Delay"), so a black-holed first answer cannot use up the probe budget.
+const ADDRESS_STAGGER: Duration = Duration::from_millis(250);
 
 /// One probe: reach `to` over `kind` at `address:port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,14 +306,44 @@ async fn probe_one<D: Dialer, R: Resolve>(
     if addrs.is_empty() {
         return Err(format!("{} did not resolve", probe.address));
     }
-    let mut last = String::new();
-    for addr in addrs.into_iter().take(4) {
-        match probe_addr(&*dialer, addr, pins).await {
-            Ok(found) => return Ok(found),
-            Err(e) => last = format!("{e}"),
+    // Race the first four answers, each started ADDRESS_STAGGER after the previous one. A key that matches
+    // the pins wins at once; a mismatching key is kept and returned only when no address matches, so a
+    // stale record pointing at another host cannot hide the right one.
+    let mut attempts = tokio::task::JoinSet::new();
+    for (n, addr) in addrs.into_iter().take(4).enumerate() {
+        let dialer = Arc::clone(&dialer);
+        let pins = pins.clone();
+        let delay = ADDRESS_STAGGER * u32::try_from(n).unwrap_or(u32::MAX);
+        attempts.spawn(async move {
+            tokio::time::sleep(delay).await;
+            (n, probe_addr(&*dialer, addr, &pins).await)
+        });
+    }
+    let mut mismatched: Option<(usize, HostKeyProbe)> = None;
+    let mut errors: Vec<(usize, String)> = Vec::new();
+    while let Some(joined) = attempts.join_next().await {
+        match joined {
+            Ok((_, Ok(found))) if pins.check(&found) != KeyCheck::Mismatch => {
+                attempts.abort_all();
+                return Ok(found);
+            }
+            Ok((n, Ok(found))) => {
+                if mismatched.as_ref().is_none_or(|(m, _)| n < *m) {
+                    mismatched = Some((n, found));
+                }
+            }
+            Ok((n, Err(e))) => errors.push((n, e.to_string())),
+            Err(_) => {}
         }
     }
-    Err(last)
+    if let Some((_, found)) = mismatched {
+        return Ok(found);
+    }
+    errors.sort();
+    Err(errors
+        .pop()
+        .map(|(_, e)| e)
+        .unwrap_or_else(|| "every probe task failed".to_string()))
 }
 
 /// Reads `addr`'s host key. The server picks one of the offered algorithms, so when the inventory pins

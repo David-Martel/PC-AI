@@ -240,11 +240,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -263,11 +263,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -286,11 +286,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -309,11 +309,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -332,11 +332,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -355,11 +355,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -378,11 +378,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -401,11 +401,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -424,11 +424,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/discover/tests.rs",
-          "sha256": "38f1acfe91894d3edc5ae2f19fc5f12bfddec4eedd928d6d661b20dcf94d5430"
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/fabric_routes/mod.rs",
@@ -455,7 +455,7 @@
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/main.rs",
@@ -482,11 +482,49 @@
         },
         {
           "path": "src/fabric_routes/discover.rs",
-          "sha256": "4c3a646eb643a14a0afb6c50774d05abad902e8428a307221c77575de6864d5a"
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         },
         {
           "path": "src/main.rs",
           "sha256": "c0bfbc427c6baa000c9302eda4c8e9a2c8938d33221fb795d7cf8ed97dee8da6"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_pinned_p384_or_p521_key_is_offered_and_found",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::every_address_of_a_name_is_raced_and_the_pinned_key_wins",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "d9254e0ef6792311fcdb56a9b5dc07c3c186643cdc51907c470c4baf8498a202"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "e3944bc42f1a2f503f1fd44a3dbd606ad075ac131977834a197ea9b0d312cffb"
         }
       ]
     }

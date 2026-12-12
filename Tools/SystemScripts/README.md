@@ -785,3 +785,11 @@ receipts. It does not grant authenticated data-edge readiness.
 `Machine/machine-path.policy.json` (read only, exit 0/1/2). `Machine/Repair-MachinePath.ps1` plans and applies the PATH policy with
 backups and a before/after resolution diff (file archival is report-only; `-ApplyArchive` is refused until a follow-up PR), and `Machine/Sync-MachineEnvironment.ps1` (now version controlled here) builds the
 user PATH from the same policy. Details, measurements and deferred items: [MACHINE_PATH_POLICY.md](../../docs/MACHINE_PATH_POLICY.md).
+
+## Stale-artifact sweep
+
+`Machine/Invoke-StaleArtifactSweep.ps1` reports, and on request removes, regenerable build output (`target/`, `node_modules/`, venvs, vcpkg
+`buildtrees`), stale `%TEMP%` entries; Docker is report-only. `-Mode Report` (the default, and the only mode the scheduled task
+runs) deletes nothing; `-Mode Apply -ReportPath <report>` removes only the items a report under 14 days old marks `regenerable`, after re-checking
+every rule. `Machine/Register-StaleArtifactSweepTask.ps1` registers `\Stale-Artifact-Sweep-Report` (S4U, every four weeks, report only). Rules and
+the failure each one prevents: [docs/STALE_ARTIFACT_SWEEP.md](../../docs/STALE_ARTIFACT_SWEEP.md). Tests: `Tests/Unit/StaleArtifactSweep.Tests.ps1`.

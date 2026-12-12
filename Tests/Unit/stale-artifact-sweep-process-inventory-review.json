@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "98e1b881f63abc371f43b10e67e4749ea68f6157",
+  "reviewedAtUtc": "2026-12-11",
+  "reviewer": "/root/admission_queue",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1": "e3156e2e6b90519e30550045a4de01921c79dfff142980498aec647804ee3036",
+    "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1": "444cce7a5eacb0b6ca23db5487f39e6a23d56c45e5c5dea0a5c968330982471f",
+    "Tests/Unit/StaleArtifactSweep.Tests.ps1": "b195aafcd186a4c09339a782587a46e3e66090b9a87ba02b353efcb65f1f0896",
+    "docs/STALE_ARTIFACT_SWEEP.md": "e2f6ebb2b86448bd98a61621b7c039d41d8eb559f4db6d2457cd1bd7c017c7d1"
+  },
+  "selectors": [
+    {
+      "selector": "refuses a valid candidate without a usable process inventory (<Scenario>)",
+      "sha256": "41f04235355083341c52ee4c483fca5a46ebce14a3faf5d74b3926f4033739f6",
+      "protects": "Apply refuses candidates when Windows process inventory is unavailable.",
+      "detects": "A failed query, a query without rows, or rows without observable paths or command lines can admit a removal.",
+      "needs": "Windows, Pester, a disposable Git fixture, and controlled CIM responses.",
+      "breadcrumb": "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1",
+      "disposition": "keep",
+      "reviewScope": "The original code reached WhatIf for all three scenarios. An independent mixed-category fixture also verified refusal after a partial result followed by a terminating error."
+    },
+    {
+      "selector": "previews an eligible candidate with a usable process inventory",
+      "sha256": "a119face3a14fb381ec1f532f60ebf87726622e9f491749d099f6fd5f9c52a35",
+      "protects": "Apply retains its preview behavior for a usable inventory that names unrelated processes.",
+      "detects": "The process inventory guard refuses an eligible item even after a successful query.",
+      "needs": "Windows, Pester, a disposable Git fixture, and a controlled CIM response.",
+      "breadcrumb": "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1",
+      "disposition": "keep",
+      "reviewScope": "This positive control passes on the original and revised code. The candidate reaches ShouldProcess and the fixture file survives."
+    },
+    {
+      "selector": "protects a build tree named by an executable only after discovery",
+      "sha256": "557da5d032b6b962f425487476e8de53de2c2bc617505899818ae6ebfdbc62c2",
+      "protects": "The activity check accounts for a process starting during candidate discovery.",
+      "detects": "A snapshot collected before both read-only scans can miss a process with a matching executable path.",
+      "needs": "Windows, Pester, a disposable Git fixture, and controlled discovery and CIM timing.",
+      "breadcrumb": "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1",
+      "disposition": "keep",
+      "reviewScope": "An earlier candidate implementation reached WhatIf after taking the snapshot too early. The final mixed-category trace observed both scans before one query and saw executable-only and command-line-only process matches."
+    },
+    {
+      "selector": "rejects the process scan override in Apply",
+      "sha256": "7e8bdf23d1d606d415138e8cf6a596cdac0e5437a493919d4581a95663af556d",
+      "protects": "The Report-only inventory override cannot be used to bypass the Apply check.",
+      "detects": "The public CLI accepts SkipProcessScan in Apply and reaches the removal gate.",
+      "needs": "Windows PowerShell, a disposable Git fixture, and an isolated PowerShell child.",
+      "breadcrumb": "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1",
+      "disposition": "keep",
+      "reviewScope": "The original CLI returned 0 and reached WhatIf. The revised CLI rejects the switch with exit 2. Report still accepts it and creates the fixture report."
+    },
+    {
+      "selector": "requires a recorded object identity even when the candidate still qualifies",
+      "sha256": "0e9bd8af06a75ddb82ca810690966e398e0d103265afcdc1c2c8f80e2a6e7644",
+      "protects": "A removal candidate needs the same identity as the report entry.",
+      "detects": "A preview accepts a missing, empty or non-string DirKey.",
+      "needs": "Windows, Pester, a disposable Git fixture, and a controlled CIM response.",
+      "breadcrumb": "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1",
+      "disposition": "keep",
+      "reviewScope": "The changed fixture supplies process inventory through a CIM stub. The identity assertions and matching positive control still exercise the same removal path."
+    }
+  ]
+}

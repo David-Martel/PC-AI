@@ -4,6 +4,9 @@ EvaluationSuiteType.Tests.ps1
 # In-process A/B inference against independent Student t references.
 PcaiEvaluationStatistics.Tests.ps1
 
+# Verify Apply preview across the removal module boundary using a non-mutating fixture.
+StaleArtifactSweepCliPreview.Tests.ps1
+
 # Syntax-only staged source must never execute; see Unit/powershell-syntax-review.md.
 PowerShellSyntaxHook.Tests.ps1
 

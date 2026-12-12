@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "784c5cb9b7bb6375c44199949c2f0313e1e3e7b3",
+  "reviewedAtUtc": "2026-12-11",
+  "reviewer": "/root/pcai_pr_review",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source and complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1": "072550e51ffaf6d9c023948dcebd3fa38d91527853128d12725845d28a4b7f73",
+    "Tools/SystemScripts/Machine/StaleArtifactSweep.psm1": "f5f5c5ef3d134a81957e293533cc277c7072f4634809d00e425d0b7735f62635",
+    "Tests/Unit/StaleArtifactSweepCliPreview.Tests.ps1": "34067106c119db0d2458b21c75e4cc179010b708b10f104688beeb2014eaf06f",
+    "docs/STALE_ARTIFACT_SWEEP.md": "706027b792c52e4ceb657518591138c5c2d5bbabec975b974dc17696e66dbfc3"
+  },
+  "selectors": [
+    {
+      "selector": "forwards an explicit Apply Confirm to the removal command",
+      "sha256": "5af261c7261113a02ea0524eff6492c353db06d9a884600ae91c4eeca23d1ccf",
+      "protects": "An operator's request for confirmation before each eligible removal.",
+      "detects": "Apply prompts during log directory setup or discards the explicit Confirm switch when calling the remover.",
+      "needs": "PowerShell 7, Pester, and isolated non-mutating CLI module fixture.",
+      "breadcrumb": "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1",
+      "disposition": "keep",
+      "reviewScope": "The explicit argument reaches the fixture. The fixture records intent without prompting or deleting. A declined action or rejected item can still leave Apply audit bookkeeping. The fixture does not exercise the real audit append."
+    },
+    {
+      "selector": "forwards Apply WhatIf across the module boundary without creating logs",
+      "sha256": "40504ce83003df2e6618931934e7cba2f54d966594bb043ce5643b3850d9f525",
+      "protects": "Apply preview across module scopes.",
+      "detects": "An eligible preview reaches the mutating fixture intent or creates the log directory.",
+      "needs": "PowerShell 7, Pester, and isolated non-mutating CLI module fixture.",
+      "breadcrumb": "Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1",
+      "disposition": "keep",
+      "reviewScope": "The candidate still passes through the explicit WhatIf binding. Ordinary Apply exercises the fixture's would-mutate result."
+    }
+  ],
+  "validation": {
+    "baseline": "At the published CLI the explicit Confirm selector exited 1 because log directory setup attempted a prompt in the noninteractive child. The previous WhatIf selector passed.",
+    "candidate": "Both CLI selectors and the registrar preview selector passed on Windows with PowerShell 7.6.7 and Pester 5.9.2, with zero skips."
+  }
+}

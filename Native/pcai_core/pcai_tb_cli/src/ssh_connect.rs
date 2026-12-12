@@ -22,7 +22,10 @@
 //! stderr and the candidate is discarded. ssh itself then authenticates the host with
 //! `StrictHostKeyChecking yes`; the probe only selects the path.
 
-use crate::identity::{load_peer_registry_checked, resolve_peer_identity, ThunderboltPeerIdentity};
+use crate::identity::{
+    canonicalize_peer_name, compute_commutative_pairwise_ipv4, load_peer_registry_checked, local_hostname,
+    resolve_peer_identity, ThunderboltPeerIdentity,
+};
 use crate::known_hosts::{
     default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
 };
@@ -34,7 +37,7 @@ use crate::ssh_wire::{host_key_algorithms_for, probe_host_key, HostKeyProbe, Pro
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::future::Future;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -82,6 +85,8 @@ pub enum CandidateSource {
     Usb4HashLinkLocal,
     Usb4Neighbor,
     Usb4Ula,
+    /// The peer's end of the pairwise /30 both hosts derive from their names.
+    Usb4PairwiseIpv4,
     LanDns,
     TailnetDns,
 }
@@ -151,6 +156,8 @@ pub struct PeerTarget {
     /// Short alias first, then the hash-derived address.
     pub link_locals: Vec<(Ipv6Addr, CandidateSource)>,
     pub ulas: Vec<Ipv6Addr>,
+    /// This host's and the peer's ends of their pairwise /30, when this host's name is known.
+    pub pairwise_v4: Option<(Ipv4Addr, Ipv4Addr)>,
 }
 
 impl PeerTarget {
@@ -179,15 +186,28 @@ impl PeerTarget {
             port,
             link_locals,
             ulas,
+            pairwise_v4: None,
         }
+    }
+
+    /// Adds the pairwise /30 between local (this host's canonical name) and the peer. A cable between
+    /// the two carries it when this host's end is on the USB4 interface; see [`usb4_candidates`].
+    #[must_use]
+    pub fn with_pairwise_v4(mut self, local: &str) -> Self {
+        self.pairwise_v4 = compute_commutative_pairwise_ipv4(local, &self.canonical)
+            .ok()
+            .and_then(|p| Some((p.local_ipv4_address.parse().ok()?, p.peer_ipv4_address.parse().ok()?)));
+        self
     }
 }
 
 /// Most neighbour leads tried per interface.
 const MAX_NEIGHBOR_LEADS: usize = 4;
 
-/// Builds the USB4 candidates: deterministic link-locals and neighbour leads per live interface
-/// (scoped to the interface's current index), then ULAs that pass the egress proof.
+/// Builds the USB4 candidates: per live interface, the peer's end of the pairwise /30 when this host's end
+/// is on that interface, then the deterministic link-locals and neighbour leads (scoped to the interface's
+/// current index); then ULAs that pass the egress proof. The /30 is tried first because a cable that
+/// carries only IPv4 would otherwise fail every attempt.
 pub fn usb4_candidates(
     peer: &PeerTarget,
     interfaces: &[Usb4Interface],
@@ -196,6 +216,17 @@ pub fn usb4_candidates(
     let mut out = Vec::new();
     for iface in interfaces {
         let own: HashSet<IpAddr> = iface.addresses.iter().copied().collect();
+        if let Some((local, peer_v4)) = peer.pairwise_v4 {
+            if own.contains(&IpAddr::V4(local)) && !own.contains(&IpAddr::V4(peer_v4)) {
+                out.push(Candidate {
+                    addr: SocketAddr::new(IpAddr::V4(peer_v4), peer.port),
+                    class: PathClass::Usb4,
+                    source: CandidateSource::Usb4PairwiseIpv4,
+                    interface: Some(iface.reference()),
+                    hinted: false,
+                });
+            }
+        }
         for (ip, source) in &peer.link_locals {
             if own.contains(&IpAddr::V6(*ip)) {
                 continue;
@@ -1247,6 +1278,16 @@ pub struct ResolveReport {
 ///
 /// # Errors
 /// Fails on bad arguments or registry errors; selection failures exit with status 255.
+/// This host's canonical fleet name: the OS host name matched against the registry, as `ssh-config` and the
+/// handshake derive it, so both ends compute the same pairwise /30.
+fn local_canonical(registry: Option<&Path>) -> String {
+    let peers = load_peer_registry_checked(registry)
+        .ok()
+        .and_then(|(r, _)| r)
+        .map(|r| r.fleet_peers)
+        .unwrap_or_default();
+    canonicalize_peer_name(&local_hostname(), &peers)
+}
 pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if raw_args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!("{CONNECT_USAGE}");
@@ -1257,7 +1298,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let diag = Diagnostics { verbose: args.verbose };
     let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
     let port = args.port.unwrap_or(id.ssh_port);
-    let target = PeerTarget::from_identity(&id, port);
+    let target = PeerTarget::from_identity(&id, port).with_pairwise_v4(&local_canonical(args.registry.as_deref()));
     let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
@@ -1525,6 +1566,9 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     }
 }
 
+#[cfg(test)]
+mod usb4_pairwise_tests;
+
 /// Tests for candidate building, hints and the race. Review register:
 /// tests/ssh-resolver-review.json.
 #[cfg(test)]
@@ -1547,6 +1591,7 @@ mod tests {
                 (ll("fe80::d700:c546:83ee:7cdf"), CandidateSource::Usb4HashLinkLocal),
             ],
             ulas: vec![ll("fd00:7462:7032::9")],
+            pairwise_v4: None,
         }
     }
 

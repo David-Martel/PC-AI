@@ -1,0 +1,86 @@
+//! Controls for the USB4 pairwise /30 candidate in `pcai-tb connect`. Review register:
+//! tests/ssh-resolver-review.json.
+//!
+//! Synthetic only: `example-*` names; every IPv4 address is derived by `compute_commutative_pairwise_ipv4`.
+
+use super::*;
+
+const LOCAL: &str = "example-local";
+const PEER: &str = "example-peer";
+
+/// This host's and the peer's ends of their /30 (`None` only if the derivation failed).
+fn pair() -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let p = compute_commutative_pairwise_ipv4(LOCAL, PEER).ok()?;
+    Some((p.local_ipv4_address.parse().ok()?, p.peer_ipv4_address.parse().ok()?))
+}
+
+fn peer() -> PeerTarget {
+    PeerTarget {
+        canonical: PEER.to_string(),
+        known: true,
+        port: 22,
+        link_locals: vec![(
+            Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0xd700, 2),
+            CandidateSource::Usb4ShortLinkLocal,
+        )],
+        ulas: Vec::new(),
+        pairwise_v4: None,
+    }
+}
+
+fn iface(index: u32, v4: Option<Ipv4Addr>) -> Usb4Interface {
+    let mut addresses = vec![IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0xd700, 1))];
+    addresses.extend(v4.map(IpAddr::V4));
+    Usb4Interface {
+        index,
+        guid: format!("example-guid-{index}"),
+        alias: format!("Ethernet {index}"),
+        addresses,
+        neighbors: Vec::new(),
+    }
+}
+
+// Protects: `connect --path usb4` reaches a peer over a cable that carries only the pairwise /30. With this
+// host's end of the /30 on a live USB4 interface, the peer's end is the first USB4 candidate, bound to that
+// interface. Detects: USB4 candidates that are IPv6 only, so every USB4 attempt timed out on such a cable
+// and `<host>-tb` failed while `fabric discover` and the relay's second hop verified the same /30 (#559
+// follow-up). Positive control: the IPv6 link-local candidates are still listed after it. Needs: nothing.
+// Breadcrumb: PeerTarget::with_pairwise_v4, usb4_candidates.
+#[test]
+fn the_pairwise_ipv4_end_is_the_first_usb4_candidate_on_the_cabled_interface() {
+    let (local, peer_v4) = pair().expect("the pair derives");
+    let target = peer().with_pairwise_v4(LOCAL);
+    assert_eq!(target.pairwise_v4, Some((local, peer_v4)));
+    let got = usb4_candidates(&target, &[iface(29, Some(local))], &|_| None);
+    let first = got.first().expect("candidates");
+    assert_eq!(first.source, CandidateSource::Usb4PairwiseIpv4, "{got:?}");
+    assert_eq!(first.addr, SocketAddr::new(IpAddr::V4(peer_v4), 22));
+    assert_eq!(first.class, PathClass::Usb4);
+    assert_eq!(first.interface.as_ref().map(|i| i.index), Some(29));
+    assert!(got.iter().any(|c| c.source == CandidateSource::Usb4ShortLinkLocal));
+}
+
+// Protects: the /30 is tried only on the interface that holds this host's end of it. An interface without
+// it (another cable, or none) gets no IPv4 candidate, nor does a peer whose pair could not be derived (the
+// local name equals the peer's). Detects: dialling the /30 over a routed or transit path and calling it
+// USB4. Positive control: the same peer on the cabled interface gets the candidate. Needs: nothing.
+// Breadcrumb: usb4_candidates.
+#[test]
+fn the_pairwise_ipv4_candidate_needs_this_hosts_end_on_the_interface() {
+    let (local, _) = pair().expect("the pair derives");
+    let target = peer().with_pairwise_v4(LOCAL);
+    let elsewhere = usb4_candidates(&target, &[iface(7, None)], &|_| None);
+    assert!(
+        elsewhere.iter().all(|c| c.source != CandidateSource::Usb4PairwiseIpv4),
+        "{elsewhere:?}"
+    );
+    let same_name = peer().with_pairwise_v4(PEER);
+    assert_eq!(same_name.pairwise_v4, None);
+    let cabled = usb4_candidates(&target, &[iface(7, None), iface(8, Some(local))], &|_| None);
+    let v4: Vec<&Candidate> = cabled
+        .iter()
+        .filter(|c| c.source == CandidateSource::Usb4PairwiseIpv4)
+        .collect();
+    assert_eq!(v4.len(), 1, "{cabled:?}");
+    assert_eq!(v4[0].interface.as_ref().map(|i| i.index), Some(8));
+}

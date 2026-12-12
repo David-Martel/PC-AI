@@ -3,6 +3,7 @@
 //! Synthetic only: `example-*` names, documentation addresses, generated ed25519 blobs.
 
 use super::*;
+use crate::identity::PeerRegistryEntry;
 use crate::known_hosts::{parse_known_hosts, pinned_keys_for};
 use crate::ssh_connect::CandidateSource;
 use crate::ssh_wire::tests::ed25519_blob;
@@ -111,7 +112,7 @@ fn plans(specs: &[&str]) -> Vec<RelayPlan> {
         .map(|raw| {
             let spec = RelaySpec::parse(raw).unwrap();
             let address = spec.target_address("example-target", "lan.example.invalid");
-            let plan = address.map(|a| {
+            let plan = address.and_then(|a| {
                 let cmd = relay_command(
                     Path::new("ssh"),
                     Path::new("pcai-tb"),
@@ -120,8 +121,8 @@ fn plans(specs: &[&str]) -> Vec<RelayPlan> {
                     22,
                     Duration::from_secs(10),
                     &RelayPassthrough::default(),
-                );
-                (a, cmd)
+                )?;
+                Ok((a, cmd))
             });
             (spec, plan)
         })
@@ -335,10 +336,13 @@ fn phases_put_relays_between_the_lan_and_the_tailnet_and_stop_at_one_hop() {
 
 // Protects: what a relay dials and how it is reached. A USB4 second hop is the derived pairwise
 // address (no stored address), a LAN second hop is the target's LAN name, and the relay's own first
-// hop is restricted to `--path usb4,lan` under BatchMode. Detects: a relay tunnel through the tailnet
-// or another relay, an interactive prompt on the ProxyCommand's stdio, a relay hop that would accept a new host
-// key, or a stored address.
-// Needs: nothing. Breadcrumb: RelaySpec::target_address, relay_command.
+// hop is restricted to `--path usb4,lan` under BatchMode. A relay named by a registry alias is the same
+// relay: it derives the same address, and an alias of the target is refused like the target. Paths in
+// the ProxyCommand are quoted with `%` doubled (ssh expands `%p` even inside quotes), and a path the
+// quoting cannot carry is refused. Detects: a relay tunnel through the tailnet or another relay, an
+// interactive prompt on the ProxyCommand's stdio, a relay hop that would accept a new host key, a stored
+// address, an alias deriving another /30 (review finding on #559), or a `%p` in a path rewritten to the
+// port. Needs: nothing. Breadcrumb: RelaySpec::target_address, RelaySpec::canonicalized, relay_command.
 #[test]
 fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
     let usb4 = RelaySpec::parse("Example-Relay").unwrap();
@@ -357,10 +361,28 @@ fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
         "example-target.lan.example.invalid"
     );
     assert!(usb4.target_address("example-relay", "x").is_err());
+    let peers: Vec<PeerRegistryEntry> = serde_json::from_value(serde_json::json!([
+        { "name": "example-relay", "aliases": ["example-relay-alias"] },
+        { "name": "example-target", "aliases": ["example-target-alias"] }
+    ]))
+    .unwrap();
+    let alias = RelaySpec::parse("Example-Relay-Alias").unwrap().canonicalized(&peers);
+    assert_eq!(alias.relay, "example-relay");
+    assert_eq!(
+        alias.target_address("example-target", "lan.example.invalid").unwrap(),
+        derived
+    );
+    let target_alias = RelaySpec::parse("example-target-alias").unwrap().canonicalized(&peers);
+    assert!(target_alias.target_address("example-target", "x").is_err());
     for bad in ["", "192.0.2.1", "2001:db8::1", "example-relay:wifi", "bad name", "x;y"] {
         assert!(RelaySpec::parse(bad).is_err(), "{bad} must be refused");
     }
 
+    let pass = |registry: &str| RelayPassthrough {
+        registry: Some(registry.into()),
+        known_hosts: vec!["kh".into()],
+        lan_domain: None,
+    };
     let cmd = relay_command(
         Path::new("ssh"),
         Path::new("C:/Program Files/pcai/pcai-tb.exe"),
@@ -368,19 +390,42 @@ fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
         "example-target.lan.example.invalid",
         2222,
         Duration::from_millis(9500),
-        &RelayPassthrough {
-            registry: Some("C:/My Config/peers.json".into()),
-            known_hosts: vec!["kh".into()],
-            lan_domain: None,
-        },
-    );
+        &pass("C:/My Config/alt %p o'brien.json"),
+    )
+    .unwrap();
     let args = cmd.args.join(" ");
     assert!(args.contains("-o BatchMode=yes"), "{args}");
     assert!(args.contains("-o StrictHostKeyChecking=yes"), "{args}");
     assert!(args.contains("-o ConnectTimeout=9"), "{args}");
     assert!(args.contains(
-        "ProxyCommand=\"C:/Program Files/pcai/pcai-tb.exe\" connect example-relay --port %p --path usb4,lan --registry \"C:/My Config/peers.json\" --known-hosts kh"
+        "ProxyCommand=\"C:/Program Files/pcai/pcai-tb.exe\" connect example-relay --port %p --path usb4,lan --registry \"C:/My Config/alt %%p o'brien.json\" --known-hosts \"kh\""
     ), "{args}");
+    for bad in ["C:/a$HOME/p.json", "C:/a`b`/p.json", "C:/a\"b/p.json", "C:/a\nb/p.json"] {
+        let refused = relay_command(
+            Path::new("ssh"),
+            Path::new("pcai-tb"),
+            &lan,
+            "x",
+            22,
+            Duration::from_secs(10),
+            &pass(bad),
+        );
+        assert!(refused.is_err(), "{bad:?} must be refused");
+    }
+    let bad_domain = RelayPassthrough {
+        lan_domain: Some("lan;rm".into()),
+        ..RelayPassthrough::default()
+    };
+    assert!(relay_command(
+        Path::new("ssh"),
+        Path::new("pcai-tb"),
+        &lan,
+        "x",
+        22,
+        Duration::from_secs(10),
+        &bad_domain
+    )
+    .is_err());
     assert!(!args.contains("--via"));
     assert_eq!(
         cmd.args[cmd.args.len() - 3..],
@@ -405,7 +450,8 @@ fn relay_children_drop_the_callers_win32_openssh_fd_table() {
         22,
         Duration::from_secs(10),
         &RelayPassthrough::default(),
-    );
+    )
+    .unwrap();
     let caller = vec![
         ("0123abcd_POSIX_FD_STATE".into(), "0:1;1:2".into()),
         ("PATH".into(), "C:/bin".into()),

@@ -19,7 +19,7 @@
 //! Relays are one hop deep: every child runs with `PCAI_TB_RELAY_DEPTH=1`, and a `connect` that
 //! sees it ignores `--via`. Design: docs/networking/ssh-relays.md.
 
-use crate::identity::compute_commutative_pairwise_ipv4;
+use crate::identity::{canonicalize_peer_name, compute_commutative_pairwise_ipv4, PeerRegistryEntry};
 use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
 use crate::ssh_connect::{
     race, AttemptRecord, BoxFuture, Candidate, Diagnostics, Dialer, LateCandidates, PathClass, RaceConfig, RaceFailure,
@@ -83,7 +83,15 @@ impl RelaySpec {
         Ok(Self { relay, second_hop })
     }
 
-    /// What the relay dials for `target`.
+    /// The spec with the relay under its canonical registry name, so a relay named by an alias derives
+    /// the same USB4 address as its name and is recognised when it is the target itself.
+    #[must_use]
+    pub fn canonicalized(mut self, known_peers: &[PeerRegistryEntry]) -> Self {
+        self.relay = canonicalize_peer_name(&self.relay, known_peers);
+        self
+    }
+
+    /// What the relay dials for `target` (pass a [`canonicalized`](Self::canonicalized) spec).
     ///
     /// # Errors
     /// Fails when the relay is the target (no pairwise link to oneself).
@@ -115,16 +123,31 @@ pub struct RelayCommand {
     pub args: Vec<String>,
 }
 
-fn quote_for_proxy(arg: &str) -> String {
-    if arg.chars().any(|c| c.is_whitespace() || c == '"') {
-        format!("\"{}\"", arg.replace('"', "\\\""))
-    } else {
-        arg.to_string()
-    }
+/// A path as one ProxyCommand argument, with the protections of `ssh-config`'s renderer
+/// (`ssh_config::render_fragment`): forward slashes, double quotes, and `%` doubled, because ssh
+/// expands `%p`-style tokens even inside quotes. Refused, because no quoting carries them through both
+/// Win32-OpenSSH and a POSIX shell: control characters, `"`, `$` and a backquote, and a backslash
+/// outside Windows.
+///
+/// # Errors
+/// Names the path when it is not UTF-8 or holds a refused character.
+pub fn proxy_path_arg(path: &std::path::Path) -> anyhow::Result<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("{} is not UTF-8", path.display()))?;
+    anyhow::ensure!(
+        !text.chars().any(|c| c.is_control() || matches!(c, '"' | '$' | '`'))
+            && (cfg!(windows) || !text.contains('\\')),
+        "path {text:?} holds a character the ProxyCommand quoting cannot carry"
+    );
+    Ok(format!("\"{}\"", text.replace('\\', "/").replace('%', "%%")))
 }
 
 /// Builds `ssh ... -W <target>:<port> <relay>` for one relay.
-#[must_use]
+///
+/// # Errors
+/// Fails when a path cannot be quoted for the ProxyCommand ([`proxy_path_arg`]) or the LAN domain is
+/// not a plain DNS name.
 pub fn relay_command(
     ssh_program: &std::path::Path,
     self_exe: &std::path::Path,
@@ -133,23 +156,27 @@ pub fn relay_command(
     port: u16,
     connect_timeout: Duration,
     pass: &RelayPassthrough,
-) -> RelayCommand {
+) -> anyhow::Result<RelayCommand> {
     let mut proxy = format!(
-        "\"{}\" connect {} --port %p --path usb4,lan",
-        self_exe.display(),
+        "{} connect {} --port %p --path usb4,lan",
+        proxy_path_arg(self_exe)?,
         spec.relay
     );
     if let Some(r) = &pass.registry {
-        proxy.push_str(&format!(" --registry {}", quote_for_proxy(&r.display().to_string())));
+        proxy.push_str(&format!(" --registry {}", proxy_path_arg(r)?));
     }
     for k in &pass.known_hosts {
-        proxy.push_str(&format!(" --known-hosts {}", quote_for_proxy(&k.display().to_string())));
+        proxy.push_str(&format!(" --known-hosts {}", proxy_path_arg(k)?));
     }
     if let Some(d) = &pass.lan_domain {
-        proxy.push_str(&format!(" --lan-domain {}", quote_for_proxy(d)));
+        anyhow::ensure!(
+            !d.is_empty() && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'),
+            "--lan-domain {d:?} is not a plain DNS name"
+        );
+        proxy.push_str(&format!(" --lan-domain {d}"));
     }
     let secs = connect_timeout.as_secs().max(1);
-    RelayCommand {
+    Ok(RelayCommand {
         program: ssh_program.to_path_buf(),
         args: vec![
             "-o".into(),
@@ -164,7 +191,7 @@ pub fn relay_command(
             format!("{target_address}:{port}"),
             spec.relay.clone(),
         ],
-    }
+    })
 }
 
 /// Suffix of the variable in which Win32-OpenSSH hands its emulated POSIX fd table to a child it spawns,

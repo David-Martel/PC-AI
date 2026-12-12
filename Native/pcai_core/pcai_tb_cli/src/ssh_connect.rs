@@ -22,7 +22,7 @@
 //! stderr and the candidate is discarded. ssh itself then authenticates the host with
 //! `StrictHostKeyChecking yes`; the probe only selects the path.
 
-use crate::identity::{resolve_peer_identity, ThunderboltPeerIdentity};
+use crate::identity::{load_peer_registry_checked, resolve_peer_identity, ThunderboltPeerIdentity};
 use crate::known_hosts::{
     default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
 };
@@ -1349,22 +1349,30 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
             known_hosts: args.known_hosts.clone(),
             lan_domain: (args.lan_domain != DEFAULT_LAN_DOMAIN).then(|| args.lan_domain.clone()),
         };
+        // Aliases resolve to the registry name, as the target did, before any address is derived.
+        let known_peers = load_peer_registry_checked(args.registry.as_deref())?
+            .0
+            .map(|r| r.fleet_peers)
+            .unwrap_or_default();
         args.via
             .iter()
             .map(|spec| {
-                let plan = spec.target_address(&target.canonical, &args.lan_domain).map(|address| {
-                    let cmd = relay_command(
-                        &args.ssh_program,
-                        &self_exe,
-                        spec,
-                        &address,
-                        port,
-                        args.relay_timeout,
-                        &pass,
-                    );
-                    (address, cmd)
-                });
-                (spec.clone(), plan)
+                let spec = spec.clone().canonicalized(&known_peers);
+                let plan = spec
+                    .target_address(&target.canonical, &args.lan_domain)
+                    .and_then(|address| {
+                        let cmd = relay_command(
+                            &args.ssh_program,
+                            &self_exe,
+                            &spec,
+                            &address,
+                            port,
+                            args.relay_timeout,
+                            &pass,
+                        )?;
+                        Ok((address, cmd))
+                    });
+                (spec, plan)
             })
             .collect()
     } else {

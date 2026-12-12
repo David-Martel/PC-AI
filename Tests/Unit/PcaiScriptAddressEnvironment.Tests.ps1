@@ -41,6 +41,13 @@ BeforeDiscovery {
 
 BeforeAll {
     $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
+    # setup-server-winrm.ps1 declares #Requires -RunAsAdministrator, which stops a non-elevated Windows session before the
+    # address guard runs. Only an elevated session (or a non-Windows one, where the directive is ignored) can reach it.
+    $script:CanRunElevatedOnlyScripts = $true
+    if ($IsWindows) {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $script:CanRunElevatedOnlyScripts = ([Security.Principal.WindowsPrincipal]::new($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
     function Invoke-ScriptWithoutVariable {
         param([string]$Script, [string[]]$Arguments = @())
         $names = 'PCAI_UDM_HOST', 'PCAI_USB4_LOCAL_ADDRESS', 'PCAI_USB4_PEER_ADDRESS', 'PCAI_REMOTE_SERVER', 'PCAI_ALLOWED_CLIENTS', 'PCAI_WINRM_CLIENTS'
@@ -76,7 +83,14 @@ Describe 'Scripts stop and name the variable when no address is given' -Tag 'Uni
     # after code with side effects. Needs: a child pwsh with the variables unset; every script throws before touching anything.
     # Breadcrumb: the guard line right after each param block.
     It '<Script> exits non-zero and names its variable' -ForEach @($script:RuntimeCases) {
-        $r = Invoke-ScriptWithoutVariable -Script $Script -Arguments @($Extra)
+        if ($Script -like '*setup-server-winrm.ps1' -and -not $script:CanRunElevatedOnlyScripts) {
+            Set-ItResult -Skipped -Because 'the script requires an elevated session on Windows'
+            return
+        }
+        # Extra holds arguments the script needs before it reaches the address guard. A case without Extra passes none:
+        # splatting @($null) would hand pwsh -File one empty positional argument that overwrites the first parameter's default.
+        $arguments = [string[]]@(if ($Extra) { $Extra })
+        $r = Invoke-ScriptWithoutVariable -Script $Script -Arguments $arguments
         $r.ExitCode | Should -Not -Be 0
         $r.Output | Should -Match ($Var)
     }
@@ -84,7 +98,9 @@ Describe 'Scripts stop and name the variable when no address is given' -Tag 'Uni
     # Protects: the rclone mount gate. Detects: the required-address check being skipped. Needs: Windows, because the gate
     # refuses other hosts first. Breadcrumb: Invoke-ThunderboltRcloneMount.ps1 main block.
     It 'Invoke-ThunderboltRcloneMount.ps1 names <Var> for -<Param>' -ForEach @($script:Contract | Where-Object Windows) -Skip:(-not $IsWindows) {
-        $r = Invoke-ScriptWithoutVariable -Script $Script -Arguments (@($Extra) + '-DryRun')
+        $arguments = [string[]]@(@(if ($Extra) { $Extra }) + '-DryRun')
+        $r = Invoke-ScriptWithoutVariable -Script $Script -Arguments $arguments
+        $r.ExitCode | Should -Not -Be 0
         $r.Output | Should -Match ($Var)
     }
 }

@@ -45,10 +45,10 @@ BeforeAll {
   "ulaPrefix": "fd00:7462:7032",
   "fleetPeers": [
 { "name": "dtm-test-peer", "aliases": ["test-peer", "dtm-test-peer.local"], "nodeIdHex": "50",
-  "shortLinkLocal": "fe80::d700:50", "shortUla": "fd00:7462:7032::50", "tbHostAlias": "dtm-test-peer-tb",
+  "shortLinkLocal": "fe80::5e:53:1", "shortUla": "fd00:db8:1::1", "tbHostAlias": "dtm-test-peer-tb",
   "lanAddresses": ["192.0.2.50"] },
 { "name": "dtm-other-peer", "aliases": [], "nodeIdHex": "51", "shortLinkLocal": "fe80::d700:51",
-  "shortUla": "fd00:7462:7032::51", "lanAddresses": [] }
+  "shortUla": "fd00:db8:100::51", "lanAddresses": [] }
   ],
   "topologyLinks": [ { "linkId": "x", "expectedPeerMacs": { "dtm-test-peer": "02-00-5E-00-53-50" } } ]
 }
@@ -63,20 +63,20 @@ BeforeAll {
     $script:Usb4Pair = @((New-DsAdapter -Index 19 -Alias 'Ethernet 18'), (New-DsAdapter -Index 25 -Alias 'Ethernet 4'))
     # Route and local-address seams for the egress proof (see Get-PcaiEndpointCandidate -RouteSource).
     function New-DsRouteSource {
-        param([int]$IfIndex = 25, [string]$Source6 = 'fd00:7462:7032::1', [string]$Source4 = '172.31.240.1')
+        param([int]$IfIndex = 25, [string]$Source6 = 'fd00:db8:100::1', [string]$Source4 = '172.31.240.77')
         { param($Address) $v6 = ([string]$Address).Contains(':'); [pscustomobject]@{ InterfaceIndex = $IfIndex; SourceAddress = $(if ($v6) { $Source6 } else { $Source4 }); NextHop = 'on-link' } }.GetNewClosure()
     }
-    $script:OwnedAddresses = { param($InterfaceIndex) if ($InterfaceIndex -eq 25) { @('fd00:7462:7032::1', '172.31.240.1', 'fe80::1') } else { @() } }
+    $script:OwnedAddresses = { param($InterfaceIndex) if ($InterfaceIndex -eq 25) { @('fd00:db8:100::1', '172.31.240.77', 'fe80::1') } else { @() } }
     # Every interface "owns" the proven source address: isolates the route-interface check from the source-address check.
-    $script:OwnedOnAnyInterface = { param($InterfaceIndex) @('fd00:7462:7032::1', '172.31.240.1') }
+    $script:OwnedOnAnyInterface = { param($InterfaceIndex) @('fd00:db8:100::1', '172.31.240.77') }
     # Default safety net: the module's own route and local-address wrappers never reach the OS in these tests. Unless a test
     # injects its own RouteSource, every route leaves over ifIndex 25 from that adapter's address.
     Mock Find-PcaiRoute -ModuleName PC-AI.Network {
         $v6 = ([string]$Address).Contains(':')
-        [pscustomobject]@{ InterfaceIndex = 25; SourceAddress = $(if ($v6) { 'fd00:7462:7032::1' } else { '172.31.240.1' }); NextHop = 'on-link' }
+        [pscustomobject]@{ InterfaceIndex = 25; SourceAddress = $(if ($v6) { 'fd00:db8:100::1' } else { '172.31.240.77' }); NextHop = 'on-link' }
     }
     Mock Get-PcaiLocalAddress -ModuleName PC-AI.Network {
-        if ($InterfaceIndex -eq 25) { @('fd00:7462:7032::1', '172.31.240.1', 'fe80::1') } else { @() }
+        if ($InterfaceIndex -eq 25) { @('fd00:db8:100::1', '172.31.240.77', 'fe80::1') } else { @() }
     }
     # Fake connector: Plan maps an address string to Hang | Refused | Unreachable | Ok | OkAfter:<ms> | Throw.
     # Each client is a MemoryStream, so CanRead proves whether the connector's client was disposed.
@@ -131,7 +131,7 @@ Describe "Get-NetworkDiagnostics" -Tag 'Unit', 'Network', 'Fast', 'Portable' {
                 [PSCustomObject]@{
                     InterfaceIndex = 1
                     InterfaceAlias = "Ethernet"
-                    IPv4DefaultGateway = @{ NextHop = "192.168.1.1" }
+                    IPv4DefaultGateway = @{ NextHop = "192.0.2.3" }
                     DNSServer = @{ ServerAddresses = @("8.8.8.8", "8.8.4.4") }
                     NetIPv4Interface = @{ Dhcp = "Enabled" }
                 }
@@ -186,7 +186,7 @@ Describe "Get-NetworkDiagnostics" -Tag 'Unit', 'Network', 'Fast', 'Portable' {
                 @(
                     [PSCustomObject]@{
                         DestinationPrefix = "0.0.0.0/0"
-                        NextHop = "192.168.1.1"
+                        NextHop = "192.0.2.3"
                         RouteMetric = 25
                         InterfaceAlias = "Ethernet"
                     }
@@ -959,7 +959,7 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
             (New-DsAdapter -Index 7 -Alias 'Ethernet' -Description 'Intel(R) Ethernet Connection'),
             (New-DsAdapter -Index 11 -Alias 'Thunderbolt Bridge' -Description 'Thunderbolt(TM) Networking Adapter'))
         $found = @(Get-PcaiEndpointCandidate -PeerId 'dtm-test-peer' -Provider KnownPeer -IncludeIPv6 -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $script:NoNeighbors)
-        $short = @($found | Where-Object { $_.Address -like 'fe80::d700:50%*' })
+        $short = @($found | Where-Object { $_.Address -like 'fe80::5e:53:1%*' })
         @($short | ForEach-Object { $_.InterfaceIndex } | Sort-Object) | Should -Be @(11, 19, 25)
     }
 
@@ -979,8 +979,8 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
         $params = @{ Provider = 'KnownPeer' } + $Params
         $source = New-DsInterfaceSource @((New-DsAdapter -Index 25 -Alias 'Ethernet 4'))
         $found = @(Get-PcaiEndpointCandidate @params -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $script:NoNeighbors)
-        @($found | Where-Object { $_.Address -eq 'fe80::d700:50%25' }).Count | Should -Be 1
-        @($found | Where-Object { $_.Address -eq 'fd00:7462:7032::50' -and $_.Class -eq 'ULA' -and $_.InterfaceIndex -eq 25 -and $_.SourceAddress -eq 'fd00:7462:7032::1' }).Count | Should -Be 1
+        @($found | Where-Object { $_.Address -eq 'fe80::5e:53:1%25' }).Count | Should -Be 1
+        @($found | Where-Object { $_.Address -eq 'fd00:db8:1::1' -and $_.Class -eq 'ULA' -and $_.InterfaceIndex -eq 25 -and $_.SourceAddress -eq 'fd00:db8:100::1' }).Count | Should -Be 1
         @($found | Where-Object { $_.Class -eq 'LinkLocal' }).Count | Should -Be 2 # short + deterministic
         @($found | Where-Object { $_.Address -eq '192.0.2.50' -and $_.Family -eq 'InterNetwork' }).Count | Should -Be 1
         @($found | Where-Object { $_.PeerId -ne 'dtm-test-peer' }).Count | Should -Be 0
@@ -1078,13 +1078,13 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
     # Breadcrumb: Get-PcaiEndpointCandidate Neighbor provider (identity requirement)
     It 'offers a neighbour only when it matches a known address or MAC' {
         $rows = @(
-            [pscustomobject]@{ IPAddress = 'fe80::d700:50'; LinkLayerAddress = '02-00-5E-00-53-77'; State = 'Stale'; InterfaceIndex = 25 }
+            [pscustomobject]@{ IPAddress = 'fe80::5e:53:1'; LinkLayerAddress = '02-00-5E-00-53-77'; State = 'Stale'; InterfaceIndex = 25 }
             [pscustomobject]@{ IPAddress = 'fe80::abcd:1'; LinkLayerAddress = '02-00-5E-00-53-78'; State = 'Reachable'; InterfaceIndex = 25 })
         $neighbors = { param($InterfaceIndex) $rows }.GetNewClosure()
         $source = New-DsInterfaceSource @((New-DsAdapter -Index 25 -Alias 'Ethernet 4'))
         $withPeer = @(Get-PcaiEndpointCandidate -PeerId 'dtm-test-peer' -Provider Neighbor -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $neighbors)
         $withPeer.Count | Should -Be 1
-        $withPeer[0].Address | Should -BeExactly 'fe80::d700:50%25'
+        $withPeer[0].Address | Should -BeExactly 'fe80::5e:53:1%25'
         $withPeer[0].NeighborState | Should -Be 'Stale'
         $withPeer[0].MacAddress | Should -Be '02-00-5E-00-53-77'
         $noIdentity = @(Get-PcaiEndpointCandidate -HostName 'no-such-peer' -Provider Neighbor -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $neighbors)
@@ -1112,12 +1112,12 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
     # Needs: injected registry, adapters and neighbour rows.
     # Breadcrumb: Merge-PcaiEndpointCandidate
     It 'dedupes by address and zone, merging evidence and keeping the strongest source' {
-        $rows = @([pscustomobject]@{ IPAddress = 'fe80::d700:50'; LinkLayerAddress = '02-00-5E-00-53-50'; State = 'Reachable'; InterfaceIndex = 25 })
+        $rows = @([pscustomobject]@{ IPAddress = 'fe80::5e:53:1'; LinkLayerAddress = '02-00-5E-00-53-50'; State = 'Reachable'; InterfaceIndex = 25 })
         $neighbors = { param($InterfaceIndex) if ($InterfaceIndex -eq 25) { $rows } else { @() } }.GetNewClosure()
         $source = New-DsInterfaceSource $script:Usb4Pair
         $found = @(Get-PcaiEndpointCandidate -PeerId 'dtm-test-peer' -Provider KnownPeer, Neighbor -IncludeIPv6 -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $neighbors)
-        $short25 = @($found | Where-Object { $_.Address -eq 'fe80::d700:50%25' })
-        $short19 = @($found | Where-Object { $_.Address -eq 'fe80::d700:50%19' })
+        $short25 = @($found | Where-Object { $_.Address -eq 'fe80::5e:53:1%25' })
+        $short19 = @($found | Where-Object { $_.Address -eq 'fe80::5e:53:1%19' })
         $short25.Count | Should -Be 1
         $short19.Count | Should -Be 1
         $short25[0].Source | Should -Be 'Neighbor'
@@ -1133,12 +1133,12 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
     # Needs: injected neighbour rows for interface 25 only.
     # Breadcrumb: Get-PcaiEndpointCandidate neighbour annotation
     It 'annotates KnownPeer candidates with the neighbour state of their own interface' {
-        $rows = @([pscustomobject]@{ IPAddress = 'fe80::d700:50'; LinkLayerAddress = '02-00-5E-00-53-50'; State = 'Reachable'; InterfaceIndex = 25 })
+        $rows = @([pscustomobject]@{ IPAddress = 'fe80::5e:53:1'; LinkLayerAddress = '02-00-5E-00-53-50'; State = 'Reachable'; InterfaceIndex = 25 })
         $neighbors = { param($InterfaceIndex) if ($InterfaceIndex -eq 25) { $rows } else { @() } }.GetNewClosure()
         $source = New-DsInterfaceSource $script:Usb4Pair
         $found = @(Get-PcaiEndpointCandidate -PeerId 'dtm-test-peer' -Provider KnownPeer -IncludeIPv6 -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $neighbors)
-        ($found | Where-Object { $_.Address -eq 'fe80::d700:50%25' }).NeighborState | Should -Be 'Reachable'
-        ($found | Where-Object { $_.Address -eq 'fe80::d700:50%19' }).NeighborState | Should -BeNullOrEmpty
+        ($found | Where-Object { $_.Address -eq 'fe80::5e:53:1%25' }).NeighborState | Should -Be 'Reachable'
+        ($found | Where-Object { $_.Address -eq 'fe80::5e:53:1%19' }).NeighborState | Should -BeNullOrEmpty
     }
 
     # Protects: the registry MAC (topologyLinks[].expectedPeerMacs) feeds the Eui64 provider when the caller supplies none.
@@ -1159,11 +1159,11 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
     # Needs: an injected resolver.
     # Breadcrumb: Resolve-PcaiDnsAddress
     It 'maps DNS answers to classed candidates and drops a zone-less link-local' {
-        $dns = { param($Name) [ipaddress[]]@([ipaddress]'2001:db8::10', [ipaddress]'192.0.2.10', [ipaddress]'fe80::1', [ipaddress]'fd00:7462:7032::10', [ipaddress]'127.0.0.1') }
+        $dns = { param($Name) [ipaddress[]]@([ipaddress]'2001:db8::10', [ipaddress]'192.0.2.10', [ipaddress]'fe80::1', [ipaddress]'fd00:db8:1::7', [ipaddress]'127.0.0.1') }
         $found = @(Get-PcaiEndpointCandidate -HostName 'peer.example.invalid' -Provider Dns -DnsSource $dns -InterfaceSource { @() } -RegistrySource $script:RegistrySource)
         @($found | Where-Object { $_.Class -eq 'LinkLocal' }).Count | Should -Be 0
         ($found | Where-Object { $_.Address -eq '2001:db8::10' }).Class | Should -Be 'GUA'
-        ($found | Where-Object { $_.Address -eq 'fd00:7462:7032::10' }).Class | Should -Be 'ULA'
+        ($found | Where-Object { $_.Address -eq 'fd00:db8:1::7' }).Class | Should -Be 'ULA'
         ($found | Where-Object { $_.Address -eq '192.0.2.10' }).Class | Should -Be 'IPv4Public'
         ($found | Where-Object { $_.Address -eq '127.0.0.1' }).Class | Should -Be 'Loopback'
         @($found | Where-Object { $_.Source -ne 'Dns' }).Count | Should -Be 0
@@ -1178,15 +1178,15 @@ Describe 'Get-PcaiEndpointCandidate' -Tag 'Unit', 'Network', 'Fast', 'Portable' 
     It 'classifies <Address> as <Class>' -ForEach @(
         @{ Address = 'fe80::1'; Class = 'LinkLocal' }
         @{ Address = 'febf::1'; Class = 'LinkLocal' }
-        @{ Address = 'fd00:7462:7032::50'; Class = 'ULA' }
+        @{ Address = 'fd00:db8:1::1'; Class = 'ULA' }
         @{ Address = 'fc00::1'; Class = 'ULA' }
         @{ Address = '2001:db8::1'; Class = 'GUA' }
         @{ Address = '::1'; Class = 'Loopback' }
         @{ Address = '127.0.0.1'; Class = 'Loopback' }
         @{ Address = '10.1.2.3'; Class = 'IPv4Private' }
-        @{ Address = '172.31.240.2'; Class = 'IPv4Private' }
+        @{ Address = '172.31.240.78'; Class = 'IPv4Private' }
         @{ Address = '192.168.1.5'; Class = 'IPv4Private' }
-        @{ Address = '100.64.0.1'; Class = 'IPv4Private' }
+        @{ Address = '100.127.255.254'; Class = 'IPv4Private' }
         @{ Address = '169.254.1.1'; Class = 'IPv4LinkLocal' }
         @{ Address = '192.0.2.10'; Class = 'IPv4Public' }
         @{ Address = '172.32.0.1'; Class = 'IPv4Public' }
@@ -1206,10 +1206,10 @@ Describe 'Connect-PcaiEndpoint' -Tag 'Unit', 'Network', 'Portable' {
     It 'keeps scoped link-local first within IPv6 and alternates IPv4 after the first IPv6 candidate' {
         $unordered = @(
             (New-DsCand '192.0.2.11'), (New-DsCand 'fe80::5eff:fe00:5350%19' -Source Eui64),
-            (New-DsCand '2001:db8::50'), (New-DsCand 'fe80::d700:50%19' -Source KnownPeer -NeighborState Stale),
-            (New-DsCand '192.0.2.10'), (New-DsCand 'fd00:7462:7032::50'),
+            (New-DsCand '2001:db8::50'), (New-DsCand 'fe80::5e:53:1%19' -Source KnownPeer -NeighborState Stale),
+            (New-DsCand '192.0.2.10'), (New-DsCand 'fd00:db8:1::1'),
             (New-DsCand 'fe80::aa:bb%7' -Source Neighbor -NeighborState Stale -MacMatched $true),
-            (New-DsCand 'fe80::d700:50%25' -Source KnownPeer -NeighborState Reachable))
+            (New-DsCand 'fe80::5e:53:1%25' -Source KnownPeer -NeighborState Reachable))
         $plan = @{}
         foreach ($c in $unordered) { $plan[([ipaddress]$c.Address).ToString()] = 'Refused' }
         $log = New-DsLog
@@ -1217,7 +1217,7 @@ Describe 'Connect-PcaiEndpoint' -Tag 'Unit', 'Network', 'Portable' {
         $result.Connected | Should -BeFalse
         @($result.Attempts | ForEach-Object { $_.Address }) | Should -Be @(
             'fe80::aa:bb%7',
-            '192.0.2.11', 'fe80::d700:50%25', '192.0.2.10', 'fe80::d700:50%19', 'fe80::5eff:fe00:5350%19', 'fd00:7462:7032::50', '2001:db8::50')
+            '192.0.2.11', 'fe80::5e:53:1%25', '192.0.2.10', 'fe80::5e:53:1%19', 'fe80::5eff:fe00:5350%19', 'fd00:db8:1::1', '2001:db8::50')
     }
 
     # Protects: the staggered start. Attempt 2 starts after AttemptDelayMs while attempt 1 is STILL pending, and a later
@@ -1384,8 +1384,8 @@ Describe 'Connect-PcaiEndpoint' -Tag 'Unit', 'Network', 'Portable' {
         $state.Adapters = @((New-DsAdapter -Index 25 -Alias 'Ethernet 4'))
         $second = Connect-PcaiEndpoint -PeerId 'dtm-test-peer' -Port 22 -Provider KnownPeer -IncludeIPv6 -ResolverParameter $resolver -Connector $connector
         $first.Connected | Should -BeTrue
-        $first.Winner.Address | Should -BeLike 'fe80::d700:50%19'
-        $second.Winner.Address | Should -BeLike 'fe80::d700:50%25'
+        $first.Winner.Address | Should -BeLike 'fe80::5e:53:1%19'
+        $second.Winner.Address | Should -BeLike 'fe80::5e:53:1%25'
         $dialled[0] | Should -BeLike '*%19'
         $dialled[1] | Should -BeLike '*%25'
         $first.Winner.Source | Should -Be 'KnownPeer'
@@ -1447,7 +1447,7 @@ Describe 'Test-FleetPath -DualStack' -Tag 'Unit', 'Network' {
             Mock Get-FleetNeighbor { [pscustomobject]@{ IPAddress = '192.0.2.1'; LinkLayerAddress = '00-00-5E-00-53-01'; State = 'Reachable'; InterfaceAlias = 'Ethernet 12'; InterfaceIndex = 12 } }
             $script:GatewayConnector = { param($Address, $Port, $SourceAddress) [pscustomobject]@{ Task = [Threading.Tasks.Task]::CompletedTask; Client = $null } }
             $registry = @'
-{ "ulaPrefix": "fd00:7462:7032", "fleetPeers": [ { "name": "dtm-test-peer", "aliases": [], "shortLinkLocal": "fe80::d700:50", "shortUla": "fd00:7462:7032::50", "lanAddresses": ["192.0.2.99"] } ] }
+{ "ulaPrefix": "fd00:7462:7032", "fleetPeers": [ { "name": "dtm-test-peer", "aliases": [], "shortLinkLocal": "fe80::5e:53:1", "shortUla": "fd00:db8:1::1", "lanAddresses": ["192.0.2.99"] } ] }
 '@ | ConvertFrom-Json
             $script:DualResolver = @{
                 InterfaceSource = { @([pscustomobject]@{ Name = 'Ethernet 4'; InterfaceAlias = 'Ethernet 4'; InterfaceDescription = 'USB4 P2P Network Adapter'; ifIndex = 25; Status = 'Up'; MacAddress = '02-00-5E-00-53-AA' }) }
@@ -1721,7 +1721,7 @@ Describe 'Egress proof for routed registry candidates' -Tag 'Unit', 'Network', '
     # Breadcrumb: Test-PcaiUsb4Egress source-address check
     It 'omits a ULA whose route source address is not on the USB4 adapter' {
         $source = New-DsInterfaceSource @((New-DsAdapter -Index 25 -Alias 'Ethernet 4'))
-        $foreign = New-DsRouteSource -IfIndex 25 -Source6 'fd5f:743d:6f55:50::9'
+        $foreign = New-DsRouteSource -IfIndex 25 -Source6 'fd00:db8:1::8'
         $found = @(Get-PcaiEndpointCandidate -PeerId 'dtm-test-peer' -Provider KnownPeer -IncludeIPv6 -InterfaceSource $source -RegistrySource $script:RegistrySource -NeighborSource $script:NoNeighbors -RouteSource $foreign -LocalAddressSource $script:OwnedAddresses)
         @($found | Where-Object { $_.Class -eq 'ULA' }).Count | Should -Be 0
     }
@@ -1736,7 +1736,7 @@ Describe 'Egress proof for routed registry candidates' -Tag 'Unit', 'Network', '
         $ula = @($found | Where-Object { $_.Class -eq 'ULA' })
         $ula.Count | Should -BeGreaterThan 0
         foreach ($c in $ula) {
-            $c.SourceAddress | Should -Be 'fd00:7462:7032::1'
+            $c.SourceAddress | Should -Be 'fd00:db8:100::1'
             $c.InterfaceIndex | Should -Be 25
             $c.Admitted | Should -BeTrue
         }
@@ -1752,7 +1752,7 @@ Describe 'Egress proof for routed registry candidates' -Tag 'Unit', 'Network', '
         @(Get-PcaiEndpointCandidate @common -RouteSource (New-DsRouteSource -IfIndex 7)).Count | Should -Be 0
         $admitted = @(Get-PcaiEndpointCandidate @common -RouteSource (New-DsRouteSource -IfIndex 25))
         $admitted.Count | Should -Be 1
-        $admitted[0].SourceAddress | Should -Be '172.31.240.1'
+        $admitted[0].SourceAddress | Should -Be '172.31.240.77'
     }
 
     # Protects: the omission is recorded, not silent: -IncludeRejected returns the candidate flagged not admitted with the
@@ -1806,8 +1806,8 @@ Describe 'Egress proof for routed registry candidates' -Tag 'Unit', 'Network', '
             $seen.Add([string]$Candidate.SourceAddress)
             [pscustomobject]@{ Task = [Threading.Tasks.Task]::CompletedTask; Client = $null }
         }.GetNewClosure()
-        $null = Connect-PcaiEndpoint -Candidate @([pscustomobject]@{ Address = 'fd00:7462:7032::50'; Source = 'KnownPeer'; SourceAddress = 'fd00:7462:7032::1' }) -Port 22 -Connector $connector
-        $seen | Should -Be @('fd00:7462:7032::1')
+        $null = Connect-PcaiEndpoint -Candidate @([pscustomobject]@{ Address = 'fd00:db8:1::1'; Source = 'KnownPeer'; SourceAddress = 'fd00:db8:100::1' }) -Port 22 -Connector $connector
+        $seen | Should -Be @('fd00:db8:100::1')
     }
 }
 
@@ -1823,7 +1823,7 @@ Describe 'Family fallback inside the budget' -Tag 'Unit', 'Network', 'Portable' 
     # Breadcrumb: Get-PcaiConnectionOrder interleave
     It 'connects over IPv4 inside 1500 ms while six link-local attempts stay pending' {
         $candidates = @(
-            (New-DsCand 'fe80::d700:50%19' -Source KnownPeer), (New-DsCand 'fe80::d700:50%25' -Source KnownPeer),
+            (New-DsCand 'fe80::5e:53:1%19' -Source KnownPeer), (New-DsCand 'fe80::5e:53:1%25' -Source KnownPeer),
             (New-DsCand 'fe80::4c97:da5:8e2b%19' -Source KnownPeer), (New-DsCand 'fe80::4c97:da5:8e2b%25' -Source KnownPeer),
             (New-DsCand 'fe80::5eff:fe00:5350%19' -Source Eui64), (New-DsCand 'fe80::5eff:fe00:5350%25' -Source Eui64),
             (New-DsCand '192.0.2.33'))
@@ -1859,8 +1859,8 @@ Describe 'Family fallback inside the budget' -Tag 'Unit', 'Network', 'Portable' 
     # Needs: hanging link-local candidates, a connecting IPv4 one, TimeoutMs 400.
     # Breadcrumb: Connect-PcaiEndpoint EffectiveDelayMs
     It 'compresses the stagger so the second family starts well inside a short budget' {
-        $candidates = @((New-DsCand 'fe80::d700:50%25' -Source KnownPeer), (New-DsCand 'fe80::d700:51%25' -Source KnownPeer), (New-DsCand '192.0.2.33'))
-        $plan = @{ 'fe80::d700:50%25' = 'Hang'; 'fe80::d700:51%25' = 'Hang'; '192.0.2.33' = 'Ok' }
+        $candidates = @((New-DsCand 'fe80::5e:53:1%25' -Source KnownPeer), (New-DsCand 'fe80::d700:51%25' -Source KnownPeer), (New-DsCand '192.0.2.33'))
+        $plan = @{ 'fe80::5e:53:1%25' = 'Hang'; 'fe80::d700:51%25' = 'Hang'; '192.0.2.33' = 'Ok' }
         $r = Connect-PcaiEndpoint -Candidate $candidates -Port 22 -AttemptDelayMs 250 -TimeoutMs 400 -Connector (New-DsConnector $plan (New-DsLog))
         $r.Connected | Should -BeTrue
         $r.EffectiveDelayMs | Should -BeLessOrEqual 200
@@ -1873,8 +1873,8 @@ Describe 'Family fallback inside the budget' -Tag 'Unit', 'Network', 'Portable' 
     # Needs: one hanging link-local and a connecting IPv4 candidate with the default budget.
     # Breadcrumb: Connect-PcaiEndpoint EffectiveDelayMs
     It 'keeps the requested stagger when the budget is generous' {
-        $candidates = @((New-DsCand 'fe80::d700:50%25' -Source KnownPeer), (New-DsCand '192.0.2.33'))
-        $r = Connect-PcaiEndpoint -Candidate $candidates -Port 22 -AttemptDelayMs 250 -TimeoutMs 5000 -Connector (New-DsConnector @{ 'fe80::d700:50%25' = 'Hang'; '192.0.2.33' = 'Ok' } (New-DsLog))
+        $candidates = @((New-DsCand 'fe80::5e:53:1%25' -Source KnownPeer), (New-DsCand '192.0.2.33'))
+        $r = Connect-PcaiEndpoint -Candidate $candidates -Port 22 -AttemptDelayMs 250 -TimeoutMs 5000 -Connector (New-DsConnector @{ 'fe80::5e:53:1%25' = 'Hang'; '192.0.2.33' = 'Ok' } (New-DsLog))
         $r.EffectiveDelayMs | Should -Be 250
     }
 }
@@ -1893,7 +1893,7 @@ Describe 'Test-FleetPath -DualStack egress proof' -Tag 'Unit', 'Network' {
             Mock Get-FleetPhysicalInterfaceIndex { @(12) }
             Mock Get-FleetNeighbor { [pscustomobject]@{ IPAddress = '192.0.2.1'; LinkLayerAddress = '00-00-5E-00-53-01'; State = 'Reachable'; InterfaceAlias = 'Ethernet 12'; InterfaceIndex = 12 } }
             $script:GatewayOk = { param($Address, $Port, $SourceAddress) [pscustomobject]@{ Task = [Threading.Tasks.Task]::CompletedTask; Client = $null } }
-            $script:ReviewRegistry = '{ "ulaPrefix": "fd00:7462:7032", "fleetPeers": [ { "name": "dtm-test-peer", "aliases": [], "shortLinkLocal": "fe80::d700:50", "shortUla": "fd00:7462:7032::50", "lanAddresses": [] } ] }' | ConvertFrom-Json
+            $script:ReviewRegistry = '{ "ulaPrefix": "fd00:7462:7032", "fleetPeers": [ { "name": "dtm-test-peer", "aliases": [], "shortLinkLocal": "fe80::5e:53:1", "shortUla": "fd00:db8:1::1", "lanAddresses": [] } ] }' | ConvertFrom-Json
         }
     }
 
@@ -1931,7 +1931,7 @@ Describe 'Test-FleetPath -DualStack egress proof' -Tag 'Unit', 'Network' {
         $proven.Targets[0].Endpoints[0].DualStack.Winner.Class | Should -Be 'LinkLocal'
         $dialled.Clear()
         $onlyUla = Invoke-FleetPathTest -InventoryPath $script:TailnetOnlyInventory -BudgetMs 800 -Connector $script:GatewayOk -DualStack -DualStackConnector { param($IPAddress, $Port, $Candidate) if ($IPAddress.AddressFamily -eq 'InterNetworkV6' -and $IPAddress.ScopeId -gt 0) { [pscustomobject]@{ Task = [Threading.Tasks.Task]::FromException([Net.Sockets.SocketException]::new(10061)); Client = $null } } else { $record.Invoke($IPAddress, $Port, $Candidate) } } -DualStackResolverParameter ($base + @{ RouteSource = (New-DsRouteSource -IfIndex 25) })
-        @($dialled | Where-Object { $_ -like 'fd00:7462:7032::50|fd00:7462:7032::1' }).Count | Should -Be 1
+        @($dialled | Where-Object { $_ -like 'fd00:db8:1::1|fd00:db8:100::1' }).Count | Should -Be 1
         $dualUnproven = (Invoke-FleetPathTest -InventoryPath $script:TailnetOnlyInventory -BudgetMs 800 -Connector $script:GatewayOk -DualStack -DualStackConnector $record -DualStackResolverParameter ($base + @{ RouteSource = (New-DsRouteSource -IfIndex 7) })).Targets[0].Endpoints[0].DualStack
         @($dualUnproven.Skipped).Count | Should -BeGreaterThan 0
         $dualUnproven.Skipped[0].Reason | Should -BeLike '*unverified-egress*'

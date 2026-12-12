@@ -78,8 +78,8 @@ At the time, the peer registry listed two isolated /30 profiles:
 
 | Peer | Windows endpoint | Linux endpoint | MTU | Current status |
 | --- | --- | --- | --- | --- |
-| millylaptop1 | 192.0.2.24 | 192.0.2.25 | 1500 | Prepared; no peer link |
-| asuspro13 | 192.0.2.26 | 192.0.2.27 | 1500 | Future profile; not applied |
+| millylaptop1 | 203.0.113.25 | 203.0.113.26 | 1500 | Prepared; no peer link |
+| asuspro13 | 203.0.113.29 | 203.0.113.30 | 1500 | Future profile; not applied |
 
 Each profile requires the expected SSH hostname/key, a genuine Windows peer
 adapter, a Linux `thunderbolt-net` driver with carrier, and nonconflicting
@@ -306,7 +306,7 @@ that Intel Share would fix it. Actual network configuration and performance
 validation remain dependent on genuine peer enumeration and carrier.
 
 For rollback, no network profile currently needs removal. If later configured,
-remove only `pcai-tb-millylaptop1` and the added Windows 192.0.2.24/30 address.
+remove only `pcai-tb-millylaptop1` and the added Windows 203.0.113.25/30 address.
 Remove the owned module-load file only if persistent Thunderbolt networking is
 no longer desired; iperf3 is a utility and has no active server service here.
 

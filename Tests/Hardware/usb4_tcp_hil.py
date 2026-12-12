@@ -110,13 +110,18 @@ def profile(data):
         pair = frozenset((ep['host'].casefold(), ep['adapter_guid']) for ep in (left, right))
         require(pair not in pairs, 'Duplicate physical edge')
         pairs.add(pair)
+        direction = item.get('direction', 'bidir')
+        require(direction in ('bidir', 'forward', 'reverse'), 'Expected bidir, forward or reverse TCP direction')
         edges[name.casefold()] = {
             'id': name, 'client': left, 'server': right,
+            'direction': direction,
             'seconds': integer(item.get('seconds', 3), 2, 15, 'seconds'),
             'streams': integer(item.get('streams', 1), 1, 8, 'streams'),
             'tcp_port': integer(item['tcp_port'], 1024, 65535, 'tcp_port'),
             'min_gbps_each_way': number(item['min_gbps_each_way'], 'min_gbps_each_way'),
         }
+        if 'write_bytes' in item:
+            edges[name.casefold()]['write_bytes'] = integer(item['write_bytes'], 512, 131072, 'write_bytes')
     return list(edges.values())
 
 
@@ -160,6 +165,9 @@ def run_endpoint(artifacts, edge, role, allow_firewall):
     loader = base64.b64encode(SCRIPT_LOADER.encode('utf-16-le')).decode('ascii')
     budget = role_budget(edge, role)
     request = {k: edge[k] for k in ('tcp_port', 'seconds', 'streams')}
+    for option in ('direction', 'write_bytes'):
+        if option in edge:
+            request[option] = edge[option]
     request.update(role=role, local=edge[local], peer=edge[peer], allow_temporary_firewall=allow_firewall,
                    budget_seconds=budget)
     payload = json.dumps({'endpoint': artifacts[ENDPOINT].decode('utf-8-sig'),
@@ -188,8 +196,18 @@ def measure(edge, side, evidence):
     require(re.fullmatch(r'[a-fA-F0-9]{64}', evidence['binary_sha256']), f'{side} binary digest missing')
     result = evidence['result']
     require(isinstance(result, dict) and 'error' not in result, f'{side} iperf3 reported an error')
-    sockets = result['start']['connected']
-    require(isinstance(sockets, list) and len(sockets) == edge['streams'] * 2, f'{side} did not report all duplex sockets')
+    direction = edge.get('direction', 'bidir')
+    start = result['start']
+    if direction != 'bidir' or 'write_bytes' in edge:
+        settings = start.get('test_start')
+        require(isinstance(settings, dict) and settings.get('protocol') == 'TCP' and
+                settings.get('bidir') == int(direction == 'bidir') and settings.get('reverse') == int(direction == 'reverse'),
+                f'{side} iperf3 did not confirm the requested TCP direction')
+        if 'write_bytes' in edge:
+            require(settings.get('blksize') == edge['write_bytes'], f'{side} iperf3 did not confirm the requested write size')
+    sockets = start['connected']
+    expected = edge['streams'] * (2 if direction == 'bidir' else 1)
+    require(isinstance(sockets, list) and len(sockets) == expected, f'{side} did not report all requested TCP sockets')
     for connection in sockets:
         require(connection['local_host'].split('%')[0] == edge[side]['ip'] and
                 connection['remote_host'].split('%')[0] == remote['ip'], f'{side} socket was not bound to the declared peer link')
@@ -199,10 +217,15 @@ def measure(edge, side, evidence):
 def qualify(edge, client, server):
     client_end = measure(edge, 'client', client)
     server_end = measure(edge, 'server', server)
-    directions = [(server_end.get('sum_received'), client, server),
-                  (client_end.get('sum_received_bidir_reverse'), server, client)]
-    rates = []
-    for receiver, source, destination in directions:
+    direction = edge.get('direction', 'bidir')
+    directions = []
+    if direction != 'reverse':
+        directions.append(('client_to_server_gbps', server_end.get('sum_received'), client, server))
+    if direction != 'forward':
+        reverse_key = 'sum_received_bidir_reverse' if direction == 'bidir' else 'sum_received'
+        directions.append(('server_to_client_gbps', client_end.get(reverse_key), server, client))
+    rates = dict(client_to_server_gbps=None, server_to_client_gbps=None)
+    for key, receiver, source, destination in directions:
         require(isinstance(receiver, dict), 'Missing USB4 receiver sample for one direction')
         elapsed = number(receiver['seconds'], 'receiver seconds')
         require(elapsed >= edge['seconds'] * 0.8, 'Receiver sample stopped early')
@@ -211,9 +234,9 @@ def qualify(edge, client, server):
         require(0.99 <= (count * 8 / elapsed) / rate <= 1.01, 'Inconsistent receiver rate and byte totals')
         integer(source['tx_delta'], count, 2**64 - 1, 'USB4 sender counter')
         integer(destination['rx_delta'], count, 2**64 - 1, 'USB4 receiver counter')
-        rates.append(rate / 1e9)
-    return dict(client_to_server_gbps=rates[0], server_to_client_gbps=rates[1],
-                minimum_met=min(rates) >= edge['min_gbps_each_way'])
+        rates[key] = rate / 1e9
+    rates['minimum_met'] = min(rate for rate in rates.values() if rate is not None) >= edge['min_gbps_each_way']
+    return rates
 
 
 def receiver_intervals(evidence, key):
@@ -232,18 +255,32 @@ def receiver_intervals(evidence, key):
     return rates or None
 
 
-def describe_edge(client, server):
+def describe_edge(client, server, direction='bidir'):
     """Summarize optional endpoint observations without changing admission."""
+    def endpoint_observations(evidence):
+        start = evidence['result']['start']
+        settings = start.get('test_start')
+        write_bytes = settings.get('blksize') if isinstance(settings, dict) else None
+        mss = start.get('tcp_mss_default')
+        return {**{field: evidence.get(field) for field in ('index', 'mtu', 'link', 'startup_seconds')},
+                'iperf_write_bytes': write_bytes if type(write_bytes) is int and write_bytes > 0 else None,
+                'tcp_default_mss_bytes': mss if type(mss) is int and mss > 0 else None}
+
     return {
-        'client': {field: client.get(field) for field in ('index', 'mtu', 'link', 'startup_seconds')},
-        'server': {field: server.get(field) for field in ('index', 'mtu', 'link', 'startup_seconds')},
-        'client_to_server_receiver_intervals_gbps': receiver_intervals(server, 'sum'),
-        'server_to_client_receiver_intervals_gbps': receiver_intervals(client, 'sum_bidir_reverse'),
+        'client': endpoint_observations(client),
+        'server': endpoint_observations(server),
+        'client_to_server_receiver_intervals_gbps': receiver_intervals(server, 'sum') if direction != 'reverse' else None,
+        'server_to_client_receiver_intervals_gbps': (
+            receiver_intervals(client, 'sum_bidir_reverse' if direction == 'bidir' else 'sum')
+            if direction != 'forward' else None
+        ),
     }
 
 
 def test_edge(artifacts, edge, allow_firewall):
-    test = {'id': edge['id'], 'state': 'Failed', 'threshold_gbps_each_way': edge['min_gbps_each_way']}
+    direction = edge.get('direction', 'bidir')
+    test = {'id': edge['id'], 'state': 'Failed', 'threshold_gbps_each_way': edge['min_gbps_each_way'],
+            'direction': direction}
     try:
         with ThreadPoolExecutor(max_workers=1) as worker:
             listening = worker.submit(run_endpoint, artifacts, edge, 'listen', allow_firewall)
@@ -265,7 +302,7 @@ def test_edge(artifacts, edge, allow_firewall):
             server = listening.result()
         test.update(client=client, server=server)
         test['rates'] = qualify(edge, client, server)
-        test['observations'] = describe_edge(client, server)
+        test['observations'] = describe_edge(client, server, direction)
         test['state'] = 'Passed' if test['rates']['minimum_met'] else 'Failed'
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         test['error'] = str(error)
@@ -273,6 +310,8 @@ def test_edge(artifacts, edge, allow_firewall):
 
 
 def verify_receipt(receipt, revision, source_digests, profile_digest, edges, now, max_age):
+    require(all(edge.get('direction', 'bidir') == 'bidir' for edge in edges),
+            'Release verification requires bidirectional TCP for every edge')
     require(receipt.get('schema') == 'pcai.usb4-tcp-hil/v1' and receipt.get('state') == 'Passed',
             'Receipt must be a passing USB4 TCP HIL run')
     require(receipt.get('source_revision') == revision and receipt.get('source_sha256') == source_digests,
@@ -344,7 +383,8 @@ def main():
             json.dump(receipt, output, indent=2, allow_nan=False)
             output.write('\n')
         print(json.dumps({'state': receipt['state'], 'output': str(args.output),
-                          'edges': [{'id': test['id'], 'state': test['state'], 'rates': test.get('rates'),
+                          'edges': [{'id': test['id'], 'state': test['state'], 'direction': test['direction'],
+                                     'rates': test.get('rates'),
                                      'error': test.get('error')} for test in tests]}))
         return 0 if passed else 1
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:

@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-Install the standalone USB4 peer-network controller without changing networking.
+Install the USB4 peer-network controller or onboard its exact SSH peer.
 .DESCRIPTION
 Plans by default. Apply stages verified immutable revisions, protects the runtime,
 registers a bounded SYSTEM task, and retains task/configuration preimages. The task
@@ -13,8 +13,13 @@ network runtime qualification are separate from matching declared payload hashes
 .PARAMETER PeerReadiness
 Read the Windows inbox package, present USB4NET device and current enrolled adapter.
 Use alone for a read-only report or with Apply to require exact local adapter readiness.
+.PARAMETER PeerSshAccess
+Plan one scoped SSH rule for the installed Peer policy. Requires the approved
+policy and helper SHA-256 values and explicit SSH executable and binding. Apply
+delegates once to the SSH helper. Run under the helper's external deadline and
+retain its JSON plan and receipt for exact removal.
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$PolicyPath,
     [string]$ControllerPath = (Join-Path $PSScriptRoot 'Invoke-Usb4PeerNetwork.ps1'),
@@ -27,7 +32,12 @@ param(
     [switch]$Verify,
     [switch]$ReplaceLegacyTasks,
     [Alias('h', 'help')][switch]$ShowHelp,
-    [switch]$PeerReadiness
+    [switch]$PeerReadiness,
+    [switch]$PeerSshAccess,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSshPolicySha256,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSshHelperSha256,
+    [string]$SshProgramPath,
+    [ValidateSet('Service', 'Executable')][string]$SshServiceBinding
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -711,10 +721,16 @@ function Test-Usb4PeerInstallation {
     <# .SYNOPSIS
     Verify installed bytes and scheduler identity without changing the machine.
     #>
-    param([string]$Root, [hashtable]$Operations = (New-Usb4InstallerOperations))
+    param([string]$Root, [hashtable]$Operations = (New-Usb4InstallerOperations),
+        [string]$ExpectedPeerPolicySha256, [string]$CurrentHost = [Environment]::MachineName)
     $rootPath = Assert-Usb4InstallPath $Root
     & $Operations.AssertRoot $rootPath | Out-Null
-    $manifest = Get-Content -LiteralPath (Join-Path $rootPath 'installed.json') -Raw | ConvertFrom-Json
+    $pointer = Join-Path $rootPath 'installed.json'
+    if ($ExpectedPeerPolicySha256) {
+        $pointer = Assert-Usb4InstallPath $pointer
+        & $Operations.AssertRoot $pointer | Out-Null
+    }
+    $manifest = Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json
     if ($manifest.owner -cne $script:Usb4InstallOwner -or $manifest.revision -notmatch '^r[1-9][0-9]*$') { throw 'Install manifest ownership or revision is invalid.' }
     foreach ($entry in @(@{ Path = $manifest.controllerPath; Hash = $manifest.controllerSha256 }, @{ Path = $manifest.policyPath; Hash = $manifest.policySha256 })) {
         if (-not ([IO.Path]::GetFullPath($entry.Path)).StartsWith((Join-Path $rootPath $manifest.revision) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Install manifest path escapes its revision.' }
@@ -735,11 +751,127 @@ function Test-Usb4PeerInstallation {
     Assert-Usb4InstalledTask -Snapshot $task -Executable $manifest.executable -Controller $manifest.controllerPath -Policy $manifest.policyPath -State $manifest.statePath -Report $manifest.reportPath -Enabled $true
     $verification = @{ State = 'Verified'; Installed = $true; RuntimeQualified = $false; Revision = $manifest.revision }
     if ($manifest.PSObject.Properties['releaseManifestPath']) { $verification.releaseAuthenticity = $binding.authenticity }
+    if ($ExpectedPeerPolicySha256) {
+        $policyPath = Assert-Usb4InstallPath (Join-Path $rootPath "$($manifest.revision)/policy.json")
+        if ($manifest.policyPath -ine $policyPath -or $manifest.policySha256 -ine $ExpectedPeerPolicySha256 -or $manifest.hostName -ine $CurrentHost) {
+            throw 'Installed policy path, hash or host differs from the approved SSH policy.'
+        }
+        $stream = [IO.File]::Open($policyPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            if ($stream.Length -gt 1MB -or (Get-FileHash -InputStream $stream).Hash -ine $ExpectedPeerPolicySha256) {
+                throw 'Installed SSH policy exceeds its size limit or changed hash during verification.'
+            }
+            $stream.Position = 0
+            $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false, $true), $false)
+            try { $policy = $reader.ReadToEnd().TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable }
+            finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        if ($policy -isnot [Collections.IDictionary] -or $policy['mode'] -cne 'Peer' -or $policy['hostName'] -ine $CurrentHost) {
+            throw 'SSH access requires the installed Peer policy for this host.'
+        }
+        $verification.peerPolicy = $policy
+    }
     [pscustomobject]$verification
+}
+
+function Invoke-Usb4InstalledPeerSshAccess {
+    <# .SYNOPSIS
+    Delegate one exact installed Peer SSH rule to the approved helper.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedPolicySha256,
+        [Parameter(Mandatory)][string]$HelperPath,
+        [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedHelperSha256,
+        [Parameter(Mandatory)][string]$ProgramPath,
+        [Parameter(Mandatory)][ValidateSet('Service', 'Executable')][string]$ServiceBinding,
+        [string]$CurrentHost = [Environment]::MachineName,
+        [hashtable]$InstallerOperations = (New-Usb4InstallerOperations),
+        [scriptblock]$GetAdapters = { NetAdapter\Get-NetAdapter -IncludeHidden -ErrorAction Stop },
+        [switch]$Apply, [switch]$DryRun)
+    $applyRule = $Apply -and -not $DryRun -and -not $WhatIfPreference -and
+        $PSCmdlet.ShouldProcess($Root, 'Apply one installed Peer SSH rule')
+    $mutex = $null
+    $held = $false
+    try {
+        if ($applyRule) {
+            $mutex = [Threading.Mutex]::new($false, 'Global\PcaiUsb4PeerNetworkInstall')
+            try { $held = $mutex.WaitOne(0) }
+            catch [Threading.AbandonedMutexException] {
+                $held = $true
+                throw 'A previous USB4 installation was interrupted. Verify its custody before SSH onboarding.'
+            }
+            if (-not $held) { throw 'Another USB4 installation is active.' }
+        }
+        $policy = (Test-Usb4PeerInstallation -Root $Root -Operations $InstallerOperations -ExpectedPeerPolicySha256 $ExpectedPolicySha256 -CurrentHost $CurrentHost).peerPolicy
+        foreach ($field in @('adapterMac', 'peerMac')) {
+            $mac = ([string]$policy[$field]).Replace('-', '').Replace(':', '')
+            $policy[$field] = [BitConverter]::ToString([Net.NetworkInformation.PhysicalAddress]::Parse($mac).GetAddressBytes())
+        }
+        $candidates = @(& $GetAdapters | Where-Object {
+            ([string]$_.MacAddress).Replace('-', '').Replace(':', '') -ieq $policy.adapterMac.Replace('-', '')
+        })
+        if ($candidates.Count -ne 1 -or $candidates[0].Status -ne 'Up' -or
+            $candidates[0].PnPDeviceID -notmatch '^USB4\\(?:[^\\&]+&)*PROT_USB4NET(?:&[^\\&]+)*\\[^\\]+$') {
+            throw 'SSH access requires one exact Up enrolled USB4NET adapter.'
+        }
+        $request = @{
+            ExpectedHostName = $CurrentHost; InterfaceGuid = [string]$candidates[0].InterfaceGuid
+            ExpectedInterfaceAlias = $candidates[0].Name; ExpectedMac = $policy.adapterMac; ExpectedPeerMac = $policy.peerMac
+            EnrolledPrivatePolicy = $policy; LocalAddress = @($policy['localIPv4']); RemoteAddress = @($policy['peerIPv4'])
+            ProgramPath = $ProgramPath; ServiceBinding = $ServiceBinding; Action = 'Add'
+        }
+        $approvedHelper = Assert-Usb4InstallPath $HelperPath
+        $helper = [IO.File]::Open($approvedHelper, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            if ($helper.Length -gt 1MB -or (Get-FileHash -InputStream $helper).Hash -ine $ExpectedHelperSha256) {
+                throw 'SSH helper exceeds its size limit or its SHA-256 hash differs from the approved helper.'
+            }
+            $helper.Position = 0
+            $reader = [IO.StreamReader]::new($helper, [Text.UTF8Encoding]::new($false, $true), $false)
+            try { $helperText = $reader.ReadToEnd().TrimStart([char]0xFEFF) }
+            finally { $reader.Dispose() }
+        } finally { $helper.Dispose() }
+        # Load the checked text, with its filename for script-root resolution.
+        $tokens = $null; $parseErrors = $null
+        $helperAst = [Management.Automation.Language.Parser]::ParseInput($helperText, $approvedHelper, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count) { throw 'Approved SSH helper source did not parse.' }
+        $helperScript = $helperAst.GetScriptBlock()
+        & {
+            . $helperScript
+            Invoke-Usb4PeerSshAccess -Request $request -Apply:$applyRule
+        }
+    } finally {
+        if ($held) { $mutex.ReleaseMutex() }
+        if ($null -ne $mutex) { $mutex.Dispose() }
+    }
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 if ($ShowHelp) { Get-Help $PSCommandPath -Detailed; return }
+if ($PeerSshAccess) {
+    if (-not $IsWindows) { throw 'The SSH onboarding runtime requires Windows.' }
+    if ($Verify -or $PeerReadiness -or $ReplaceLegacyTasks -or $PolicyPath -or $PSBoundParameters.ContainsKey('ControllerPath') -or
+        $PSBoundParameters.ContainsKey('PwshPath') -or $ExpectedControllerSha256 -or $ReleaseManifestPath) {
+        throw 'PeerSshAccess is a separate operation against an installed Peer policy.'
+    }
+    if (-not $ExpectedSshPolicySha256 -or -not $ExpectedSshHelperSha256 -or -not $SshProgramPath -or -not $SshServiceBinding) {
+        throw 'PeerSshAccess requires both approved SHA-256 values, the SSH program path and explicit service binding.'
+    }
+    try {
+        Invoke-Usb4InstalledPeerSshAccess -Root $InstallRoot -ExpectedPolicySha256 $ExpectedSshPolicySha256 `
+            -HelperPath (Join-Path $PSScriptRoot 'Set-Usb4PeerSshAccess.ps1') -ExpectedHelperSha256 $ExpectedSshHelperSha256 `
+            -ProgramPath $SshProgramPath -ServiceBinding $SshServiceBinding -Apply:$Apply -DryRun:$DryRun -WhatIf:$WhatIfPreference |
+            ConvertTo-Json -Depth 20
+    } catch {
+        if ($_.Exception.Data.Contains('Receipt')) { $_.Exception.Data['Receipt'] | ConvertTo-Json -Depth 20 }
+        throw
+    }
+    return
+}
+if ($ExpectedSshPolicySha256 -or $ExpectedSshHelperSha256 -or $SshProgramPath -or $SshServiceBinding) {
+    throw 'SSH onboarding options require PeerSshAccess.'
+}
 if ($Apply -and $DryRun) { throw 'Apply and DryRun cannot be combined.' }
 if ($PeerReadiness -and ($Verify -or $DryRun)) { throw 'PeerReadiness cannot be combined with Verify or DryRun.' }
 if (-not $IsWindows) { throw 'The installer runtime requires Windows; portable planning helpers can be dot-sourced.' }
@@ -747,7 +879,9 @@ if ($Verify) { Test-Usb4PeerInstallation -Root $InstallRoot | ConvertTo-Json -De
 if (-not $PolicyPath) { throw 'PolicyPath is required.' }
 $plan = Get-Usb4PeerInstallPlan -PolicySource $PolicyPath -ControllerSource $ControllerPath -Destination $InstallRoot -Executable $PwshPath -ExpectedHash $ExpectedControllerSha256 -ReleaseManifestSource $ReleaseManifestPath -IncludeReadinessIdentity:$PeerReadiness
 if ($PeerReadiness -and -not $Apply) { Get-Usb4PeerInstallReadiness -AdapterMac $plan.adapterMac | ConvertTo-Json -Depth 6; return }
-if (-not $Apply) { Invoke-Usb4PeerInstall -Plan $plan -ReplaceLegacyTasks:$ReplaceLegacyTasks | ConvertTo-Json -Depth 15; return }
+if (-not $Apply -or -not $PSCmdlet.ShouldProcess($plan.root, 'Install the USB4 peer-network controller')) {
+    Invoke-Usb4PeerInstall -Plan $plan -ReplaceLegacyTasks:$ReplaceLegacyTasks | ConvertTo-Json -Depth 15; return
+}
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Installation requires an elevated administrator.' }
 $mutex = [Threading.Mutex]::new($false, 'Global\PcaiUsb4PeerNetworkInstall')

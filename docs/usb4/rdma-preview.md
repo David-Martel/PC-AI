@@ -9,21 +9,23 @@ transport results with the exact source and binary hashes.
     pwsh -NoProfile -File Tools/SystemScripts/Networking/Get-PcaiUsb4RdmaReadiness.ps1
     pwsh -NoProfile -File Tools/SystemScripts/Networking/Get-PcaiUsb4RdmaReadiness.ps1 -PlanPath ./fresh-route-plan.json -PeerHost $peer
 
-Microsoft's November 19, 2026 announcement still lists the exact Experimental
-(Future Platforms) Windows build as forthcoming. The November 20 notes for build
-29712.1013 make no USB4 RDMA claim. The preflight reports
-**PublishedBuildRequired** until the operator supplies a Microsoft-published
-build and revision through the optional PublishedBuild parameter. A matching
-build, feature flag, Secure Boot observation and route can reach
-**OperatorReviewRequired**. Review still requires test-signing state, the
-matching NDv2 provider registration and a dedicated lab pair. Record the
-Microsoft publication URL and date alongside the exact build supplied to the
-preflight. The preflight accepts the operator's build claim and observes the
-registry flag. Confirm test signing, provider registration and a reboot after
-the flag was set using separate evidence on each host. The preflight writes no
-configuration, installs no provider and runs no network probe.
-[Microsoft USB4 RDMA announcement](https://techcommunity.microsoft.com/blog/microsoftusbblog/introducing-rdma-over-usb4%C2%AE-on-windows-run-larger-local-ai-models-across-pcs/4574602) ·
-[Windows Insider notes](https://blogs.windows.com/windows-insider/2026/11/20/announcing-new-builds-for-20-november-2026/).
+The Microsoft USB team's December 4 setup guide specifies Experimental (Future
+Platforms) build `29716.1001` or later. PC-AI uses that deployment floor. The
+Insider notes name `29704.1002`, which the Microsoft llama.cpp sample tested
+with an earlier provider commit. The preflight recognizes `29716.1001` by
+default and reports **PublishedBuildRequired** for later builds until supplied
+an exact published `-PublishedBuild` pin. It reports the observed edition and
+build and any local Insider branch hint. Confirm the actual channel and use the
+same build and provider revision across the pair before testing.
+[Microsoft setup guide](https://techcommunity.microsoft.com/blog/microsoftusbblog/introducing-rdma-over-usb4%C2%AE-on-windows-run-larger-local-ai-models-across-pcs/4574602) ·
+[Windows Insider notes](https://learn.microsoft.com/en-us/windows-insider/release-notes/experimental-future-platforms/preview-build-29716-1001) ·
+[Microsoft sample baseline](https://github.com/microsoft/llama.cpp-nd-usb4/blob/master/tools/rpc/README.md#networkdirect-transport).
+
+A build at the floor, the feature flag, the required Secure Boot observation and
+a matched route can reach **OperatorReviewRequired**. Test signing, provider
+registration, and a reboot after setting the flag need separate lab evidence on
+each host. The preflight writes no configuration, installs no provider and runs
+no network probe.
 
 ## Test sequence
 
@@ -40,10 +42,12 @@ separately. Keep cable, ports, MTU and workload fixed when comparing transports.
    hosts. Microsoft requires test signing and Secure Boot changes for this
    preview. Keep these firmware and boot settings outside normal fleet
    deployment. Verify the upstream archive checksum and retain the installed
-   provider hash separately from Git or Authenticode evidence. The preview
-   ZIP for version 0.1.0 contains unsigned test binaries.
-   [Microsoft provider source](https://github.com/microsoft/windows-usb4-rdma/tree/v0.1.0) ·
-   [Provider release](https://github.com/microsoft/windows-usb4-rdma/releases/tag/v0.1.0).
+   provider hash separately from Git or Authenticode evidence. The `v0.1.1`
+   x64 and ARM64 archives contain unsigned user-mode preview binaries. Windows
+   supplies the USB4 drivers. Visual Studio and the Windows SDK are source-build
+   prerequisites for the provider.
+   [Provider source](https://github.com/microsoft/windows-usb4-rdma/tree/v0.1.1) ·
+   [Provider release](https://github.com/microsoft/windows-usb4-rdma/releases/tag/v0.1.1).
 2. Use a direct cable between each test pair. A three-host full mesh has three
    direct cables and one nonoverlapping /30 per cable. Recollect each endpoint
    through [fabric observation](fabric-topology.md) and produce a
@@ -53,20 +57,21 @@ separately. Keep cable, ports, MTU and workload fixed when comparing transports.
    It evaluates the local path to the peer. Run it at the other endpoint to
    evaluate the return path.
 3. Confirm each endpoint's provider and adapter with ndprov_install dump
-   and ndadapterinfo. The v0.1.0 provider implements two-sided send and receive.
+   and ndadapterinfo. The preview provider implements two-sided send and receive.
    Use bounded ndping, one-shot ndlat and ndtput
    listeners, and test both directions. Record Windows build, provider SHA-256,
    host and adapter identity, test flags, payload sizes, latency distribution,
    receiver goodput, CPU and errors. Measure TCP over the same interfaces and
    verify counter deltas. A vendor example, IP reachability or SMB Direct check
    alone supplies a different evidence scope.
-   [v0.1.0 provider scope](https://github.com/microsoft/windows-usb4-rdma/tree/v0.1.0) ·
-   [Microsoft benchmark reference](https://github.com/microsoft/windows-usb4-rdma/blob/v0.1.0/docs/test-suite-reference.md).
+   [Microsoft benchmark reference](https://github.com/microsoft/windows-usb4-rdma/blob/v0.1.1/docs/test-suite-reference.md).
 4. Repeat after cable removal and reconnection. Measure time to patched route
    observation and application reconnect separately. The preview transport
    leaves reconnection to the application. For distributed model tests keep
    identical branches and binaries, endpoint revision, model quantization,
-   context and split fixed across the TCP and NetworkDirect runs. Compare both
+   context and split fixed across the TCP and NetworkDirect runs. The Microsoft
+   sample negotiates TCP fallback. Verify NetworkDirect in both endpoint traces
+   before treating a successful run as RDMA. Compare both
    against local-only inference when the model fits. Record time to first token,
    tokens per second and transport bytes per token. Record a larger model that
    only fits across the pair as a separate capacity result.
@@ -74,8 +79,14 @@ separately. Keep cable, ports, MTU and workload fixed when comparing transports.
 
 ## Linux and mixed fleets
 
-Windows USB4NET and Linux ThunderboltIP provide the common TCP/UDP path for
-mixed peers. On Linux, choose experiments by what the application needs to test.
+Windows USB4NET and Linux ThunderboltIP provide the common IP path for mixed
+peers. Use source-bound ICMP to measure reachability and RTT. For UDP, measure
+receiver goodput, loss and jitter at a stated offered rate. iperf3 also uses a
+TCP control connection, so scope both protocols to the tested interface, local
+address, peer address, and port. ICMP and UDP results characterize the IP link.
+[iperf3 invocation reference](https://software.es.net/iperf/invoking.html).
+
+On Linux, choose experiments by what the application needs to test.
 
 Run `pcai-tb stream-preflight --compact` on each candidate Linux endpoint. It
 reports visibility of the kernel control directory, module entries, and

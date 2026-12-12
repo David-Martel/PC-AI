@@ -35,7 +35,9 @@ With at least one `--via` the selection runs in phases (`phase_plan`):
 2. **relays**, in the order given, each at most `--relay-timeout-ms` (default 15000);
 3. **the tailnet**, with whatever is left of `--deadline-ms` (default 50000).
 
-This is the owner's route order at home: USB4, LAN, jump, tailnet last. Each budget is cut to the time left, so a dead
+This is the owner's route order at home: USB4, LAN, jump, tailnet last. Away from home the order is USB4, tailnet,
+jump: `--location away` moves the tailnet before the relays. A roaming host that cannot reach the relays' LANs
+then pays for none of them; measured, a host-to-tailnet selection took 4.1 s away against 8.3 s with the home order. Each budget is cut to the time left, so a dead
 LAN or a hanging relay cannot use up the tailnet's time. Without `--via`, `connect` behaves exactly as before: one race
 over every allowed class. `--path` still restricts the direct classes; `--path tailnet --via x` tries the relay, then
 the tailnet.
@@ -79,8 +81,8 @@ would corrupt it. A relay hop that needs one fails and the next path is tried.
 ## `--resolve-only` output
 
 A relay win reports `selected: null`, `via` (the verified relay attempt: relay, second hop, what it dialled, probe
-time, fingerprint) and `relayAttempts` (every relay tried). A failure lists the direct `attempts` and the
-`relayAttempts`. The schema stays `pcai.ssh-resolve/v1`; both fields are omitted when no relay was tried.
+time, fingerprint) and `relayAttempts` (every relay tried). A direct win after failed relays (the tailnet) lists
+those in `relayAttempts` too. A failure lists the direct `attempts` and the `relayAttempts`. The schema stays `pcai.ssh-resolve/v1`; both fields are omitted when no relay was tried.
 
 ## Limits
 
@@ -88,5 +90,10 @@ time, fingerprint) and `relayAttempts` (every relay tried). A failure lists the 
   through a relay's USB4 link, a whole `ssh <host> hostname` took about 4.6 s; the probe took 1.8 s of it. A relay
   that cannot reach the target added about 4 s before the next one. It is a fallback, not a fast path.
 - The relay's user and key come from the local ssh config for the relay's name; a relay without a working config
-  entry is skipped.
+  entry is skipped. The relay hop always runs with `StrictHostKeyChecking=yes`, whatever that config says.
+- **ssh's `ConnectTimeout` covers the ProxyCommand.** ssh counts the time until the server's banner arrives, so
+  every phase `connect` runs must finish inside it. On one host with `ConnectTimeout 10`, a session with the LAN
+  excluded took 8.6 s: about 4 s of dead USB4 candidates, then a 1.8 s relay. Set `ConnectTimeout` above the worst
+  case of `--direct-budget-ms` plus `--relay-timeout-ms` per relay (or above `--deadline-ms`), or lower those budgets.
+  A Host block that `pcai-tb ssh-config` renders with `--via` is meant to do this.
 - Generating `--via` lists from the route graph in `pcai-tb ssh-config` is a separate change.

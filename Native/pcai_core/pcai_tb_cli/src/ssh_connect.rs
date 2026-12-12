@@ -27,8 +27,8 @@ use crate::known_hosts::{
     default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
 };
 use crate::ssh_relay::{
-    hand_over, phase_plan, relay_command, relay_depth_reached, select_route, Budgets, Phase, RelayAttempt,
-    RelayPassthrough, RelayPlan, RelaySpec, Selected, SshRelayLauncher,
+    contain_relay_children, hand_over, phase_plan, relay_command, relay_depth_reached, select_route, Budgets, Phase,
+    RelayAttempt, RelayPassthrough, RelayPlan, RelaySpec, Selected, SshRelayLauncher,
 };
 use crate::ssh_wire::{host_key_algorithms_for, probe_host_key, HostKeyProbe, ProbeError};
 use serde::{Deserialize, Serialize};
@@ -1062,6 +1062,8 @@ pub struct ConnectArgs {
     pub relay_timeout: Duration,
     /// The ssh client that runs relay tunnels.
     pub ssh_program: PathBuf,
+    /// `--location away`: the tailnet before the relays (owner route order away from home).
+    pub away: bool,
 }
 
 /// Usage for `connect`; printed to stderr so stdout stays an SSH stream.
@@ -1087,6 +1089,7 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
   --direct-budget-ms <ms>    With --via: time for the direct usb4/lan race (default 15000)
   --relay-timeout-ms <ms>    With --via: time for each relay, including its host-key probe (default 15000)
   --ssh-program <path>       ssh client for relay tunnels (default: ssh on PATH)
+  --location home|away       With --via: home (default) tries relays before the tailnet, away after it
   --resolve-only             Print the verified path as JSON instead of relaying
   -v                         Diagnostics on stderr";
 
@@ -1114,6 +1117,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         direct_budget: Duration::from_millis(15_000),
         relay_timeout: Duration::from_millis(15_000),
         ssh_program: PathBuf::from("ssh"),
+        away: false,
     };
     let mut i = 0;
     let mut verify_explicit = false;
@@ -1179,6 +1183,13 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--direct-budget-ms" => parsed.direct_budget = millis(value(&mut i, flag)?, flag)?,
             "--relay-timeout-ms" => parsed.relay_timeout = millis(value(&mut i, flag)?, flag)?,
             "--ssh-program" => parsed.ssh_program = PathBuf::from(value(&mut i, flag)?),
+            "--location" => {
+                parsed.away = match value(&mut i, flag)?.to_ascii_lowercase().as_str() {
+                    "home" => false,
+                    "away" => true,
+                    other => anyhow::bail!("--location must be home or away, not '{other}'"),
+                }
+            }
             "--resolve-only" => parsed.resolve_only = true,
             "-v" | "--verbose" => parsed.verbose = true,
             other if other.starts_with('-') => anyhow::bail!("unknown connect option '{other}'"),
@@ -1268,7 +1279,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if depth_reached && !args.via.is_empty() {
         diag.verbose(|| "inside a relay's first hop: --via ignored (relays are one hop deep)".to_string());
     }
-    let phases = phase_plan(&args.paths, &args.via, depth_reached);
+    let phases = phase_plan(&args.paths, &args.via, depth_reached, args.away);
     let interfaces = if args.paths.contains(&PathClass::Usb4) {
         live_usb4_interfaces()
     } else {
@@ -1365,6 +1376,9 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         per_relay: args.relay_timeout,
     };
 
+    if phases.contains(&Phase::Relays) {
+        contain_relay_children();
+    }
     let outcome = select_route(
         Arc::new(TcpDialer),
         Arc::new(SshRelayLauncher),
@@ -1411,7 +1425,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
             }
             hand_over(&win.command)
         }
-        Ok(Selected::Direct(win)) => {
+        Ok(Selected::Direct(win, relays_tried)) => {
             if let Some(path) = &hint_path {
                 let hint = PathHint {
                     class: win.candidate.class,
@@ -1450,7 +1464,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
                     total_ms,
                     error: None,
                     attempts: win.attempts,
-                    relay_attempts: Vec::new(),
+                    relay_attempts: relays_tried,
                 };
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 return Ok(());

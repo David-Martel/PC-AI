@@ -158,7 +158,7 @@ async fn direct_lan_down_selects_the_relay_before_the_tailnet() {
         by_relay: HashMap::from([("example-relay".to_string(), Some(7))]),
         ..FakeLauncher::default()
     });
-    let phases = phase_plan(&ALL, &via(&["example-relay"]), false);
+    let phases = phase_plan(&ALL, &via(&["example-relay"]), false, false);
     let got = select_route(
         Arc::clone(&dialer),
         Arc::clone(&launcher),
@@ -176,7 +176,7 @@ async fn direct_lan_down_selects_the_relay_before_the_tailnet() {
             assert_eq!(win.spec.relay, "example-relay");
             assert_eq!(win.attempts.last().unwrap().outcome, "verified");
         }
-        Ok(Selected::Direct(win)) => panic!("selected direct {:?}, not the relay", win.candidate.class),
+        Ok(Selected::Direct(win, _)) => panic!("selected direct {:?}, not the relay", win.candidate.class),
         Err(f) => panic!("nothing selected: {}", f.reason()),
     }
 
@@ -197,7 +197,9 @@ async fn direct_lan_down_selects_the_relay_before_the_tailnet() {
         &Diagnostics::default(),
     )
     .await;
-    assert!(matches!(got, Ok(Selected::Direct(ref w)) if w.candidate.class == PathClass::Tailnet));
+    // The failed relay is still reported next to the tailnet that won.
+    assert!(matches!(got, Ok(Selected::Direct(ref w, ref tried))
+        if w.candidate.class == PathClass::Tailnet && tried.len() == 1 && tried[0].via == "example-relay"));
 
     // Positive control: the LAN answers, so no relay is launched.
     let lan_up = Arc::new(FakeDialer {
@@ -216,7 +218,9 @@ async fn direct_lan_down_selects_the_relay_before_the_tailnet() {
         &Diagnostics::default(),
     )
     .await;
-    assert!(matches!(got, Ok(Selected::Direct(ref w)) if w.candidate.class == PathClass::Lan));
+    assert!(
+        matches!(got, Ok(Selected::Direct(ref w, ref tried)) if w.candidate.class == PathClass::Lan && tried.is_empty())
+    );
     assert!(watched.launched.lock().unwrap().is_empty());
 }
 
@@ -296,7 +300,8 @@ async fn a_hanging_relay_is_bounded_by_its_own_budget() {
     assert!(start.elapsed() < Duration::from_secs(16));
 }
 
-// Protects: the phase order (direct USB4 and LAN, relays, tailnet last) and the one-hop rule: inside
+// Protects: the phase order (home: direct USB4 and LAN, relays, tailnet last; away: tailnet before relays)
+// and the one-hop rule: inside
 // a relay's own first hop (`PCAI_TB_RELAY_DEPTH` set) `--via` is ignored. Detects: a relay child that
 // relays again (unbounded recursion through the fleet). Positive control: without `--via` the plan is
 // the single race of before. Needs: nothing. Breadcrumb: phase_plan.
@@ -304,17 +309,26 @@ async fn a_hanging_relay_is_bounded_by_its_own_budget() {
 fn phases_put_relays_between_the_lan_and_the_tailnet_and_stop_at_one_hop() {
     let v = via(&["example-relay"]);
     assert_eq!(
-        phase_plan(&ALL, &v, false),
+        phase_plan(&ALL, &v, false, false),
         [
             Phase::Direct(vec![PathClass::Usb4, PathClass::Lan]),
             Phase::Relays,
             Phase::Direct(vec![PathClass::Tailnet]),
         ]
     );
-    assert_eq!(phase_plan(&ALL, &v, true), [Phase::Direct(ALL.to_vec())]);
-    assert_eq!(phase_plan(&ALL, &[], false), [Phase::Direct(ALL.to_vec())]);
+    assert_eq!(phase_plan(&ALL, &v, true, false), [Phase::Direct(ALL.to_vec())]);
+    // Away (owner order: usb4, tailnet, jump) the tailnet comes before the relays.
     assert_eq!(
-        phase_plan(&[PathClass::Tailnet], &v, false),
+        phase_plan(&ALL, &v, false, true),
+        [
+            Phase::Direct(vec![PathClass::Usb4, PathClass::Lan]),
+            Phase::Direct(vec![PathClass::Tailnet]),
+            Phase::Relays,
+        ]
+    );
+    assert_eq!(phase_plan(&ALL, &[], false, false), [Phase::Direct(ALL.to_vec())]);
+    assert_eq!(
+        phase_plan(&[PathClass::Tailnet], &v, false, false),
         [Phase::Relays, Phase::Direct(vec![PathClass::Tailnet])]
     );
 }
@@ -322,7 +336,8 @@ fn phases_put_relays_between_the_lan_and_the_tailnet_and_stop_at_one_hop() {
 // Protects: what a relay dials and how it is reached. A USB4 second hop is the derived pairwise
 // address (no stored address), a LAN second hop is the target's LAN name, and the relay's own first
 // hop is restricted to `--path usb4,lan` under BatchMode. Detects: a relay tunnel through the tailnet
-// or another relay, an interactive prompt on the ProxyCommand's stdio, or a stored address.
+// or another relay, an interactive prompt on the ProxyCommand's stdio, a relay hop that would accept a new host
+// key, or a stored address.
 // Needs: nothing. Breadcrumb: RelaySpec::target_address, relay_command.
 #[test]
 fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
@@ -361,6 +376,7 @@ fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
     );
     let args = cmd.args.join(" ");
     assert!(args.contains("-o BatchMode=yes"), "{args}");
+    assert!(args.contains("-o StrictHostKeyChecking=yes"), "{args}");
     assert!(args.contains("-o ConnectTimeout=9"), "{args}");
     assert!(args.contains(
         "ProxyCommand=\"C:/Program Files/pcai/pcai-tb.exe\" connect example-relay --port %p --path usb4,lan --registry \"C:/My Config/peers.json\" --known-hosts kh"

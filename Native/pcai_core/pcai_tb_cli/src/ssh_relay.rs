@@ -155,6 +155,8 @@ pub fn relay_command(
             "-o".into(),
             "BatchMode=yes".into(),
             "-o".into(),
+            "StrictHostKeyChecking=yes".into(),
+            "-o".into(),
             format!("ConnectTimeout={secs}"),
             "-o".into(),
             format!("ProxyCommand={proxy}"),
@@ -383,9 +385,7 @@ pub fn hand_over(cmd: &RelayCommand) -> ! {
     }
     #[cfg(not(unix))]
     {
-        if !tie_descendants_to_this_process() {
-            eprintln!("pcai-tb connect: WARNING could not create a kill-on-close job; the relay tunnel may outlive this process");
-        }
+        contain_relay_children();
         pump_child(command)
     }
 }
@@ -442,6 +442,26 @@ fn pump_child(mut command: std::process::Command) -> ! {
     std::process::exit(code)
 }
 
+/// Before the first relay child starts: on Windows, joins a kill-on-close job (once), so that every relay
+/// tunnel and its own ProxyCommand end with this process, including a probe cut off by its budget whose
+/// ProxyCommand would otherwise outlive it. Returns false, with a warning, when the job cannot be made.
+/// On Unix it does nothing: a probe is killed on drop and the session tunnel replaces this process.
+pub fn contain_relay_children() -> bool {
+    static CONTAINED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CONTAINED.get_or_init(|| {
+        if cfg!(unix) {
+            return true;
+        }
+        let ok = tie_descendants_to_this_process();
+        if !ok {
+            eprintln!(
+                "pcai-tb connect: WARNING could not create a kill-on-close job; relay tunnels may outlive this process"
+            );
+        }
+        ok
+    })
+}
+
 /// Puts this process in a new job that kills all its processes when the last handle closes. The
 /// handle is kept open on purpose: the OS closes it when this process exits.
 #[cfg(windows)]
@@ -475,7 +495,7 @@ fn tie_descendants_to_this_process() -> bool {
     set != 0 && unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } != 0
 }
 
-#[cfg(all(not(unix), not(windows)))]
+#[cfg(not(windows))]
 fn tie_descendants_to_this_process() -> bool {
     false
 }
@@ -489,11 +509,11 @@ pub enum Phase {
     Relays,
 }
 
-/// Orders selection: direct USB4 and LAN, then the relays, then the tailnet (owner route order at
-/// home: the tailnet is the last fallback). Without relays, or inside a relay's own first hop,
-/// everything is one direct race as before.
+/// Orders selection by the owner's route order. At home: direct USB4 and LAN, then the relays, then the
+/// tailnet as the last fallback. Away (`--location away`): direct USB4, then the tailnet, then the relays.
+/// Without relays, or inside a relay's own first hop, everything is one direct race as before.
 #[must_use]
-pub fn phase_plan(paths: &[PathClass], via: &[RelaySpec], depth_reached: bool) -> Vec<Phase> {
+pub fn phase_plan(paths: &[PathClass], via: &[RelaySpec], depth_reached: bool, away: bool) -> Vec<Phase> {
     if via.is_empty() || depth_reached {
         return vec![Phase::Direct(paths.to_vec())];
     }
@@ -502,8 +522,12 @@ pub fn phase_plan(paths: &[PathClass], via: &[RelaySpec], depth_reached: bool) -
     if !direct.is_empty() {
         out.push(Phase::Direct(direct));
     }
+    let tailnet = paths.contains(&PathClass::Tailnet);
+    if away && tailnet {
+        out.push(Phase::Direct(vec![PathClass::Tailnet]));
+    }
     out.push(Phase::Relays);
-    if paths.contains(&PathClass::Tailnet) {
+    if !away && tailnet {
         out.push(Phase::Direct(vec![PathClass::Tailnet]));
     }
     out
@@ -522,7 +546,8 @@ pub struct Budgets {
 
 /// The selected path.
 pub enum Selected<S> {
-    Direct(RaceWin<S>),
+    /// A direct path won; the relays tried before it, if any, failed as listed.
+    Direct(RaceWin<S>, Vec<RelayAttempt>),
     Relay(RelayWin),
 }
 
@@ -598,7 +623,7 @@ pub async fn select_route<D: Dialer, L: RelayLauncher>(
                 cfg.deadline = if last { remaining } else { budgets.direct.min(remaining) };
                 cfg.verify_timeout = cfg.verify_timeout.min(cfg.deadline);
                 match race(Arc::clone(&dialer), initial, late, pinned, &cfg, diag).await {
-                    Ok(win) => return Ok(Selected::Direct(win)),
+                    Ok(win) => return Ok(Selected::Direct(win, failure.relays)),
                     Err(f) => failure.direct.push(f),
                 }
             }

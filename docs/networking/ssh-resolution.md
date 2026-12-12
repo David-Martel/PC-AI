@@ -283,7 +283,7 @@ the session), so session times are mostly gen9's sshd.
 | Path class | Winner | TCP connect | Key probe | Selection total |
 | --- | --- | ---: | ---: | ---: |
 | usb4 | `[fe80::5e:53:2%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
-| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
+| lan | `[2001:db8::5e:53:1]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
 | tailnet | `198.51.100.1:22` | 8–40 ms | 159–765 ms | 199–786 ms |
 | all | USB4 short link-local | 2–11 ms | 138–664 ms | 178–679 ms |
 

@@ -14,9 +14,9 @@
 
 1. **Decision 1 — Site ULA `/48` vs P2P ULA & IPv4 Ranges**:
    - **Pros/Cons of Single Site `/48` (`fd00:db8:1::/48`) vs Dual Prefix**:
-     - `claude-asus-fleetnet` correctly observed that `fd00:db8:1::/48` is an RFC 4193 random `/48` prefix, whereas the earlier default prefix used ASCII `"tbp2"`.
-     - **Consensus**: We support carving subnet IDs under `fd00:db8:1::/48` (e.g., `fd00:db8:1:50::/64` for the bridged `192.0.2.0/24` LAN/SFP+/USB4-bridge canary plane and `fd00:db8:1:d700::/64` for routed P2P links) while retaining backwards-compatible support in `pcai-tb` for `fd00:db8:1::/48` until all Slice C gates cut over.
-     - For IPv4 routed P2P links: deterministic `/30` subnets from `172.31.240.0/20` (where an example pair is `172.31.240.8/30`, which is subnet index `2` inside `172.31.240.0/20`). Explicit registry overrides (`192.0.2.4/30` on `minisforum <-> example-peer-b`) take precedence when declared.
+     - `claude-asus-fleetnet` correctly observed that `fd00:db8:1::/48` is an RFC 4193 random `/48` prefix, whereas `fd00:7462:7032::/48` (the code default) used ASCII `"tbp2"`.
+     - **Consensus**: We support carving subnet IDs under `fd00:db8:1::/48` (e.g., `fd00:db8:1:50::/64` for the bridged `192.0.2.0/24` LAN/SFP+/USB4-bridge canary plane and `fd00:db8:1:d700::/64` for routed P2P links) while retaining backwards-compatible support in `pcai-tb` for `fd00:7462:7032::/48` until all Slice C gates cut over.
+     - For IPv4 routed P2P links: deterministic `/30` subnets from `172.31.240.0/20` (where an example pair is `172.31.240.8/30`, which is subnet index `2` inside `172.31.240.0/20`). Explicit registry overrides (`198.51.100.0/30` on `minisforum <-> example-peer-b`) take precedence when declared.
 2. **Decision 2 — Pending TPM Intake Gate Mapping (`PENDING-FABRIC-F09..F13`)**:
    - Until `DOC-036` / `TR-FABRIC-F09..F13` are formally admitted into `vigil_ai`'s TPM/requirements registry, every slice criterion uses `PENDING-FABRIC-F09..F13` with `tpm_admission_status: "PENDING_TPM_INTAKE"` and `acceptance_credit: false` in both code (`// trace: PENDING-FABRIC-F09 [implements]` / `[verifies]`) and live `pcai-tb vnv` JSON output (`vigil.hil-device-evidence/v1`).
 3. **Decision 3 — Fail-Closed Verdict Enum & Sentinel vs Registry Authority**:
@@ -59,7 +59,7 @@ flowchart LR
 
     subgraph MS01["minisforum-ms01 (Ubuntu 24.04)"]
         MS_LAN["enp87s0 (Host Root NS)\n192.0.2.13/24\nfd00:db8:1:50::1/64"]
-        MS_VETH["ms01-milly (Host Root NS)\n192.0.2.17/30\nifalias ms01-usb4:<owner>"]
+        MS_VETH["ms01-milly (Host Root NS)\n198.51.100.1/30\nifalias ms01-usb4:<owner>"]
         subgraph NS_SW["netns: ms01-switch (bridge sw0)"]
             SW_P0["enp2s0f0np0 (X710 SFP+ 0)\nUplink Lab Switch"]
             SW_P1["enp2s0f1np1 (X710 SFP+ 1)\nDownlink to Gen9 TB5 Dock"]
@@ -69,8 +69,8 @@ flowchart LR
     end
 
     subgraph MILLY["millylaptop1 (Ubuntu 24.04)"]
-        ML_TB["thunderbolt0\n192.0.2.18/30 + 192.0.2.14/24\nfd00:db8:1:50::2/64"]
-        ML_WIFI["wlp0s20f3 (Wi-Fi Recovery)\nfd5f:743d:6f55:50::3/64\nPolicy Table 6150 / Prio 16150"]
+        ML_TB["thunderbolt0\n198.51.100.2/30 + 192.0.2.14/24\nfd00:db8:1:50::2/64"]
+        ML_WIFI["wlp0s20f3 (Wi-Fi Recovery)\nfd00:db8:1:50::3/64\nPolicy Table 6150 / Prio 16150"]
     end
 
     G7_TB <-->|"USB4 P2P (routed-p2p)"| CAL_R

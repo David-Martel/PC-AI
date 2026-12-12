@@ -396,6 +396,8 @@ fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
     let args = cmd.args.join(" ");
     assert!(args.contains("-o BatchMode=yes"), "{args}");
     assert!(args.contains("-o StrictHostKeyChecking=yes"), "{args}");
+    // An existing ssh master must not stand in for the relay hop (review finding on #559).
+    assert!(args.contains("-o ControlMaster=no -o ControlPath=none"), "{args}");
     assert!(args.contains("-o ConnectTimeout=9"), "{args}");
     assert!(args.contains(
         "ProxyCommand=\"C:/Program Files/pcai/pcai-tb.exe\" connect example-relay --port %p --path usb4,lan --registry \"C:/My Config/alt %%p o'brien.json\" --known-hosts \"kh\""

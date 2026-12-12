@@ -185,6 +185,12 @@ pub fn relay_command(
             "StrictHostKeyChecking=yes".into(),
             "-o".into(),
             format!("ConnectTimeout={secs}"),
+            // No connection sharing: a master opened earlier over another path (the tailnet, say) would
+            // be reused before the ProxyCommand runs, skipping the direct first hop and its key check.
+            "-o".into(),
+            "ControlMaster=no".into(),
+            "-o".into(),
+            "ControlPath=none".into(),
             "-o".into(),
             format!("ProxyCommand={proxy}"),
             "-W".into(),

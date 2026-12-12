@@ -48,12 +48,15 @@ For each relay, `connect` builds:
 
 ```text
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=<relay timeout s>
+    -o ControlMaster=no -o ControlPath=none
     -o ProxyCommand="<this pcai-tb>" connect <relay> --port %p --path usb4,lan [--registry ..] [--known-hosts ..]
     -W <second hop>:<port> <relay>
 ```
 
 - **First hop.** ssh's own config for `<relay>` supplies the user, identity and known_hosts. Its `ProxyCommand` is
   replaced by a direct-only `connect`, so the relay is never reached over the tailnet or through another relay.
+  Connection sharing is off: ssh looks for a `ControlPath` master before it runs the ProxyCommand, so a master opened
+  earlier over the tailnet would otherwise carry the relay hop and skip the direct path and its key check.
 - **Second hop.** `<relay>` (or `<relay>:usb4`) dials the target's address on the relay's USB4 link: the pairwise /30
   that both ends derive from the two host names (`compute_commutative_pairwise_ipv4` in `identity.rs`). No address is
   stored. `<relay>:lan` dials `<target>.<lan domain>`, resolved on the relay.

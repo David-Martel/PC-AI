@@ -57,8 +57,8 @@ These examples use the memory service on port 8411:
 - **Codex**, in `config.toml` under `[mcp_servers.<name>]`:
   `url = "http://127.0.0.1:8411/mcp"` and `http_headers_helper = '<path>/shared-mcp-header.exe --dir <dir> memory_mcp_rs'`
 
-Both clients give a helper 10 s and run it on each connect. A PowerShell helper took 1.4–3.2 s at normal load on
-dtm-p1gen9, and far more when the host was saturated. This native binary is meant to keep that cost near zero.
+Both clients give a helper 10 s and run it on each connect. A PowerShell helper took 1.4–3.2 s at normal load on a
+development workstation, and far more when the host was saturated. This native binary is meant to keep that cost near zero.
 
 ## Why Rust
 

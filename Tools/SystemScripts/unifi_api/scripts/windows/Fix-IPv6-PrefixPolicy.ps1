@@ -7,7 +7,7 @@
     causing incorrect source address selection that breaks return routing.
 
     Fix: Configure the Windows prefix policy table (RFC 6724) to:
-    1. Strongly prefer the correct GUA prefix (2600:1702:7220::/48)
+    1. Strongly prefer the correct GUA prefix (-GuaPrefix, for example 2001:db8:1::/48)
     2. Deprioritize ULA prefixes (fd31, fd62, fdf9)
     3. Deprecate stale addresses from rogue RAs
 
@@ -19,11 +19,16 @@
 .PARAMETER Revert
     Restore default Windows prefix policies
 
+.PARAMETER GuaPrefix
+    The delegated global prefix to prefer, as an address and length (for example 2001:db8:1::/48).
+    Defaults to $env:PCAI_GUA_PREFIX. The prefix is local configuration, so the script does not carry one.
+    Not needed with -Revert.
+
 .EXAMPLE
-    .\Fix-IPv6-PrefixPolicy.ps1          # Apply fix
+    .\Fix-IPv6-PrefixPolicy.ps1 -GuaPrefix 2001:db8:1::/48   # Apply fix
     .\Fix-IPv6-PrefixPolicy.ps1 -Revert  # Restore defaults
 #>
-param([switch]$Revert)
+param([switch]$Revert, [string]$GuaPrefix = $env:PCAI_GUA_PREFIX)
 
 $ErrorActionPreference = "Stop"
 
@@ -40,6 +45,10 @@ if ($Revert) {
     exit 0
 }
 
+if ([string]::IsNullOrWhiteSpace($GuaPrefix)) {
+    throw "Pass -GuaPrefix (for example 2001:db8:1::/48) or set PCAI_GUA_PREFIX to the delegated prefix (kept in local configuration, not in this repository)."
+}
+
 Write-Host "Configuring IPv6 prefix policies for DTM network..." -ForegroundColor Cyan
 
 # --- Step 1: Set prefix policies ---
@@ -48,7 +57,7 @@ Write-Host "Configuring IPv6 prefix policies for DTM network..." -ForegroundColo
 
 $policies = @(
     # Our delegated GUA — highest priority for internet traffic
-    @{ Prefix = "2600:1702:7220::/48"; Precedence = 60; Label = 2 }
+    @{ Prefix = $GuaPrefix; Precedence = 60; Label = 2 }
 
     # Default global unicast — standard priority
     @{ Prefix = "::/0";               Precedence = 40; Label = 2 }

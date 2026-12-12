@@ -58,8 +58,8 @@ over USB4. Check the path in use with
 
 On December 1, the live `N:` mapping negotiated signed SMB 3.1.1. Windows
 selected two TCP channels on the same 20 Gbit/s USB4 adapter. The local
-endpoint was `172.31.255.21` and the peer addresses were `172.31.255.22` and
-`172.31.248.198`. The existing constraint selected `Ethernet 22` at ifIndex
+endpoint was `172.31.240.73` and the peer addresses were `172.31.240.74` and
+`172.31.240.78`. The existing constraint selected `Ethernet 22` at ifIndex
 66. The USB4 adapters reported neither RSS nor RDMA.
 
 An initial 384 MiB read using three distinct 128 MiB slices reached a median

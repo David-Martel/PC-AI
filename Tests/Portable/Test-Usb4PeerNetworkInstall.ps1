@@ -555,7 +555,7 @@ function Assert-Usb4NetworkPolicy {
     $sshPolicy = Join-Path $workspace 'approved-ssh-peer-policy.json'
     $sshPolicyFields = @{ schemaVersion = 1; hostName = 'fixture-host'; mode = 'Peer'
         adapterMac = '02-00-00-00-00-01'; peerMac = '02-00-00-00-00-02'
-        localIPv4 = '172.31.252.133'; peerIPv4 = '172.31.252.134'; prefixLength = 30 }
+        localIPv4 = '172.31.240.69'; peerIPv4 = '172.31.240.70'; prefixLength = 30 }
     [IO.File]::WriteAllText($sshPolicy, ($sshPolicyFields | ConvertTo-Json))
     $sshRoot = Join-Path $workspace 'ssh-onboarding-runtime'
     $sshInstallPlan = Get-Usb4PeerInstallPlan -PolicySource $sshPolicy -ControllerSource $controller -Destination $sshRoot -Executable $executable -CurrentHost 'fixture-host'

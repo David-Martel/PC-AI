@@ -87,6 +87,7 @@ pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.j
 pcai-tb inventory show --host example-gated --json --inventory ../../../Config/fleet-inventory.example.json
 pcai-tb inventory import --from-fleet-paths fleet-paths.json --from-thunderbolt-peers thunderbolt-peers.json [--prefer fleet-paths] [--out fleet-inventory.json]
 pcai-tb fabric routes --from example-roamer --location home [--links links.json] --inventory ../../../Config/fleet-inventory.example.json
+pcai-tb fabric discover --location home --out links.json   # probes the network from this host
 ```
 
 `connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
@@ -110,7 +111,8 @@ See [fleet host inventory](../../../docs/networking/fleet-inventory.md) and the 
 `fabric routes` reads the inventory and optional `pcai.fabric-links/1` observations and ranks every route from one host to
 each other host: direct routes, and one-hop relays through a fleet host when one hop of the relay is a cabled USB4 link. Hops
 observed down or presenting an unpinned host key are reported but never selected; USB4 links observed but not declared are
-reported as drift. It never touches the network. See [fleet route graph](../../../docs/networking/fabric-routes.md); the
+reported as drift. It never touches the network; `fabric discover` makes the observations, reading each other host's
+SSH host key over every route and over the derived USB4 /30 of any live cable, with a bounded timeout per probe. See [fleet route graph](../../../docs/networking/fabric-routes.md); the
 test review register is [tests/fabric-routes-review.json](tests/fabric-routes-review.json).
 
 Use `stream-preflight` to check local Linux USB4STREAM control and device visibility.

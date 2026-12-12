@@ -297,6 +297,15 @@ async fn main() -> Result<()> {
             drop(stdout);
             std::process::exit(code);
         }
+        Some("fabric") if args.get(1).is_some_and(|a| a.eq_ignore_ascii_case("discover")) => {
+            // `fabric discover` probes the network, so it runs on this runtime; same exit codes as `routes`.
+            let mut stdout = std::io::stdout().lock();
+            let code =
+                pcai_tb::fabric_routes::cli::run_discover(&args[2..], &mut stdout, &mut std::io::stderr().lock()).await;
+            std::io::Write::flush(&mut stdout)?;
+            drop(stdout);
+            std::process::exit(code);
+        }
         Some("fabric") => {
             // `fabric routes` owns its exit codes (0 ok, 1 invalid input, 2 usage) and its help.
             let mut stdout = std::io::stdout().lock();

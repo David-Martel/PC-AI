@@ -21,9 +21,11 @@
 //! never selected. A route nothing contradicts stays selectable; whether a key was actually seen is
 //! reported per route (`verified`).
 //!
-//! Pure: this module never touches the network. Design: `docs/networking/fabric-routes.md`.
+//! Pure: this module never touches the network; [`discover`] makes the observations it reads.
+//! Design: `docs/networking/fabric-routes.md`.
 
 pub mod cli;
+pub mod discover;
 
 use crate::inventory::{Host, HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
 use serde::{Deserialize, Serialize};

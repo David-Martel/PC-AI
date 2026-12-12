@@ -1,0 +1,319 @@
+//! Controls for `fabric discover`. Review register: tests/fabric-routes-review.json.
+//!
+//! Synthetic only: `example-*` names, documentation addresses, generated ed25519 blobs.
+
+use super::*;
+use crate::fabric_routes::{plan_routes, RouteStatus};
+use crate::inventory::parse_inventory;
+use crate::ssh_wire::tests::ed25519_blob;
+use crate::ssh_wire::{fingerprint, ProbeError};
+use std::collections::{HashMap, HashSet};
+
+const TARGET_KEY: u8 = 7;
+const RELAY_KEY: u8 = 8;
+const IMPOSTOR_KEY: u8 = 9;
+
+/// Origin and relay share a LAN; the target is cabled to the relay over USB4, but no `peerLinks`
+/// entry says so: only discovery can find the cable.
+fn inventory() -> Inventory {
+    let fp_target = fingerprint(&ed25519_blob(TARGET_KEY));
+    let fp_relay = fingerprint(&ed25519_blob(RELAY_KEY));
+    let text = format!(
+        r#"{{
+  "schema": "pcai.fleet-inventory/1",
+  "policy": {{
+    "routeOrderDefault": {{
+      "home": ["usb4", "lan10g", "lan", "iot", "jump", "tailnet", "cloudflare-tunnel"],
+      "away": ["usb4", "tailnet", "jump", "cloudflare-tunnel"]
+    }},
+    "probeBudgetMs": 500,
+    "location": {{ "method": "gateway-mac", "gateways": [
+      {{ "name": "example-gw", "address": "192.0.2.1", "mac": "00-00-5E-00-53-01" }}
+    ] }}
+  }},
+  "hosts": [
+    {{ "name": "example-origin", "identity": {{ "hostKeyAlias": "example-origin" }},
+       "routes": [
+         {{ "kind": "lan", "address": "example-origin.lan.example.invalid", "priority": 30, "locations": ["home"] }},
+         {{ "kind": "tailnet", "address": "example-origin.ts.example.invalid", "priority": 60 }} ] }},
+    {{ "name": "example-relay", "identity": {{ "hostKeyAlias": "example-relay", "usb4NodeId": "2",
+         "hostKeyFingerprints": ["{fp_relay}"] }},
+       "routes": [
+         {{ "kind": "lan", "address": "example-relay.lan.example.invalid", "priority": 30, "locations": ["home"] }},
+         {{ "kind": "tailnet", "address": "example-relay.ts.example.invalid", "priority": 60 }} ] }},
+    {{ "name": "example-target", "identity": {{ "hostKeyAlias": "example-target", "usb4NodeId": "3",
+         "hostKeyFingerprints": ["{fp_target}"] }},
+       "routes": [
+         {{ "kind": "lan", "address": "example-target.lan.example.invalid", "priority": 30, "locations": ["home"] }},
+         {{ "kind": "tailnet", "address": "example-target.ts.example.invalid", "priority": 60 }} ] }}
+  ],
+  "peerLinks": []
+}}"#
+    );
+    parse_inventory(text.as_bytes()).expect("fixture parses")
+}
+
+fn pins(inv: &Inventory) -> BTreeMap<String, HostPins> {
+    inv.hosts
+        .iter()
+        .map(|h| {
+            (
+                h.name.to_ascii_lowercase(),
+                HostPins {
+                    fingerprints: h.identity.host_key_fingerprints.clone(),
+                    known: PinnedKeys::default(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Names resolve to documentation addresses; literals resolve to themselves.
+struct FakeResolve(HashMap<String, &'static str>);
+
+impl Resolve for FakeResolve {
+    fn resolve(&self, host: String, port: u16) -> BoxFuture<Vec<SocketAddr>> {
+        let ip = host
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .or_else(|| self.0.get(&host).and_then(|a| a.parse().ok()));
+        Box::pin(async move { ip.map(|ip| vec![SocketAddr::new(ip, port)]).unwrap_or_default() })
+    }
+}
+
+fn resolver() -> Arc<FakeResolve> {
+    Arc::new(FakeResolve(HashMap::from([
+        ("example-origin.lan.example.invalid".to_string(), "192.0.2.10"),
+        ("example-relay.lan.example.invalid".to_string(), "192.0.2.20"),
+        ("example-target.lan.example.invalid".to_string(), "198.51.100.30"),
+        ("example-origin.ts.example.invalid".to_string(), "203.0.113.10"),
+        ("example-relay.ts.example.invalid".to_string(), "203.0.113.20"),
+        ("example-target.ts.example.invalid".to_string(), "203.0.113.30"),
+    ])))
+}
+
+/// An address answers with the key of its seed; one in `hang` never answers; others refuse.
+#[derive(Default)]
+struct FakeDialer {
+    keys: HashMap<SocketAddr, u8>,
+    hang: HashSet<SocketAddr>,
+}
+
+impl Dialer for FakeDialer {
+    type Stream = ();
+    fn connect(&self, _addr: SocketAddr) -> BoxFuture<std::io::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn probe(&self, addr: SocketAddr, _algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>> {
+        let seed = self.keys.get(&addr).copied();
+        let hang = self.hang.contains(&addr);
+        Box::pin(async move {
+            if hang {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+            seed.map(|s| HostKeyProbe {
+                server_ident: "SSH-2.0-fake".into(),
+                algorithm: "ssh-ed25519".into(),
+                key_blob: ed25519_blob(s),
+            })
+            .ok_or_else(|| ProbeError::Io(std::io::ErrorKind::ConnectionRefused.into()))
+        })
+    }
+}
+
+fn at(ip: &str) -> SocketAddr {
+    SocketAddr::new(ip.parse().unwrap(), 22)
+}
+
+fn usb4_addr(a: &str, b: &str) -> SocketAddr {
+    at(&compute_commutative_pairwise_ipv4(a, b).unwrap().peer_ipv4_address)
+}
+
+async fn discover(inv: &Inventory, from: &str, usb4_live: bool, dialer: FakeDialer) -> Vec<LinkObservation> {
+    let probes = probe_plan(inv, from, Location::Home, usb4_live, None).unwrap();
+    observe(
+        Arc::new(dialer),
+        resolver(),
+        from,
+        probes,
+        &pins(inv),
+        Duration::from_secs(5),
+        "2026-12-11T00:00:00Z",
+    )
+    .await
+}
+
+// Protects: PC-AI finds a multi-hop path by itself. Discovery on the relay finds its undeclared USB4
+// cable to the target; discovery on the origin finds the target's LAN down. With both files the
+// planner selects the relay (LAN to the relay, then the cable), verified by key on both hops, before
+// the tailnet. Detects: a planner fed only the inventory, which never offers the relay (the red run
+// stubbed `observe` to return nothing: no cable was observed and this test and the two below failed).
+// Positive control: without observations the LAN is selected and no relay is listed. Needs: nothing (fake
+// dialer and resolver). Breadcrumb: discover::probe_plan, discover::observe, Graph::new.
+#[tokio::test(start_paused = true)]
+async fn discovery_on_each_host_finds_the_relay_over_an_undeclared_cable() {
+    let inv = inventory();
+    let on_relay = discover(
+        &inv,
+        "example-relay",
+        true,
+        FakeDialer {
+            keys: HashMap::from([(usb4_addr("example-relay", "example-target"), TARGET_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let cable = on_relay
+        .iter()
+        .find(|o| o.to == "example-target" && o.kind == RouteKind::Usb4)
+        .expect("the relay probes its cable to the target");
+    assert_eq!((cable.state, cable.key_check), (LinkState::Up, Some(KeyCheck::Match)));
+
+    let on_origin = discover(
+        &inv,
+        "example-origin",
+        false,
+        FakeDialer {
+            keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY), (at("203.0.113.30"), TARGET_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let lan = on_origin
+        .iter()
+        .find(|o| o.to == "example-target" && o.kind == RouteKind::Lan)
+        .unwrap();
+    assert_eq!(lan.state, LinkState::Down);
+
+    let all: Vec<LinkObservation> = on_relay.into_iter().chain(on_origin).collect();
+    let report = plan_routes(&inv, "example-origin", Location::Home, &all, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    let selected = &t.routes[t.selected.expect("a route is selected") - 1];
+    assert_eq!(selected.class, "relay", "{t:#?}");
+    assert_eq!(selected.via.as_deref(), Some("example-relay"));
+    assert_eq!(
+        selected.hops.iter().map(|h| h.kind).collect::<Vec<_>>(),
+        [RouteKind::Lan, RouteKind::Usb4]
+    );
+    assert!(selected.verified, "{selected:#?}");
+
+    let blind = plan_routes(&inv, "example-origin", Location::Home, &[], Some("example-target")).unwrap();
+    let classes: Vec<&str> = blind.targets[0].routes.iter().map(|r| r.class.as_str()).collect();
+    assert_eq!(classes, ["lan", "tailnet"]);
+}
+
+// Protects: a cable that answers with a key other than the target's pinned one is recorded as a key
+// mismatch, and the relay through it is not selected. Detects: discovery that marks a hop up on
+// reachability alone, which would route a session to whatever answers on the cable. Needs: nothing.
+// Breadcrumb: HostPins::check.
+#[tokio::test(start_paused = true)]
+async fn a_cable_presenting_another_key_is_a_mismatch_and_is_not_selected() {
+    let inv = inventory();
+    let on_relay = discover(
+        &inv,
+        "example-relay",
+        true,
+        FakeDialer {
+            keys: HashMap::from([(usb4_addr("example-relay", "example-target"), IMPOSTOR_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let cable = on_relay
+        .iter()
+        .find(|o| o.to == "example-target" && o.kind == RouteKind::Usb4)
+        .unwrap();
+    assert_eq!(cable.key_check, Some(KeyCheck::Mismatch));
+    assert_eq!(
+        cable.fingerprint.as_deref(),
+        Some(fingerprint(&ed25519_blob(IMPOSTOR_KEY)).as_str())
+    );
+
+    let on_origin = discover(
+        &inv,
+        "example-origin",
+        false,
+        FakeDialer {
+            keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY), (at("203.0.113.30"), TARGET_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let all: Vec<LinkObservation> = on_relay.into_iter().chain(on_origin).collect();
+    let report = plan_routes(&inv, "example-origin", Location::Home, &all, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    assert_eq!(t.routes[t.selected.unwrap() - 1].class, "tailnet");
+    let relay = t
+        .routes
+        .iter()
+        .find(|r| r.class == "relay")
+        .expect("the relay is listed");
+    assert_eq!(relay.status, RouteStatus::KeyMismatch);
+}
+
+// Protects: what is probed. Every other host's LAN kinds and tailnet that apply at the location; USB4
+// at the derived pairwise address only when this host has a live USB4 interface; never this host;
+// `--target` narrows the set; an unknown host is refused. Detects: probing home-only LAN names away,
+// or USB4 probes from a host with no cable. Needs: nothing. Breadcrumb: probe_plan.
+#[test]
+fn the_probe_plan_follows_location_cables_and_target() {
+    let inv = inventory();
+    let kinds = |location, usb4_live, only| -> Vec<(String, RouteKind)> {
+        probe_plan(&inv, "example-origin", location, usb4_live, only)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.to, p.kind))
+            .collect()
+    };
+    let home = kinds(Location::Home, false, None);
+    assert_eq!(home.len(), 4, "{home:?}");
+    assert!(!home.iter().any(|(to, _)| to == "example-origin"));
+    let away = kinds(Location::Away, false, None);
+    assert!(away.iter().all(|(_, k)| *k == RouteKind::Tailnet), "{away:?}");
+    let cabled = probe_plan(&inv, "example-origin", Location::Home, true, Some("example-target")).unwrap();
+    let usb4 = cabled.iter().find(|p| p.kind == RouteKind::Usb4).expect("usb4 probed");
+    assert_eq!(
+        usb4.address,
+        compute_commutative_pairwise_ipv4("example-origin", "example-target")
+            .unwrap()
+            .peer_ipv4_address
+    );
+    assert!(cabled.iter().all(|p| p.to == "example-target"));
+    assert!(probe_plan(&inv, "example-nobody", Location::Home, false, None).is_err());
+    assert!(probe_plan(&inv, "example-origin", Location::Home, false, Some("example-nobody")).is_err());
+}
+
+// Protects: a host that accepts TCP but never sends a key is recorded down within the timeout,
+// while the other probes finish. Detects: one silent sshd stalling the whole discovery run.
+// Needs: paused clock. Breadcrumb: observe (tokio::time::timeout per probe).
+#[tokio::test(start_paused = true)]
+async fn a_silent_host_is_down_within_the_timeout() {
+    let inv = inventory();
+    let start = tokio::time::Instant::now();
+    let found = discover(
+        &inv,
+        "example-origin",
+        false,
+        FakeDialer {
+            keys: HashMap::from([(at("192.0.2.20"), RELAY_KEY)]),
+            hang: HashSet::from([at("203.0.113.30")]),
+        },
+    )
+    .await;
+    assert!(start.elapsed() <= Duration::from_secs(6));
+    let silent = found
+        .iter()
+        .find(|o| o.to == "example-target" && o.kind == RouteKind::Tailnet)
+        .unwrap();
+    assert_eq!(silent.state, LinkState::Down);
+    assert!(silent
+        .notes
+        .as_deref()
+        .unwrap_or_default()
+        .contains("no host key within"));
+    let relay_lan = found
+        .iter()
+        .find(|o| o.to == "example-relay" && o.kind == RouteKind::Lan)
+        .unwrap();
+    assert_eq!(relay_lan.state, LinkState::Up);
+}

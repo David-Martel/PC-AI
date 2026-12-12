@@ -1,0 +1,254 @@
+//! `pcai-tb fabric discover`: key-verified link observations from this host.
+//!
+//! [`plan_routes`](super::plan_routes) ranks routes from the inventory plus observations; this module
+//! makes the observations. From one host it probes every other inventory host over each route that applies
+//! at the location:
+//!
+//! - the LAN kinds and the tailnet, at their declared addresses;
+//! - USB4, at the target's address on a cable between the two hosts (the pairwise /30 both ends derive from
+//!   their names), when this host has a live USB4 interface. A cable nobody declared is found this way.
+//!
+//! Each probe opens TCP to the SSH port and reads the host key ([`probe_host_key`]), with the same code as
+//! `pcai-tb connect`, not the ssh client. A hop is `up` when a key was read and `down` otherwise. The key is
+//! judged against the inventory's `hostKeyFingerprints` or, failing those, the `known_hosts` pins for the
+//! host's alias. Every probe is bounded by `--timeout-ms`. Run it on each host and give every file to
+//! `fabric routes --links`: relays need the relay's own view of its cables.
+//!
+//! [`probe_host_key`]: crate::ssh_wire::probe_host_key
+
+use super::{applies, KeyCheck, LinkObservation, LinkState, PlanError};
+use crate::identity::compute_commutative_pairwise_ipv4;
+use crate::inventory::{HostStatus, Inventory, Location, RouteKind};
+use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
+use crate::ssh_connect::{BoxFuture, Dialer};
+use crate::ssh_wire::{host_key_algorithms_for, HostKeyProbe};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The SSH port used when a route names none.
+const SSH_PORT: u16 = 22;
+
+/// Key types asked for when nothing is pinned, best first.
+const ALL_KEY_TYPES: [&str; 3] = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"];
+
+/// One probe: reach `to` over `kind` at `address:port`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    /// Canonical inventory name of the host probed.
+    pub to: String,
+    pub kind: RouteKind,
+    /// A DNS name or an address literal.
+    pub address: String,
+    pub port: u16,
+}
+
+/// Resolves a name or literal. Production uses the system resolver; tests use fakes.
+pub trait Resolve: Send + Sync + 'static {
+    fn resolve(&self, host: String, port: u16) -> BoxFuture<Vec<SocketAddr>>;
+}
+
+/// The system resolver.
+pub struct SystemResolve;
+
+impl Resolve for SystemResolve {
+    fn resolve(&self, host: String, port: u16) -> BoxFuture<Vec<SocketAddr>> {
+        Box::pin(async move {
+            tokio::net::lookup_host((host.as_str(), port))
+                .await
+                .map(Iterator::collect)
+                .unwrap_or_default()
+        })
+    }
+}
+
+/// What a host's key is checked against.
+#[derive(Debug, Clone, Default)]
+pub struct HostPins {
+    /// `hostKeyFingerprints` from the inventory.
+    pub fingerprints: Vec<String>,
+    /// `known_hosts` pins for the host's alias.
+    pub known: PinnedKeys,
+}
+
+impl HostPins {
+    fn algorithms(&self) -> Vec<String> {
+        let types = self.known.key_types();
+        if types.is_empty() {
+            let all: Vec<String> = ALL_KEY_TYPES.iter().map(|s| (*s).to_string()).collect();
+            host_key_algorithms_for(&all)
+        } else {
+            host_key_algorithms_for(&types)
+        }
+    }
+
+    fn check(&self, probe: &HostKeyProbe) -> KeyCheck {
+        if !self.fingerprints.is_empty() {
+            let fp = probe.fingerprint();
+            return if self.fingerprints.contains(&fp) {
+                KeyCheck::Match
+            } else {
+                KeyCheck::Mismatch
+            };
+        }
+        if self.known.accepted.is_empty() && self.known.revoked.is_empty() {
+            return KeyCheck::Unpinned;
+        }
+        match verdict(&self.known, &probe.key_blob) {
+            KeyVerdict::Match => KeyCheck::Match,
+            _ => KeyCheck::Mismatch,
+        }
+    }
+}
+
+/// The probes from `origin` at `location`, sorted by host and kind, each to the target's primary SSH
+/// port (`services.ssh.ports[0]`, else 22) and only over the kinds its `services.ssh.via` allows. USB4
+/// is probed only when `usb4_live` (this host has a live USB4 interface) and the target's own USB4
+/// route, if it declares one, applies at the location.
+///
+/// # Errors
+/// [`PlanError::UnknownHost`] when `origin` or `only` is not in the inventory.
+pub fn probe_plan(
+    inv: &Inventory,
+    origin: &str,
+    location: Location,
+    usb4_live: bool,
+    only: Option<&str>,
+) -> Result<Vec<Probe>, PlanError> {
+    let origin = inv
+        .find_host(origin)
+        .ok_or_else(|| PlanError::UnknownHost(origin.to_string()))?
+        .name
+        .to_ascii_lowercase();
+    let only = match only {
+        Some(o) => Some(
+            inv.find_host(o)
+                .ok_or_else(|| PlanError::UnknownHost(o.to_string()))?
+                .name
+                .to_ascii_lowercase(),
+        ),
+        None => None,
+    };
+    let mut out = Vec::new();
+    for host in &inv.hosts {
+        let to = host.name.to_ascii_lowercase();
+        if to == origin || only.as_ref().is_some_and(|o| *o != to) || matches!(host.status, Some(HostStatus::Retiring))
+        {
+            continue;
+        }
+        // The host's SSH service: its primary port, and the route kinds it is limited to (if any).
+        let ssh = host.services.ssh.as_ref();
+        let port = ssh.and_then(|s| s.ports.first().copied()).unwrap_or(SSH_PORT);
+        let allowed = |kind: RouteKind| ssh.is_none_or(|s| s.via.is_empty() || s.via.contains(&kind));
+        for r in &host.routes {
+            let probed_kind = r.kind.is_lan_family() || r.kind == RouteKind::Tailnet;
+            if !probed_kind || !allowed(r.kind) || !applies(&r.locations, location) {
+                continue;
+            }
+            if let Some(address) = r.address.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+                out.push(Probe {
+                    to: to.clone(),
+                    kind: r.kind,
+                    address: address.to_string(),
+                    port,
+                });
+            }
+        }
+        let usb4_declared: Vec<_> = host.routes.iter().filter(|r| r.kind == RouteKind::Usb4).collect();
+        let usb4_applies = usb4_declared.is_empty() || usb4_declared.iter().any(|r| applies(&r.locations, location));
+        if usb4_live && usb4_applies && allowed(RouteKind::Usb4) {
+            if let Ok(pair) = compute_commutative_pairwise_ipv4(&origin, &to) {
+                out.push(Probe {
+                    to: to.clone(),
+                    kind: RouteKind::Usb4,
+                    address: pair.peer_ipv4_address,
+                    port,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.to, a.kind.as_str(), &a.address).cmp(&(&b.to, b.kind.as_str(), &b.address)));
+    out.dedup();
+    Ok(out)
+}
+
+/// Runs the probes concurrently, each bounded by `timeout`, and returns one observation per probe.
+/// `pins` maps a canonical host name to its pins; a host missing from it is judged `unpinned`.
+pub async fn observe<D: Dialer, R: Resolve>(
+    dialer: Arc<D>,
+    resolver: Arc<R>,
+    origin: &str,
+    probes: Vec<Probe>,
+    pins: &BTreeMap<String, HostPins>,
+    timeout: Duration,
+    observed_at_utc: &str,
+) -> Vec<LinkObservation> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for (i, probe) in probes.into_iter().enumerate() {
+        let host_pins = Arc::new(pins.get(&probe.to).cloned().unwrap_or_default());
+        let dialer = Arc::clone(&dialer);
+        let resolver = Arc::clone(&resolver);
+        tasks.spawn(async move {
+            let result = tokio::time::timeout(timeout, probe_one(dialer, resolver, &probe, &host_pins)).await;
+            let (state, fingerprint, key_check, notes) = match result {
+                Ok(Ok(found)) => (
+                    LinkState::Up,
+                    Some(found.fingerprint()),
+                    Some(host_pins.check(&found)),
+                    None,
+                ),
+                Ok(Err(why)) => (LinkState::Down, None, None, Some(why)),
+                Err(_) => (
+                    LinkState::Down,
+                    None,
+                    None,
+                    Some(format!("no host key within {} ms", timeout.as_millis())),
+                ),
+            };
+            (i, probe, state, fingerprint, key_check, notes)
+        });
+    }
+    let mut done = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        if let Ok(item) = joined {
+            done.push(item);
+        }
+    }
+    done.sort_by_key(|item| item.0);
+    done.into_iter()
+        .map(|(_, probe, state, fingerprint, key_check, notes)| LinkObservation {
+            from: origin.to_string(),
+            to: probe.to,
+            kind: probe.kind,
+            state,
+            fingerprint,
+            key_check,
+            observed_at_utc: Some(observed_at_utc.to_string()),
+            notes,
+        })
+        .collect()
+}
+
+async fn probe_one<D: Dialer, R: Resolve>(
+    dialer: Arc<D>,
+    resolver: Arc<R>,
+    probe: &Probe,
+    pins: &HostPins,
+) -> Result<HostKeyProbe, String> {
+    let addrs = resolver.resolve(probe.address.clone(), probe.port).await;
+    if addrs.is_empty() {
+        return Err(format!("{} did not resolve", probe.address));
+    }
+    let mut last = String::new();
+    for addr in addrs.into_iter().take(4) {
+        match dialer.probe(addr, pins.algorithms()).await {
+            Ok(found) => return Ok(found),
+            Err(e) => last = format!("{e}"),
+        }
+    }
+    Err(last)
+}
+
+#[cfg(test)]
+mod tests;

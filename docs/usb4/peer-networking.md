@@ -337,6 +337,14 @@ or SMB. Nominal 20 Gbps link reporting is not payload throughput. Preserve the
 current MTU until the actual peer and upstream path are qualified. USB4 Ethernet
 and SMB multichannel do not establish RDMA or SMB Direct capability.
 
+The legacy [native registration command](../../Native/pcai_core/pcai_tb_cli/src/configure.rs)
+can set IPv4 and IPv6 interface MTUs on Windows. If registration fails, it
+restores each successfully changed family to its own recorded value. If a
+family already matches the requested MTU, registration leaves that setting
+alone. The [rollback review](../../Native/pcai_core/pcai_tb_cli/tests/windows-mtu-rollback-review.json)
+records the Windows command-mock controls. Run them from the repository root
+with `cargo test --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb windows_mtu_`.
+
 Linux contributors should use maintained `thunderbolt_net` and native networking
 such as NetworkManager's `shared` downstream mode, with explicit uplink policy.
 This Windows installer does not deploy Linux configuration. Use the same

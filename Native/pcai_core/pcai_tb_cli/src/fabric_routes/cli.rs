@@ -142,6 +142,24 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             return EXIT_INVALID;
         }
     };
+    // The ranking relies on validated invariants (route order, jump chains, tailnet overrides).
+    let issues = inv.validate();
+    if !issues.is_empty() {
+        for issue in &issues {
+            let _ = writeln!(
+                err,
+                "pcai-tb fabric routes: {}: {}{}",
+                path.display(),
+                issue.host.as_deref().map(|h| format!("{h}: ")).unwrap_or_default(),
+                issue.message
+            );
+        }
+        let _ = writeln!(
+            err,
+            "pcai-tb fabric routes: fix the inventory first (pcai-tb inventory validate)"
+        );
+        return EXIT_INVALID;
+    }
     let mut links = Vec::new();
     for p in &parsed.links {
         match read_links(p) {

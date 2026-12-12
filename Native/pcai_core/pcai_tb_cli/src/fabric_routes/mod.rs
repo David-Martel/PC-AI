@@ -65,7 +65,7 @@ pub struct LinkObservation {
     pub kind: RouteKind,
     /// Whether the hop answered.
     pub state: LinkState,
-    /// `SHA256:` fingerprint the far end presented, when one was read.
+    /// SHA-256 fingerprint (OpenSSH form) the far end presented, when one was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
     /// The prober's own verdict against its known_hosts pins.
@@ -196,8 +196,9 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
-/// RED-PHASE STUB: relay inference disabled to record the failing test. Removed in the next commit.
-const INFER_RELAYS: bool = false;
+/// Sort key of a route: order position, then second-hop position (0 for direct routes), then first-hop
+/// position (the route priority for direct routes), then the relay name.
+type RankKey = (usize, usize, usize, String);
 
 struct Graph<'a> {
     inv: &'a Inventory,
@@ -307,7 +308,16 @@ impl<'a> Graph<'a> {
                 }
                 usb4_listed = true;
             }
-            let Some(pos) = self.order_pos(r.kind) else { continue };
+            let Some(mut pos) = self.order_pos(r.kind) else {
+                continue;
+            };
+            // A tailnet route that says why it comes first (`tailnetFirstReason`, a roaming laptop) joins
+            // the LAN block, where its lower priority puts it ahead.
+            if r.kind == RouteKind::Tailnet && r.tailnet_first_reason.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                if let Some(lan) = self.order.iter().position(|k| k.is_lan_family()) {
+                    pos = pos.min(lan);
+                }
+            }
             let source = if r.kind == RouteKind::Usb4 {
                 link.unwrap_or(HopSource::InventoryRoute)
             } else {
@@ -343,12 +353,12 @@ impl<'a> Graph<'a> {
                 ));
             }
         }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out.sort_by_key(|a| a.0);
         out
     }
 
     /// Relay routes `origin -> via -> target`, best first, with their sort key.
-    fn relay_routes(&self, origin: &str, target: &str) -> Vec<((usize, usize, usize, String), Vec<Hop>)> {
+    fn relay_routes(&self, origin: &str, target: &str) -> Vec<(RankKey, Vec<Hop>)> {
         let Some(jump_pos) = self.order_pos(RouteKind::Jump) else {
             return Vec::new();
         };
@@ -387,14 +397,14 @@ impl<'a> Graph<'a> {
             ));
         }
         // Inferred relays: at least one hop must be a cabled USB4 link.
-        for relay in self.inv.hosts.iter().filter(|_| INFER_RELAYS) {
+        for relay in &self.inv.hosts {
             let via = relay.name.to_ascii_lowercase();
             if via == origin || via == target || matches!(relay.status, Some(HostStatus::Retiring)) {
                 continue;
             }
             let firsts = self.direct_hops(origin, &via, true);
             let seconds = self.direct_hops(&via, target, true);
-            let mut best: Option<((usize, usize, usize, String), Vec<Hop>)> = None;
+            let mut best: Option<(RankKey, Vec<Hop>)> = None;
             for (fk, first) in &firsts {
                 for (sk, second) in &seconds {
                     if first.kind != RouteKind::Usb4 && second.kind != RouteKind::Usb4 {
@@ -491,7 +501,7 @@ impl<'a> Graph<'a> {
 
     fn target_routes(&self, origin: &str, target: &Host) -> TargetRoutes {
         let to = target.name.to_ascii_lowercase();
-        let mut keyed: Vec<((usize, usize, usize, String), RankedRoute)> = Vec::new();
+        let mut keyed: Vec<(RankKey, RankedRoute)> = Vec::new();
         for (k, hop) in self.direct_hops(origin, &to, false) {
             let class = hop.kind.as_str().to_string();
             keyed.push((

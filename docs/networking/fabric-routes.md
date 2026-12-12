@@ -1,0 +1,117 @@
+# Fleet route graph: direct and one-hop relay routes
+
+`pcai-tb fabric routes` answers one question for an origin host: what are all the ways to reach each other fleet host,
+in what order should they be tried, and which of them do the latest observations rule out? It reads the
+[fleet inventory](fleet-inventory.md) and optional link observations, and never touches the network.
+
+The code is [`fabric_routes/mod.rs`](../../Native/pcai_core/pcai_tb_cli/src/fabric_routes/mod.rs) (planner) and
+[`fabric_routes/cli.rs`](../../Native/pcai_core/pcai_tb_cli/src/fabric_routes/cli.rs) (command). The test review register is
+[`tests/fabric-routes-review.json`](../../Native/pcai_core/pcai_tb_cli/tests/fabric-routes-review.json).
+
+## Install, build, test, run
+
+```powershell
+# Build and test (CargoTools, from Native/pcai_core)
+Import-Module CargoTools; Invoke-CargoWrapper test --package pcai-tb --lib fabric_routes
+Invoke-CargoWrapper test --package pcai-tb --test fabric_routes_cli
+
+# Run against the synthetic example in the repository
+pcai-tb fabric routes --inventory ../../Config/fleet-inventory.example.json --from example-roamer --location home
+pcai-tb fabric routes --from example-roamer --target example-server --links links.json --compact
+```
+
+Without `--inventory` the file is found as for `pcai-tb inventory` (`$PCAI_FLEET_INVENTORY`, then the per-OS private
+location). Without `--from` the origin is this computer's name.
+
+## Why a relay graph
+
+The resolver in [fleet SSH resolution](ssh-resolution.md) tries one host's own paths: USB4 if this host is cabled to it,
+then the LAN, then the tailnet. A fleet with several point-to-point USB4 cables has better paths than that. If host A
+reaches host B over the LAN and B is cabled to C over USB4, then A to C through B (an `ssh -W` hop, what ProxyJump does)
+uses the cable for the second leg and keeps working when C's own LAN path is down. A plain list of C's routes never
+offers that path.
+
+This is an SSH-level hop. The relay host does not forward IP packets; for routed transit over USB4 see
+[multi-hop routing](../usb4/multi-hop-routing.md), which is a separate, opt-in plan.
+
+## What is listed
+
+For each target:
+
+- **Direct routes.** The target's inventory routes that apply at the location (`usb4`, `lan10g`, `lan`, `iot`,
+  `tailnet`, `cloudflare-tunnel`). A `usb4` route is listed only when a cable joins the origin and the target, because
+  USB4 networking is point to point. A cable counts when the inventory declares it in `peerLinks` or an observation
+  reports it up, so a newly cabled pair shows up before anyone edits the inventory.
+- **Relay routes**, class `relay`, at most one intermediate host:
+  - every explicit `jump` route of the target (its `viaHost` and `address`), with a first hop that is not the tailnet
+    or a tunnel;
+  - an inferred relay through any other inventory host when **at least one of the two hops is a cabled USB4 link**.
+    Each hop of an inferred relay is USB4 or a LAN kind. A relay built only from LAN or tailnet hops is never better
+    than the origin's own LAN or tailnet path, so it is not listed.
+
+A USB4 hop carries no address. The connector finds it on the live link at connect time: link-local, ULA, or the
+pairwise /30 that both ends derive from the two host names (see `compute_commutative_pairwise_ipv4` in `identity.rs`).
+No real address is stored anywhere in the repository.
+
+## Ranking
+
+Routes are ordered by the inventory's `policy.routeOrderDefault` for the location: at home USB4, the same-segment LAN,
+the routed LAN, then `jump`, then the tailnet last; away USB4, the tailnet, then `jump` and `cloudflare-tunnel`. Relays
+take the `jump` position; among relays an inferred one with a USB4 second hop comes first, then by second-hop kind,
+first-hop kind and relay name, and explicit `jump` routes after inferred ones. Direct routes of the same kind are
+ordered by their own `priority`. A tailnet route that carries a non-blank `tailnetFirstReason` joins the LAN
+block, where its lower priority puts it ahead, as [inventory validation](fleet-inventory.md) allows.
+
+Away from home the LAN kinds do not apply, so an inferred relay needs a USB4 first hop; a relay is never reached
+through the tailnet.
+
+## Observations: `pcai.fabric-links/1`
+
+```json
+{
+  "schema": "pcai.fabric-links/1",
+  "links": [
+    { "from": "example-roamer", "to": "example-server", "kind": "lan10g", "state": "down" },
+    { "from": "example-desktop", "to": "example-server", "kind": "usb4", "state": "up",
+      "fingerprint": "SHA256:...", "keyCheck": "match", "observedAtUtc": "2026-01-01T00:00:00Z" }
+  ]
+}
+```
+
+Hosts may be named by name or alias. `keyCheck` is the prober's own verdict against its known_hosts (`match`,
+`mismatch`, `unpinned`); `fingerprint` is also compared with the target's `identity.hostKeyFingerprints` in the
+inventory. A hop is matched by its two ends and kind (an observation of any non-tailnet kind applies to a `jump`
+second hop).
+
+- A hop observed `down` makes its route `link-down`.
+- A hop whose key is a mismatch, by the prober's verdict or against the inventory pins, makes its route
+  `key-mismatch`. The route stays in the report with the offending fingerprint in `reason`, so a reused address or an
+  impostor is visible, but it is never selected.
+- Anything else leaves the route `viable`. `verified` is true only when an observation saw the pinned key on every hop.
+
+Files larger than 1 MiB or with another schema are refused (exit 1).
+
+## Report: `pcai.fabric-routes/1`
+
+```text
+{ schema, origin, location,
+  targets: [ { host, hostKeyAlias, selected (rank of the first viable route, or null),
+               routes: [ { rank, class, via?, status, verified, reason?,
+                           hops: [ { from, to, kind, address?, source } ] } ] } ],
+  linkDrift: [ { a, b, issue } ] }
+```
+
+`source` is `inventory-route`, `peer-link` or `observed-link`. `linkDrift` lists USB4 links observed up but not declared
+(`observed-not-declared`) and declared links observed down and never up (`declared-observed-down`): the inventory is out
+of date in both cases.
+
+Exit codes: 0 report printed; 1 unreadable inventory or observation file, or an inventory that fails
+`pcai-tb inventory validate` (the ranking relies on its rules); 2 usage error (unknown option, host or
+location). stdout carries only the JSON; diagnostics go to stderr.
+
+## What comes next
+
+- `pcai-tb connect --via <relay>`: a relay path class in the SSH connector, so the ranked relays are dialled with the
+  same bounded timeouts and host-key pinning as direct paths, and `pcai-tb ssh-config` renders them from this graph.
+- A `fabric discover` collector that writes `pcai.fabric-links/1` from key-verified probes on the local host.
+- Location detection by gateway MAC (`policy.location`) instead of `--location`.

@@ -5,9 +5,11 @@
 use super::*;
 use crate::inventory::parse_inventory;
 
+// The crate's address guard accepts only the all-`A` placeholder digest; a label after it keeps the three
+// fakes distinct without looking like a real key.
 const FP_TARGET: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-const FP_RELAY: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
-const FP_OTHER: &str = "SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+const FP_RELAY: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-relay";
+const FP_OTHER: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-impostor";
 
 /// Origin and relay share a LAN segment; the target sits on a routed LAN and is cabled to the
 /// relay over USB4 (the 2026-12-11 shape: origin -LAN-> relay -USB4-> target). A fourth host has
@@ -289,4 +291,29 @@ fn explicit_jump_routes_are_listed_and_bad_inputs_are_refused() {
         plan_routes(&inv, "example-origin", Location::Any, &[], None),
         Err(PlanError::BadLocation)
     );
+}
+
+// Protects: a tailnet route that declares `tailnetFirstReason` (allowed by inventory validation for a
+// roaming host) ranks ahead of the LAN when its priority says so; without the reason the owner order
+// keeps the tailnet last at home. Detects: a planner that silently overrides a host's validated,
+// explained preference. Needs: nothing. Breadcrumb: Graph::direct_hops.
+#[test]
+fn a_reasoned_tailnet_first_route_outranks_the_lan_and_an_unreasoned_one_does_not() {
+    let mut inv = inventory("");
+    let host = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    let tailnet = host.routes.iter_mut().find(|r| r.kind == RouteKind::Tailnet).unwrap();
+    tailnet.priority = 20;
+    let classes = |inv: &Inventory| -> Vec<String> {
+        let report = plan_routes(inv, "example-origin", Location::Home, &[], Some("example-target")).unwrap();
+        target(&report, "example-target")
+            .routes
+            .iter()
+            .map(|r| r.class.clone())
+            .collect()
+    };
+    assert_eq!(classes(&inv), ["lan", "relay", "tailnet"]);
+    let host = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    let tailnet = host.routes.iter_mut().find(|r| r.kind == RouteKind::Tailnet).unwrap();
+    tailnet.tailnet_first_reason = Some("roams between sites".into());
+    assert_eq!(classes(&inv), ["tailnet", "lan", "relay"]);
 }

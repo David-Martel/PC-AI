@@ -381,7 +381,7 @@ fn gather_candidates_for_adapter(
         }
     }
 
-    // 1b. Active /30 Point-to-Point Peer IPv4 (e.g. 192.0.2.3/30 <-> 192.0.2.4/30)
+    // 1b. Active /30 Point-to-Point Peer IPv4 (e.g. 192.0.2.5/30 <-> 192.0.2.6/30)
     for addr in &adapter.addresses {
         if addr.address_family == "IPv4" && addr.prefix_length == 30 {
             if let Some(peer_v4) = peer_ipv4_in_slash30(&addr.address) {
@@ -920,7 +920,7 @@ mod tests {
 
     #[test]
     fn test_parse_sockaddr_with_scope_and_slash30_peer() {
-        let sa_v4 = parse_sockaddr_with_scope("192.0.2.4", 22).expect("IPv4");
+        let sa_v4 = parse_sockaddr_with_scope("192.0.2.6", 22).expect("IPv4");
         assert!(sa_v4.is_ipv4());
         assert_eq!(sa_v4.port(), 22);
 
@@ -943,8 +943,8 @@ mod tests {
         assert!(parse_sockaddr_with_scope("fe80::5e:53:1%", 22).is_none());
         assert!(parse_sockaddr_with_scope("fe80::5e:53:1%nonexistent_if_999999", 22).is_none());
 
-        assert_eq!(peer_ipv4_in_slash30("192.0.2.3").as_deref(), Some("192.0.2.4"));
-        assert_eq!(peer_ipv4_in_slash30("192.0.2.4").as_deref(), Some("192.0.2.3"));
+        assert_eq!(peer_ipv4_in_slash30("192.0.2.5").as_deref(), Some("192.0.2.6"));
+        assert_eq!(peer_ipv4_in_slash30("192.0.2.6").as_deref(), Some("192.0.2.5"));
         assert_eq!(peer_ipv4_in_slash30("10.254.253.0"), None);
         assert_eq!(peer_ipv4_in_slash30("10.254.253.3"), None);
     }

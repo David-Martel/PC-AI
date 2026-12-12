@@ -3151,8 +3151,8 @@ mod tests {
                 peer_name: "example-peer-b".to_string(),
                 driver: "thunderbolt-net".to_string(),
                 control_subnet: "10.254.253.0/30".to_string(),
-                local_control_ipv4: "192.0.2.3".to_string(),
-                peer_control_ipv4: "192.0.2.4".to_string(),
+                local_control_ipv4: "192.0.2.5".to_string(),
+                peer_control_ipv4: "192.0.2.6".to_string(),
                 bridged_lan_ipv4: Some("192.0.2.7".to_string()),
             }],
         };
@@ -3210,7 +3210,7 @@ mod tests {
         let root_addrs: serde_json::Value = serde_json::json!([
             {
                 "ifname": "ms01-peer-b",
-                "addr_info": [{ "local": "192.0.2.3", "prefixlen": 30 }]
+                "addr_info": [{ "local": "192.0.2.5", "prefixlen": 30 }]
             }
         ]);
 
@@ -3558,8 +3558,8 @@ Idx     Met         MTU          State                Name
                 peer_name: "example-peer-b".to_string(),
                 driver: "thunderbolt-net".to_string(),
                 control_subnet: "10.254.253.0/30".to_string(),
-                local_control_ipv4: "192.0.2.3".to_string(),
-                peer_control_ipv4: "192.0.2.4".to_string(),
+                local_control_ipv4: "192.0.2.5".to_string(),
+                peer_control_ipv4: "192.0.2.6".to_string(),
                 bridged_lan_ipv4: Some("192.0.2.7".to_string()),
             }],
         };

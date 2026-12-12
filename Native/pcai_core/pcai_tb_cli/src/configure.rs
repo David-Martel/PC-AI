@@ -2231,8 +2231,16 @@ mod tests {
         assert!(select_registration_adapters(&snapshot, &[first.into()]).is_err());
     }
 
+    /// The NUC-side /30 address toward Gen9. It is derived from the two host names, so it is computed here, not written down.
+    fn nuc_pool_address() -> String {
+        compute_commutative_pairwise_ipv4("dtm-p1gen9", "dtm-super-nuc")
+            .unwrap()
+            .peer_ipv4_address
+    }
+
     /// The NUC's Gen9-facing adapter as recorded on 2026-11-21 (MAC/GUID sanitized).
     fn recorded_nuc_gen9_adapter() -> ThunderboltAdapterState {
+        let nuc_pool = nuc_pool_address();
         hub_adapter(
             19,
             "02-00-00-0B-00-19",
@@ -2243,7 +2251,7 @@ mod tests {
                 ("fe80::5e:53:50", 64),
                 ("fd00:db8:1:d700:0:9058:d9e:d2a7", 128),
                 ("fd00:db8:1::50", 128),
-                ("172.31.240.70", 30),
+                (nuc_pool.as_str(), 30),
             ],
             &["fe80::9:28"],
         )
@@ -2383,7 +2391,7 @@ mod tests {
         assert_eq!(count("RemoveLocalIPv6LinkLocal"), nuc.all_link_local_addresses.len());
         assert_eq!(count("RemoveLocalIPv6ULA"), nuc.all_ula_addresses.len());
         assert_eq!(count("RemovePairwiseIPv4Subnet30"), 1);
-        assert!(pending.iter().any(|a| a.target == "172.31.240.70/30"));
+        assert!(pending.iter().any(|a| a.target == format!("{}/30", nuc_pool_address())));
         let routes: Vec<_> = pending
             .iter()
             .filter(|a| a.category == "RemovePeerIPv6ULARoute128")
@@ -2459,13 +2467,13 @@ mod tests {
         let actions = plan_and_apply_unregister_actions(&absent, &adapter, &nuc, &peers, false, true, false);
         assert!(check_applied_actions(&actions).is_ok(), "{actions:?}");
         let log = absent.invocations.lock().unwrap().join("\n");
-        assert!(log.contains("172.31.240.70") && log.contains(&format!("{gen9_ula}/128")));
+        assert!(log.contains(&nuc_pool_address()) && log.contains(&format!("{gen9_ula}/128")));
 
         let still_there = RecordingRunner::new(Some("route"), std::slice::from_ref(&installed));
         let actions = plan_and_apply_unregister_actions(&still_there, &adapter, &nuc, &peers, false, true, false);
         assert!(check_applied_actions(&actions).is_err());
 
-        let address_fails = RecordingRunner::new(Some("172.31.240.70"), &[installed]);
+        let address_fails = RecordingRunner::new(Some(&nuc_pool_address()), &[installed]);
         let actions = plan_and_apply_unregister_actions(&address_fails, &adapter, &nuc, &peers, false, true, false);
         let pair = actions
             .iter()

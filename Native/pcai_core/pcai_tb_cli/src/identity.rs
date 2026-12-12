@@ -1729,7 +1729,7 @@ mod tests {
         assert_eq!(b.computer_name, "dtm-super-nuc");
         assert_ne!(a.deterministic_ula, b.deterministic_ula);
         assert!(a.deterministic_link_local.starts_with("fe80::d700:"));
-        assert!(a.deterministic_ula.starts_with("fd00:db8:1::4"));
+        assert!(a.deterministic_ula.starts_with(&format!("{DEFAULT_ULA_PREFIX}:d700:")));
         assert!(a.deterministic_link_local.parse::<std::net::Ipv6Addr>().is_ok());
         assert!(a.deterministic_ula.parse::<std::net::Ipv6Addr>().is_ok());
 
@@ -2047,8 +2047,8 @@ mod tests {
         let overlapping_ula_json = r#"{
             "schemaVersion": 1,
             "ipamAllocations": {
-                "p2pThunderboltUlaPrefix": "fd00:db8:1::6/48",
-                "bridgedLanCanaryUlaPrefix": "fd00:7462:7032:50::/64",
+                "p2pThunderboltUlaPrefix": "fd00:db8:1::/48",
+                "bridgedLanCanaryUlaPrefix": "fd00:db8:1:50::/64",
                 "bridgedLanPolicyTable": 6150,
                 "bridgedLanCanaryEndpoints": []
             },
@@ -2064,8 +2064,8 @@ mod tests {
         let reserved_table_json = r#"{
             "schemaVersion": 1,
             "ipamAllocations": {
-                "p2pThunderboltUlaPrefix": "fd00:db8:1::6/48",
-                "bridgedLanCanaryUlaPrefix": "fd00:db8:1::7/64",
+                "p2pThunderboltUlaPrefix": "fd00:db8:1::/48",
+                "bridgedLanCanaryUlaPrefix": "fd00:db8:2::/64",
                 "bridgedLanPolicyTable": 254,
                 "bridgedLanCanaryEndpoints": []
             },
@@ -2212,8 +2212,8 @@ mod tests {
         let overlap_shared_json = r#"{
             "schemaVersion": 1,
             "ipamAllocations": {
-                "p2pThunderboltUlaPrefix": "fd00:db8:1::6/48",
-                "bridgedLanCanaryUlaPrefix": "fd00:db8:1::7/64",
+                "p2pThunderboltUlaPrefix": "fd00:db8:1::/48",
+                "bridgedLanCanaryUlaPrefix": "fd00:db8:2::/64",
                 "bridgedLanCanaryEndpoints": [],
                 "sharedSwitchSubnets": [
                     {

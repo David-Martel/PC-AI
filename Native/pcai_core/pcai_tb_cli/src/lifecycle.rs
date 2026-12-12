@@ -2351,6 +2351,11 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         }
     }
 
+    /// A short ULA under the built-in prefix, which is the prefix a registry without `ulaPrefix` owns.
+    fn default_ula(node: &str) -> String {
+        format!("{}::{node}", crate::identity::DEFAULT_ULA_PREFIX)
+    }
+
     fn sample_known_peers() -> Vec<PeerRegistryEntry> {
         vec![
             PeerRegistryEntry {
@@ -2359,7 +2364,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 os_family: Some("windows".to_string()),
                 node_id_hex: Some("0007".to_string()),
                 short_link_local: Some("fe80::5e:53:2".to_string()),
-                short_ula: Some("fd00:db8:1::5".to_string()),
+                short_ula: Some(default_ula("5")),
                 tb_host_alias: Some("dtm-p1gen7-tb".to_string()),
                 ssh_port: Some(22),
                 ssh_user: Some("david".to_string()),
@@ -2373,7 +2378,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 os_family: Some("windows".to_string()),
                 node_id_hex: Some("0009".to_string()),
                 short_link_local: Some("fe80::5e:53:1".to_string()),
-                short_ula: Some("fd00:db8:1::1".to_string()),
+                short_ula: Some(default_ula("1")),
                 tb_host_alias: Some("dtm-p1gen9-tb".to_string()),
                 ssh_port: Some(22),
                 ssh_user: Some("david".to_string()),
@@ -2387,7 +2392,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 os_family: Some("linux".to_string()),
                 node_id_hex: Some("0001".to_string()),
                 short_link_local: Some("fe80::d700:1".to_string()),
-                short_ula: Some("fd00:db8:100::1".to_string()),
+                short_ula: Some(default_ula("100:1")),
                 tb_host_alias: Some("minisforum-tb".to_string()),
                 ssh_port: Some(22),
                 ssh_user: Some("david".to_string()),
@@ -2420,7 +2425,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             external_owner: None,
             addresses: vec![
                 AdapterAddressEntry {
-                    address: "fd00:db8:1::1".to_string(),
+                    address: default_ula("1"),
                     address_family: "IPv6".to_string(),
                     prefix_length: 128,
                     is_link_local: false,
@@ -2535,8 +2540,8 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             verified_handshake: true,
             handshake_method: "WinRM-NTLM-Type2+SSH".to_string(),
             probe_latency_us: 4500,
-            preferred_transport_address: "fd00:db8:1::5".to_string(),
-            expected_peer_ula: Some("fd00:db8:1::5".to_string()),
+            preferred_transport_address: default_ula("5"),
+            expected_peer_ula: Some(default_ula("5")),
             expected_peer_link_local: Some("fe80::5e:53:2".to_string()),
             pairwise_ipv4: None,
         };
@@ -2980,7 +2985,10 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(is_protected_default_or_non_owned_route("::/0"));
         assert!(is_protected_default_or_non_owned_route("10.254.253.0/30"));
         assert!(is_protected_default_or_non_owned_route("192.168.50.0/24"));
-        assert!(!is_protected_default_or_non_owned_route("fd00:db8:100::1/128"));
+        assert!(!is_protected_default_or_non_owned_route(&format!(
+            "{}/128",
+            default_ula("100:1")
+        )));
         assert!(!is_protected_default_or_non_owned_route("172.31.241.249/32"));
     }
 
@@ -3198,7 +3206,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             observed_peer: Some("dtm-p1gen7".to_string()),
             interface_index: Some(22),
             interface_alias: Some("Ethernet 4".to_string()),
-            target_address: Some("fd00:db8:1::5".to_string()),
+            target_address: Some(default_ula("5")),
             scope_id: Some(22),
             handshake_method: Some("WinRM-NTLM-Type2+SSH".to_string()),
             observed_mac: Some("DE-02-88-56-62-23".to_string()),
@@ -3419,7 +3427,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             .any(|w| w.link_id == "ms01-peer-b-usb4-bridge" && w.preserved && !w.withdrawn));
         // Disconnected minisforum USB4 ULA route must be withdrawn
         assert!(withdrawals.iter().any(|w| w.peer_name == "minisforum"
-            && w.route_prefix == "fd00:db8:100::1/128"
+            && w.route_prefix == format!("{}/128", default_ula("100:1"))
             && !w.preserved
             && w.withdrawn));
     }

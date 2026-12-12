@@ -897,8 +897,14 @@ mod tests {
     fn now() -> DateTime<Utc> {
         "2026-11-21T09:31:00Z".parse().unwrap()
     }
+    /// The pool addresses the recorded chain holds: derived from host names, so computed, not written down.
+    /// Returns (Gen9 side, NUC side) of the dtm-p1gen9 <-> dtm-super-nuc /30.
+    fn hub_pool_addresses() -> (String, String) {
+        let pair = crate::identity::compute_commutative_pairwise_ipv4("dtm-p1gen9", "dtm-super-nuc").unwrap();
+        (pair.local_ipv4_address, pair.peer_ipv4_address)
+    }
     fn observation() -> FabricObservation {
-        serde_json::from_str(HUB_CHAIN).unwrap()
+        serde_json::from_str(&HUB_CHAIN.replace("@NUC_POOL_ADDRESS@", &hub_pool_addresses().1)).unwrap()
     }
     fn fleet() -> BTreeSet<String> {
         ["dtm-p1gen7", "dtm-p1gen9", "dtm-super-nuc"]
@@ -971,7 +977,7 @@ mod tests {
     }
 
     // Protects: deterministic addressing agrees with what `register` already applied on the
-    // NUC (172.31.240.70/30 toward Gen9) and leaves that address unowned. Detects: a
+    // NUC (its derived /30 address toward Gen9) and leaves that address unowned. Detects: a
     // derivation change that would renumber live links, or a rollback that removes state
     // this plan did not create. Needs: the recorded NUC address. Breadcrumb: EdgeAddress.
     #[test]
@@ -983,19 +989,20 @@ mod tests {
             .iter()
             .find(|a| a.kind == RouteActionKind::EdgeAddress && a.interface_index == 19)
             .unwrap();
-        assert_eq!(existing.target, "172.31.240.70/30");
+        let (gen9_address, nuc_address) = hub_pool_addresses();
+        assert_eq!(existing.target, format!("{nuc_address}/30"));
         assert!(existing.already_present && existing.apply.is_none() && existing.rollback.is_none());
         assert!(nuc
             .guard
             .iter()
-            .any(|g| g.contains("-IPAddress 172.31.240.70 ") && g.contains("PrefixLength -ne 30")));
+            .any(|g| g.contains(&format!("-IPAddress {nuc_address} ")) && g.contains("PrefixLength -ne 30")));
         let gen9 = host(&plan, "dtm-p1gen9");
         let missing = gen9
             .actions
             .iter()
             .find(|a| a.kind == RouteActionKind::EdgeAddress)
             .unwrap();
-        assert_eq!(missing.target, "172.31.240.69/30");
+        assert_eq!(missing.target, format!("{gen9_address}/30"));
         assert!(!missing.already_present);
         assert!(missing
             .rollback

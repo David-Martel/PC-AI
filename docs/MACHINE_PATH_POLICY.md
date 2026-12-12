@@ -11,6 +11,14 @@ Tests: `Invoke-Pester Tests/Unit/MachinePath.Tests.ps1`. The policy data is
 [Sync-MachineEnvironment.ps1](../Tools/SystemScripts/Machine/Sync-MachineEnvironment.ps1), which now reads the same policy.
 See also `~/.agents/RUST_TOOLING.md` for the cargo home.
 
+## Native build concurrency
+
+On Gen9, [the machine profile](../Config/machine-profiles/dtm-p1gen9.json)
+caps Cargo, CMake, and Make at two workers per invocation after environment
+synchronization. New process sessions pick up the persisted values. Use the
+repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
+-DryRun` reports the selected cap before writing.
+
 ## What the audit found (dtm-p1gen9, 2026-11)
 
 1. **Two PATH compositions are in use.** Windows builds a new logon's PATH as machine entries then user entries. The

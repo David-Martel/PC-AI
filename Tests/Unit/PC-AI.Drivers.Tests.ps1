@@ -1398,7 +1398,7 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
                             InterfaceIndex = 95
                             InterfaceAlias = 'Ethernet 18'
                             AddressFamily  = 2
-                            IPAddress      = '203.0.113.1'
+                            IPAddress      = '169.254.100.1'
                             PrefixLength   = 16
                         })
                     }
@@ -1406,7 +1406,7 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
                         @([PSCustomObject]@{
                             InterfaceIndex   = 95
                             InterfaceAlias   = 'Ethernet 18'
-                            IPAddress        = '203.0.113.2'
+                            IPAddress        = '169.254.100.2'
                             LinkLayerAddress = '00-00-5E-00-53-04'
                             State            = 'Reachable'
                         })

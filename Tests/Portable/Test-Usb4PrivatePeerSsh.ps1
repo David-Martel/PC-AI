@@ -55,11 +55,11 @@ $cases=@(
     @('policy','schemaVersion',2),@('policy','hostName','other-host'),@('policy','mode','Provider'),
     @('policy','adapterMac','02-00-00-00-00-09'),@('policy','peerMac','02-00-00-00-00-09'),
     @('policy','prefixLength',24),@('policy','prefixLength','30'),@('policy','localIPv4','8.8.8.2'),
-    @('policy','peerIPv4','172.31.251.245'),@('policy','peerIPv4','172.31.251.240'),
-    @('policy','peerIPv4','172.31.251.243'),@('policy','peerIPv4','172.31.240.86'),
+    @('policy','peerIPv4','172.31.240.89'),@('policy','peerIPv4','172.31.240.84'),
+    @('policy','peerIPv4','172.31.240.87'),@('policy','peerIPv4','172.31.240.86'),
     @('request','ExpectedPeerMac','01-00-00-00-00-02'),@('request','ExpectedPeerMac',''),
     @('request','LocalAddress',@('172.31.240.86/30')),@('request','RemoteAddress',@('172.31.240.85/30')),
-    @('request','RemoteAddress',@('172.31.251.245')),@('request','LocalAddress',@('169.254.12.34'))
+    @('request','RemoteAddress',@('172.31.240.89')),@('request','LocalAddress',@('169.254.12.34'))
 )
 foreach($case in $cases){$candidate=Copy-Private $request;if($case[0] -eq 'policy'){$candidate.EnrolledPrivatePolicy[$case[1]]=$case[2]}else{$candidate[$case[1]]=$case[2]};$ops=New-PrivateFixture;Assert-PrivateRefusal {Invoke-Usb4PeerSshAccess -Request $candidate -Apply -Operations $ops};Assert-Private ($script:calls.Count -eq 0) 'Invalid enrollment reached providers.'}
 Write-Output 'PASS: malformed or mismatched enrollment refuses before providers'
@@ -84,7 +84,7 @@ Assert-Private ($added.status -eq 'Added' -and $script:store.Count -eq 1) 'Priva
 $name=$added.plan.rule.name;$script:store[$name].localAddresses='172.31.240.86/32';$script:store[$name].remoteAddresses='172.31.240.85/255.255.255.255'
 $again=Invoke-Usb4PeerSshAccess -Request $request -Apply -Operations $ops
 Assert-Private ($again.status -eq 'NoOp') 'Exact-host mask readback was refused.'
-$script:store[$name].remoteAddresses='172.31.251.240/30';$script:calls.Clear();Assert-PrivateRefusal {Invoke-Usb4PeerSshAccess -Request $request -Apply -Operations $ops};Assert-Private (-not $script:calls.Contains('add') -and -not $script:calls.Contains('remove')) 'Broader observed private scope was overwritten.'
+$script:store[$name].remoteAddresses='172.31.240.84/30';$script:calls.Clear();Assert-PrivateRefusal {Invoke-Usb4PeerSshAccess -Request $request -Apply -Operations $ops};Assert-Private (-not $script:calls.Contains('add') -and -not $script:calls.Contains('remove')) 'Broader observed private scope was overwritten.'
 $script:store[$name].remoteAddresses='172.31.240.85';$removeRequest=Copy-Private $request;$removeRequest.Action='Remove';$removed=Invoke-Usb4PeerSshAccess -Request $removeRequest -Apply -Operations $ops
 Assert-Private ($removed.status -eq 'Removed' -and $script:store.Count -eq 0) 'Exact private removal failed.'
 Write-Output 'PASS: private rule readback and removal retain owned scope'

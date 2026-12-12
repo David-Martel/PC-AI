@@ -78,7 +78,7 @@ foreach ($case in @('PresentAddress', 'ForeignAddress', 'WrongMac', 'WrongGuid',
         'UntrackedAddress' { $snapshot.addresses = @(@{ address = '172.31.240.82'; index = 23 }) }
         'MissingPreimage' { $state.pendingTransaction.Remove('preimage') }
         'UntrackedUla' { $state.pendingTransaction.policy.localUla = 'fd00:db8:1::4'; $state.pendingTransaction.policy.peerUla = 'fd00:db8:1::5';
-            $snapshot.addresses = @(@{ address = 'fd00:db8:1::4'; index = 23 }) }
+            $snapshot.addresses = @(@{ address = 'fd00:db8:1:0:0:0:0:4'; index = 23 }) }
     }
     $refused = $false
     try { $null = Get-Usb4JournalRetirementPlan -State $state -Snapshot $snapshot @declarations } catch { $refused = $true }

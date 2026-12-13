@@ -1291,6 +1291,8 @@ struct RawWindowsAdapterPowerItem {
     pub ns_offload: Option<String>,
     pub device_sleep_on_disconnect: Option<String>,
     #[serde(default)]
+    pub pnp_device_id: Option<String>,
+    #[serde(default)]
     pub pnp_ancestry: Vec<String>,
 }
 
@@ -1413,6 +1415,20 @@ function Get-ObservedServiceStatus {
         throw
     }
 }
+function Resolve-PmSetting {
+    [CmdletBinding()]
+    param([object]$Value, [string]$DefaultValue)
+    if ($null -eq $Value) { return $DefaultValue }
+    $text = ([string]$Value).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return $DefaultValue }
+    switch ($text) {
+        '0' { 'Unsupported' }
+        '1' { 'Disabled' }
+        '2' { 'Enabled' }
+        '3' { 'Inactive' }
+        default { $text }
+    }
+}
 $powercfgOut = (& powercfg.exe /a 2>$null | Out-String)
 if ($LASTEXITCODE -ne 0) { throw "powercfg failed with exit $LASTEXITCODE" }
 $evAvailable = $false
@@ -1430,30 +1446,24 @@ $e507 = $ev | Where-Object Id -eq 507 | Select-Object -First 1
 $tbSvc = Get-ObservedServiceStatus 'TBService'
 $shareTbSvc = Get-ObservedServiceStatus 'ShareTBService'
 $saSvc = Get-ObservedServiceStatus 'SharedAccess'
-$dockRouters = @(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB4\VID_*' } | ForEach-Object { [string]$_.InstanceId })
+$dockRouters = @(Get-CimInstance -Namespace 'root/cimv2' -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'USB4\\VID_%'" -ErrorAction Stop | ForEach-Object { [string]$_.PNPDeviceID } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+$adapterFilter = "InterfaceDescription LIKE '%USB4%' OR InterfaceDescription LIKE '%Thunderbolt%' OR InterfaceDescription LIKE '%P2P%' OR Name LIKE '%Thunderbolt%' OR Name LIKE '%USB4%' OR Name = 'Ethernet 4' OR Name = 'Ethernet 5'"
 $pms = @()
-foreach ($n in @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'USB4|Thunderbolt|P2P' -or $_.Name -match 'Ethernet 4|Ethernet 5|Thunderbolt|USB4' })) {
-    $pm = Get-NetAdapterPowerManagement -Name $n.Name
+foreach ($n in @(Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapter' -Filter $adapterFilter -ErrorAction Stop)) {
+    $escapedName = ([string]$n.Name).Replace("'", "''")
+    $pm = Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterPowerManagementSettingData' -Filter "Name = '$escapedName'" -ErrorAction Stop | Select-Object -First 1
     if (-not $pm) { throw 'Power management record unavailable for observed adapter.' }
-    $ancestry = @()
-    $cur = [string]$n.PnPDeviceID
-    $depth = 0
-    while ($cur -and $depth -lt 10) {
-        $ancestry += $cur
-        $parentProp = Get-PnpDeviceProperty -InstanceId $cur -KeyName 'DEVPKEY_Device_Parent'
-        $cur = if ($parentProp -and $parentProp.Data) { [string]$parentProp.Data } else { $null }
-        $depth++
-    }
     $pms += [pscustomobject]@{
         InterfaceAlias = [string]$n.Name
         InterfaceDescription = [string]$n.InterfaceDescription
-        SelectiveSuspend = if ($pm) { [string]$pm.SelectiveSuspend } else { 'Enabled' }
-        WakeOnMagicPacket = if ($pm) { [string]$pm.WakeOnMagicPacket } else { 'Unsupported' }
-        WakeOnPattern = if ($pm) { [string]$pm.WakeOnPattern } else { 'Unsupported' }
-        ArpOffload = if ($pm) { [string]$pm.ArpOffload } else { 'Unsupported' }
-        NsOffload = if ($pm) { [string]$pm.NSOffload } else { 'Unsupported' }
-        DeviceSleepOnDisconnect = if ($pm) { [string]$pm.DeviceSleepOnDisconnect } else { 'Inactive' }
-        PnpAncestry = $ancestry
+        SelectiveSuspend = Resolve-PmSetting $pm.SelectiveSuspend 'Enabled'
+        WakeOnMagicPacket = Resolve-PmSetting $pm.WakeOnMagicPacket 'Unsupported'
+        WakeOnPattern = Resolve-PmSetting $pm.WakeOnPattern 'Unsupported'
+        ArpOffload = Resolve-PmSetting $pm.ArpOffload 'Unsupported'
+        NsOffload = Resolve-PmSetting $pm.NSOffload 'Unsupported'
+        DeviceSleepOnDisconnect = Resolve-PmSetting $pm.DeviceSleepOnDisconnect 'Inactive'
+        PnpDeviceId = [string]$n.PnPDeviceID
+        PnpAncestry = @()
     }
 }
 [pscustomobject]@{
@@ -1563,11 +1573,14 @@ pub fn collect_modern_standby_and_power_capabilities(
                             pm.device_sleep_on_disconnect.as_deref().unwrap_or("Inactive"),
                             &adapter.operational_status,
                         );
-                        caps.push(base_cap.with_pnp_and_link_speed(
-                            pm.pnp_ancestry.clone(),
-                            &parsed.dock_routers,
-                            speed_bps,
-                        ));
+                        let ancestry = if !pm.pnp_ancestry.is_empty() {
+                            pm.pnp_ancestry.clone()
+                        } else if let Some(pnp_id) = pm.pnp_device_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                            crate::platform::windows::query_pnp_ancestry(pnp_id, 10)
+                        } else {
+                            Vec::new()
+                        };
+                        caps.push(base_cap.with_pnp_and_link_speed(ancestry, &parsed.dock_routers, speed_bps));
                     }
                 }
                 return (standby, caps, svc_telemetry);
@@ -2264,18 +2277,42 @@ mod tests {
         }
     }
 
+    // Protects Windows lifecycle power collection from 7-8s CDXML compatibility module imports
+    // (NetAdapter/PnpDevice) that blew the 10s provider timeout on hosts such as dtm-carbon-two.
+    // Detects regressions back to Get-NetAdapter/Get-PnpDevice/Get-PnpDeviceProperty.
+    // Needs only the embedded script string; breadcrumb: windows_power_provider_script.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_power_provider_script_avoids_cdxml_compat_cmdlets() {
+        let script = windows_power_provider_script();
+        for forbidden in [
+            "Get-NetAdapter",
+            "Get-NetAdapterPowerManagement",
+            "Get-PnpDevice",
+            "Get-PnpDeviceProperty",
+        ] {
+            assert!(
+                !script.contains(forbidden),
+                "windows_power_provider_script must avoid slow CDXML cmdlet '{forbidden}'"
+            );
+        }
+        assert!(script.contains("Get-CimInstance"));
+        assert!(script.contains("MSFT_NetAdapter"));
+        assert!(script.contains("MSFT_NetAdapterPowerManagementSettingData"));
+        assert!(script.contains("Win32_PnPEntity"));
+    }
+
     // Protects actual PowerShell provider semantics without touching host providers.
-    // Detects access errors becoming NotInstalled, silent inventory failure and
-    // conflation of ShareTBService with TBService. Needs Windows pwsh and fixture
-    // functions only; breadcrumb: windows_power_provider_script and result parser.
+    // Detects access errors becoming NotInstalled, silent CIM inventory failure, broken
+    // uint16 enum decoding, and conflation of ShareTBService with TBService. Needs Windows
+    // pwsh and fixture functions only; breadcrumb: windows_power_provider_script and result parser.
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_power_provider_script_distinguishes_absence_access_failure_and_services() {
         let prelude = r#"
 function powercfg.exe { $global:LASTEXITCODE=0; 'The following sleep states are available: Standby (S3)' }
 function Get-WinEvent { [CmdletBinding()]param($FilterHashtable,$MaxEvents) @() }
-function Get-PnpDevice { [CmdletBinding()]param([switch]$PresentOnly) @() }
-function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) @() }
+function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) @() }
 "#;
         let missing = r#"function Get-Service { [CmdletBinding()]param($Name)
 $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No service fixture'),'NoServiceFoundForGivenName',[Management.Automation.ErrorCategory]::ObjectNotFound,$Name);$PSCmdlet.ThrowTerminatingError($e) }
@@ -2287,21 +2324,47 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(parsed.adapters.is_empty());
         for failure in [
             "function Get-Service { [CmdletBinding()]param($Name) throw [UnauthorizedAccessException]::new('service fixture access denied') }",
-            "function Get-PnpDevice { [CmdletBinding()]param([switch]$PresentOnly) throw [UnauthorizedAccessException]::new('PnP fixture access denied') }",
-            "function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) throw [UnauthorizedAccessException]::new('adapter fixture access denied') }",
-            "function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P'} }; function Get-NetAdapterPowerManagement { [CmdletBinding()]param($Name) throw [UnauthorizedAccessException]::new('power fixture access denied') }",
+            "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'Win32_PnPEntity') { throw [UnauthorizedAccessException]::new('PnP fixture access denied') }; @() }",
+            "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'MSFT_NetAdapter') { throw [UnauthorizedAccessException]::new('adapter fixture access denied') }; @() }",
+            "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'MSFT_NetAdapter') { [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P';PnPDeviceID='USB4\\FIXTURE\\0'} } elseif ($ClassName -eq 'MSFT_NetAdapterPowerManagementSettingData') { throw [UnauthorizedAccessException]::new('power fixture access denied') } else { @() } }",
         ] {
             let script = format!("{prelude}{missing}\n{failure}\n{}", windows_power_provider_script());
             assert!(collect_windows_power_provider_with(&script, windows_power_provider_command).unwrap_err().to_string().contains("access denied"));
         }
         let services = r#"function Get-Service { [CmdletBinding()]param($Name) [pscustomobject]@{Status=$(if($Name -eq 'TBService'){'Stopped'}else{'Running'})} }
 "#;
-        let script = format!("{prelude}{services}{}", windows_power_provider_script());
+        let cim_enum_fixture = r#"function Get-CimInstance {
+    [CmdletBinding()]param($Namespace,$ClassName,$Filter)
+    switch ($ClassName) {
+        'Win32_PnPEntity' { [pscustomobject]@{PNPDeviceID='USB4\VID_8087&PID_5786\FIXTURE'} }
+        'MSFT_NetAdapter' { [pscustomobject]@{Name='Ethernet 5';InterfaceDescription='USB4(TM) P2P Network Adapter #2';PnPDeviceID='USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\FIXTURE'} }
+        'MSFT_NetAdapterPowerManagementSettingData' { [pscustomobject]@{SelectiveSuspend=2;WakeOnMagicPacket=0;WakeOnPattern=1;ArpOffload=0;NSOffload=0;DeviceSleepOnDisconnect=3} }
+        default { @() }
+    }
+}
+"#;
+        let script = format!(
+            "{prelude}{services}{cim_enum_fixture}{}",
+            windows_power_provider_script()
+        );
         let parsed = collect_windows_power_provider_with(&script, windows_power_provider_command).unwrap();
         assert_eq!(parsed.tb_service_status.as_deref(), Some("Stopped"));
         assert_eq!(parsed.share_tb_service_status.as_deref(), Some("Running"));
         assert_eq!(parsed.shared_access_status.as_deref(), Some("Running"));
-        let empty_power = "function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P'} }; function Get-NetAdapterPowerManagement { [CmdletBinding()]param($Name) $null }";
+        assert_eq!(parsed.dock_routers, vec!["USB4\\VID_8087&PID_5786\\FIXTURE"]);
+        assert_eq!(parsed.adapters.len(), 1);
+        assert_eq!(parsed.adapters[0].selective_suspend.as_deref(), Some("Enabled"));
+        assert_eq!(parsed.adapters[0].wake_on_magic_packet.as_deref(), Some("Unsupported"));
+        assert_eq!(parsed.adapters[0].wake_on_pattern.as_deref(), Some("Disabled"));
+        assert_eq!(
+            parsed.adapters[0].device_sleep_on_disconnect.as_deref(),
+            Some("Inactive")
+        );
+        assert_eq!(
+            parsed.adapters[0].pnp_device_id.as_deref(),
+            Some("USB4\\VEN_045E&DEV_0000083F&PROT_USB4NET\\FIXTURE")
+        );
+        let empty_power = "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'MSFT_NetAdapter') { [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P';PnPDeviceID='USB4\\FIXTURE\\0'} } else { @() } }";
         let script = format!(
             "{prelude}{services}\n{empty_power}\n{}",
             windows_power_provider_script()

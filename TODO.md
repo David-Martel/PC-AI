@@ -505,11 +505,17 @@ Still open:
   crates real members would have silently swapped the CUDA-13-patched kernels
   for stock crates.io ones. Hoisted to the root and removed from the members;
   verified both now resolve to `Deploy\vendor\...`.
-- [ ] `[workspace.dependencies]` in `Deploy\Cargo.toml` is **inert**: not one of
+- [x] `[workspace.dependencies]` in `Deploy\Cargo.toml` is **inert**: not one of
   the three members uses `dep.workspace = true`, so every version in that table
   is decorative. Either migrate the members onto it or delete it. Leaving policy
   that looks applied but is not is the same trap as the crate lint policy in 1b
   -- the table is currently annotated in place so nobody reads it as enforced.
+  Done 2026-12-14: the members now declare every shared dependency as
+  `dep.workspace = true`, adding only their own features and `optional`. The table
+  dropped `cuda` from `candle-*`, because workspace features are additive and it
+  would have switched CUDA on for the CPU-only builds. `Cargo.lock` is byte-identical
+  and `cargo tree -e features` matches for every CI feature set; the 20
+  "unused workspace dependency" warnings are gone.
 - [ ] `rust-guidelines.yml` still skips this workspace, now for its own stated
   reason (CUDA bindgen is unavailable on hosted runners) rather than because the
   path was broken. If a CPU-only feature set is viable, the matrix entry can be

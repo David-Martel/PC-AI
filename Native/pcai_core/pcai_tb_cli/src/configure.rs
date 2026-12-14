@@ -476,16 +476,43 @@ fn rollback_interface_metric<R: CommandRunner>(
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+fn ensure_linux_ipv6_host_route<R: CommandRunner>(
+    runner: &R,
+    if_alias: &str,
+    ula_addr: &str,
+    metric: u32,
+    route_known_absent: bool,
+) -> (bool, bool, String) {
+    let prefix = format!("{ula_addr}/128");
+    let metric_str = metric.to_string();
+    let (ok, msg) = runner.run(
+        "ip",
+        &[
+            "-6",
+            "route",
+            "replace",
+            &prefix,
+            "dev",
+            if_alias,
+            "metric",
+            &metric_str,
+        ],
+    );
+    (ok, ok && route_known_absent, msg)
+}
+
 fn ensure_ipv6_host_route<R: CommandRunner>(
     runner: &R,
     if_index: u32,
     if_alias: &str,
     ula_addr: &str,
     metric: u32,
+    route_known_absent: bool,
 ) -> (bool, bool, String) {
     #[cfg(target_os = "windows")]
     {
-        let _ = if_alias;
+        let _ = (if_alias, route_known_absent);
         let idx_str = if_index.to_string();
         let prefix = format!("{ula_addr}/128");
         let metric_arg = format!("metric={metric}");
@@ -532,22 +559,7 @@ fn ensure_ipv6_host_route<R: CommandRunner>(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = if_index;
-        let prefix = format!("{ula_addr}/128");
-        let metric_str = metric.to_string();
-        let (ok, msg) = runner.run(
-            "ip",
-            &[
-                "-6",
-                "route",
-                "replace",
-                &prefix,
-                "dev",
-                if_alias,
-                "metric",
-                &metric_str,
-            ],
-        );
-        (ok, ok, msg)
+        ensure_linux_ipv6_host_route(runner, if_alias, ula_addr, metric, route_known_absent)
     }
 }
 
@@ -790,29 +802,39 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
     if let Some(peer_name) = peer_name_opt {
         match resolve_peer_identity(Some(peer_name), Some(&local_id.computer_name), registry_path) {
             Ok(peer_id) if peer_id.is_known_fleet_peer => {
-                let installed_routes = installed_ipv6_host_routes(runner, if_idx, alias);
+                let installed_routes = installed_ipv6_host_route_entries(runner, if_idx, alias);
                 for peer_ula in &peer_id.all_ula_addresses {
-                    let route_exists = installed_routes
+                    let parsed_ip = peer_ula.parse::<std::net::Ipv6Addr>().ok();
+                    let existing_route = installed_routes
                         .as_ref()
-                        .zip(peer_ula.parse::<std::net::Ipv6Addr>().ok())
-                        .is_some_and(|(installed, ip)| installed.contains(&ip));
+                        .zip(parsed_ip)
+                        .and_then(|(installed, ip)| installed.get(&ip).copied());
+                    let route_in_desired_state =
+                        existing_route.is_some_and(|route| route.matches_desired(interface_metric));
+                    let route_known_absent = installed_routes.is_some() && existing_route.is_none();
                     let mut r_act = PlannedAction {
                         interface_index: if_idx,
                         interface_alias: alias.clone(),
                         category: "PeerIPv6ULARoute128".to_string(),
                         target: format!("{peer_ula}/128 -> ifIndex {if_idx} ({peer_name})"),
-                        already_in_desired_state: route_exists,
+                        already_in_desired_state: route_in_desired_state,
                         applied: false,
                         command_summary: format!(
                             "Ensure on-link /128 route for {peer_ula}/128 via {alias} (ifIndex {if_idx}) metric={interface_metric}"
                         ),
                         error: None,
                     };
-                    if !route_exists && apply {
-                        let (ok, created, msg) =
-                            ensure_ipv6_host_route(runner, if_idx, alias, peer_ula, interface_metric);
+                    if !route_in_desired_state && apply {
+                        let (ok, created, msg) = ensure_ipv6_host_route(
+                            runner,
+                            if_idx,
+                            alias,
+                            peer_ula,
+                            interface_metric,
+                            route_known_absent,
+                        );
                         r_act.applied = ok;
-                        if ok && created {
+                        if ok && created && existing_route.is_none() {
                             created_ipv6_host_routes.insert(format!("{peer_ula}/128"));
                         }
                         if !ok {
@@ -1211,6 +1233,109 @@ pub struct ThunderboltUnregistrationReport {
     pub notes: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InstalledIpv6HostRoute {
+    metric: Option<u32>,
+    on_link: bool,
+}
+
+impl InstalledIpv6HostRoute {
+    fn matches_desired(self, desired_metric: u32) -> bool {
+        self.on_link && self.metric == Some(desired_metric)
+    }
+}
+
+fn parse_ipv6_host_prefix(token: &str) -> Option<std::net::Ipv6Addr> {
+    let (ip, len) = token.split_once('/').unwrap_or((token, "128"));
+    let parsed_ip = ip.parse::<std::net::Ipv6Addr>().ok()?;
+    let prefix_len = len.parse::<u8>().ok()?;
+    (prefix_len == 128).then_some(parsed_ip)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_windows_ipv6_host_routes(
+    listing: &str,
+    if_index: u32,
+) -> std::collections::BTreeMap<std::net::Ipv6Addr, InstalledIpv6HostRoute> {
+    let index = if_index.to_string();
+    // netsh columns: Publish Type Met Prefix Idx Gateway/Interface; Met precedes Prefix, Idx follows Prefix.
+    listing
+        .lines()
+        .filter_map(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let at = tokens.iter().position(|t| t.contains('/') && t.contains(':'))?;
+            if tokens.get(at + 1) != Some(&index.as_str()) {
+                return None;
+            }
+            let ip = parse_ipv6_host_prefix(tokens[at])?;
+            let metric = at
+                .checked_sub(1)
+                .and_then(|i| tokens.get(i))
+                .and_then(|t| t.parse::<u32>().ok());
+            let on_link = tokens.get(at + 2).is_some_and(|gw| {
+                let bare = gw.split('%').next().unwrap_or(gw);
+                match bare.parse::<std::net::Ipv6Addr>() {
+                    Ok(addr) => addr.is_unspecified(),
+                    Err(_) => true,
+                }
+            });
+            Some((ip, InstalledIpv6HostRoute { metric, on_link }))
+        })
+        .collect()
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn parse_linux_ipv6_host_routes(
+    listing: &str,
+) -> std::collections::BTreeMap<std::net::Ipv6Addr, InstalledIpv6HostRoute> {
+    // iproute2 prints host routes without "/128": "fd00:7462:7032::9 [via <gw>] metric 5 pref medium".
+    listing
+        .lines()
+        .filter_map(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let ip = parse_ipv6_host_prefix(tokens.first()?)?;
+            let metric = tokens
+                .windows(2)
+                .find_map(|pair| (pair[0] == "metric").then(|| pair[1].parse::<u32>().ok()).flatten());
+            let has_gateway = tokens.iter().enumerate().any(|(i, &tok)| {
+                tok == "via"
+                    && tokens
+                        .get(i + 1)
+                        .and_then(|gw| gw.split('%').next().unwrap_or(gw).parse::<std::net::Ipv6Addr>().ok())
+                        .is_none_or(|addr| !addr.is_unspecified())
+            });
+            Some((
+                ip,
+                InstalledIpv6HostRoute {
+                    metric,
+                    on_link: !has_gateway,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Reads the /128 IPv6 host routes (with metric and on-link status) installed on one interface.
+/// `None` means the table could not be read, which callers treat as unknown rather than absent.
+fn installed_ipv6_host_route_entries<R: CommandRunner>(
+    runner: &R,
+    if_index: u32,
+    if_alias: &str,
+) -> Option<std::collections::BTreeMap<std::net::Ipv6Addr, InstalledIpv6HostRoute>> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = if_alias;
+        let (ok, listing) = runner.run("netsh", &["interface", "ipv6", "show", "route"]);
+        ok.then(|| parse_windows_ipv6_host_routes(&listing, if_index))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = if_index;
+        let (ok, listing) = runner.run("ip", &["-6", "route", "show", "dev", if_alias]);
+        ok.then(|| parse_linux_ipv6_host_routes(&listing))
+    }
+}
+
 /// Reads the /128 IPv6 routes installed on one interface. `None` means the table could
 /// not be read, which callers treat as unknown rather than absent.
 fn installed_ipv6_host_routes<R: CommandRunner>(
@@ -1218,51 +1343,7 @@ fn installed_ipv6_host_routes<R: CommandRunner>(
     if_index: u32,
     if_alias: &str,
 ) -> Option<std::collections::BTreeSet<std::net::Ipv6Addr>> {
-    let parse = |token: &str| -> Option<(std::net::Ipv6Addr, u8)> {
-        let (ip, len) = token.split_once('/').unwrap_or((token, "128"));
-        Some((ip.parse().ok()?, len.parse().ok()?))
-    };
-    #[cfg(target_os = "windows")]
-    {
-        let _ = if_alias;
-        // netsh columns: Publish Type Met Prefix Idx Gateway/Interface; Idx follows Prefix.
-        let (ok, listing) = runner.run("netsh", &["interface", "ipv6", "show", "route"]);
-        if !ok {
-            return None;
-        }
-        let index = if_index.to_string();
-        Some(
-            listing
-                .lines()
-                .filter_map(|line| {
-                    let tokens: Vec<&str> = line.split_whitespace().collect();
-                    let at = tokens.iter().position(|t| t.contains('/') && t.contains(':'))?;
-                    (tokens.get(at + 1) == Some(&index.as_str()))
-                        .then(|| parse(tokens[at]))
-                        .flatten()
-                })
-                .filter(|(_, len)| *len == 128)
-                .map(|(ip, _)| ip)
-                .collect(),
-        )
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = if_index;
-        // iproute2 prints host routes without "/128": "fd00:7462:7032::9 metric 5 pref medium".
-        let (ok, listing) = runner.run("ip", &["-6", "route", "show", "dev", if_alias]);
-        if !ok {
-            return None;
-        }
-        Some(
-            listing
-                .lines()
-                .filter_map(|line| line.split_whitespace().next().and_then(parse))
-                .filter(|(_, len)| *len == 128)
-                .map(|(ip, _)| ip)
-                .collect(),
-        )
-    }
+    installed_ipv6_host_route_entries(runner, if_index, if_alias).map(|entries| entries.into_keys().collect())
 }
 
 fn unregister_action(
@@ -2435,6 +2516,26 @@ mod tests {
             .join("\n")
     }
 
+    /// Realistic OS-specific IPv6 route table lines with explicit metric and optional gateway.
+    fn route_table_with_metric(index: u32, metric: u32, gateway: Option<&str>, ulas: &[String]) -> String {
+        ulas.iter()
+            .map(|ula| {
+                if cfg!(target_os = "windows") {
+                    match gateway {
+                        Some(gw) => format!("No       Manual    {metric}  {ula}/128  {index}  {gw}"),
+                        None => format!("No       Manual    {metric}  {ula}/128  {index}  Ethernet {index}"),
+                    }
+                } else {
+                    match gateway {
+                        Some(gw) => format!("{ula} via {gw} metric {metric} pref medium"),
+                        None => format!("{ula} metric {metric} pref medium"),
+                    }
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     // Protects: hub/multi-port hosts. Detects: the old behaviour, where --peer on a host with
     // two USB4 adapters (the NUC) was silently ignored; also alias/index selection. Needs:
     // adapter fixtures only. Breadcrumb: bind_peer_hint.
@@ -2935,7 +3036,12 @@ mod tests {
 
         let runner = RecordingRunner::new(
             Some(&pair.local_ipv4_address),
-            &[route_table(19, std::slice::from_ref(preexisting_ula))],
+            &[route_table_with_metric(
+                19,
+                5,
+                None,
+                std::slice::from_ref(preexisting_ula),
+            )],
         );
         let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
             &runner,
@@ -2990,6 +3096,224 @@ mod tests {
             rollback_log.iter().any(|entry| entry.contains(missing_ula)),
             "rollback log must record removing the newly added route: {rollback_log:?}"
         );
+    }
+
+    // Protects metric and on-link gateway enforcement on pre-existing /128 peer routes.
+    // Detects falsely marking a stale-metric or non-on-link pre-existing route as already_in_desired_state,
+    // and detects rollback deleting a pre-existing route after updating it.
+    // Needs example registry and RecordingRunner; breadcrumb: installed_ipv6_host_route_entries.
+    #[test]
+    fn preexisting_peer_ipv6_host_route_with_wrong_metric_or_gateway_is_updated_not_deleted_on_rollback() {
+        let reg = example_registry_path();
+        let nuc = resolve_peer_identity(Some("dtm-super-nuc"), Some("dtm-p1gen9"), Some(&reg)).unwrap();
+        let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), Some("dtm-super-nuc"), Some(&reg)).unwrap();
+        let stale_ula = &gen9.all_ula_addresses[0];
+        let missing_ula = &gen9.all_ula_addresses[1];
+        let pair = compute_commutative_pairwise_ipv4(&nuc.computer_name, &gen9.computer_name).unwrap();
+
+        let local_addrs: Vec<(&str, u8)> = nuc
+            .all_link_local_addresses
+            .iter()
+            .map(|a| (a.as_str(), 64))
+            .chain(nuc.all_ula_addresses.iter().map(|a| (a.as_str(), 128)))
+            .collect();
+        let adapter = hub_adapter(
+            19,
+            "02-00-00-0B-00-19",
+            "{a0000000-0000-4000-8000-000000000b19}",
+            &local_addrs,
+            &[],
+        );
+
+        for (label, listing) in [
+            (
+                "stale metric",
+                route_table_with_metric(19, 256, None, std::slice::from_ref(stale_ula)),
+            ),
+            (
+                "non-on-link gateway",
+                route_table_with_metric(19, 5, Some("fe80::1"), std::slice::from_ref(stale_ula)),
+            ),
+        ] {
+            let runner = RecordingRunner::new(Some(&pair.local_ipv4_address), &[listing]);
+            let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
+                &runner,
+                &adapter,
+                &nuc,
+                Some("dtm-p1gen9"),
+                true,
+                false,
+                62000,
+                5,
+                true,
+                Some(&reg),
+            );
+            assert!(check_applied_actions(&actions).is_err(), "{label}");
+            let route_actions: Vec<&PlannedAction> =
+                actions.iter().filter(|a| a.category == "PeerIPv6ULARoute128").collect();
+            let stale_action = route_actions
+                .iter()
+                .find(|a| a.target.starts_with(&format!("{stale_ula}/128")))
+                .expect("stale route action");
+            assert!(
+                !stale_action.already_in_desired_state && stale_action.applied,
+                "{label}: pre-existing route with wrong metric/gateway must be updated, not skipped: {stale_action:?}"
+            );
+
+            let commands = runner.invocations.into_inner().unwrap();
+            let is_delete_for = |cmd: &str, ula: &str| {
+                cmd.contains(&format!("{ula}/128")) && (cmd.contains("delete route") || cmd.contains("route del"))
+            };
+            assert!(
+                !commands.iter().any(|cmd| is_delete_for(cmd, stale_ula)),
+                "{label}: rollback must NEVER delete a pre-existing route after updating it: {commands:?}"
+            );
+            assert!(
+                commands.iter().any(|cmd| is_delete_for(cmd, missing_ula)),
+                "{label}: rollback must still delete the genuinely new route: {commands:?}"
+            );
+            assert!(
+                !rollback_log.iter().any(|entry| entry.contains(stale_ula)),
+                "{label}: rollback log must not record deleting pre-existing route: {rollback_log:?}"
+            );
+        }
+    }
+
+    // Protects rollback safety when the IPv6 route table cannot be read (unknown != absent).
+    // Detects Linux `ip -6 route replace` being treated as newly created when `show` failed,
+    // which would cause rollback to delete an unknown pre-existing route.
+    // Needs example registry and RecordingRunner; breadcrumb: ensure_ipv6_host_route.
+    #[test]
+    fn unreadable_route_table_prevents_rollback_from_deleting_unknown_linux_routes() {
+        let reg = example_registry_path();
+        let nuc = resolve_peer_identity(Some("dtm-super-nuc"), Some("dtm-p1gen9"), Some(&reg)).unwrap();
+        let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), Some("dtm-super-nuc"), Some(&reg)).unwrap();
+        let pair = compute_commutative_pairwise_ipv4(&nuc.computer_name, &gen9.computer_name).unwrap();
+
+        let local_addrs: Vec<(&str, u8)> = nuc
+            .all_link_local_addresses
+            .iter()
+            .map(|a| (a.as_str(), 64))
+            .chain(nuc.all_ula_addresses.iter().map(|a| (a.as_str(), 128)))
+            .collect();
+        let adapter = hub_adapter(
+            19,
+            "02-00-00-0B-00-19",
+            "{a0000000-0000-4000-8000-000000000b19}",
+            &local_addrs,
+            &[],
+        );
+
+        let mut runner = RecordingRunner::new(Some(&pair.local_ipv4_address), &[]);
+        runner.fail_show = true;
+        let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
+            &runner,
+            &adapter,
+            &nuc,
+            Some("dtm-p1gen9"),
+            true,
+            false,
+            62000,
+            5,
+            true,
+            Some(&reg),
+        );
+        assert!(check_applied_actions(&actions).is_err());
+        let route_actions: Vec<&PlannedAction> =
+            actions.iter().filter(|a| a.category == "PeerIPv6ULARoute128").collect();
+        assert!(
+            route_actions.iter().all(|a| !a.already_in_desired_state && a.applied),
+            "routes must still be ensured when route table is unreadable: {route_actions:?}"
+        );
+        #[cfg(not(target_os = "windows"))]
+        {
+            let commands = runner.invocations.into_inner().unwrap();
+            assert!(
+                !commands.iter().any(|cmd| cmd.contains("route del")),
+                "Linux rollback must never delete a route when installed table was unreadable: {commands:?}"
+            );
+            assert!(
+                !rollback_log.iter().any(|entry| entry.contains("PeerIPv6ULARoute128")),
+                "Linux rollback log must not delete unknown routes: {rollback_log:?}"
+            );
+        }
+        #[cfg(target_os = "windows")]
+        let _ = rollback_log;
+    }
+
+    // Protects portable Windows/Linux IPv6 host-route table parsing and Linux replace creation semantics.
+    // Detects regressions in metric/on-link parsing on either platform and Linux marking a replace as
+    // newly created when the prior route table was unreadable (route_known_absent=false).
+    // Needs no OS state; breadcrumb: parse_windows_ipv6_host_routes, parse_linux_ipv6_host_routes, ensure_linux_ipv6_host_route.
+    #[test]
+    fn ipv6_host_route_parsers_and_linux_created_flag_enforce_metric_gateway_and_unknown_table() {
+        let win_listing = "\
+Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
+-------  --------  ---  ------------------------  ---  ------------------------
+No       Manual    5    fd00:db8:1::9/128          19  Ethernet 19
+No       Manual    256  fd00:db8:1::10/128         19  ::
+No       Manual    5    fd00:db8:1::11/128         19  fe80::1%19
+No       Manual    5    fd00:db8:1::12/128         20  Ethernet 20
+No       Manual    5    fd00:db8:1::/64            19  Ethernet 19";
+        let win = parse_windows_ipv6_host_routes(win_listing, 19);
+        assert_eq!(
+            win.get(&"fd00:db8:1::9".parse().unwrap()),
+            Some(&InstalledIpv6HostRoute {
+                metric: Some(5),
+                on_link: true
+            })
+        );
+        assert_eq!(
+            win.get(&"fd00:db8:1::10".parse().unwrap()),
+            Some(&InstalledIpv6HostRoute {
+                metric: Some(256),
+                on_link: true
+            })
+        );
+        assert_eq!(
+            win.get(&"fd00:db8:1::11".parse().unwrap()),
+            Some(&InstalledIpv6HostRoute {
+                metric: Some(5),
+                on_link: false
+            })
+        );
+        assert!(!win.contains_key(&"fd00:db8:1::12".parse().unwrap()));
+        assert!(!win.contains_key(&"fd00:db8:1::".parse().unwrap()));
+
+        let linux_listing = "\
+fd00:db8:1::9 metric 5 pref medium
+fd00:db8:1::10 proto static metric 100 pref medium
+fd00:db8:1::11 via fe80::1 metric 5 pref medium
+fe80::/64 proto kernel metric 256 pref medium";
+        let linux = parse_linux_ipv6_host_routes(linux_listing);
+        assert_eq!(
+            linux.get(&"fd00:db8:1::9".parse().unwrap()),
+            Some(&InstalledIpv6HostRoute {
+                metric: Some(5),
+                on_link: true
+            })
+        );
+        assert_eq!(
+            linux.get(&"fd00:db8:1::10".parse().unwrap()),
+            Some(&InstalledIpv6HostRoute {
+                metric: Some(100),
+                on_link: true
+            })
+        );
+        assert_eq!(
+            linux.get(&"fd00:db8:1::11".parse().unwrap()),
+            Some(&InstalledIpv6HostRoute {
+                metric: Some(5),
+                on_link: false
+            })
+        );
+        assert!(!linux.contains_key(&"fe80::".parse().unwrap()));
+
+        let runner = RecordingRunner::new(None, &[]);
+        let (ok_unknown, created_unknown, _) = ensure_linux_ipv6_host_route(&runner, "eth0", "fd00:db8:1::9", 5, false);
+        assert!(ok_unknown && !created_unknown);
+        let (ok_absent, created_absent, _) = ensure_linux_ipv6_host_route(&runner, "eth0", "fd00:db8:1::10", 5, true);
+        assert!(ok_absent && created_absent);
     }
 
     // Protects IPv4 prefix-length to dotted-decimal netmask conversion for Windows netsh.

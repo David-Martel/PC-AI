@@ -167,10 +167,14 @@ back the mutated family, and a later registration failure restores each family's
 distinct preimage in reverse order. Windows IPv4 assignment derives the
 dotted-decimal mask from the prefix length (`prefix_len_to_netmask`). Before
 planning `PeerIPv6ULARoute128`, `register` reads the interface's installed `/128`
-IPv6 routes so pre-existing peer host routes report `AlreadyInDesiredState=true`,
-skip redundant mutation, and are never deleted on rollback; if a Windows route
-apply fails both `add route` and fallback `set route`, both errors are preserved
-in the action report.
+IPv6 routes with metric and on-link status (`installed_ipv6_host_route_entries`).
+A pre-existing peer host route reports `AlreadyInDesiredState=true` and skips
+mutation only when it is already on-link with the requested metric; a
+pre-existing route with a stale metric or gateway is updated in place and still
+never deleted on rollback, and an unreadable route table on Linux is treated as
+unknown (never newly created) so rollback does not remove pre-existing routes.
+If a Windows route apply fails both `add route` and fallback `set route`, both
+errors are preserved in the action report.
 
 `src/switch.rs` tests fail-closed evaluation for:
 - Exact Linux custody `ifalias` equality (`ms01-switch:<owner>` and `ms01-usb4:<owner>`), rejecting prefix collisions (`ms01-switch:<owner>-extra`), wrong `phase`, missing displaced interfaces, or mismatched veth peer `ifindex`/`link_index`.

@@ -168,6 +168,12 @@ the units as enabled.
    tags `repo:PC-AI` and `host:<name>`, sender `pcai-link-health-<host>`).
 
 Exit codes: 0 when the severity is ok, 2 when there is something to report, 1 on an error.
+The scheduled-task registrations (`LinkHealth`, `LinkHealthSystem`) pass `-ExitZeroOnWarning`, which maps warn to
+0: Task Scheduler and fleet sweeps show a nonzero last result as a failed run, and a link that is not in sync
+(for example an expired plan awaiting regeneration) would otherwise read as `0x2` on every run while the real
+signal is already in `status.json` and on agent-bus. An error still exits 1. The systemd units keep the default and
+declare `SuccessExitStatus=2` instead. Re-run `Install-PcaiLinkHealthTrigger.ps1` to move an existing registration
+to the new arguments.
 If Windows cannot complete the initial adapter or IPv4 route inventory, the run
 exits 1 before comparing the plan or attempting recovery. The previous
 `status.json` and history remain intact. Use the saved observation's age and

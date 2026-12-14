@@ -1015,6 +1015,37 @@ Describe 'Notification fingerprint' -Tag 'Unit', 'Portable' {
     }
 }
 
+Describe 'Process exit code' -Tag 'Unit', 'Portable' {
+    # Protects: the exit-code contract. The command line keeps 0 ok / 2 warn; a scheduled task passes
+    #           -ExitZeroOnWarning so a link that is merely not in sync is not a failed task run.
+    # Detects: a scheduled task that reports 0x2 on every run, or a switch that also hides an ok/warn difference
+    #          on the command line.
+    # Needs: PowerShell only. Breadcrumb: Invoke-PcaiLinkHealth.ps1::Get-PcaiLinkHealthExitCode.
+    It 'returns <Code> for severity <Severity> with ExitZeroOnWarning=<Zero>' -ForEach @(
+        @{ Severity = 'ok'; Zero = $false; Code = 0 }, @{ Severity = 'warn'; Zero = $false; Code = 2 },
+        @{ Severity = 'ok'; Zero = $true; Code = 0 }, @{ Severity = 'warn'; Zero = $true; Code = 0 }
+    ) {
+        Get-PcaiLinkHealthExitCode -Severity $Severity -ExitZeroOnWarning:$Zero | Should -Be $Code
+    }
+    # Protects: the registrations actually pass the switch, so the contract above reaches Task Scheduler.
+    # Detects: an installer edit that drops the switch from either task, or adds it to the Apply-less user task only.
+    # Needs: synthetic task XML. Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::Get-PcaiTaskSpec.
+    It 'passes -ExitZeroOnWarning in the user and SYSTEM task arguments' {
+        $user = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth')
+        $system = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth') -SystemTask
+        foreach ($spec in $user, $system) {
+            ([xml]($spec[0].Xml -replace 'encoding="UTF-16"', '')).Task.Actions.Exec.Arguments | Should -Match '-ExitZeroOnWarning'
+        }
+    }
+    # Protects: the script's final exit goes through the helper.
+    # Detects: the helper being right while the script's final `exit` goes back to an inline severity test.
+    # Needs: the script text only (a source pin; the helper itself is covered above).
+    It 'maps the final exit through the helper' {
+        $text = Get-Content -LiteralPath (Join-Path $repoRoot 'Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1') -Raw
+        $text | Should -Match 'exit \(Get-PcaiLinkHealthExitCode -Severity \$statusObject\.severity -ExitZeroOnWarning:\$ExitZeroOnWarning\)'
+    }
+}
+
 Describe 'Trigger definitions' -Tag 'Unit', 'Portable' {
     # Protects: event coverage, least privilege and Normal scheduling for the per-user observer.
     # Detects: missing or mutating triggers, a privileged task principal or BelowNormal priority.

@@ -72,7 +72,7 @@ pcai-tb status --compact
 pcai-tb stream-preflight --compact
 pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --compact
 pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.example.json --compact
-pcai-tb discover --timeout-ms 220 --compact
+pcai-tb discover --timeout-ms 500 --compact
 pcai-tb register --peer dtm-super-nuc --compact
 pcai-tb switch --compact
 pcai-tb verify-custody --compact

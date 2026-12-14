@@ -136,8 +136,11 @@ had `Dhcp Disabled`.
 
 ## Limits
 
-- IPv4 only. IPv6 ULA host routes over link-local next hops are not planned.
-- Windows commands only: the observation schema describes Windows USB4NET adapters.
+- IPv4 only. IPv6 ULA host routes over link-local next hops are not planned, and the reference Linux transit host
+  (ms01) has IPv6 forwarding off as well; see gap G4 in [switch mode parity](switch-mode-parity.md#gaps).
+- Windows commands only: the observation schema describes Windows USB4NET adapters. A Linux transit host gets no planned
+  routes. `pcai-tb transit-profile` renders the Linux offload `.link` profile and forwarding sysctl for it, print-only
+  ([switch mode parity](switch-mode-parity.md#what-this-change-adds)); the route and forwarding plan for Linux is gap G3.
 - Routing does not change Windows Firewall. A destination's inbound rules must
   admit the remote /30 source, for example the SSH rule on a Public-profile link
   (see [peer SSH access](peer-ssh-access.md)).

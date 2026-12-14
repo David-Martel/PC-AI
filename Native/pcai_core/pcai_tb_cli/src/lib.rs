@@ -23,3 +23,4 @@ pub mod ssh_wire;
 pub mod status_record;
 pub mod stream_preflight;
 pub mod switch;
+pub mod transit_profile;

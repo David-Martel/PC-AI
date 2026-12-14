@@ -35,6 +35,7 @@ SUBCOMMANDS:
   topology-plan   Project fresh bilateral USB4 observations into separate segments; never changes networking
   stream-preflight Observe local Linux USB4STREAM surfaces without opening a stream device
   route-plan      Plan /30 addressing, host routes and transit forwarding across USB4 hops and hubs; emits commands, never applies
+  transit-profile Print the Linux offload .link profile and forwarding sysctl a USB4 transit host needs (prints only)
   switch          Inspect SFP+ switch custody, USB4 router trees, shared 10.* routes (--apply provisions routes)
   verify-custody  Enforce SFP+ switch, USB4 veth symmetry, and metric hierarchy invariants (exits non-zero on violation)
   observe         Capture non-payload switch/bridge/FDB/VLAN telemetry (--apply writes latest.json)
@@ -289,6 +290,7 @@ async fn main() -> Result<()> {
         Some("connect") => return pcai_tb::ssh_connect::run_connect(&args[1..]).await,
         Some("ssh-config") => return pcai_tb::ssh_config::run_ssh_config(&args[1..]),
         Some("ssh-known-hosts") => return pcai_tb::ssh_config::run_ssh_known_hosts(&args[1..]),
+        Some("transit-profile") => return pcai_tb::transit_profile::run(&args[1..]),
         Some("inventory") => {
             // The inventory subcommands own their exit codes (0 ok, 1 invalid, 2 usage) and their help.
             let mut stdout = std::io::stdout().lock();

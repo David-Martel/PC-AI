@@ -11,16 +11,23 @@
     visible terminal under Windows Terminal as default terminal and closing it kills the task with 0xC000013A
     (docs/scheduled-tasks/LAUNCHER.md).
 .PARAMETER Unregister
-    Remove the task instead of creating it.
+    Remove the task instead of creating it. Fails closed: the task must exist under exactly this name and still be the sweep
+    report task (its action runs Invoke-StaleArtifactSweep.ps1), its definition is saved to -BackupDir first, and the run
+    fails unless the scheduler no longer lists it afterwards. An absent task is reported as "not registered".
 .PARAMETER DefinitionOnly
     Print the planned definition as JSON and exit without touching Task Scheduler. Mutually exclusive with Unregister.
+.PARAMETER BackupDir
+    Where the existing task's definition (XML from Export-ScheduledTask) is saved, as restoration evidence, before the task is
+    replaced or removed. Re-register a saved task with: Register-ScheduledTask -TaskName <name> -Xml (Get-Content <file> -Raw).
+    Default: the stale-sweep\task-backups folder under the local application data folder.
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [switch]$Unregister,
     [switch]$DefinitionOnly,
     [string]$TaskName = 'Stale-Artifact-Sweep-Report',
-    [string]$DeployedRoot = (Join-Path $env:USERPROFILE '.local\share\pc-ai\deployed')
+    [string]$DeployedRoot = (Join-Path $env:USERPROFILE '.local\share\pc-ai\deployed'),
+    [string]$BackupDir = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'stale-sweep\task-backups')
 )
 
 if ($DefinitionOnly -and $Unregister) {
@@ -45,9 +52,44 @@ function Get-StaleSweepTaskSpec {
     [pscustomobject]@{ Execute = $PwshPath; Argument = $child }
 }
 
+function Get-SweepTaskExact {
+    # The task with exactly this name in the root folder, or $null. Get-ScheduledTask -TaskName takes wildcards, so list the
+    # folder and compare the name ourselves; a scheduler error propagates instead of reading as "absent".
+    @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -ceq $TaskName -and $_.TaskPath -eq '\' }) | Select-Object -First 1
+}
+
+function Test-SweepTaskIsOurs {
+    # Identity: some action of the task runs this tool's entry point. A same-named task that does something else is not ours.
+    param($Task)
+    foreach ($a in @($Task.Actions)) {
+        if ("$($a.Execute) $($a.Arguments)" -match 'Invoke-StaleArtifactSweep\.ps1') { return $true }
+    }
+    return $false
+}
+
+function Save-SweepTaskBackup {
+    # Restoration evidence: the exported definition, written as a new file and read back as XML before anything is changed.
+    $xml = Export-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    if (-not $xml) { throw "Export-ScheduledTask returned nothing for $TaskName; refusing to change it without a saved definition." }
+    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+    $file = Join-Path $BackupDir ('{0}-{1}.xml' -f $TaskName, [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $stream = [IO.File]::Open($file, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes([string]$xml); $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    try { [void][xml](Get-Content -LiteralPath $file -Raw) } catch { throw "Saved task definition $file does not read back as XML; refusing to change $TaskName." }
+    $file
+}
+
 if ($Unregister) {
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Write-Output "unregistered $TaskName"
+    $existing = Get-SweepTaskExact
+    if (-not $existing) { Write-Output "not registered: $TaskName"; return }
+    if (-not (Test-SweepTaskIsOurs -Task $existing)) {
+        throw "Refusing to unregister '$TaskName': a task of that name exists but is not the stale-artifact sweep task."
+    }
+    if (-not $PSCmdlet.ShouldProcess($TaskName, 'Unregister scheduled task')) { return }
+    $backup = Save-SweepTaskBackup
+    Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+    if (Get-SweepTaskExact) { throw "Unregister-ScheduledTask returned without error but '$TaskName' is still registered. Saved definition: $backup" }
+    Write-Output "unregistered $TaskName (definition saved to $backup)"
     return
 }
 
@@ -63,12 +105,31 @@ if ($DefinitionOnly) {
     return
 }
 
+# Replacement needs identity proof and a saved copy: -Force only ever applies to this tool's own task, after a backup.
+$existing = Get-SweepTaskExact
+$replace = $false
+if ($existing) {
+    if (-not (Test-SweepTaskIsOurs -Task $existing)) {
+        throw "Refusing to replace '$TaskName': a task of that name exists but is not the stale-artifact sweep task."
+    }
+    $replace = $true
+}
+
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $action = New-ScheduledTaskAction -Execute $spec.Execute -Argument $spec.Argument -WorkingDirectory $PSScriptRoot
 $trigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 4 -DaysOfWeek Sunday -At '03:30'
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew -Priority 7
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Limited
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
-    -Description 'Writes a stale-artifact report (build output, temp, optional Docker). Report only; deleting is a separate Apply run. See docs/STALE_ARTIFACT_SWEEP.md.' -Force | Out-Null
-Write-Output "registered $TaskName (S4U, every 4 weeks, Report mode only)"
+if (-not $PSCmdlet.ShouldProcess($TaskName, $(if ($replace) { 'Replace scheduled task' } else { 'Register scheduled task' }))) { return }
+$backup = $null
+if ($replace) { $backup = Save-SweepTaskBackup }
+$registerArgs = @{
+    TaskName = $TaskName; Action = $action; Trigger = $trigger; Settings = $settings; Principal = $principal; ErrorAction = 'Stop'
+    Description = 'Writes a stale-artifact report (build output, temp, optional Docker). Report only; deleting is a separate Apply run. See docs/STALE_ARTIFACT_SWEEP.md.'
+}
+if ($replace) { $registerArgs.Force = $true }
+Register-ScheduledTask @registerArgs | Out-Null
+$registered = Get-SweepTaskExact
+if (-not $registered -or -not (Test-SweepTaskIsOurs -Task $registered)) { throw "Registration of '$TaskName' returned without error but the scheduler does not list the sweep task." }
+Write-Output "registered $TaskName (S4U, every 4 weeks, Report mode only)$(if ($backup) { "; previous definition saved to $backup" })"

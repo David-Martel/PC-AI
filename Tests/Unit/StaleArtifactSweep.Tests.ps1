@@ -72,6 +72,10 @@ BeforeAll {
             if ($name -in @('SkipProcessScan', 'WhatIf')) { $parameters[$name] = $true }
             else { $parameters[$name] = $Arguments[++$index] }
         }
+        # Report mode now writes only inside -ReportDir; default it to the report's own folder unless a test sets it.
+        if ($parameters['Mode'] -eq 'Report' -and $parameters.ContainsKey('ReportPath') -and -not $parameters.ContainsKey('ReportDir')) {
+            $parameters['ReportDir'] = Split-Path -Parent $parameters['ReportPath']
+        }
         $fixture = @{
             Root = $script:Root
             EntryPoint = Join-Path $script:MachineDir 'Invoke-StaleArtifactSweep.ps1'
@@ -629,5 +633,174 @@ Describe 'Invoke-StaleArtifactSweep.ps1 policy and preview (black box)' -Skip:(-
         $res.Exit | Should -Be 0
         (Get-Content "$f\calls.log" -Raw) | Should -Be $before     # no docker command ran during Apply
         Test-Path "$r\target" | Should -BeFalse
+    }
+}
+
+Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-08 codex findings)' -Skip:(-not $script:OnWindows) {
+    # Each case below fails on the pre-hardening code and passes on the fix. Items are previewed with -WhatIf wherever the
+    # old code would otherwise delete, so a failing run never removes fixture data it should not.
+    BeforeAll {
+        function New-Junction {
+            param([string]$Link, [string]$Target)
+            cmd /c mklink /J "`"$Link`"" "`"$Target`"" | Out-Null
+            if (-not (Test-Path -LiteralPath $Link)) { throw "junction fixture failed: $Link" }
+        }
+        function Get-OneItem {
+            param([string]$Root)
+            @(Find-StaleBuildOutput -Roots $Root -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+        }
+    }
+
+    It 'refuses when the configured root itself is a junction (and the scanner reports nothing through it)' {
+        # Why: the old ancestry walk stopped strictly below the root, so a root redirected elsewhere was trusted.
+        $real = Join-Path $script:Root 'rootlink-real'; New-Item -ItemType Directory $real | Out-Null
+        $repo = New-FixtureRepo -Name 'viaroot' -IgnoreTarget -Under $real
+        $linkRoot = Join-Path $script:Root 'rootlink-link'; New-Junction -Link $linkRoot -Target $real
+        @(Find-StaleBuildOutput -Roots $linkRoot -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @()).Count | Should -Be 0
+        $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$linkRoot\viaroot\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey("$repo\target") })
+        $res = @(Remove-StaleArtifact -Items $forged -Roots $linkRoot -MinAgeDays 30 -Now $script:Now -WhatIf)
+        $res[0].Result | Should -BeLike 'refused: a reparse point*'
+        Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'refuses when an ancestor of the configured root is a junction' {
+        # Why: the root can sit behind a junction one level up; the whole chain to the drive root must be plain directories.
+        $real = Join-Path $script:Root 'ancestor-real'; New-Item -ItemType Directory "$real\area" -Force | Out-Null
+        $repo = New-FixtureRepo -Name 'viaancestor' -IgnoreTarget -Under "$real\area"
+        $hop = Join-Path $script:Root 'ancestor-hop'; New-Junction -Link $hop -Target $real
+        $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$hop\area\viaancestor\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey("$repo\target") })
+        $res = @(Remove-StaleArtifact -Items $forged -Roots "$hop\area" -MinAgeDays 30 -Now $script:Now -WhatIf)
+        $res[0].Result | Should -BeLike 'refused: a reparse point*'
+        Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'returns a refusal, not an exception, when an intermediate directory is missing' {
+        $dir = Join-Path $script:Root 'missing-mid'; New-Item -ItemType Directory $dir | Out-Null
+        $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$dir\gone\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = 'abc' })
+        $res = @(Remove-StaleArtifact -Items $forged -Roots $dir -MinAgeDays 30 -Now $script:Now -WhatIf)
+        $res[0].Result | Should -BeLike 'refused*'
+    }
+    It 'applies the same chain check to temp entries: a temp folder behind a junction is refused' {
+        # Why: Temp entries used to skip the ancestry check entirely.
+        $realTmp = Join-Path $script:Root 'tmplink-real'; New-Item -ItemType Directory $realTmp | Out-Null
+        $entry = Join-Path $realTmp 'big-old-dir'; New-Item -ItemType Directory $entry | Out-Null
+        [IO.File]::WriteAllBytes("$entry\data.bin", (New-Object byte[] (2MB))); Set-Age -Path $entry -When $script:Old
+        $linkTmp = Join-Path $script:Root 'tmplink-link'; New-Junction -Link $linkTmp -Target $realTmp
+        $forged = @([pscustomobject]@{ Category = 'Temp'; Kind = 'temp-dir'; Path = "$linkTmp\big-old-dir"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey($entry) })
+        $res = @(Remove-StaleArtifact -Items $forged -TempPaths $linkTmp -TempMinAgeDays 7 -Now $script:Now -WhatIf)
+        $res[0].Result | Should -BeLike 'refused: a reparse point*'
+        @(Find-StaleTempEntry -Paths $linkTmp -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @()).Count | Should -Be 0
+        # positive control: the same entry through the real, unredirected folder is accepted by the gate
+        $ok = @([pscustomobject]@{ Category = 'Temp'; Kind = 'temp-dir'; Path = $entry; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey($entry) })
+        (Remove-StaleArtifact -Items $ok -TempPaths $realTmp -TempMinAgeDays 7 -Now $script:Now -WhatIf)[0].Result | Should -Be 'whatif'
+    }
+
+    It 'Quarantine refuses an empty expected identity and renames nothing' {
+        # Why: an empty key used to skip both identity checks, so any path could be renamed.
+        $d = Join-Path $script:Root 'quarantine-empty'; New-Item -ItemType Directory $d | Out-Null; Set-Content "$d\f.txt" 'x'
+        [StaleSweep.Deleter]::Quarantine($d, '') | Should -BeNullOrEmpty
+        [StaleSweep.Deleter]::Quarantine($d, $null) | Should -BeNullOrEmpty
+        Test-Path "$d\f.txt" | Should -BeTrue
+        # positive control: with the right key the same directory is renamed
+        $q = [StaleSweep.Deleter]::Quarantine($d, [StaleSweep.Fs]::DirKey($d))
+        $q | Should -Not -BeNullOrEmpty
+        Test-Path -LiteralPath $d | Should -BeFalse
+    }
+    It 'DeleteTree is bound to the admitted object: a different identity deletes nothing' {
+        $d = Join-Path $script:Root 'deltree-bound'; New-Item -ItemType Directory $d | Out-Null; Set-Content "$d\f.txt" 'x'
+        $errs = New-Object 'System.Collections.Generic.List[string]'
+        [StaleSweep.Deleter]::DeleteTree($d, 'deadbeef', $errs) | Should -Be 0
+        ($errs -join ';') | Should -Match 'identity'
+        Test-Path "$d\f.txt" | Should -BeTrue
+        $errs.Clear()
+        [StaleSweep.Deleter]::DeleteTree($d, '', $errs) | Should -Be 0
+        Test-Path "$d\f.txt" | Should -BeTrue
+        # positive control
+        [void][StaleSweep.Deleter]::DeleteTree($d, [StaleSweep.Fs]::DirKey($d), $errs)
+        Test-Path -LiteralPath $d | Should -BeFalse
+    }
+    It 'keeps a hardlinked top-level temp file that has another name and reports partial' {
+        # Why: the top-level file branch skipped the hardlink check that nested files get.
+        $t = Join-Path $script:Root 'tmp-hardlink'; New-Item -ItemType Directory $t | Out-Null
+        $a = Join-Path $t 'old-a.dmp'; $b = Join-Path $t 'old-b.dmp'
+        [IO.File]::WriteAllBytes($a, (New-Object byte[] (2MB))); cmd /c mklink /H "`"$b`"" "`"$a`"" | Out-Null
+        foreach ($f in $a, $b) { (Get-Item $f).LastWriteTimeUtc = $script:Old }
+        $solo = Join-Path $t 'old-solo.dmp'; [IO.File]::WriteAllBytes($solo, (New-Object byte[] (2MB))); (Get-Item $solo).LastWriteTimeUtc = $script:Old
+        $items = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' -and $_.Path -like '*old-a.dmp' })
+        $items.Count | Should -Be 1
+        $res = @(Remove-StaleArtifact -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
+        $res[0].Result | Should -BeLike 'partial*hardlink*'
+        Test-Path $a | Should -BeTrue
+        Test-Path $b | Should -BeTrue
+        # positive control: an unlinked old dump in the same folder is deleted by the same code
+        $soloItem = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Path -like '*old-solo.dmp' })
+        (Remove-StaleArtifact -Items $soloItem -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)[0].Result | Should -Be 'deleted'
+        Test-Path $solo | Should -BeFalse
+    }
+    It 'preserves a read-only file inside the tree instead of clearing the attribute' {
+        # Why: clearing READONLY overrides a protection nobody asked the sweeper to override; it must keep the file and say so.
+        $r = New-FixtureRepo -Name 'readonly-inside' -IgnoreTarget
+        $ro = Join-Path $r 'target\debug\protected.bin'
+        [IO.File]::WriteAllBytes($ro, (New-Object byte[] 4096)); (Get-Item $ro).IsReadOnly = $true
+        Set-Age -Path $r -When $script:Old
+        $items = Get-OneItem $r
+        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
+        try {
+            $res[0].Result | Should -BeLike 'partial*read-only*'
+            Test-Path $ro | Should -BeTrue
+            (Get-Item $ro).IsReadOnly | Should -BeTrue
+            Test-Path "$r\target\debug\big.bin" | Should -BeFalse   # positive control: the plain file went
+        } finally { (Get-Item $ro -ErrorAction SilentlyContinue).IsReadOnly = $false }
+    }
+    It 'preserves a read-only top-level temp file' {
+        $t = Join-Path $script:Root 'tmp-readonly'; New-Item -ItemType Directory $t | Out-Null
+        $f = Join-Path $t 'locked.dmp'; [IO.File]::WriteAllBytes($f, (New-Object byte[] (2MB))); (Get-Item $f).LastWriteTimeUtc = $script:Old; (Get-Item $f).IsReadOnly = $true
+        $items = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+        $items.Count | Should -Be 1
+        $res = @(Remove-StaleArtifact -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
+        try {
+            $res[0].Result | Should -BeLike 'partial*read-only*'
+            Test-Path $f | Should -BeTrue
+        } finally { (Get-Item $f -ErrorAction SilentlyContinue).IsReadOnly = $false }
+    }
+}
+
+Describe 'Invoke-StaleArtifactSweep.ps1 report destination (black box)' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        $script:BB3 = Join-Path $script:Root 'bb3'; New-Item -ItemType Directory $script:BB3 | Out-Null
+        $script:Fx = New-FixtureRepo -Name 'dest-fixture' -IgnoreTarget -Under $script:BB3
+    }
+    It 'refuses a -ReportPath outside -ReportDir and writes nothing' {
+        # Why: an arbitrary -ReportPath let Report mode overwrite any file the account can write.
+        $dir = Join-Path $script:Root 'dest-dir'; $outside = Join-Path $script:Root 'dest-outside.json'
+        $res = Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:Fx, '-Category', 'BuildOutput', '-ReportDir', $dir, '-ReportPath', $outside, '-SkipProcessScan')
+        $res.Exit | Should -Be 2 -Because $res.Out
+        Test-Path -LiteralPath $outside | Should -BeFalse
+    }
+    It 'never overwrites an existing file: the report is created new or the run is refused' {
+        $dir = Join-Path $script:Root 'dest-exist'; New-Item -ItemType Directory $dir | Out-Null
+        $victim = Join-Path $dir 'precious.json'; Set-Content $victim 'precious'
+        $res = Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:Fx, '-Category', 'BuildOutput', '-ReportDir', $dir, '-ReportPath', $victim, '-SkipProcessScan')
+        $res.Exit | Should -Be 2 -Because $res.Out
+        (Get-Content $victim -Raw).Trim() | Should -Be 'precious'
+        # positive control: a fresh name in the same directory is written
+        $fresh = Join-Path $dir 'fresh.json'
+        (Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:Fx, '-Category', 'BuildOutput', '-ReportDir', $dir, '-ReportPath', $fresh, '-SkipProcessScan')).Exit | Should -Be 0
+        Test-Path $fresh | Should -BeTrue
+    }
+    It 'refuses a report directory that is behind a junction' {
+        $realDir = Join-Path $script:Root 'dest-real'; New-Item -ItemType Directory $realDir | Out-Null
+        $hop = Join-Path $script:Root 'dest-hop'; cmd /c mklink /J "`"$hop`"" "`"$realDir`"" | Out-Null
+        $res = Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:Fx, '-Category', 'BuildOutput', '-ReportDir', "$hop\reports", '-ReportPath', "$hop\reports\r.json", '-SkipProcessScan')
+        $res.Exit | Should -Be 2 -Because $res.Out
+        @(Get-ChildItem $realDir -Recurse -Force).Count | Should -Be 0
+    }
+    It 'refuses an Apply log directory that is behind a junction and creates nothing through it' {
+        $rp = Join-Path $script:Root 'dest-apply-report.json'
+        (Invoke-Sweep @('-Mode', 'Report', '-Roots', $script:Fx, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')).Exit | Should -Be 0
+        $realLogs = Join-Path $script:Root 'dest-apply-real'; New-Item -ItemType Directory $realLogs | Out-Null
+        $hop = Join-Path $script:Root 'dest-apply-hop'; cmd /c mklink /J "`"$hop`"" "`"$realLogs`"" | Out-Null
+        $res = Invoke-Sweep @('-Mode', 'Apply', '-Roots', $script:Fx, '-ReportPath', $rp, '-ReportDir', "$hop\logs")
+        $res.Exit | Should -Be 2 -Because $res.Out
+        @(Get-ChildItem $realLogs -Recurse -Force).Count | Should -Be 0
+        Test-Path "$script:Fx\target\debug\big.bin" | Should -BeTrue
     }
 }

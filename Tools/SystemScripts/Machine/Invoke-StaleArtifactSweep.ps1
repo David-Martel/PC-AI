@@ -5,7 +5,8 @@
     Two modes, so that nothing is deleted that a person has not been shown first:
 
       Report (default)  Scans, classifies and writes a JSON report. Deletes nothing. This is what the monthly task runs.
-                        With -WhatIf it scans and prints but writes no file at all.
+                        The report is a NEW file inside -ReportDir (never an overwrite, never behind a junction or
+                        symlink). With -WhatIf it scans and prints but writes no file at all.
       Apply             Reads a report written by Report mode (-ReportPath, required, at most -MaxReportAgeDays old, from this
                         host) and removes only the items that report marks 'regenerable' AND that still pass every check
                         against the policy given on THIS command line. The report is a proposal, not authority: it cannot
@@ -35,7 +36,8 @@
     Allowed scan roots. Defaults to those of C:\codedev, ~\projects, ~\dev, T:\projects, C:\dev that exist. In Apply this is the
     fixed allowed set. Cloud-synced roots (OneDrive, Dropbox, Google Drive) are refused.
 .PARAMETER ReportPath
-    Report mode: where to write the report (default: a new file in -ReportDir). Apply mode: the report to apply.
+    Report mode: where to write the report (default: a new file in -ReportDir); it must lie inside -ReportDir and must not
+    exist yet. Apply mode: the report to apply (read only).
 .PARAMETER SkipProcessScan
     Report-only test switch. Omit running process command lines from classification.
 .EXAMPLE
@@ -83,6 +85,20 @@ function Get-SweepTempPath {
         (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')) | Where-Object { $_ }
 }
 
+function Test-SweepDestinationDirectory {
+    # A directory the tool may write to: the nearest directory that exists, and every ancestor of it, is a plain directory
+    # (no junction or symlink), so a report or log cannot be redirected to a place the operator did not name.
+    param([string]$Dir)
+    try { $cur = [IO.Path]::GetFullPath($Dir).TrimEnd('\') } catch { return $false }
+    while ($cur -and -not (Test-Path -LiteralPath $cur)) {
+        $parent = Split-Path -Parent $cur
+        if (-not $parent -or $parent -eq $cur) { return $false }
+        $cur = $parent
+    }
+    if (-not $cur) { return $false }
+    Test-SweepPathChain -Path $cur
+}
+
 function Write-SweepSummary {
     param($Items)
     $Items | Group-Object Category, Class | Sort-Object Name | ForEach-Object {
@@ -91,6 +107,21 @@ function Write-SweepSummary {
 }
 
 if ($Mode -eq 'Report') {
+    # Decide the destination before scanning: a refused destination must cost nothing. The report is always a NEW file inside
+    # -ReportDir, behind no junction or symlink; it never overwrites a file that already exists.
+    if (-not $ReportPath) { $ReportPath = Join-Path $ReportDir ('report-{0}-{1}.json' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+    $reportFull = [IO.Path]::GetFullPath($ReportPath)
+    $reportDirFull = [IO.Path]::GetFullPath($ReportDir).TrimEnd('\')
+    if (-not $reportFull.StartsWith($reportDirFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Error "-ReportPath must be inside -ReportDir ($reportDirFull). Reports are only written there." -ErrorAction Continue; exit 2
+    }
+    if (-not (Test-SweepDestinationDirectory -Dir (Split-Path -Parent $reportFull))) {
+        Write-Error "Refusing to write the report: a reparse point lies on the path of $reportDirFull." -ErrorAction Continue; exit 2
+    }
+    if (Test-Path -LiteralPath $reportFull) {
+        Write-Error "Refusing to overwrite the existing path $reportFull. Reports are created new." -ErrorAction Continue; exit 2
+    }
+    $ReportPath = $reportFull
     $procArgs = @{}
     if ($SkipProcessScan) { $procArgs.ProcessCommandLine = @() }
     if (-not $Roots) { $Roots = @(Get-DefaultSweepRoot) }
@@ -113,12 +144,21 @@ if ($Mode -eq 'Report') {
         items = @($items | Sort-Object ReclaimGB -Descending)
     }
     Write-SweepSummary -Items $items
-    if (-not $ReportPath) { $ReportPath = Join-Path $ReportDir ('report-{0}-{1}.json' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8)) }
     # The only write in Report mode. -WhatIf (or a declined -Confirm) skips it, so a preview leaves no trace at all.
     if ($PSCmdlet.ShouldProcess($ReportPath, 'Write report')) {
         $parent = Split-Path -Parent $ReportPath
         if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-        [IO.File]::WriteAllText($ReportPath, ($report | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+        if (-not (Test-SweepPathChain -Path $parent)) { Write-Error "Refusing to write the report: a reparse point lies on the path of $parent." -ErrorAction Continue; exit 2 }
+        try {
+            # CreateNew fails if anything (file, link, dangling link) already exists at the path, so nothing is overwritten.
+            $stream = [IO.File]::Open($ReportPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        } catch [IO.IOException] {
+            Write-Error "Refusing to overwrite $ReportPath ($($_.Exception.Message))." -ErrorAction Continue; exit 2
+        }
+        try {
+            $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($report | ConvertTo-Json -Depth 6))
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally { $stream.Dispose() }
         Write-Output ("report: {0}" -f $ReportPath)
     }
     Write-Output ("regenerable: {0:N2} GB in {1} items (nothing deleted)" -f $report.totals.regenerableGB, $regen.Count)
@@ -137,9 +177,11 @@ if ($rep.host -ne $env:COMPUTERNAME) { Write-Error "Report was written on $($rep
 if (-not $Roots) { $Roots = @(Get-DefaultSweepRoot) }
 $tempPaths = @(Get-SweepTempPath)
 if ($Category -contains 'Docker') { Write-Warning 'Docker is report-only: Apply does not change Docker.' }
+# Nothing is created here. The module creates the log directory when it writes the first log row, after that write is
+# confirmed (-WhatIf and a declined -Confirm skip it), so a run with nothing eligible leaves no trace.
 $logPath = $null
 if (-not $WhatIfPreference) {
-    New-Item -ItemType Directory -Path $ReportDir -Force -Confirm:$false | Out-Null
+    if (-not (Test-SweepDestinationDirectory -Dir $ReportDir)) { Write-Error "Refusing to write the Apply log: a reparse point lies on the path of $ReportDir." -ErrorAction Continue; exit 2 }
     $logPath = Join-Path $ReportDir ('apply-{0}-{1}.jsonl' -f $env:COMPUTERNAME, [guid]::NewGuid().ToString('N').Substring(0, 8))
 }
 $todo = @($rep.items | Where-Object { $_.Class -eq 'regenerable' -and $_.Category -in $Category -and $_.Category -in @('BuildOutput', 'Temp') })
@@ -151,7 +193,7 @@ if ($todo.Count -gt 0) {
     if ($logPath) { $removeArgs.LogPath = $logPath }
     foreach ($r in (Remove-StaleArtifact @removeArgs)) { $results.Add($r) }
 }
-$freed = ($results | Measure-Object FreedGB -Sum).Sum
+$freed = 0.0; foreach ($r in $results) { $freed += $r.FreedGB }   # Measure-Object has no Sum on an empty list under StrictMode
 $bad = @($results | Where-Object { $_.Result -like 'partial*' -or $_.Result -like 'refused*' })
 $results | Group-Object Result | ForEach-Object { '{0,-60} n={1,5} freedGB={2,8:N2}' -f $_.Name, $_.Count, ($_.Group | Measure-Object FreedGB -Sum).Sum }
 Write-Output ("freed: {0:N2} GB; log: {1}" -f $freed, $(if ($logPath) { $logPath } else { '(none, -WhatIf)' }))

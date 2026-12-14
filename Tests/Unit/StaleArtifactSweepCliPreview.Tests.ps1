@@ -17,7 +17,9 @@ function Remove-StaleArtifact {
         [pscustomobject]@{ Result = $outcome; FreedGB = 0 }
     }
 }
-Export-ModuleMember -Function Remove-StaleArtifact
+# The real module also exports its path-chain check, which the CLI uses for the log destination; the fixture accepts any path.
+function Test-SweepPathChain { param([string]$Path) $true }
+Export-ModuleMember -Function Remove-StaleArtifact, Test-SweepPathChain
 '@ | Set-Content -LiteralPath (Join-Path $TestDrive 'StaleArtifactSweep.psm1')
 
         $script:plan = Join-Path $TestDrive 'report.json'
@@ -61,6 +63,27 @@ Export-ModuleMember -Function Remove-StaleArtifact
         $apply = Invoke-FixtureSweep -ReportDirectory (Join-Path $TestDrive 'ordinary-logs')
         $apply.ExitCode | Should -Be 0
         $apply.Output | Should -Match '(?m)^would-mutate\s+n=\s*1\b'
+    }
+
+    # Protects: Apply makes no filesystem write before there is something to confirm.
+    # Detects: the CLI creating the log directory unconditionally (with Confirm forced off) before any item is considered.
+    # Needs: a child pwsh, a TestDrive report with no eligible item and the non-mutating module fixture.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-StaleArtifactSweep.ps1
+    It 'creates no log directory when the report holds nothing eligible' {
+        $noneReport = Join-Path $TestDrive 'none.json'
+        @{
+            schema = 'pcai.stale-sweep/1'; generatedUtc = [datetime]::UtcNow.ToString('o'); host = $env:COMPUTERNAME
+            items = @(@{ Class = 'protected'; Category = 'BuildOutput'; Path = (Join-Path $TestDrive 'kept') })
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $noneReport
+        $logs = Join-Path $TestDrive 'never-made-logs'
+        $previous = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $TestDrive
+            $out = & $script:exe -NoProfile -NonInteractive -File $script:entrypoint -Mode Apply -Roots $TestDrive -ReportPath $noneReport -ReportDir $logs 2>&1 | Out-String
+            $code = $LASTEXITCODE
+        } finally { $env:LOCALAPPDATA = $previous }
+        $code | Should -Be 0 -Because $out
+        Test-Path -LiteralPath $logs | Should -BeFalse
     }
 
     # Protects: an explicit operator request to confirm each Apply action.

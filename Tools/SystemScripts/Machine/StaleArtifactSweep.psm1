@@ -201,6 +201,8 @@ namespace StaleSweep
                 string p = Fs.Prefix(root.TrimEnd('\\'));
                 Ent e;
                 if (!Fs.Stat(p, out e) || !e.IsDir) { r.Errors.Add(root + " (missing)"); continue; }
+                // A root that is itself a junction or symlink redirects every path below it: nothing under it is trusted.
+                if (e.IsReparse) { r.Skipped.Add(root + " (reparse root)"); continue; }
                 if (e.IsCloud) { r.Skipped.Add(root + " (cloud placeholder root)"); continue; }
                 Walk(p, 0, maxDepth, r);
             }
@@ -352,38 +354,48 @@ namespace StaleSweep
     {
         const uint READONLY = 0x1, SYSTEM = 0x4;
         // Rename first: NTFS refuses to rename a directory with an open file inside, so an in-use tree is skipped whole.
-        // expectedKey (file ID of the directory the report named) binds the rename to that exact object: if the path now
-        // names something else, or is a reparse point, nothing is renamed.
+        // expectedKey (file ID of the object the report named) binds the rename to that exact object. It is REQUIRED: an empty
+        // key means the caller never proved what it is deleting, so nothing is renamed. If the path now names something else,
+        // or is a reparse point, nothing is renamed.
         public static string Quarantine(string path, string expectedKey)
         {
+            if (string.IsNullOrEmpty(expectedKey)) return null;
             string p = Fs.Prefix(path.TrimEnd('\\'));
             Ent e;
             if (!Fs.Stat(p, out e) || e.IsReparse) return null;
-            if (!string.IsNullOrEmpty(expectedKey) && Fs.DirKey(path) != expectedKey) return null;
+            if (Fs.DirKey(path) != expectedKey) return null;
             string dst = p + ".sweep-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             if (!Native.MoveFileW(p, dst)) return null;
             // A rename keeps the file ID. If it differs the object changed between the check and the rename: put it back.
-            if (!string.IsNullOrEmpty(expectedKey) && Fs.DirKey(dst) != expectedKey) { Native.MoveFileW(dst, p); return null; }
+            if (Fs.DirKey(dst) != expectedKey) { Native.MoveFileW(dst, p); return null; }
             return dst;
         }
         public static void Restore(string quarantined, string original)
         {
             Native.MoveFileW(quarantined, Fs.Prefix(original.TrimEnd('\\')));
         }
-        sealed class FileRec { public string Path; public Ent E; public ulong Id; public uint Links; }
-        // Deletes the tree, but keeps (and reports) anything that is not plainly regenerable: a file or folder with the SYSTEM
-        // attribute, and a hardlinked file that has a name outside the tree. Only the read-only bit is cleared. A junction or
-        // symlink is removed as a link and never followed.
-        public static long DeleteTree(string quarantined, List<string> errors)
+        sealed class FileRec { public string Path; public Ent E; public ulong Id; public uint Links; public bool IdKnown; }
+        // Deletes the tree the report named, and nothing it cannot prove is plainly regenerable. Kept and reported, never
+        // overridden: an entry with the SYSTEM or READ-ONLY attribute (no attribute is cleared), a hardlinked file that has a
+        // name outside the tree (also at the top level), and a file whose identity cannot be read. The tree must still be the
+        // object identified by expectedKey (the rename preserves it) and every directory must still be a plain directory
+        // immediately before files are removed, so a swap to a junction after listing aborts the delete. A junction or symlink
+        // found in the listing is removed as a link and never followed.
+        public static long DeleteTree(string quarantined, string expectedKey, List<string> errors)
         {
             long freed = 0;
+            if (string.IsNullOrEmpty(expectedKey) || Fs.DirKey(quarantined) != expectedKey)
+            { errors.Add(Fs.Clean(quarantined) + " (identity does not match the admitted object; nothing deleted)"); return 0; }
             Ent self;
             if (!Fs.Stat(quarantined, out self)) { errors.Add(Fs.Clean(quarantined) + " (missing)"); return 0; }
             if (self.IsReparse) { errors.Add(Fs.Clean(quarantined) + " (is a reparse point; kept)"); return 0; }
             if ((self.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(quarantined) + " (system attribute; kept)"); return 0; }
             if (!self.IsDir)
             {
-                if ((self.Attr & READONLY) != 0) Native.SetFileAttributesW(quarantined, self.Attr & ~READONLY);
+                if ((self.Attr & READONLY) != 0) { errors.Add(Fs.Clean(quarantined) + " (read-only; kept)"); return 0; }
+                uint tl; ulong tid;
+                if (!Fs.FileId(quarantined, out tl, out tid)) { errors.Add(Fs.Clean(quarantined) + " (identity unreadable; kept)"); return 0; }
+                if (tl > 1) { errors.Add(Fs.Clean(quarantined) + " (hardlink with a name outside the tree; kept)"); return 0; }
                 if (Native.DeleteFileW(quarantined)) return self.Size;
                 errors.Add(Fs.Clean(quarantined) + " (win32 " + Marshal.GetLastWin32Error() + ")");
                 return 0;
@@ -400,12 +412,20 @@ namespace StaleSweep
                     if (e.IsDir) { st.Push(p); continue; }
                     FileRec f = new FileRec(); f.Path = p; f.E = e;
                     uint nl; ulong id;
-                    if (Fs.FileId(p, out nl, out id) && nl > 1) { f.Id = id; f.Links = nl; }
+                    // Unknown identity fails closed: the file is kept, not deleted on a guess that it has one name.
+                    if (Fs.FileId(p, out nl, out id)) { f.IdKnown = true; f.Id = id; f.Links = nl; }
                     files.Add(f);
                 }
             }
+            // Traversal check: every directory seen must still be a plain directory, or the listing no longer describes the disk.
+            foreach (string d in dirs)
+            {
+                Ent de;
+                if (!Fs.Stat(d, out de) || !de.IsDir || de.IsReparse)
+                { errors.Add(Fs.Clean(d) + " (changed while listing; nothing deleted)"); return 0; }
+            }
             Dictionary<ulong, int> inside = new Dictionary<ulong, int>();
-            foreach (FileRec f in files) if (f.Links > 1) { int c; inside.TryGetValue(f.Id, out c); inside[f.Id] = c + 1; }
+            foreach (FileRec f in files) if (f.IdKnown && f.Links > 1) { int c; inside.TryGetValue(f.Id, out c); inside[f.Id] = c + 1; }
             foreach (KeyValuePair<string, Ent> l in links)
             {
                 // The link object itself, never its target.
@@ -414,9 +434,12 @@ namespace StaleSweep
             }
             foreach (FileRec f in files)
             {
+                if (!f.IdKnown) { errors.Add(Fs.Clean(f.Path) + " (identity unreadable; kept)"); continue; }
                 if ((f.E.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(f.Path) + " (system attribute; kept)"); continue; }
+                if ((f.E.Attr & READONLY) != 0) { errors.Add(Fs.Clean(f.Path) + " (read-only; kept)"); continue; }
                 if (f.Links > 1 && inside[f.Id] < f.Links) { errors.Add(Fs.Clean(f.Path) + " (hardlink with a name outside the tree; kept)"); continue; }
-                if ((f.E.Attr & READONLY) != 0) Native.SetFileAttributesW(f.Path, f.E.Attr & ~READONLY);
+                Ent now;
+                if (!Fs.Stat(f.Path, out now) || now.IsDir || now.IsReparse) { errors.Add(Fs.Clean(f.Path) + " (changed since listing; kept)"); continue; }
                 if (Native.DeleteFileW(f.Path)) freed += f.E.Size; else errors.Add(Fs.Clean(f.Path) + " (win32 " + Marshal.GetLastWin32Error() + ")");
             }
             for (int i = dirs.Count - 1; i >= 0; i--)
@@ -425,7 +448,7 @@ namespace StaleSweep
                 if (Fs.Stat(dirs[i], out de))
                 {
                     if ((de.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(dirs[i]) + " (system attribute; kept)"); continue; }
-                    if ((de.Attr & READONLY) != 0) Native.SetFileAttributesW(dirs[i], de.Attr & ~READONLY);
+                    if ((de.Attr & READONLY) != 0) { errors.Add(Fs.Clean(dirs[i]) + " (read-only; kept)"); continue; }
                 }
                 if (!Native.RemoveDirectoryW(dirs[i])) errors.Add(Fs.Clean(dirs[i]) + " (rmdir win32 " + Marshal.GetLastWin32Error() + ")");
             }
@@ -525,7 +548,12 @@ function Find-StaleBuildOutput {
     )
     Initialize-SweepNative
     foreach ($r in $Roots) { if ($r -match 'OneDrive|Dropbox|Google ?Drive') { throw "Refusing cloud-synced root: $r" } }
-    $scan = [StaleSweep.Scanner]::Scan([string[]]$Roots, $MaxDepth)
+    $plainRoots = @($Roots | Where-Object {
+            $ok = Test-SweepPathChain -Path $_
+            if (-not $ok) { Write-Warning "Skipping root with a reparse point on its path, or that is missing: $_" }
+            $ok
+        })
+    $scan = [StaleSweep.Scanner]::Scan([string[]]$plainRoots, $MaxDepth)
     $cut = $Now.AddDays(-$MinAgeDays)
     $repos = @{}
     foreach ($rp in $scan.Repos) { $repos[$rp.Path] = $rp }
@@ -615,24 +643,35 @@ function Test-SweepUnderRoot {
     return $false
 }
 
+function Test-SweepPathChain {
+    # True only when Path and every ancestor up to the drive root exist and none is a reparse point (junction or symlink).
+    # Fails closed: an unreadable or missing component is not "fine", it is a reason to refuse.
+    param([string]$Path)
+    try { $cur = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/') } catch { return $false }
+    while ($cur) {
+        try { $attr = [int][IO.File]::GetAttributes($cur) } catch { return $false }
+        if (($attr -band 0x400) -ne 0) { return $false }
+        $parent = Split-Path -Parent $cur
+        if (-not $parent -or $parent -eq $cur) { break }
+        $cur = $parent.TrimEnd('\', '/')
+        if ($cur -match '^[A-Za-z]:$') { $cur += '\' }
+    }
+    return $true
+}
+
 function Test-SweepAncestry {
-    # No directory between the allowed root and the item may be a reparse point, or the item could live somewhere else.
+    # The item must lie strictly under one of Roots, and the item's parent, every directory between it and the root, the root
+    # itself and every ancestor of the root must be a plain directory. Any reparse point or missing component means the item
+    # could live somewhere other than where its path says.
     param([string]$Path, [string[]]$Roots)
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     foreach ($r in $Roots) {
         $rf = [IO.Path]::GetFullPath($r).TrimEnd('\')
         if (-not $full.StartsWith($rf + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
-        $cur = Split-Path -Parent $full
-        while ($cur -and $cur.Length -gt $rf.Length) {
-            $a = [int](Get-Item -LiteralPath $cur -Force -ErrorAction Stop).Attributes
-            if (($a -band 0x400) -ne 0) { return $false }
-            $cur = Split-Path -Parent $cur
-        }
-        return $true
+        return (Test-SweepPathChain -Path (Split-Path -Parent $full))
     }
     return $false
 }
-
 function Remove-StaleArtifact {
     <#
     .SYNOPSIS
@@ -690,7 +729,7 @@ function Remove-StaleArtifact {
         }
         if (-not $processInventoryAvailable) { $row.Result = 'refused: running process inventory unavailable' }
         elseif (-not $locationOk) { $row.Result = 'refused: outside the allowed roots' }
-        elseif (-not $isTemp -and -not (Test-SweepAncestry -Path $it.Path -Roots $Roots)) { $row.Result = 'refused: a reparse point lies between the root and the item' }
+        elseif (-not (Test-SweepAncestry -Path $it.Path -Roots $(if ($isTemp) { $TempPaths } else { $Roots }))) { $row.Result = 'refused: a reparse point or missing directory lies on the path from the drive root to the item' }
         elseif (-not $cur) { $row.Result = 'skipped: no longer a candidate' }
         elseif ($cur.Class -ne 'regenerable') { $row.Result = "skipped: class is now $($cur.Class)" }
         elseif (Test-SweepProcessMention -Path $processPath -CommandLines $processCommandLines) { $row.Result = 'skipped: class is now active' }
@@ -703,7 +742,7 @@ function Remove-StaleArtifact {
             if (-not $q) { $row.Result = 'skipped: rename refused (in use, reparse point or identity changed)' }
             else {
                 $errs = New-Object 'System.Collections.Generic.List[string]'
-                $freed = [StaleSweep.Deleter]::DeleteTree($q, $errs)
+                $freed = [StaleSweep.Deleter]::DeleteTree($q, $cur.DirKey, $errs)
                 $row.FreedGB = [math]::Round($freed / 1GB, 3)
                 if ($errs.Count -gt 0 -and (Test-Path -LiteralPath $q)) {
                     # What was kept stays at its original path, so a later run finds it instead of a stray .sweep- folder.
@@ -713,7 +752,11 @@ function Remove-StaleArtifact {
             }
         }
         $obj = [pscustomobject]$row
-        if ($LogPath -and -not $WhatIfPreference -and $row.Result -ne 'whatif') {
+        # The log directory is created here, at the first row that is written, and only when the caller confirms the write
+        # (-WhatIf and a declined -Confirm skip it). Nothing is created ahead of the first item.
+        if ($LogPath -and $row.Result -ne 'whatif' -and $PSCmdlet.ShouldProcess($LogPath, 'Append log row')) {
+            $logDir = Split-Path -Parent $LogPath
+            if ($logDir -and -not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force -Confirm:$false | Out-Null }
             ($obj | ConvertTo-Json -Compress) | Add-Content -LiteralPath $LogPath -Encoding UTF8 -Confirm:$false
         }
         $obj
@@ -746,6 +789,7 @@ function Find-StaleTempEntry {
     else { try { $cmdlines = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "$($_.CommandLine) $($_.ExecutablePath)" }) } catch { } }
     foreach ($base in $Paths) {
         if (-not $base -or -not (Test-Path -LiteralPath $base -PathType Container)) { continue }
+        if (-not (Test-SweepPathChain -Path $base)) { Write-Warning "Skipping temp folder with a reparse point on its path: $base"; continue }
         foreach ($e in (Get-ChildItem -LiteralPath $base -Force -ErrorAction SilentlyContinue)) {
             $attr = [int]$e.Attributes
             $isLink = ($attr -band 0x400) -ne 0
@@ -805,4 +849,4 @@ function Get-StaleDockerPlan {
     [pscustomobject]$plan
 }
 
-Export-ModuleMember -Function Find-StaleBuildOutput, Find-StaleTempEntry, Remove-StaleArtifact, Get-StaleDockerPlan, Initialize-SweepNative, Invoke-SweepGit
+Export-ModuleMember -Function Find-StaleBuildOutput, Find-StaleTempEntry, Remove-StaleArtifact, Get-StaleDockerPlan, Initialize-SweepNative, Invoke-SweepGit, Test-SweepPathChain

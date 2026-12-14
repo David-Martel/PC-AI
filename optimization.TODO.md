@@ -50,10 +50,14 @@ baseline for this loaded session.
       logical cores; Defender, System, desktop and WMI also contributed.
 - [ ] Review runner/client startup cadence with owners after their jobs finish; preserve
       active usability, Clarius and fleet deployment workloads.
-- [ ] Reconcile GitOps monitor routing and duplicate launches: its default BusUrl still
+- [x] Reconcile GitOps monitor routing and duplicate launches: its default BusUrl still
       targets localhost:8400 rather than the configured fleet authority, and the launcher
       starts a detached worker per push. Review bounded publication and per-repo reuse
       before changing shared monitoring behavior; no measured gain is established.
+      Done (verified 2026-12-14 on main a4f510e3): Invoke-GitOpsMonitors.ps1 posts through the
+      agent-bus client and its configured server_urls, refuses -BusUrl, and holds a per-checkout
+      mutex lease (Local\PC_AI_GitOps_<key>) so a push cannot start a second worker; the README
+      line that still named localhost:8400 is corrected in the same PR.
 - [ ] Benchmark cold/login and steady-state resource use after validated fixes in a
       comparable workload window; do not label uncontrolled timings as speedup evidence.
 

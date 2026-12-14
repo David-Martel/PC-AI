@@ -69,7 +69,7 @@ git -c commit.gpgsign=true -c gpg.format=ssh `
 |---|---|
 | `Watch-WorkflowHealth.ps1` | Detect silent CI failures: `startup_failure` (billing/permissions), failures, disabled workflows, Actions-minutes exhaustion → `Reports/gitops/workflow-health-*.json` |
 | `Get-UpstreamReviews.ps1` | Collect Dependabot and code-scanning alerts plus Copilot, Gemini, and other bot reviews in `Reports/gitops/upstream-reviews-*.json` |
-| `Invoke-GitOpsMonitors.ps1` | Runs both, writes a combined snapshot, best-effort posts to the agent-bus (`localhost:8400`). Launched **detached** from the hook so it never blocks. |
+| `Invoke-GitOpsMonitors.ps1` | Runs both and writes a combined snapshot. When either finds a problem it posts the snapshot through the `agent-bus` client (`~/bin/agent-bus.exe`, else the one on `PATH`), which routes to the hub named by the client's configured `server_urls`; the old `-BusUrl` override is refused. A per-checkout mutex lets one worker run at a time, so repeated pushes do not stack workers. Launched **detached** from the hook so it never blocks. |
 | `Install-GitOpsHooks.ps1` | Installs a non-blocking `pre-push` hook for non-lefthook repos; prints the lefthook snippet otherwise. |
 
 Wired into PC_AI via `lefthook.yml` `pre-push` (fires `Invoke-GitOpsMonitors.ps1` detached). Git has no

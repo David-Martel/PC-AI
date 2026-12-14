@@ -94,9 +94,9 @@ or NVFP4 (4-bit tensor cores on Blackwell). These need custom CUTLASS kernels.
 - [x] RmsNorm dtype fix (weight must match input: BF16 on CUDA)
 - [x] KV cache dtype fix (use working_dtype for quantized backend)
 - [x] F32 output fix (forward_hidden returns F32 for gen_head/lm_head)
-- [ ] **VQ decode stage fails after token generation** — tokens generate at ~41 tok/s but
+- [x] **VQ decode stage fails after token generation** — tokens generate at ~41 tok/s but
       decode_image_tokens fails. Need to investigate VQ codebook interaction with quantized
-      hidden states.
+      hidden states. — done: f6301339 (2026-03-27) fixed the GGUF VQ decode dtype mismatch in non-LLM weights (verified 2026-12-14)
 - [ ] Benchmark Q4_K_M end-to-end once VQ decode is fixed
 
 ### Phase 6: Build Acceleration — COMPLETE
@@ -110,15 +110,15 @@ or NVFP4 (4-bit tensor cores on Blackwell). These need custom CUTLASS kernels.
 Priority (no training required):
 - [x] Self-speculative decoding — IMPLEMENTED but slower for 1B (24 tok/s vs 36)
 - [ ] Jacobi/SJD decoding — 1.5-2x for 7B model
-- [ ] CUDA Graphs — 20-30% kernel launch overhead elimination
+- [ ] CUDA Graphs — 20-30% kernel launch overhead elimination — duplicate of CLAUDE.TODO.md:87
 
 ### Phase 8: Cross-Codebase Propagation — PARTIAL
 - [x] FunctionGemma: removed dead streaming/block_len fields
 - [x] FunctionGemma: to_vec1 replaces to_scalar
-- [ ] FunctionGemma: ring buffer KV cache (uses Tensor::cat at model.rs:669)
-- [ ] FunctionGemma: GPU Gumbel sampling (uses CPU to_scalar at model.rs:1130)
+- [x] FunctionGemma: ring buffer KV cache (uses Tensor::cat at model.rs:669) — done: 1c2fa4b1 added `PreAllocKvCache` (`Deploy/rust-functiongemma-core/src/model.rs:1217`), which the runtime uses by default (`Deploy/rust-functiongemma-runtime/src/inference.rs:257-260`) (verified 2026-12-14)
+- [x] FunctionGemma: GPU Gumbel sampling (uses CPU to_scalar at model.rs:1130) — obsolete 2026-12-14: the router decodes greedily with on-device argmax (`Deploy/rust-functiongemma-core/src/model.rs:1480`); Gumbel sampling only matters for multinomial sampling
 - [ ] FunctionGemma: remove unused streaming/block_len fields
-- [ ] pcai-inference: propagate any applicable optimizations
+- [x] pcai-inference: propagate any applicable optimizations — obsolete 2026-12-14: pcai-inference delegates KV cache and sampling to its llama.cpp and mistral.rs backends, so these candle optimizations do not apply
 
 ### Understanding Pipeline — COMPLETE
 - [x] Fixed `<image>` vs `<image_placeholder>` token in prompt template
@@ -139,7 +139,7 @@ Priority (no training required):
 - [ ] Add CUDA build caching to CI
 
 ### Driver & SDK Management
-- [ ] GPU driver update (582.41 → 591.55)
+- [x] GPU driver update (582.41 → 591.55) — done: the workstations now run 610.88 or newer (boot.TODO.md:1488) (verified 2026-12-14)
 - [ ] Nsight Graphics 2025.5 installation
 - [ ] nvCOMP installation (GPU compression)
 
@@ -147,7 +147,7 @@ Priority (no training required):
 - [x] 468/638 Pester tests passing (0 regressions)
 - [x] 73/73 Rust NVML tests passing
 - [x] 37/37 Rust media model tests passing
-- [ ] Pester test mock for native exe (Windows limitation)
+- [x] Pester test mock for native exe (Windows limitation) — done: global `nvidia-smi.exe` stub plus `Mock nvidia-smi.exe` in `Tests/Unit/PC-AI.Gpu.Tests.ps1:8-17,168` (verified 2026-12-14)
 - [ ] Full Pester test coverage for install flows
 
 ---
@@ -389,11 +389,11 @@ PC_AI/
 - [x] Public: `Update-NvidiaSoftwareRegistry` (369 lines — patch mode + refresh-from-system + atomic write)
 - [x] `Tools/Update-NvidiaSoftware.ps1` orchestrator (Codex)
 - [x] `Tools/Sync-NvidiaDriverVersion.ps1` (811 lines — auto-detect, compare, download, install)
-- [ ] Full Pester test coverage for install flows
+- [ ] Full Pester test coverage for install flows — duplicate of CLAUDE.TODO.md:151
 
 ### Phase 4: Automation and CI
-- [ ] GitHub workflow for NVIDIA stack validation
-- [ ] Integration with `maintenance.yml` for weekly version checks
+- [x] GitHub workflow for NVIDIA stack validation — done: `.github/workflows/nvidia-validation.yml` (currently disabled_manually) (verified 2026-12-14)
+- [x] Integration with `maintenance.yml` for weekly version checks — done: weekly NVIDIA software status snapshot in `.github/workflows/maintenance.yml:249-264` (workflow currently disabled_manually) (verified 2026-12-14)
 - [ ] Registry auto-update script (scrape latest from NVIDIA)
 - [x] Consolidate duplicated nvidia-smi patterns — NVML module replaces subprocess calls
 
@@ -401,22 +401,22 @@ PC_AI/
 
 **HIGH priority:**
 - [x] **nvml-wrapper** (Rust crate v0.12.0) — DONE. gpu/mod.rs (508 lines), 3 FFI exports, OnceLock singleton, cargo check passed.
-- [ ] **Nsight Graphics 2025.5** — GPU crash dump inspector + frame debugger (D3D12/Vulkan). Download from developer.nvidia.com/nsight-graphics. Extends PC_AI diagnostics for GPU driver crash analysis.
+- [ ] **Nsight Graphics 2025.5** — GPU crash dump inspector + frame debugger (D3D12/Vulkan). Download from developer.nvidia.com/nsight-graphics. Extends PC_AI diagnostics for GPU driver crash analysis. — duplicate of CLAUDE.TODO.md:143
 - [ ] **TensorRT for RTX** — JIT-compiled inference for consumer RTX GPUs. 50%+ speedup. Standalone library (June 2025+). Rust: `trtx` crate v0.3.1 (experimental, uses cudarc + dynamic loading).
-- [ ] **Warp** (Python, `pip install warp-lang`) — GPU simulation framework, JIT compiles to CUDA. 669x CPU speedup. Useful for physics-based diagnostics and optimization pipelines.
+- [x] **Warp** (Python, `pip install warp-lang`) — GPU simulation framework, JIT compiles to CUDA. 669x CPU speedup. Useful for physics-based diagnostics and optimization pipelines. — obsolete 2026-12-14: adds Python tooling, which the Rust-over-Python policy rules out
 
 **MEDIUM priority — install soon:**
-- [ ] **RAPIDS cuDF + cuML** (Python, `pip install cudf cuml`) — GPU-accelerated pandas + scikit-learn. Useful for finance-warehouse data preprocessing.
-- [ ] **NVIDIA DALI** (Python, `pip install nvidia-dali-cuda12`) — GPU data pipeline for image preprocessing. 1000+ images/sec.
+- [x] **RAPIDS cuDF + cuML** (Python, `pip install cudf cuml`) — GPU-accelerated pandas + scikit-learn. Useful for finance-warehouse data preprocessing. — obsolete 2026-12-14: adds Python tooling, which the Rust-over-Python policy rules out; the finance-warehouse use is outside this repo
+- [x] **NVIDIA DALI** (Python, `pip install nvidia-dali-cuda12`) — GPU data pipeline for image preprocessing. 1000+ images/sec. — obsolete 2026-12-14: adds Python tooling, which the Rust-over-Python policy rules out
 - [ ] **NPP/NPP+** — GPU image/signal processing (bundled with CUDA 13.2, verify present)
-- [ ] **nvCOMP** — GPU-accelerated compression (Snappy, ZSTD, LZ4). Blackwell hardware decompression at 600 GB/s.
+- [ ] **nvCOMP** — GPU-accelerated compression (Snappy, ZSTD, LZ4). Blackwell hardware decompression at 600 GB/s. — duplicate of CLAUDE.TODO.md:144
 - [ ] **Nsight Aftermath** — GPU crash dump SDK. Bundled with Nsight Graphics. Integrates crash dump analysis into diagnostic reports.
 
 **LOW priority / as-needed:**
 - [ ] CUTLASS v3 (header-only GEMM templates; v4.x has Windows build issues — wait)
 - [ ] Video Codec SDK 13.0 (NVENC/NVDEC; only if adding video diagnostics)
 - [ ] NVIDIA Container Toolkit (Docker GPU passthrough; WSL2 route easier)
-- [ ] OptiX 9.1 (ray tracing; not relevant for inference)
+- [x] OptiX 9.1 (ray tracing; not relevant for inference) — obsolete 2026-12-14: not relevant for inference, as the item says
 
 **Skip (Linux-only or not applicable):**
 - DCGM (Linux-only), cuOpt (Linux-only), NeMo (pivoted to audio), NCCL (Linux-only), Merlin (Linux-focused)

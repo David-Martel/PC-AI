@@ -600,6 +600,37 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
         } finally { Remove-Item -LiteralPath $lock }
     }
 
+    # Protects: uncommitted work in a linked worktree is never described as merged, stale or removable.
+    # Detects: labelling worktrees from `git branch --merged` alone, which reads refs and cannot see an edited or untracked file,
+    #   so a worktree holding unsaved work was reported as a cleanup candidate and its branch counted as stale.
+    # Needs: Git and two disposable linked worktrees on branches already merged into the fetched default (feat at c2, featOld at c1).
+    # Positive control: the clean worktree on a merged branch is still reported as merged and its branch as stale, so the
+    #   suppression cannot pass by the labels simply never appearing.
+    # Breadcrumb: Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1::Get-PcaiRepoState.
+    It 'does not report a dirty linked worktree as merged or stale, and still reports a clean one' {
+        $c = New-BehindCheckout 'linked-dirty'
+        $dirty = Join-Path $TestDrive 'linked-dirty-wt'
+        $clean = Join-Path $TestDrive 'linked-clean-wt'
+        Invoke-TestGit $c.Work @('worktree', 'add', '-q', $dirty, 'feat') | Out-Null
+        Invoke-TestGit $c.Work @('worktree', 'add', '-q', $clean, 'featOld') | Out-Null
+        Set-Content -LiteralPath (Join-Path $dirty 'unsaved.txt') -Value 'uncommitted work'
+        $state = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $c.Work; Slug = 'x/y'; Name = 'y' }) -NoFetch
+        $byBranch = @{}
+        foreach ($w in $state.Worktrees) { $byBranch[$w.Branch] = $w }
+
+        $byBranch['feat'].Dirty | Should -BeTrue
+        $byBranch['feat'].Why | Should -Not -Match 'merged|upstream gone|stale'
+        $byBranch['feat'].Why | Should -Match 'dirty'
+        $byBranch['feat'].NeedsAction | Should -BeFalse
+        $state.StaleBranches | Should -Not -Contain 'feat'
+
+        $byBranch['featOld'].Dirty | Should -BeFalse
+        $byBranch['featOld'].Why | Should -Be 'merged'
+        $byBranch['featOld'].NeedsAction | Should -BeTrue
+        $state.StaleBranches | Should -Contain 'featOld'
+        (Get-Content -LiteralPath (Join-Path $dirty 'unsaved.txt')) | Should -Be 'uncommitted work'
+    }
+
     # Protects: locally masked edits survive checkout hygiene regardless of Git status output.
     # Detects: accepting each unsurfaced assume-unchanged or skip-worktree path as clean.
     # Needs: Git and a disposable behind checkout with one modified tracked file.

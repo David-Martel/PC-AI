@@ -46,8 +46,10 @@ Two observations change how the table should be read.
 | --- | --- |
 | Enrolled edge profile | [`networkd_edge::render`](../../Native/pcai_core/pcai_tb_cli/src/networkd_edge.rs) writes the same layout as the ms01 file: the same sections and keys in the same order, with the edge ULA, the MTU from the policy and the epoch in the first line. [`nm_edge`](../../Native/pcai_core/pcai_tb_cli/src/nm_edge.rs) is the NetworkManager variant. Reconciliation refuses foreign profiles and drop-ins. |
 | MTU 62000 | `--mtu` defaults to 62000 in the CLI and the enrolled-edge policy MTU is checked to lie in 1280..=65535 ([`edge_policy`](../../Native/pcai_core/pcai_tb_cli/src/edge_policy.rs)). |
-| Offload and forwarding on Linux | Nothing before this change. `grep` finds no offload setting or sysctl in the crate. |
+| Offload and forwarding on Linux | Nothing before this change. A search of the crate, `Modules/PC-AI.Drivers`, `Tools/SystemScripts/Networking` and `Config` finds no offload or sysctl setting. |
 | Transit routing | [`route_plan`](../../Native/pcai_core/pcai_tb_cli/src/route_plan.rs) plans IPv4 `/30` addressing, `/32` host routes and per-interface forwarding for Windows hosts, from fresh observations and a policy that names the transit hosts. It never applies. See [multi-hop routing](multi-hop-routing.md). |
+| Shared-subnet routes | `switch` reads the registry's shared 10.* subnet gateways and reports route status. Its route mutation (`apply_ipv4_subnet_route`) is deliberately disabled and returns an error until a reviewed transaction plan exists, so this path adds no forwarding anywhere. |
+| Windows provider/consumer roles | [`Invoke-Usb4PeerNetwork.ps1`](../../Tools/SystemScripts/Networking/Invoke-Usb4PeerNetwork.ps1) can own approved IPv4 forwarding and an existing NAT for an internet-sharing provider ([peer networking](peer-networking.md)). That is a different role from transit between USB4 hosts, and it is Windows only. |
 | SFP+ switch custody | [`switch`](../../Native/pcai_core/pcai_tb_cli/src/switch.rs) and `verify-custody` check the namespace bridge, veth symmetry and the Windows metric hierarchy against the registry's topology and the custody journal. |
 
 ## Gaps
@@ -58,7 +60,7 @@ Two observations change how the table should be read.
 | G2 | The forwarding sysctl had no source in the repository. | Closed here: `transit-profile sysctl`. |
 | G3 | `route-plan` emits Windows commands only. A Linux transit host has no planned forwarding, address or route lines, and naming a Linux host in `transit_hosts` would yield PowerShell commands that cannot run there. | Open. Needs a Linux action set (`ip route`, sysctl, a journal equivalent) and a decision on whether Linux hosts join `route-plan` or get their own plan. |
 | G4 | IPv6 transit. ms01's edges are IPv6-only `/64` ULAs, and its IPv6 forwarding is off; `route-plan` is IPv4 only. Nothing in either place forwards across the ULA fabric. | Open, and the first question is the owner's: is IPv6 transit wanted at all? If so, the plan needs `/128` ULA host routes through the neighbor's link-local address with the outgoing interface scope, and IPv6 forwarding on the transit host's USB4 interfaces. |
-| G5 | No check that a host declared as a transit host actually has forwarding on and offload off. | Open. A `verify-custody`-style check could read `/proc/sys/net/ipv4/ip_forward` and `ethtool -k` output, but the registry has no per-host "transit" declaration to key it on. |
+| G5 | No check that a host declared as a transit host actually has forwarding on and offload off. | Open. A `verify-custody`-style check could read `/proc/sys/net/ipv4/ip_forward` and `ethtool -k` output, but nothing declares a Linux host as a forwarder. `route-plan` has `transit_hosts` in its policy file, and the registry has `alwaysOnTransitCapable`, which is a power-state claim about a link; neither says "this host forwards". |
 | G6 | The bridge design is retired on ms01, but `switch` and `verify-custody` still model it. A registry entry that declares the topology makes `verify-custody` fail closed, because the state file and namespace it looks for are gone. I read this in the code and did not run it against ms01. | Open. Needs an explicit "retired" state for the topology, or removal of the entry. Do not port the bridge. |
 | G7 | Forwarding scope. The ms01 sysctl is global (`ip_forward` covers every interface, including the uplink). The Windows plan enables forwarding only on the planned USB4 interfaces. Linux can scope IPv4 forwarding per interface, but USB4 interface names are not stable across re-enumeration and sysctl keys load before the link exists, which is why a global key is the practical choice. | Open, accepted for now. Pair the global setting with a firewall `FORWARD` policy that admits only the intended pairs; ms01's routed-traffic policy was not read. |
 | G8 | Offload effect is unmeasured. The ms01 files do not say why offload is off, and [fabric deployment](fabric-deployment.md) says to preserve offloads until measured evidence justifies a reversible change. | Open. Benchmark one hop with and without the profile before installing it on another host. |
@@ -73,7 +75,7 @@ pcai-tb transit-profile link
 pcai-tb transit-profile link --pin-path pci-0000:00:0a.0 --pin-name usb4-peer
 # IPv4 forwarding only, as on the reference host:
 pcai-tb transit-profile sysctl
-# IPv6 forwarding must be requested; add --ipv4 explicitly if both are wanted:
+# IPv6 forwarding must be requested; --ipv6 alone renders only IPv6, so add --ipv4 for both:
 pcai-tb transit-profile sysctl --ipv4 --ipv6
 ```
 
@@ -94,7 +96,8 @@ Two cautions are written into the rendered text and repeated here.
 - `net.ipv6.conf.all.forwarding=1` is rendered only on request. With IPv6 forwarding on, the kernel stops honoring
   router advertisements on any interface whose `accept_ra` is 1, which is the default, so a SLAAC uplink loses its
   router. The enrolled edge profile already sets `IPv6AcceptRA=no` on the USB4 links, but the uplink is a different
-  interface.
+  interface. Keep `accept_ra=2` there, or on a networkd-managed uplink set `IPv6AcceptRA=yes` explicitly (per
+  `systemd.network(5)`, networkd otherwise defaults it off when forwarding is on; not tested here).
 - IPv4 forwarding is a router decision, not a performance option. [Fabric deployment](fabric-deployment.md) keeps
   forwarding, bridge and NAT adoption off by default and requires a separate allocation for transit roles. Treat the
   sysctl as opt-in per host.

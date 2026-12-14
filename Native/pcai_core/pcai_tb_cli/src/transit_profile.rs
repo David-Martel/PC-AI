@@ -96,7 +96,7 @@ pub fn render_forwarding_sysctl(forwarding: Forwarding) -> Result<String> {
     }
     if forwarding.ipv6 {
         text.push_str(
-            "# IPv6 forwarding is host-wide: with it on, the kernel stops honoring router advertisements on any\n# interface whose accept_ra is 1 (the default). Keep accept_ra=2 on a SLAAC uplink or use static addressing there.\nnet.ipv6.conf.all.forwarding=1\n",
+            "# IPv6 forwarding is host-wide: with it on, the kernel stops honoring router advertisements on any\n# interface whose accept_ra is 1 (the default). Keep accept_ra=2 on a SLAAC uplink (or IPv6AcceptRA=yes under networkd), or use static addressing there.\nnet.ipv6.conf.all.forwarding=1\n",
         );
     }
     Ok(text)
@@ -111,8 +111,8 @@ USAGE:
 
 link    offload .link profile for thunderbolt-net (checksum, TSO, GSO off). Without --pin-* it matches every
         thunderbolt-net link; with both it matches one controller path and assigns the name.
-sysctl  forwarding drop-in. Default is --ipv4 only, as on the reference host. --ipv6 adds
-        net.ipv6.conf.all.forwarding=1 and must be requested; it changes router-advertisement handling host-wide.
+sysctl  forwarding drop-in. With no option it renders --ipv4 only, as on the reference host. Each option selects its
+        family: --ipv6 alone renders only net.ipv6.conf.all.forwarding=1 (use both for both), and it must be requested; it changes router-advertisement handling host-wide.
 
 Install by hand, for example /etc/systemd/network/90-pcai-usb4.link and /etc/sysctl.d/91-pcai-usb4-routing.conf,
 after review. See docs/usb4/switch-mode-parity.md.";

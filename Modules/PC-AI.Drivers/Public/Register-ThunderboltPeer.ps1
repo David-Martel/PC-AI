@@ -65,8 +65,11 @@
     Atomically update the hosts file with <peer>-tb -> Peer PrimaryUla mappings.
 
 .PARAMETER EnableSmbDirect
-    Enable SMB Multichannel, LargeMtu, and disable BandwidthThrottling for 20-80 Gbps
-    SMB Direct / Multichannel transfers.
+    Enable SMB Multichannel and LargeMtu and disable BandwidthThrottling so SMB can use
+    several TCP channels over the USB4 link. Despite the name this does not enable SMB Direct:
+    the Windows USB4 P2P adapter exposes no RDMA (Get-NetAdapterRdma lists none and
+    Get-SmbClientNetworkInterface reports RdmaCapable False; measured 2026-12-14). The switch
+    name is kept because the logon task passes it. See docs/usb4/throughput-and-rdma-assessment.md.
 
 .PARAMETER RegisterHotplugTask
     Install the \PC-AI\LinkHealthSystem task through
@@ -290,7 +293,7 @@ function Register-ThunderboltPeer {
             InterfaceIndex = 0
             Step           = 'EnableSmbDirectAndMultichannel'
             Address        = $null
-            Description    = 'Enable SMB Multichannel, LargeMtu, and disable BandwidthThrottling'
+            Description    = 'Enable SMB Multichannel, LargeMtu, and disable BandwidthThrottling (TCP multichannel; not SMB Direct)'
         })
     }
     if ($UpdateHostsFile) {

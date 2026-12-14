@@ -121,7 +121,7 @@ function New-DiagnosticReport {
 
     if ($Format -eq 'json') {
         $json = $reportData | ConvertTo-Json -Depth 10
-        [System.IO.File]::WriteAllText($OutputPath, $json, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($OutputPath, $json, [System.Text.UTF8Encoding]::new($false))  # no BOM: strict JSON parsers reject it
         Write-Host "JSON report created: $OutputPath" -ForegroundColor Green
         return $OutputPath
     }

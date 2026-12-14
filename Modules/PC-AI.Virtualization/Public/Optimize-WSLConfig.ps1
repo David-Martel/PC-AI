@@ -154,7 +154,7 @@ bestEffortDnsParsing=true
         }
 
         # Write new config
-        [System.IO.File]::WriteAllText($wslConfigPath, $config, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($wslConfigPath, $config, [System.Text.UTF8Encoding]::new($false))  # no BOM: keep the [wsl2] header at byte 0 for ini readers
         $result.Applied = $true
 
         Write-Host "[*] .wslconfig updated successfully" -ForegroundColor Green

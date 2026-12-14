@@ -372,7 +372,7 @@ function Get-PcaiTaskSpec {
     if ($SystemTask) {
         if ('LinkHealth' -in $Components) {
             $specs.Add([pscustomobject]@{ Name = 'LinkHealthSystem'; Xml = New-PcaiTaskXml -Principal System -Command $Pwsh `
-                        -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiLinkHealth.ps1')`" -Mode Apply -Trigger Event -NoBus" `
+                        -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiLinkHealth.ps1')`" -Mode Apply -Trigger Event -NoBus -ExitZeroOnWarning" `
                         -Description 'PC-AI USB4 link health, boot and reconnect, SYSTEM. Applies the recorded route plan only when the admin-owned auto-apply policy enables it.' `
                         -BootDelay 'PT1M' -EventQuery $script:PcaiLinkEventQuery -RepeatInterval 'PT30M' -Priority 6 })
         }
@@ -380,7 +380,7 @@ function Get-PcaiTaskSpec {
     }
     if ('LinkHealth' -in $Components) {
         $specs.Add([pscustomobject]@{ Name = 'LinkHealth'; Xml = New-PcaiTaskXml -Principal User -UserId $UserId -LogonType $LogonType -Command $Pwsh `
-                    -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiLinkHealth.ps1')`" -Trigger Event" `
+                    -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiLinkHealth.ps1')`" -Trigger Event -ExitZeroOnWarning" `
                     -Description 'PC-AI USB4 link health (read-only): logon, USB4 arrival/removal, network change, resume, every 30 minutes.' `
                     -LogonDelay 'PT45S' -EventQuery $script:PcaiLinkEventQuery -RepeatInterval 'PT30M' -Priority 6 })
     }

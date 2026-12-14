@@ -870,3 +870,158 @@ async fn a_late_start_cannot_outlast_a_short_probe_budget() {
         );
     }
 }
+
+// Protects: routes to one address that differ only in their SSH port are judged on their own. The target
+// has two LAN routes at the same address, one with SSH on 22 (closed) and one on 2222 (answering with the
+// pinned key). Each observation carries its port, so the closed port makes only its own route link-down and
+// the 2222 route is selected, verified. Detects: observations matched by ends, kind and address, where the
+// closed port blocked the working route at the same address (codex review of #560). Positive control: with
+// the ports stripped from the observations, as in a file written before `port` existed, the same plan
+// blocks both routes and selects no LAN route, so the port is what separates them.
+// Needs: nothing. Breadcrumb: observe (`port`), Graph::hop_status (`port_matches`), Hop::port.
+#[tokio::test(start_paused = true)]
+async fn routes_to_one_address_on_different_ports_are_judged_on_their_own() {
+    use crate::inventory::{Service, Services};
+    let ssh_on = |port: u16| {
+        Some(Services {
+            ssh: Some(Service {
+                ports: vec![port],
+                ..Service::default()
+            }),
+            ..Services::default()
+        })
+    };
+    let mut inv = inventory();
+    let target = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    target.routes[0].address = Some("198.51.100.31".into());
+    target.routes[0].services = ssh_on(22);
+    let mut second = target.routes[0].clone();
+    second.priority = 40;
+    second.services = ssh_on(2222);
+    target.routes.push(second);
+
+    let found = discover(
+        &inv,
+        "example-origin",
+        &[],
+        FakeDialer {
+            keys: HashMap::from([(SocketAddr::new("198.51.100.31".parse().unwrap(), 2222), TARGET_KEY)]),
+            ..FakeDialer::default()
+        },
+    )
+    .await;
+    let lan: Vec<(Option<u16>, LinkState)> = found
+        .iter()
+        .filter(|o| o.to == "example-target" && o.kind == RouteKind::Lan)
+        .map(|o| (o.port, o.state))
+        .collect();
+    assert_eq!(
+        lan,
+        [(Some(22), LinkState::Down), (Some(2222), LinkState::Up)],
+        "{found:#?}"
+    );
+
+    let report = plan_routes(&inv, "example-origin", Location::Home, &found, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    let selected = &t.routes[t.selected.expect("a route is selected") - 1];
+    assert_eq!(selected.class, "lan", "{t:#?}");
+    assert!(selected.verified, "{selected:#?}");
+    let statuses: Vec<RouteStatus> = t.routes.iter().filter(|r| r.class == "lan").map(|r| r.status).collect();
+    assert_eq!(statuses, [RouteStatus::LinkDown, RouteStatus::Viable], "{t:#?}");
+
+    // Positive control: without ports the down observation applies to both routes at the address.
+    let legacy: Vec<LinkObservation> = found.into_iter().map(|o| LinkObservation { port: None, ..o }).collect();
+    let report = plan_routes(&inv, "example-origin", Location::Home, &legacy, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    assert!(
+        t.routes
+            .iter()
+            .filter(|r| r.class == "lan")
+            .all(|r| r.status == RouteStatus::LinkDown),
+        "{t:#?}"
+    );
+}
+
+fn interface_with(address: &str) -> Usb4Interface {
+    Usb4Interface {
+        index: 7,
+        guid: "00000000-0000-0000-0000-000000000000".into(),
+        alias: "example-usb4".into(),
+        addresses: vec![address.parse().unwrap()],
+        neighbors: Vec::new(),
+    }
+}
+
+// Protects: the three USB4 measurement outcomes stay distinct. Disabled discovery reads nothing and plans
+// nothing; an unreadable interface list plans nothing ("not measured" is not "down"); a successfully read
+// empty list (every cable unplugged) is a measurement, so the declared cable link is recorded down and the
+// planner does not keep ranking it ahead of the LAN. Detects: collapsing the empty list into "not
+// measured", which left a declared USB4 route selectable after its last cable was unplugged (codex review
+// of #560). Positive control: a read list that holds this host's end of the /30 plans a dial.
+// Needs: nothing. Breadcrumb: usb4_local_addresses, try_live_usb4_interfaces.
+#[tokio::test(start_paused = true)]
+async fn an_empty_but_read_usb4_list_records_declared_links_down() {
+    let inv = inventory_with_links(
+        r#"[{ "id": "example-cable", "kind": "usb4", "a": "example-origin", "b": "example-target" }]"#,
+    );
+    let plan_with = |local: Option<HashSet<std::net::IpAddr>>| {
+        probe_plan(
+            &inv,
+            "example-origin",
+            Location::Home,
+            local.as_ref(),
+            Some("example-target"),
+            &connected,
+        )
+        .unwrap()
+    };
+    let usb4_probes = |plan: &[Probe]| plan.iter().filter(|p| p.kind == RouteKind::Usb4).count();
+
+    assert_eq!(usb4_local_addresses(false, || panic!("read although disabled")), None);
+    assert_eq!(usb4_local_addresses(true, || None), None);
+    assert_eq!(usb4_probes(&plan_with(usb4_local_addresses(true, || None))), 0);
+
+    let empty = usb4_local_addresses(true, || Some(Vec::new()));
+    assert_eq!(empty, Some(HashSet::new()));
+    let plan = plan_with(empty);
+    assert_eq!(usb4_probes(&plan), 1, "{plan:#?}");
+
+    let found = observe(
+        Arc::new(FakeDialer {
+            keys: HashMap::from([(at("198.51.100.30"), TARGET_KEY)]),
+            ..FakeDialer::default()
+        }),
+        resolver(),
+        "example-origin",
+        plan,
+        &pins(&inv),
+        Duration::from_secs(5),
+        "2026-12-14T00:00:00Z",
+    )
+    .await;
+    let report = plan_routes(&inv, "example-origin", Location::Home, &found, Some("example-target")).unwrap();
+    let t = &report.targets[0];
+    assert!(
+        t.routes
+            .iter()
+            .filter(|r| r.class == "usb4")
+            .all(|r| r.status == RouteStatus::LinkDown),
+        "{t:#?}"
+    );
+    assert_ne!(
+        t.routes[t.selected.expect("a route is selected") - 1].class,
+        "usb4",
+        "{t:#?}"
+    );
+
+    // Positive control: this host's end of the /30 on a read interface plans a real dial.
+    let local_end = compute_commutative_pairwise_ipv4("example-origin", "example-target")
+        .unwrap()
+        .local_ipv4_address;
+    let cabled = usb4_local_addresses(true, || Some(vec![interface_with(&local_end)]));
+    let plan = plan_with(cabled);
+    assert!(
+        plan.iter().any(|p| p.kind == RouteKind::Usb4 && p.absent.is_none()),
+        "{plan:#?}"
+    );
+}

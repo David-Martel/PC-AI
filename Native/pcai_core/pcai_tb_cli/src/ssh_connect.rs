@@ -887,9 +887,18 @@ impl Dialer for TcpDialer {
 /// Live interfaces from the platform snapshot (Up USB4/Thunderbolt adapters only).
 #[must_use]
 pub fn live_usb4_interfaces() -> Vec<Usb4Interface> {
-    let Ok(snapshot) = crate::platform::collect_platform_snapshot(false) else {
-        return Vec::new();
-    };
+    try_live_usb4_interfaces().unwrap_or_default()
+}
+
+/// Like [`live_usb4_interfaces`], but `None` when the platform snapshot could not be read, so a caller can
+/// tell "no adapter is up" (`Some(empty)`) from "could not look" (`None`).
+#[must_use]
+pub fn try_live_usb4_interfaces() -> Option<Vec<Usb4Interface>> {
+    let snapshot = crate::platform::collect_platform_snapshot(false).ok()?;
+    Some(live_from_snapshot(snapshot))
+}
+
+fn live_from_snapshot(snapshot: crate::platform::PlatformThunderboltSnapshot) -> Vec<Usb4Interface> {
     snapshot
         .adapters
         .into_iter()

@@ -91,7 +91,10 @@ Hosts may be named by name or alias. `keyCheck` is the prober's own verdict agai
 `mismatch`, `unpinned`); `fingerprint` is also compared with the target's `identity.hostKeyFingerprints` in the
 inventory. A hop is matched by its two ends and kind (an observation of any non-tailnet kind applies to a `jump`
 second hop). `address`, when present, is the address probed as the inventory route names it, and the observation then
-applies only to a hop at that address: a host with two LAN addresses, one dead, keeps its working LAN route.
+applies only to a hop at that address: a host with two LAN addresses, one dead, keeps its working LAN route. `port`,
+when present, is the SSH port probed, and the observation then applies only to a hop that dials that port (the route's
+own `services.ssh` port, else the host's, else 22): two routes to one address on different ports are judged on their
+own. A file without `address` or `port` matches as before.
 
 - A hop observed `down` makes its route `link-down`.
 - A hop whose key is a mismatch, by the prober's verdict or against the inventory pins, makes its route
@@ -115,8 +118,10 @@ inventory host that is not `retiring`:
   a cable nobody declared is found and `fabric routes` reports it under `linkDrift`. A target whose own `usb4` routes
   all name other locations is skipped. A `usb4` peer link between the two hosts whose cable is absent here is recorded
   `down` with that reason and is not dialled, so the planner marks it link-down instead of ranking it first on trust.
-  With `--no-usb4`, or when no live USB4 interface can be read, USB4 is not measured and the file holds no USB4 entry
-  at all: a host that cannot see its interfaces must not mark a working cable down for everyone.
+  With `--no-usb4`, or when the live interfaces cannot be read (the platform snapshot fails), USB4 is not measured and
+  the file holds no USB4 entry at all: a host that cannot see its interfaces must not mark a working cable down for
+  everyone. An interface list that was read and holds no live USB4 adapter is a measurement, not a failure: every
+  cable is unplugged, so each declared `usb4` peer link is recorded `down` and the planner stops ranking it.
 
 The SSH port and the kinds SSH may use come from the route's own `services.ssh` when it sets one, else from the host's
 `services.ssh`; the port is that service's first port, else 22.

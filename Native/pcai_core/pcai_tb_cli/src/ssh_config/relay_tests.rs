@@ -30,6 +30,7 @@ fn hop(from: &str, to: &str, kind: RouteKind) -> Hop {
         to: to.to_string(),
         kind,
         address: None,
+        port: None,
         source: HopSource::InventoryRoute,
     }
 }

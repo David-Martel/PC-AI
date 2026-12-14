@@ -69,6 +69,10 @@ pub struct LinkObservation {
     /// at that address, so one failed address of several does not block the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The SSH port probed. When set, the observation applies only to hops that dial that port, so a closed
+    /// port on one route does not block another route to the same address on a different port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
     /// Whether the hop answered.
     pub state: LinkState,
     /// SHA-256 fingerprint (OpenSSH form) the far end presented, when one was read.
@@ -118,6 +122,10 @@ pub struct Hop {
     /// (link-local, ULA or the pairwise /30 derived from the two host names).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The SSH port `from` dials for a LAN-family or tailnet hop (the route's own service port, else the
+    /// host's, else 22); `None` for other kinds. It only matches observations and is not in the report.
+    #[serde(skip)]
+    pub port: Option<u16>,
     pub source: HopSource,
 }
 
@@ -340,6 +348,11 @@ impl<'a> Graph<'a> {
                     } else {
                         r.address.clone()
                     },
+                    port: if r.kind.is_lan_family() || r.kind == RouteKind::Tailnet {
+                        discover::ssh_port(target, Some(r), r.kind)
+                    } else {
+                        None
+                    },
                     source,
                 },
             ));
@@ -356,6 +369,7 @@ impl<'a> Graph<'a> {
                         to: to.to_string(),
                         kind: RouteKind::Usb4,
                         address: None,
+                        port: None,
                         source,
                     },
                 ));
@@ -404,6 +418,7 @@ impl<'a> Graph<'a> {
                 to: target.to_string(),
                 kind: RouteKind::Jump,
                 address: r.address.clone(),
+                port: None,
                 source: HopSource::InventoryRoute,
             };
             out.push((
@@ -459,12 +474,15 @@ impl<'a> Graph<'a> {
             (Some(seen), Some(hop)) => seen.trim().eq_ignore_ascii_case(hop.trim()),
             _ => true,
         };
+        // An observation that names its port applies only to a hop that dials that port.
+        let port_matches = |o: &LinkObservation| match (o.port, hop.port) {
+            (Some(seen), Some(dialed)) => seen == dialed,
+            _ => true,
+        };
         let mut verified = false;
-        for o in self
-            .links
-            .iter()
-            .filter(|o| o.from == hop.from && o.to == hop.to && kind_matches(o) && address_matches(o))
-        {
+        for o in self.links.iter().filter(|o| {
+            o.from == hop.from && o.to == hop.to && kind_matches(o) && address_matches(o) && port_matches(o)
+        }) {
             if o.state == LinkState::Down {
                 return (
                     RouteStatus::LinkDown,

@@ -175,9 +175,9 @@ fn parse_discover(args: &[String]) -> Result<Option<DiscoverArgs>, String> {
 
 /// Runs `pcai-tb fabric discover <args>`; returns the exit code.
 pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    use super::discover::{observe, probe_plan, HostPins, SystemResolve};
+    use super::discover::{observe, probe_plan, usb4_local_addresses, HostPins, SystemResolve};
     use crate::known_hosts::{default_known_hosts_files, load_known_hosts, pinned_keys_for};
-    use crate::ssh_connect::{live_usb4_interfaces, TcpDialer};
+    use crate::ssh_connect::{try_live_usb4_interfaces, TcpDialer};
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -215,14 +215,9 @@ pub async fn run_discover(args: &[String], out: &mut dyn Write, err: &mut dyn Wr
         return EXIT_USAGE;
     };
     // This host's addresses on live USB4 interfaces: a USB4 probe needs its end of the /30 here. With
-    // `--no-usb4`, or no live USB4 interface read, USB4 is not measured and nothing about it is recorded.
-    let live = if parsed.usb4 {
-        live_usb4_interfaces()
-    } else {
-        Vec::new()
-    };
-    let usb4_local: Option<std::collections::HashSet<std::net::IpAddr>> =
-        (!live.is_empty()).then(|| live.into_iter().flat_map(|i| i.addresses).collect());
+    // `--no-usb4`, or when the interfaces could not be read, USB4 is not measured and nothing about it is
+    // recorded; an empty list read successfully means every cable is unplugged and declared links are down.
+    let usb4_local = usb4_local_addresses(parsed.usb4, try_live_usb4_interfaces);
     let probes = match probe_plan(
         &inv,
         &origin,

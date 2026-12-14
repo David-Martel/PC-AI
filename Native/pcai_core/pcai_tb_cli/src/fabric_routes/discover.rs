@@ -20,7 +20,7 @@ use super::{applies, KeyCheck, LinkObservation, LinkState, PlanError};
 use crate::identity::compute_commutative_pairwise_ipv4;
 use crate::inventory::{Host, HostStatus, Inventory, Location, PeerLinkKind, Route, RouteKind};
 use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
-use crate::ssh_connect::{BoxFuture, Dialer};
+use crate::ssh_connect::{BoxFuture, Dialer, Usb4Interface};
 use crate::ssh_wire::{host_key_algorithms_for, HostKeyProbe, ProbeError};
 use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
@@ -130,7 +130,7 @@ impl HostPins {
 /// The SSH port to probe `host` on over `route` (of `kind`), or `None` when its SSH service does not allow
 /// that kind. The route's own `services.ssh` replaces the host's when it sets one; the port is that
 /// service's primary port, else 22.
-fn ssh_port(host: &Host, route: Option<&Route>, kind: RouteKind) -> Option<u16> {
+pub(super) fn ssh_port(host: &Host, route: Option<&Route>, kind: RouteKind) -> Option<u16> {
     let ssh = route
         .and_then(|r| r.services.as_ref())
         .and_then(|s| s.ssh.as_ref())
@@ -152,8 +152,9 @@ fn ssh_port(host: &Host, route: Option<&Route>, kind: RouteKind) -> Option<u16> 
 /// own USB4 route, if it declares one, must also apply at the location. A `usb4` peer link between the
 /// two hosts whose /30 is not there is recorded down without a dial (see [`NO_CABLE_NOTE`]).
 ///
-/// `usb4_local` is `None` when USB4 was not measured (`--no-usb4`, or no live USB4 interface could be
-/// read): then nothing about USB4 is planned, because "not measured" must not read as "down".
+/// `usb4_local` is `None` when USB4 was not measured (`--no-usb4`, or the live interfaces could not be
+/// read, see [`usb4_local_addresses`]): then nothing about USB4 is planned, because "not measured" must not
+/// read as "down". `Some` of an empty set is a measurement: every cable is unplugged.
 ///
 /// # Errors
 /// [`PlanError::UnknownHost`] when `origin` or `only` is not in the inventory.
@@ -254,6 +255,24 @@ pub fn probe_plan(
     Ok(out)
 }
 
+/// The `usb4_local` argument of [`probe_plan`] from what was measured. Three cases stay distinct:
+///
+/// - USB4 discovery disabled (`--no-usb4`): `None`, nothing is read or recorded about USB4;
+/// - the interfaces could not be read (`live` is `None`): `None`, "not measured" must not read as "down";
+/// - the interfaces were read and none is up (`Some(empty)`): `Some(empty set)`, so a declared USB4 link is
+///   recorded down (its cable is unplugged) instead of staying selectable.
+///
+/// `read` is called only when discovery is enabled.
+pub fn usb4_local_addresses(
+    enabled: bool,
+    read: impl FnOnce() -> Option<Vec<Usb4Interface>>,
+) -> Option<HashSet<IpAddr>> {
+    if !enabled {
+        return None;
+    }
+    read().map(|live| live.into_iter().flat_map(|i| i.addresses).collect())
+}
+
 /// Runs the probes concurrently, each bounded by `timeout`, and returns one observation per probe.
 /// `pins` maps a canonical host name to its pins; a host missing from it is judged `unpinned`.
 pub async fn observe<D: Dialer, R: Resolve>(
@@ -306,6 +325,7 @@ pub async fn observe<D: Dialer, R: Resolve>(
             to: probe.to,
             kind: probe.kind,
             address: Some(probe.address),
+            port: Some(probe.port),
             state,
             fingerprint,
             key_check,

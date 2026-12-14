@@ -10,14 +10,25 @@
 //! `Match` block is conditional on that block. So the installer (`--install-include`) puts the
 //! `Include` at the top level, before the first `Host`/`Match` line, and removes later copies.
 
+use crate::fabric_routes::{RouteStatus, RoutesReport};
 use crate::identity::{canonicalize_peer_name, load_peer_registry, local_hostname, PeerRegistryEntry};
+use crate::inventory::RouteKind;
 use crate::known_hosts::{default_known_hosts_files, home_dir, load_known_hosts, plan_seed, SeedPlan, SeedSource};
 use crate::ssh_connect::{DEFAULT_LAN_DOMAIN, DEFAULT_TAILNET_DOMAIN};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// File name of the generated fragment.
 pub const FRAGMENT_NAME: &str = "pcai-fleet.conf";
+
+/// Relays per target, as `connect --via` specs (`<relay>:<usb4|lan>`), best first. Keyed by the
+/// target's registry name.
+pub type RelayMap = BTreeMap<String, Vec<String>>;
+
+/// Default cap on relays per host. `connect` gives the direct race and each relay 15 s by default,
+/// so two relays leave the tailnet about 10 s of the fragment's 55 s deadline.
+pub const DEFAULT_MAX_RELAYS: usize = 2;
 
 /// Inputs for rendering the fragment.
 #[derive(Debug, Clone)]
@@ -28,6 +39,82 @@ pub struct RenderOptions {
     pub lan_domain: String,
     pub registry_path: PathBuf,
     pub skip_host: Option<String>,
+    /// `--via` relays added to each host's bare alias (from [`relays_from_routes`]).
+    pub relays: RelayMap,
+    /// One comment line saying where the relays came from, for the header.
+    pub relay_source: Option<String>,
+    /// Client key for every fleet host. With it the shared block sets `IdentityFile`,
+    /// `IdentitiesOnly yes` and `IdentityAgent none`: Windows ssh-agent refuses to sign for an ssh
+    /// started inside an sshd (network logon) session, as on a host driven over ssh by an agent or a
+    /// script; the relay ssh that `connect` starts inherits that session too.
+    pub identity_file: Option<PathBuf>,
+}
+
+/// A host name that is safe to place unquoted on a ProxyCommand line.
+fn plain_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+/// The `--via` spelling of a hop kind `connect` dials for the same address `fabric discover` verified.
+fn dialable(kind: RouteKind) -> Option<&'static str> {
+    match kind {
+        RouteKind::Usb4 => Some("usb4"),
+        RouteKind::Lan => Some("lan"),
+        _ => None,
+    }
+}
+
+/// Picks each target's relays from a `fabric routes` report: relay routes that are viable **and**
+/// verified (an observation saw the pinned key on both hops), in rank order, at most `max` per
+/// target, one per relay host. Host names are mapped to registry names, because `--via <relay>`
+/// is dialled as the relay's ssh alias; a relay or target not in the registry is skipped. A
+/// route with either hop other than USB4 or `lan` is skipped: `connect` dials a relay, and a relay
+/// dials the target, at the /30 or the registry's LAN name, so a `lan10g`, `iot`, tailnet or jump hop
+/// was verified at an address the ProxyCommand would not use.
+#[must_use]
+pub fn relays_from_routes(report: &RoutesReport, peers: &[PeerRegistryEntry], max: usize) -> RelayMap {
+    let in_registry = |raw: &str| {
+        let name = canonicalize_peer_name(raw, peers);
+        peers.iter().any(|p| p.name.eq_ignore_ascii_case(&name)).then_some(name)
+    };
+    let mut out = RelayMap::new();
+    for target in &report.targets {
+        let Some(host) = in_registry(&target.host) else {
+            continue;
+        };
+        let mut routes: Vec<_> = target.routes.iter().collect();
+        routes.sort_by_key(|r| r.rank);
+        let mut specs: Vec<String> = Vec::new();
+        for route in routes {
+            if specs.len() >= max {
+                break;
+            }
+            if route.class != "relay" || route.status != RouteStatus::Viable || !route.verified {
+                continue;
+            }
+            let (Some(via), [first, second]) = (route.via.as_deref(), route.hops.as_slice()) else {
+                continue;
+            };
+            // One rule for both hops: `connect` dials a relay, and a relay dials the target, over USB4 (the
+            // /30) or the registry's LAN name. A `lan10g` or `iot` hop was verified at another address.
+            let (Some(_), Some(kind)) = (dialable(first.kind), dialable(second.kind)) else {
+                continue;
+            };
+            let Some(relay) = in_registry(via).filter(|r| *r != host && plain_host_name(r)) else {
+                continue;
+            };
+            if specs.iter().any(|s| s.split(':').next() == Some(relay.as_str())) {
+                continue;
+            }
+            specs.push(format!("{relay}:{kind}"));
+        }
+        if !specs.is_empty() {
+            out.insert(host, specs);
+        }
+    }
+    out
 }
 
 /// Forward slashes and quotes, so one string works for Win32-OpenSSH and POSIX ssh.
@@ -96,6 +183,23 @@ pub fn render_fragment(peers: &[PeerRegistryEntry], opts: &RenderOptions) -> any
         "# an Include inside a Host block only applies to that block. See docs/networking/ssh-resolution.md.\n",
     );
     out.push_str("# No address literal appears here: `pcai-tb connect` finds the path and checks the host key.\n");
+    if let Some(source) = opts.relay_source.as_deref() {
+        let one_line: String = source.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        out.push_str(&format!("# {one_line}\n"));
+    }
+    let identity = match opts.identity_file.as_deref() {
+        Some(p) => {
+            let s = p
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("identity file path must be UTF-8"))?;
+            anyhow::ensure!(
+                !s.chars().any(|c| c.is_control() || c == '"' || c == '%'),
+                "identity file path contains a character ssh_config cannot carry"
+            );
+            Some(ssh_file_path(p))
+        }
+        None => None,
+    };
     let deadline_ms = u64::from(opts.connect_timeout_s.saturating_sub(5).max(5)) * 1000;
     for peer in peers {
         let name = peer.name.to_ascii_lowercase();
@@ -111,12 +215,25 @@ pub fn render_fragment(peers: &[PeerRegistryEntry], opts: &RenderOptions) -> any
                 .map(|n| format!(", nodeIdHex {n}"))
                 .unwrap_or_default()
         ));
+        // Relays go on the bare alias only; `-tb`, `-lan` and `-ts` stay one path class each.
+        let via: String = opts
+            .relays
+            .get(&name)
+            .into_iter()
+            .flatten()
+            .filter(|spec| match spec.split_once(':') {
+                Some((relay, kind)) => plain_host_name(relay) && matches!(kind, "usb4" | "lan"),
+                None => plain_host_name(spec),
+            })
+            .map(|spec| format!(" --via {spec}"))
+            .collect();
         for (alias, path) in &aliases {
             out.push_str(&format!("Host {alias}\n"));
             out.push_str(&format!(
-                "    ProxyCommand {} connect {name} --port %p{} --registry \"{registry_arg}\" --known-hosts {} --deadline-ms {deadline_ms}\n",
+                "    ProxyCommand {} connect {name} --port %p{}{} --registry \"{registry_arg}\" --known-hosts {} --deadline-ms {deadline_ms}\n",
                 ssh_path(&opts.pcai_tb),
                 path.map(|p| format!(" --path {p}")).unwrap_or_default(),
+                if path.is_none() { via.as_str() } else { "" },
                 ssh_path(&opts.known_hosts),
             ));
         }
@@ -129,6 +246,11 @@ pub fn render_fragment(peers: &[PeerRegistryEntry], opts: &RenderOptions) -> any
         out.push_str(&format!("    Port {port}\n"));
         if let Some(user) = peer.ssh_user.as_deref().filter(|u| !u.trim().is_empty()) {
             out.push_str(&format!("    User {user}\n"));
+        }
+        if let Some(identity) = identity.as_deref() {
+            out.push_str(&format!("    IdentityFile {identity}\n"));
+            out.push_str("    IdentitiesOnly yes\n");
+            out.push_str("    IdentityAgent none\n");
         }
         out.push_str("    StrictHostKeyChecking yes\n");
         out.push_str(&format!(
@@ -340,6 +462,90 @@ fn arg_value(args: &[String], i: &mut usize, flag: &str) -> anyhow::Result<Strin
         .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
 }
 
+/// Ranks routes from `origin` with the inventory and observations, as `fabric routes` does, and
+/// returns the relays plus a header note naming the inputs and the newest observation time.
+///
+/// # Errors
+/// Fails when the inventory is missing or invalid, an observation file is unreadable, or the
+/// origin is not in the inventory: a fragment silently missing its relays would look complete.
+fn plan_relays(
+    inventory: Option<&Path>,
+    links: &[PathBuf],
+    origin: &str,
+    peers: &[PeerRegistryEntry],
+    max: usize,
+) -> anyhow::Result<(RelayMap, String)> {
+    use crate::fabric_routes::{cli::read_links, plan_routes};
+    use crate::inventory::{load_inventory, resolve_inventory_path_from_process, Location};
+    let path = resolve_inventory_path_from_process(inventory).map_err(|e| anyhow::anyhow!("--links: {e}"))?;
+    let inv = load_inventory(&path).map_err(|i| anyhow::anyhow!("{}: {}", path.display(), i.message))?;
+    let issues = inv.validate();
+    anyhow::ensure!(
+        issues.is_empty(),
+        "{}: {} validation issue(s); run `pcai-tb inventory validate` first",
+        path.display(),
+        issues.len()
+    );
+    let mut observations = Vec::new();
+    for file in links {
+        observations.extend(read_links(file).map_err(|e| anyhow::anyhow!(e))?);
+    }
+    // The registry and the inventory may spell a host differently (an alias on either side): find the
+    // origin under any registry spelling, and give every host in the report its registry name.
+    let spellings: Vec<&str> = std::iter::once(origin)
+        .chain(
+            peers
+                .iter()
+                .filter(|p| p.name.eq_ignore_ascii_case(origin))
+                .flat_map(|p| p.aliases.iter().map(String::as_str)),
+        )
+        .collect();
+    let inv_origin = spellings
+        .iter()
+        .find_map(|s| inv.find_host(s))
+        .map(|h| h.name.clone())
+        .ok_or_else(|| anyhow::anyhow!("fabric routes from '{origin}': no inventory host has that name or alias"))?;
+    // Relay order does not depend on the location; only the tailnet's place does, and `connect` reads
+    // that at run time (`--location`, else PCAI_FLEET_LOCATION).
+    let mut report = plan_routes(&inv, &inv_origin, Location::Home, &observations, None)
+        .map_err(|e| anyhow::anyhow!("fabric routes from '{origin}': {e}"))?;
+    let registry_name = |inv_name: &str| -> String {
+        let aliases = inv
+            .find_host(inv_name)
+            .map(|h| h.aliases.as_slice())
+            .unwrap_or_default();
+        std::iter::once(inv_name)
+            .chain(aliases.iter().map(String::as_str))
+            .find_map(|n| {
+                let name = canonicalize_peer_name(n, peers);
+                peers.iter().any(|p| p.name.eq_ignore_ascii_case(&name)).then_some(name)
+            })
+            .unwrap_or_else(|| inv_name.to_string())
+    };
+    for target in &mut report.targets {
+        target.host = registry_name(&target.host);
+        for route in &mut target.routes {
+            if let Some(via) = route.via.as_mut() {
+                *via = registry_name(via);
+            }
+        }
+    }
+    let newest = observations
+        .iter()
+        .filter_map(|o| o.observed_at_utc.as_deref())
+        .max()
+        .unwrap_or("none recorded");
+    let map = relays_from_routes(&report, peers, max);
+    let note = format!(
+        "Relays (--via): {} host(s), from {} over {} observation file(s); newest observation {newest}. \
+         Only relay routes seen verified on both hops are used; regenerate after a cabling change.",
+        map.len(),
+        path.display(),
+        links.len()
+    );
+    Ok((map, note))
+}
+
 const SSH_CONFIG_USAGE: &str = "USAGE: pcai-tb ssh-config [OPTIONS]
   Prints ~/.ssh/config.d/pcai-fleet.conf rendered from the registry; --apply writes it.
   --output <file>          Fragment path (default ~/.ssh/config.d/pcai-fleet.conf)
@@ -349,7 +555,14 @@ const SSH_CONFIG_USAGE: &str = "USAGE: pcai-tb ssh-config [OPTIONS]
   --lan-domain <d>         Display HostName domain (default lan.dtmventures.com)
   --registry <path>        thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
   --include-self           Also emit the local host
-  --apply                  Write the fragment (backup kept as <file>.before-pcai-<sha8>)
+  --from <host>            Render as this fleet host (default: this computer): the host skipped and the relays' origin.
+                           Dry run only: refused with --apply unless it names this computer
+  --links <file>           pcai.fabric-links/1 observations (repeatable). With at least one, each host's bare
+                           alias gets `--via` relays: `fabric routes` relay routes seen verified on both hops
+  --inventory <file>       Fleet inventory for the relays (then $PCAI_FLEET_INVENTORY, then the per-OS default)
+  --max-relays <n>         Relays per host, 0..=3 (default 2; 0 renders none)
+  --identity-file <file>   Client key for fleet hosts: adds IdentityFile, IdentitiesOnly yes, IdentityAgent none
+  --apply                 Write the fragment (backup kept as <file>.before-pcai-<sha8>)
   --install-include        With --apply: put `Include <fragment>` at the top level of --ssh-config
   --ssh-config <file>      Main ssh config (default ~/.ssh/config)";
 
@@ -368,6 +581,11 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
     let mut apply = false;
     let mut install_include = false;
     let mut ssh_config = None;
+    let mut links: Vec<PathBuf> = Vec::new();
+    let mut inventory = None;
+    let mut max_relays = DEFAULT_MAX_RELAYS;
+    let mut identity_file = None;
+    let mut from: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
@@ -395,6 +613,18 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
             "--apply" => apply = true,
             "--install-include" => install_include = true,
             "--ssh-config" => ssh_config = Some(PathBuf::from(arg_value(args, &mut i, flag)?)),
+            "--links" => links.push(PathBuf::from(arg_value(args, &mut i, flag)?)),
+            "--inventory" => inventory = Some(PathBuf::from(arg_value(args, &mut i, flag)?)),
+            "--max-relays" => {
+                let raw = arg_value(args, &mut i, flag)?;
+                max_relays = raw
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= 3)
+                    .ok_or_else(|| anyhow::anyhow!("{flag} must be 0..=3, not '{raw}'"))?;
+            }
+            "--from" => from = Some(arg_value(args, &mut i, flag)?),
+            "--identity-file" => identity_file = Some(PathBuf::from(arg_value(args, &mut i, flag)?)),
             other => anyhow::bail!("unknown ssh-config option '{other}'"),
         }
         i += 1;
@@ -409,13 +639,29 @@ pub fn run_ssh_config(args: &[String]) -> anyhow::Result<()> {
     };
     let ssh_dir = home_dir().unwrap_or_default().join(".ssh");
     let output = output.unwrap_or_else(|| ssh_dir.join("config.d").join(FRAGMENT_NAME));
+    let this_host = canonicalize_peer_name(&local_hostname(), &reg.fleet_peers);
+    let local = from.map_or_else(|| this_host.clone(), |f| canonicalize_peer_name(&f, &reg.fleet_peers));
+    // A fragment rendered as another host skips that host, not this one, and plans its relays: never install it.
+    anyhow::ensure!(
+        !apply || local == this_host,
+        "--from {local} renders another host's fragment; it cannot be combined with --apply on {this_host}"
+    );
+    let (relays, relay_source) = if links.is_empty() || max_relays == 0 {
+        (RelayMap::new(), None)
+    } else {
+        let (map, note) = plan_relays(inventory.as_deref(), &links, &local, &reg.fleet_peers, max_relays)?;
+        (map, Some(note))
+    };
     let opts = RenderOptions {
         pcai_tb: pcai_tb.unwrap_or_else(default_pcai_tb),
         known_hosts: known_hosts.unwrap_or_else(|| ssh_dir.join("known_hosts")),
         connect_timeout_s,
         lan_domain,
         registry_path: std::path::absolute(reg_path)?,
-        skip_host: (!include_self).then(|| canonicalize_peer_name(&local_hostname(), &reg.fleet_peers)),
+        skip_host: (!include_self).then_some(local),
+        relays,
+        relay_source,
+        identity_file: identity_file.map(std::path::absolute).transpose()?,
     };
     let text = render_fragment(&reg.fleet_peers, &opts)?;
     if !apply {
@@ -632,6 +878,9 @@ pub fn run_ssh_known_hosts(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod relay_tests;
+
 /// Review register: tests/ssh-resolver-review.json.
 #[cfg(test)]
 mod tests {
@@ -667,6 +916,9 @@ mod tests {
             }
             .into(),
             skip_host: Some("dtm-carbon-two".into()),
+            relays: RelayMap::new(),
+            relay_source: None,
+            identity_file: None,
         }
     }
 

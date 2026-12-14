@@ -1,9 +1,11 @@
 param(
-    [string[]]$Targets = @("root@192.168.1.1"),
+    [string[]]$Targets = @($(if ($env:PCAI_UDM_HOST) { "root@$env:PCAI_UDM_HOST" }) | Where-Object { $_ }),
     [string]$ProxyJump = "",
     [string]$OutputDir = "docs/commands",
     [switch]$NoOutputFile
 )
+if (-not $Targets) { throw "Pass -Targets or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

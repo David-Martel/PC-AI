@@ -20,7 +20,7 @@ Print script help and exit. The aliases `-h` and `--help` are also accepted.
 #>
 param(
     [string]$TaskName = "UnifiUdmDriveStackStartup",
-    [string]$TargetHost = "192.168.1.1",
+    [string]$TargetHost = $env:PCAI_UDM_HOST,
     [string]$SmbMountPath = "F:\udm_smb",
     [string]$RcloneMountPath = "W:\udm_rclone",
     [string]$EventSource = "UDMDriveStack",
@@ -37,6 +37,7 @@ param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$CliArgs
 )
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -61,6 +62,7 @@ if ($Help) {
 if (@($CliArgs).Count -gt 0) {
     throw "Unknown CLI argument(s): $($CliArgs -join ', ')"
 }
+if (-not $Unregister -and [string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
 
 function Write-Step {
     param([string]$Message)

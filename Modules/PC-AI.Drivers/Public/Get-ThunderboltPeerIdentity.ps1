@@ -9,7 +9,7 @@
     Link-Local (fe80::d700:<h0>:<h1>:<h2>) and IPv6 Unique Local Addresses
     (fd00:7462:7032:d700:<h0>:<h1>:<h2>) algorithmically from the canonical hostname
     via SHA-256, while optionally overlaying human-readable short aliases (e.g.,
-    fe80::d700:7 / fd00:7462:7032::7) and SSH/WinRM port metadata from
+    fe80::5e:53:1 / fd00:db8:1::1) and SSH/WinRM port metadata from
     -RegistryPath, then the PCAI_TB_REGISTRY environment variable, then the per-OS default (Windows
     ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then
     ~/.machine/thunderbolt-peers.json). With no registry anywhere it warns once and uses built-in defaults. The

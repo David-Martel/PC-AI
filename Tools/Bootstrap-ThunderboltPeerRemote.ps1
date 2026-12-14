@@ -5,7 +5,7 @@ param(
     [string]$InterfaceAlias,
 
     [Parameter()]
-    [string]$IPv4Address = '172.31.240.2',
+    [string]$IPv4Address = $env:PCAI_USB4_PEER_ADDRESS,
 
     [Parameter()]
     [ValidateRange(8, 30)]
@@ -25,6 +25,8 @@ param(
     [Parameter()]
     [switch]$EnablePsRemoting = $true
 )
+if ([string]::IsNullOrWhiteSpace($IPv4Address)) { throw "Pass -IPv4Address or set PCAI_USB4_PEER_ADDRESS to the address this peer takes on the USB4 link (kept in local configuration, not in this repository)." }
+
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

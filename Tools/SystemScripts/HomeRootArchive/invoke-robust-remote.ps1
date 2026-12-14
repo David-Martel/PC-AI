@@ -6,10 +6,12 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$Command,
 
-    [string]$Server = "10.10.20.214",
+    [string]$Server = $env:PCAI_REMOTE_SERVER,
     [pscredential]$Credential,
     [switch]$ShowDiagnostics
 )
+if ([string]::IsNullOrWhiteSpace($Server)) { throw "Pass -Server or set PCAI_REMOTE_SERVER to the remote server address (kept in local configuration, not in this repository)." }
+
 
 if (-not $Credential) {
     $Credential = Get-Credential -Message "Enter credentials for $Server"

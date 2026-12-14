@@ -35,6 +35,7 @@ pcai-tb ssh-known-hosts --seed                     # plan: which already-trusted
 pcai-tb ssh-known-hosts --seed --apply             # append them (backup: known_hosts.before-pcai-<sha8>)
 pcai-tb ssh-config                                 # print the fragment
 pcai-tb ssh-config --apply --install-include       # write ~/.ssh/config.d/pcai-fleet.conf and the Include
+pcai-tb ssh-config --links <observations.json> --identity-file ~/.ssh/<key>   # with verified relays and the fleet key
 
 # Run
 ssh dtm-p1gen9 hostname                            # any path
@@ -54,7 +55,7 @@ Measured on 2026-12-01 from dtm-carbon-two:
 | `<host>.lan.dtmventures.com` | UDM records, TTL 0. gen9 and super-nuc: A and AAAA; dtm-work: A only; gen7: A | No record for carbon-two, ms01 or the NAS. AAAA can be dead (below) |
 | `<host>.vpn.dtmventures.com` | MagicDNS, A only, TTL 5 | Fine, slower path |
 | mDNS `<host>.local` | Foreign-VLAN prefixes, zone-less `fe80::`, USB4 addresses | Polluted; not used |
-| Hand-written `HostName <ip>` | Whatever was true when written | gen9's USB4 MAC changed `08-93-C1-7B-39-51` → `F0-1C-71-93-EB-7B` on a cable-path change (PC-AI#459) and every pinned alias broke |
+| Hand-written `HostName <ip>` | Whatever was true when written | gen9's USB4 MAC changed `00-00-5e-00-53-03` → `00-00-5e-00-53-04` on a cable-path change (PC-AI#459) and every pinned alias broke |
 
 Until 2026-12-01 14:06 local the LAN had a router-advertisement leak (dtm-work's Intel I219
 trunk port stripped VLAN tags), so hosts held foreign-VLAN prefixes and AAAA answers could name
@@ -69,6 +70,13 @@ it that way.
 
 1. **USB4**, for each USB4/Thunderbolt interface that is Up now
    ([`usb4_candidates`](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs)):
+   - the peer's end of the pairwise IPv4 /30 that both hosts derive from their names
+     ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)), but only on the interface that holds
+     this host's end of it, and only when the OS would send to the peer's end from this host's end (the
+     same egress proof as the ULAs). Holding the address is not enough, because a more specific LAN or VPN
+     route could carry the peer's end elsewhere, and the dial names only the destination. It comes first because a cable that carries only IPv4 fails every
+     IPv6 attempt. This host's name is the OS host name matched against the registry, as `ssh-config` and
+     the handshake derive it;
    - the peer's registry short link-local `fe80::d700:<nodeIdHex>` and its SHA-256-derived
      `fe80::d700:<h0>:<h1>:<h2>` ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)),
      each scoped to the interface's **current** index. ssh would reject a zone by name
@@ -77,7 +85,7 @@ it that way.
    - up to four link-local neighbours already resolved on that interface (for example the peer's
      EUI-64 address). These are leads, not identities; the key check decides who they are. They
      matter after a replug, before the peer has re-applied its deterministic addresses;
-   - the peer's ULAs (`fd00:7462:7032::<id>` and the hash form), **only with egress proof**: a
+   - the peer's ULAs (`<ula-prefix>::<id>` and the hash form), **only with egress proof**: a
      connected UDP socket (which sends nothing) shows the source address the OS picks, and it must
      belong to a live USB4 interface. Windows uses the strong host model, so that source is on the
      egress interface. Without the proof a network that routes the same prefix could answer.
@@ -178,6 +186,48 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
     ConnectTimeout 60
 ```
 
+### Relays and the fleet identity
+
+`--links <file>` (repeatable; `pcai.fabric-links/1` observations, as `pcai-tb fabric discover` writes them) adds
+relays to each host's bare alias. `ssh-config` ranks routes from this host with
+[`fabric routes`](fabric-routes.md) (inventory from `--inventory`, then `PCAI_FLEET_INVENTORY`, then the per-OS
+default). It keeps the relay routes that are viable **and** verified on both hops, in rank order, one per relay host,
+at most `--max-relays` (default 2). `--from <host>` renders the fragment as another fleet host (that host is
+skipped and its relays are planned), so one machine can check what another would get. Each becomes `--via <relay>:<usb4|lan>` on the `connect` ProxyCommand
+([relays](ssh-relays.md)):
+
+```text
+Host example-target
+    ProxyCommand "…/pcai-tb.exe" connect example-target --port %p --via example-relay:usb4 --registry "…" --known-hosts "…" --deadline-ms 55000
+```
+
+- **Not `ProxyJump`.** `connect` reaches the relay over a direct path only, checks its pinned key, and then checks the
+  target's key on the second hop. `ssh -G` still runs nothing. Relays are one hop deep (a two-hop path); `connect`
+  ignores `--via` inside a relay.
+- **Bare alias only.** `-tb`, `-lan` and `-ts` stay one path class each.
+- **Two relays by default.** The direct race and each relay get 15 s, so two relays leave the tailnet about 10 s of the
+  55 s deadline.
+- **Observations are a snapshot.** A relay nobody has seen verified is left out. The fragment's header names the
+  inventory, the number of observation files and the newest observation time, so regenerate after a cabling change.
+  Without `--links` no relays are written.
+- **Only hops `connect` dials.** A relay route with either hop other than USB4 or `lan` is skipped. `connect` dials
+  a relay, and a relay dials the target, at the pairwise /30 or the registry's LAN name. A `lan10g`, `iot`, tailnet or
+  jump hop was verified at an address the ProxyCommand would not use.
+- **Names are mapped.** The registry and the inventory may spell a host differently. A registry alias or an inventory
+  alias is enough to match them, for the origin, the relays and the targets.
+- **Location comes from the environment.** The fragment carries no `--location`. On an alias with relays, `connect`
+  reads `PCAI_FLEET_LOCATION` (`home` or `away`; unset means home). Set it to `away` on a host that has left home, so
+  the tailnet is tried before the relays. A mistyped value fails only the aliases with relays. Gateway-MAC detection is
+  not wired in yet.
+- **`--from` is a dry run.** It is refused with `--apply` unless it names this computer, so another host's fragment is
+  never installed here.
+
+`--identity-file <key>` adds `IdentityFile`, `IdentitiesOnly yes` and `IdentityAgent none` to every shared block.
+Windows ssh-agent answers "agent refused operation" to an ssh started inside an sshd (network-logon) session, as on a
+host driven over ssh by an agent or a script. The relay ssh that `connect` starts inherits that session. With the key
+on disk every hop authenticates. Without the option none of the three lines is written, and the agent and any
+hand-written `IdentityFile` apply as before. The key path stays in local config; `%` tokens are refused.
+
 Every generated alias passes the absolute path of the registry that `ssh-config` loaded.
 Regenerate the fragment after moving that registry. The generator supports spaces and literal
 percent signs in the path and refuses filenames with shell-expansion or control characters.
@@ -203,7 +253,7 @@ accounts can write; one under `~/.ssh` inherits the right ACL.
 ## Seeding host keys under host names
 
 `pcai-tb ssh-known-hosts --seed` copies keys that are **already trusted** under an alias or an
-address (`dtm-p1gen9-usb4-pinned`, `100.64.0.9`, `[100.64.0.2]:31415`, registry `lanAddresses`,
+address (`dtm-p1gen9-usb4-pinned`, `198.51.100.1`, `[198.51.100.2]:31415`, registry `lanAddresses`,
 `~/.machine/fleet-paths.json` tailnet and LAN entries) to the canonical name. It never contacts a
 host. Network names (addresses, LAN and tailnet names) are read only for the host's configured
 port: bare for port 22, `[name]:port` otherwise, so a key trusted for port 22 never becomes the
@@ -214,7 +264,7 @@ pins a different key. On
 dtm-carbon-two it found Gen9's ed25519, ECDSA and RSA keys and MS01's ed25519 key. It also
 reported conflicting ed25519 keys under addresses belonging to Super NUC and DTM-WORK.
 The fleet registry (your local `thunderbolt-peers.json`) assigns the wired reservation
-`10.10.15.38` to Gen7 and the verified LAN address `192.168.1.169` to Super NUC.
+`192.0.2.9` to Gen7 and the verified LAN address `192.0.2.10` to Super NUC.
 These entries describe ownership and do not establish current reachability. The
 [seeding contract](../../Native/pcai_core/pcai_tb_cli/tests/ssh_resolver_cli.rs)
 checks the canonical owner for both addresses with synthetic pins.
@@ -282,9 +332,9 @@ the session), so session times are mostly gen9's sshd.
 
 | Path class | Winner | TCP connect | Key probe | Selection total |
 | --- | --- | ---: | ---: | ---: |
-| usb4 | `[fe80::d700:9%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
-| lan | `[2600:1702:7220:fb50::d7e0]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
-| tailnet | `100.64.0.9:22` | 8–40 ms | 159–765 ms | 199–786 ms |
+| usb4 | `[fe80::5e:53:2%6]:22` | 9–14 ms | 147–582 ms | 176–603 ms |
+| lan | `[2001:db8::5e:53:1]:22` | 3–152 ms | 197–462 ms | 248–621 ms |
+| tailnet | `198.51.100.1:22` | 8–40 ms | 159–765 ms | 199–786 ms |
 | all | USB4 short link-local | 2–11 ms | 138–664 ms | 178–679 ms |
 
 `ssh -F <temp> <alias> hostname` returned `dtm-p1gen9` for `dtm-p1gen9`, `-tb`, `-lan` and `-ts`

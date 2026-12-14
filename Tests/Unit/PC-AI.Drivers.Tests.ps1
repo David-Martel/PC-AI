@@ -20,6 +20,12 @@ BeforeAll {
     Get-Module 'PC-AI.Drivers' -All | Remove-Module -Force -ErrorAction SilentlyContinue
     Import-Module $ModulePath -Force -ErrorAction Stop
 
+    # The real peer registry is not in the repository. Tests that resolve known fleet peers read the shipped
+    # example (documentation values) through PCAI_TB_REGISTRY, so they behave the same on a machine that has a
+    # real registry in ~/.machine and on CI, which has none. Restored in AfterAll.
+    $script:SavedRegistryEnv = $env:PCAI_TB_REGISTRY
+    $env:PCAI_TB_REGISTRY = (Resolve-Path (Join-Path $PSScriptRoot '..\..\Config\thunderbolt-peers.example.json')).Path
+
     # Build a minimal registry fixture from the real schema
     $script:MockRegistryJson = @'
 {
@@ -89,6 +95,10 @@ BeforeAll {
   ]
 }
 '@
+}
+
+AfterAll {
+    $env:PCAI_TB_REGISTRY = $script:SavedRegistryEnv
 }
 
 # ─── Get-DriverRegistry ──────────────────────────────────────────────────────
@@ -1156,10 +1166,10 @@ Describe "Get-NetworkDiscoverySnapshot" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
                         @([PSCustomObject]@{
                             Index                = 1
                             IPAddress            = @('192.168.1.100')
-                            DefaultIPGateway     = @('192.168.1.1')
+                            DefaultIPGateway     = @('192.0.2.3')
                             DNSServerSearchOrder = @('8.8.8.8')
                             DHCPEnabled          = $true
-                            DHCPServer           = '192.168.1.1'
+                            DHCPServer           = '192.0.2.3'
                         })
                     }
                     'MSFT_NetIPInterface' {
@@ -1224,8 +1234,8 @@ Describe "Get-NetworkDiscoverySnapshot" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
                         # including disabled ones, with the address fields empty.
                         @(
                             [PSCustomObject]@{
-                                Index = 1; IPAddress = @('192.168.1.100'); DefaultIPGateway = @('192.168.1.1')
-                                DNSServerSearchOrder = @('8.8.8.8'); DHCPEnabled = $true; DHCPServer = '192.168.1.1'
+                                Index = 1; IPAddress = @('192.168.1.100'); DefaultIPGateway = @('192.0.2.3')
+                                DNSServerSearchOrder = @('8.8.8.8'); DHCPEnabled = $true; DHCPServer = '192.0.2.3'
                             },
                             [PSCustomObject]@{
                                 Index = 2; IPAddress = $null; DefaultIPGateway = $null
@@ -1244,7 +1254,7 @@ Describe "Get-NetworkDiscoverySnapshot" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
                     }
                     'MSFT_NetNeighbor' {
                         @([PSCustomObject]@{
-                            InterfaceAlias = 'Ethernet'; IPAddress = '192.168.1.1'
+                            InterfaceAlias = 'Ethernet'; IPAddress = '192.0.2.3'
                             LinkLayerAddress = '11-22-33-44-55-66'; State = 'Reachable'
                         })
                     }
@@ -1369,7 +1379,7 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
                             Description    = 'USB4(TM) P2P Network Adapter #4'
                             NetConnectionID = 'Ethernet 18'
                             NetEnabled     = $true
-                            MACAddress     = '34-4D-A1-C4-C4-22'
+                            MACAddress     = '00-00-5E-00-53-05'
                             Speed          = 20000000000
                             Index          = 28
                             InterfaceIndex = 95
@@ -1388,7 +1398,7 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
                             InterfaceIndex = 95
                             InterfaceAlias = 'Ethernet 18'
                             AddressFamily  = 2
-                            IPAddress      = '169.254.43.202'
+                            IPAddress      = '169.254.100.1'
                             PrefixLength   = 16
                         })
                     }
@@ -1396,8 +1406,8 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
                         @([PSCustomObject]@{
                             InterfaceIndex   = 95
                             InterfaceAlias   = 'Ethernet 18'
-                            IPAddress        = '169.254.196.28'
-                            LinkLayerAddress = '08-93-C1-7B-39-51'
+                            IPAddress        = '169.254.100.2'
+                            LinkLayerAddress = '00-00-5E-00-53-04'
                             State            = 'Reachable'
                         })
                     }
@@ -1442,9 +1452,9 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
             $res.Adapters[0].ifIndex | Should -Be 95
             $res.Adapters[0].WmiIndex | Should -Be 28
             $res.LocalAddresses.Count | Should -Be 1
-            $res.LocalAddresses[0].IPAddress | Should -Be '169.254.43.202'
+            $res.LocalAddresses[0].IPAddress | Should -Be '169.254.100.1'
             $res.Neighbors.Count | Should -Be 1
-            $res.Neighbors[0].IPAddress | Should -Be '169.254.196.28'
+            $res.Neighbors[0].IPAddress | Should -Be '169.254.100.2'
             $res.Usb4Topology.Count | Should -Be 1
             $res.Usb4Topology[0].Role | Should -Be 'HostRouter'
         }
@@ -1505,12 +1515,12 @@ Describe "Get-ThunderboltPeerIdentity" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'F
         $nuc    = Get-ThunderboltPeerIdentity -ComputerName 'dtm-supernuc'
         $carbon.ComputerName | Should -BeExactly 'dtm-carbon-two'
         $carbon.IsKnownFleetPeer | Should -BeTrue
-        $carbon.PrimaryUla | Should -BeExactly 'fd00:7462:7032::c2'
+        $carbon.PrimaryUla | Should -BeExactly 'fd00:db8:1::c2'
         $carbon.TbHostAlias | Should -BeExactly 'dtm-carbon-two-tb'
 
         $nuc.ComputerName | Should -BeExactly 'dtm-super-nuc'
         $nuc.IsKnownFleetPeer | Should -BeTrue
-        $nuc.PrimaryUla | Should -BeExactly 'fd00:7462:7032::50'
+        $nuc.PrimaryUla | Should -BeExactly 'fd00:db8:1::50'
         $nuc.TbHostAlias | Should -BeExactly 'dtm-super-nuc-tb'
     }
 
@@ -1521,7 +1531,7 @@ Describe "Get-ThunderboltPeerIdentity" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'F
 
         $hostA.IsKnownFleetPeer | Should -BeFalse
         $hostA.DeterministicLinkLocal | Should -Match '^fe80::d700:[0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{4}$'
-        $hostA.DeterministicUla | Should -Match '^fd00:7462:7032:d700::[0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{4}$'
+        $hostA.DeterministicUla | Should -Match '^fd00:[0-9a-f]{1,4}:[0-9a-f]{1,4}:d700::[0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{4}$'
         ([ipaddress]::Parse($hostA.DeterministicLinkLocal)).AddressFamily | Should -Be ([System.Net.Sockets.AddressFamily]::InterNetworkV6)
         ([ipaddress]::Parse($hostA.DeterministicUla)).AddressFamily | Should -Be ([System.Net.Sockets.AddressFamily]::InterNetworkV6)
         $hostA.DeterministicUla | Should -Not -Be $hostB.DeterministicUla
@@ -1594,9 +1604,9 @@ Describe "Register-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Fast
                         Role               = 'P2PNetwork'
                         NetEnabled         = $true
                         LinkSpeedGbps      = 20.0
-                        MacAddress         = '34-4D-A1-C4-C4-22'
-                        IPv4Addresses      = @('169.254.43.202')
-                        IPv6Addresses      = @('fe80::364d:a1ff:fec4:c422')
+                        MacAddress         = '00-00-5E-00-53-05'
+                        IPv4Addresses      = @('203.0.113.1')
+                        IPv6Addresses      = @('fe80::5e:53:4')
                         NeighborCandidates = @()
                         RecommendedActions = @()
                     },
@@ -1608,7 +1618,7 @@ Describe "Register-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Fast
                         Role               = 'P2PNetwork'
                         NetEnabled         = $true
                         LinkSpeedGbps      = 40.0
-                        MacAddress         = '34-4D-A1-C4-C4-23'
+                        MacAddress         = '00-00-5E-00-53-47'
                         IPv4Addresses      = @('169.254.88.10')
                         IPv6Addresses      = @('fe80::364d:a1ff:fec4:c423')
                         NeighborCandidates = @()
@@ -1681,7 +1691,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                             NetEnabled          = $true
                             NetConnectionStatus = 2
                             Speed               = 20000000000
-                            MACAddress          = '08-93-C1-7B-39-51'
+                            MACAddress          = '00-00-5E-00-53-04'
                             PNPDeviceID         = 'USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0'
                             Index               = 15
                             InterfaceIndex      = 22
@@ -1690,7 +1700,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                     'Win32_NetworkAdapterConfiguration' {
                         @([PSCustomObject]@{
                             Index     = 15
-                            IPAddress = @('169.254.196.28', 'fe80::d700:9', 'fd00:7462:7032::9')
+                            IPAddress = @('169.254.10.20', 'fe80::5e:53:9', 'fd00:db8:1::9')
                         })
                     }
                     'MSFT_NetIPInterface' {
@@ -1707,8 +1717,8 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                     'MSFT_NetNeighbor' {
                         @([PSCustomObject]@{
                             InterfaceAlias   = 'Ethernet 4'
-                            IPAddress        = 'fe80::d700:7'
-                            LinkLayerAddress = '34-4D-A1-C4-C4-22'
+                            IPAddress        = 'fe80::5e:53:5'
+                            LinkLayerAddress = '00-00-5E-00-53-05'
                             State            = 'Reachable'
                         })
                     }
@@ -1756,9 +1766,9 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NetEnabled                     = $true
                         NetConnectionStatus            = 2
                         LinkSpeedGbps                  = 20.0
-                        MacAddress                     = '08-93-C1-7B-39-51'
-                        IPv4Addresses                  = @('169.254.196.28')
-                        IPv6Addresses                  = @('fe80::d700:9', 'fd00:7462:7032::9')
+                        MacAddress                     = '00-00-5E-00-53-04'
+                        IPv4Addresses                  = @('203.0.113.2')
+                        IPv6Addresses                  = @('fe80::5e:53:9', 'fd00:db8:1::9')
                         SelectiveSuspend               = 'Enabled'
                         WakeOnMagicPacket              = 'Unsupported'
                         WakeOnPattern                  = 'Unsupported'
@@ -1769,8 +1779,8 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         LifecycleState                 = 'ready'
                         NeighborCandidates             = @(
                             [PSCustomObject]@{
-                                IPAddress        = 'fe80::d700:7'
-                                LinkLayerAddress = '34-4D-A1-C4-C4-22'
+                                IPAddress        = 'fe80::5e:53:5'
+                                LinkLayerAddress = '00-00-5E-00-53-05'
                                 State            = 'Reachable'
                                 PeerHostname     = 'dtm-p1gen7'
                             }
@@ -1786,17 +1796,17 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                     return @(
                         [PSCustomObject]@{
                             InterfaceIndex    = 22
-                            DestinationPrefix = 'fd00:7462:7032::7/128'
+                            DestinationPrefix = 'fd00:db8:1::7/128'
                             RouteMetric       = 5
                         },
                         [PSCustomObject]@{
                             InterfaceIndex    = 22
-                            DestinationPrefix = 'fd00:7462:7032::1/128'
+                            DestinationPrefix = 'fd00:db8:1::1/128'
                             RouteMetric       = 5
                         },
                         [PSCustomObject]@{
                             InterfaceIndex    = 22
-                            DestinationPrefix = 'fd00:7462:7032::21/128'
+                            DestinationPrefix = 'fd00:db8:1::21/128'
                             RouteMetric       = 5
                         },
                         [PSCustomObject]@{
@@ -1844,16 +1854,16 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
             $plugableLink.DownstreamLinkStatus | Should -Be 'none'
             $plugableLink.WindowsXDomainPresent | Should -BeFalse
 
-            $millyLink = $report.Links | Where-Object LinkId -eq 'ms01-milly-usb4-bridge'
-            $millyLink | Should -BeNullOrEmpty
+            $retiredBridgeLink = $report.Links | Where-Object LinkId -eq 'ms01-milly-usb4-bridge'
+            $retiredBridgeLink | Should -BeNullOrEmpty
 
-            $gen7Route = $report.RouteActions | Where-Object DestinationPrefix -eq 'fd00:7462:7032::7/128'
+            $gen7Route = $report.RouteActions | Where-Object DestinationPrefix -eq 'fd00:db8:1::7/128'
             $gen7Route.Action | Should -Be 'PreserveActiveOrBridgeRoute'
 
-            $millyRoute = $report.RouteActions | Where-Object DestinationPrefix -eq 'fd00:7462:7032::21/128'
-            $millyRoute.Action | Should -Be 'WithdrawStaleOwnedRoute'
+            $staleRoute = $report.RouteActions | Where-Object DestinationPrefix -eq 'fd00:db8:1::21/128'
+            $staleRoute.Action | Should -Be 'WithdrawStaleOwnedRoute'
 
-            $ms01Route = $report.RouteActions | Where-Object DestinationPrefix -eq 'fd00:7462:7032::1/128'
+            $ms01Route = $report.RouteActions | Where-Object DestinationPrefix -eq 'fd00:db8:1::1/128'
             $ms01Route.Action | Should -Be 'WithdrawStaleOwnedRoute'
 
             $staleCanaryRoute = $report.RouteActions | Where-Object DestinationPrefix -eq '172.31.251.14/32'
@@ -1893,9 +1903,9 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NetEnabled                     = $true
                         NetConnectionStatus            = 2
                         LinkSpeedGbps                  = 20.0
-                        MacAddress                     = '08-93-C1-7B-39-51'
-                        IPv4Addresses                  = @('169.254.196.28')
-                        IPv6Addresses                  = @('fe80::d700:9')
+                        MacAddress                     = '00-00-5E-00-53-04'
+                        IPv4Addresses                  = @('203.0.113.2')
+                        IPv6Addresses                  = @('fe80::5e:53:3')
                         SelectiveSuspend               = 'Enabled'
                         WakeOnMagicPacket              = 'Unsupported'
                         WakeOnPattern                  = 'Unsupported'
@@ -1906,7 +1916,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         LifecycleState                 = 'probing'
                         NeighborCandidates             = @(
                             [PSCustomObject]@{
-                                IPAddress        = 'fe80::d700:7'
+                                IPAddress        = 'fe80::5e:53:5'
                                 LinkLayerAddress = 'DE-AD-BE-EF-00-01'
                                 State            = 'Reachable'
                                 PeerHostname     = 'unknown-rogue-host'
@@ -1948,14 +1958,14 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NetEnabled                     = $true
                         NetConnectionStatus            = 2
                         LinkSpeedGbps                  = 20.0
-                        MacAddress                     = '08-93-C1-7B-39-51'
+                        MacAddress                     = '00-00-5E-00-53-04'
                         PnpDeviceId                    = 'USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0'
                         PnpAncestry                    = @('USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0')
                         RootRouterId                   = $null
                         IntermediateDockRouters        = @()
                         TopologyPathClass              = 'unknown'
-                        IPv4Addresses                  = @('169.254.196.28')
-                        IPv6Addresses                  = @('fe80::d700:9')
+                        IPv4Addresses                  = @('203.0.113.2')
+                        IPv6Addresses                  = @('fe80::5e:53:3')
                         SelectiveSuspend               = 'Enabled'
                         WakeOnMagicPacket              = 'Unsupported'
                         WakeOnPattern                  = 'Unsupported'
@@ -1966,8 +1976,8 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         LifecycleState                 = 'ready'
                         NeighborCandidates             = @(
                             [PSCustomObject]@{
-                                IPAddress        = 'fe80::d700:7'
-                                LinkLayerAddress = '34-4D-A1-C4-C4-22'
+                                IPAddress        = 'fe80::5e:53:5'
+                                LinkLayerAddress = '00-00-5E-00-53-05'
                                 State            = 'Reachable'
                                 PeerHostname     = 'dtm-p1gen7'
                             }
@@ -1999,7 +2009,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         WindowsReportedLinkSpeedBps    = [uint64]20000000000
                         LinkSpeedIsNominalDriverDisplay = $true
                         LinkSpeedIsHardwareMaximum     = $false
-                        MacAddress                     = '08-93-C1-7B-39-51'
+                        MacAddress                     = '00-00-5E-00-53-04'
                         PnpDeviceId                    = 'USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0'
                         PnpAncestry                    = @(
                             'USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0',
@@ -2009,8 +2019,8 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         RootRouterId                   = 'USB4\ROOT_DEVICE_ROUTER&VID_8086&PID_5781\0000'
                         IntermediateDockRouters        = @('USB4\VID_17EF&PID_312D\0000')
                         TopologyPathClass              = 'single_hub_chain'
-                        IPv4Addresses                  = @('169.254.196.28')
-                        IPv6Addresses                  = @('fe80::d700:9')
+                        IPv4Addresses                  = @('203.0.113.2')
+                        IPv6Addresses                  = @('fe80::5e:53:3')
                         SelectiveSuspend               = 'Enabled'
                         WakeOnMagicPacket              = 'Unsupported'
                         WakeOnPattern                  = 'Unsupported'
@@ -2021,8 +2031,8 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         LifecycleState                 = 'ready'
                         NeighborCandidates             = @(
                             [PSCustomObject]@{
-                                IPAddress        = 'fe80::d700:7'
-                                LinkLayerAddress = '34-4D-A1-C4-C4-22'
+                                IPAddress        = 'fe80::5e:53:5'
+                                LinkLayerAddress = '00-00-5E-00-53-05'
                                 State            = 'Reachable'
                                 PeerHostname     = 'dtm-p1gen7'
                             }
@@ -2041,7 +2051,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         WindowsReportedLinkSpeedBps    = [uint64]20000000000
                         LinkSpeedIsNominalDriverDisplay = $true
                         LinkSpeedIsHardwareMaximum     = $false
-                        MacAddress                     = 'BA-B3-23-70-0F-A5'
+                        MacAddress                     = '00-00-5E-00-53-48'
                         PnpDeviceId                    = 'USB4\VEN_1D6B&DEV_0001&SUBVEN_0000&SUBDEV_0000&PROT_USB4NET\4&3A9F4D01&0&1'
                         PnpAncestry                    = @(
                             'USB4\VEN_1D6B&DEV_0001&SUBVEN_0000&SUBDEV_0000&PROT_USB4NET\4&3A9F4D01&0&1',
@@ -2064,7 +2074,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NeighborCandidates             = @(
                             [PSCustomObject]@{
                                 IPAddress        = 'fe80::90d7:68ff:fe33:c6c4'
-                                LinkLayerAddress = '92-D7-68-33-C6-C4'
+                                LinkLayerAddress = '00-00-5E-00-53-49'
                                 State            = 'Reachable'
                                 PeerHostname     = 'ms01'
                             }
@@ -2088,7 +2098,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
             $gen7Link.RootRouterId | Should -Be 'USB4\ROOT_DEVICE_ROUTER&VID_8086&PID_5781\0000'
             $gen7Link.LocalRootRouterFw | Should -Be '67.67'
             $gen7Link.DockModel | Should -Be '40BA'
-            $gen7Link.DockSerial | Should -Be '1S40BAYJ0019GD'
+            $gen7Link.DockSerial | Should -Be 'EXAMPLE-DOCK-SERIAL'
             $gen7Link.DockStatus | Should -Be 'Factory (0x0)'
             $gen7Link.DockFwPackage | Should -Be '1.0.07'
             $gen7Link.DockFwTarget | Should -Be '1.2.99'
@@ -2133,7 +2143,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NetEnabled                     = $true
                         NetConnectionStatus            = 2
                         LinkSpeedGbps                  = 20.0
-                        MacAddress                     = '08-93-C1-7B-39-51'
+                        MacAddress                     = '00-00-5E-00-53-04'
                         PnpDeviceId                    = 'USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0'
                         PnpAncestry                    = @(
                             'USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\4&6E3A7BC&2&0',
@@ -2142,8 +2152,8 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         RootRouterId                   = 'USB4\ROOT_DEVICE_ROUTER&VID_8086&PID_5781\0000'
                         IntermediateDockRouters        = @('USB4\VID_17EF&PID_312D\0000')
                         TopologyPathClass              = 'single_hub_chain'
-                        IPv4Addresses                  = @('169.254.196.28')
-                        IPv6Addresses                  = @('fe80::d700:9')
+                        IPv4Addresses                  = @('203.0.113.2')
+                        IPv6Addresses                  = @('fe80::5e:53:3')
                         SelectiveSuspend               = 'Enabled'
                         WakeOnMagicPacket              = 'Unsupported'
                         WakeOnPattern                  = 'Unsupported'
@@ -2171,12 +2181,12 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         return @(
                             [PSCustomObject]@{
                                 InterfaceIndex    = 22
-                                DestinationPrefix = 'fd00:7462:7032::1/128'
+                                DestinationPrefix = 'fd00:db8:1::1/128'
                                 RouteMetric       = 5
                             },
                             [PSCustomObject]@{
                                 InterfaceIndex    = 99
-                                DestinationPrefix = 'fd00:7462:7032::1/128'
+                                DestinationPrefix = 'fd00:db8:1::1/128'
                                 RouteMetric       = 25
                             }
                         )
@@ -2185,7 +2195,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         return @(
                             [PSCustomObject]@{
                                 InterfaceIndex    = 99
-                                DestinationPrefix = 'fd00:7462:7032::1/128'
+                                DestinationPrefix = 'fd00:db8:1::1/128'
                                 RouteMetric       = 25
                             }
                         )
@@ -2201,14 +2211,14 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
 
             $report = Invoke-ThunderboltPeerLifecycle -ComputerName 'dtm-p1gen9' -WithdrawStaleRoutes -Apply -Confirm:$false -ReprobeTimeoutMs 50
             $script:deletedCalls.Count | Should -Be 1
-            $script:deletedCalls[0] | Should -Be 'fd00:7462:7032::1/128@22'
+            $script:deletedCalls[0] | Should -Be 'fd00:db8:1::1/128@22'
 
-            $usb4Action = $report.RouteActions | Where-Object { $_.DestinationPrefix -eq 'fd00:7462:7032::1/128' -and $_.InterfaceIndex -eq 22 }
+            $usb4Action = $report.RouteActions | Where-Object { $_.DestinationPrefix -eq 'fd00:db8:1::1/128' -and $_.InterfaceIndex -eq 22 }
             $usb4Action.Action | Should -Be 'WithdrawStaleOwnedRoute'
             $usb4Action.Executed | Should -BeTrue
             $usb4Action.Error | Should -BeNullOrEmpty
 
-            $foreignAction = $report.RouteActions | Where-Object { $_.DestinationPrefix -eq 'fd00:7462:7032::1/128' -and $_.InterfaceIndex -eq 99 }
+            $foreignAction = $report.RouteActions | Where-Object { $_.DestinationPrefix -eq 'fd00:db8:1::1/128' -and $_.InterfaceIndex -eq 99 }
             $foreignAction.Action | Should -Be 'PreserveForeignInterfaceRoute'
             $foreignAction.Executed | Should -BeFalse
         }
@@ -2272,7 +2282,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NetEnabled                     = $true
                         NetConnectionStatus            = 2
                         LinkSpeedGbps                  = 20.0
-                        MacAddress                     = 'BA-B3-23-70-0F-A5'
+                        MacAddress                     = '00-00-5E-00-53-48'
                         PnpDeviceId                    = 'USB4\VEN_1D6B&DEV_0001&SUBVEN_0000&SUBDEV_0000&PROT_USB4NET\4&3A9F4D01&0&1'
                         PnpAncestry                    = @(
                             'USB4\VEN_1D6B&DEV_0001&SUBVEN_0000&SUBDEV_0000&PROT_USB4NET\4&3A9F4D01&0&1',
@@ -2294,7 +2304,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         NeighborCandidates             = @(
                             [PSCustomObject]@{
                                 IPAddress        = 'fe80::90d7:68ff:fe33:c6c4%62'
-                                LinkLayerAddress = '92-D7-68-33-C6-C4'
+                                LinkLayerAddress = '00-00-5E-00-53-49'
                                 State            = 'Reachable'
                                 PeerHostname     = 'ms01'
                             }
@@ -2309,7 +2319,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
             @{
                 schemaVersion = '1.2.0'
                 fleetPeers    = @(
-                    @{ name = 'dtm-p1gen9'; shortUla = 'fd00:7462:7032::9'; shortLinkLocal = 'fe80::d700:9' },
+                    @{ name = 'dtm-p1gen9'; shortUla = 'fd00:db8:1::9'; shortLinkLocal = 'fe80::5e:53:9' },
                     @{ name = 'ms01'; shortLinkLocal = 'fe80::90d7:68ff:fe33:c6c4' }
                 )
                 topologyLinks = @(
@@ -2321,7 +2331,7 @@ Describe "Invoke-ThunderboltPeerLifecycle" -Tag 'Unit', 'Drivers', 'Thunderbolt'
                         requiredTopologyClass = 'required_two_hub'
                         observedTopologyClass = 'host_port_control'
                         qualificationScope    = 'host_port_control_only'
-                        expectedPeerMacs      = @{ 'dtm-p1gen9' = 'BA-B3-23-70-0F-A5'; 'ms01' = '92-D7-68-33-C6-C4' }
+                        expectedPeerMacs      = @{ 'dtm-p1gen9' = '00-00-5E-00-53-48'; 'ms01' = '00-00-5E-00-53-49' }
                     }
                 )
             } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $scopedRegPath -Encoding UTF8

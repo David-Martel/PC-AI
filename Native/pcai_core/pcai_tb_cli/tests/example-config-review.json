@@ -1,0 +1,599 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 bytes with CRLF converted to LF",
+  "author": "claude-registry-out-of-repo",
+  "guide": "docs/networking/ssh-resolution.md",
+  "reviews": [
+    {
+      "selector": "example_config_guard::shipped_example_configs_hold_only_documentation_values",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "example_config_guard::guard_flags_out_of_policy_values_and_accepts_documentation_values",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "example_config_guard::registry_example_loads_through_the_real_loader",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "registry_cli::registry_location_order_is_flag_then_environment_then_per_os_default",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::registry_location_precedence_is_flag_then_environment_then_default",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::default_registry_path_is_per_os_and_outside_any_repository",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::registry_search_order_hint_names_every_rule_and_the_example",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "configure::tests::test_resolve_install_registry_source_uses_only_flag_or_environment",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "registry_cli::missing_default_registry_warns_on_stderr_only_and_names_the_searched_paths",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::default_registry_candidates_search_xdg_then_dot_machine_on_linux_only",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::missing_registry_warning_names_every_searched_path",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::ula_prefix_must_be_three_hextets_inside_fd00_8",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::route_ownership_is_bounded_by_the_registry_ula_prefix",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified parsed IPv6 /128 membership in the validated registry /48 and the unchanged IPv4 guards. The worker compiled the extracted production logic and passed the exact four selectors.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::default_registry_order_matches_the_shared_fixture",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "e6e1f7dea4e7ca4786b02c73b0b95027ca8ecc52cb43fabba1374ba19fc82749"
+        },
+        {
+          "path": "tests/registry_cli.rs",
+          "sha256": "d04dcccee3500cbba859c3fa1f1aa1bd8c29cf1ccc6d3d1eb02775bb785267b9"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "4d07deaebff9ada97d841a9d767a5f3dd109dc502c0eaaaf08a10935eea1334c"
+        },
+        {
+          "path": "src/configure.rs",
+          "sha256": "af7408a66f80bd4c11ff2dec8c1410b99e877ab9228540f28f51375400c515a4"
+        },
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        },
+        {
+          "path": "tests/fixtures/registry-default-order.json",
+          "sha256": "46438ab59c6416e0080b31094416a9004bc4293b3182992eeab0eadd913552c7"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "987887aa8bf41099f0ca06456c5b3f48d89e53604c4bff8665dc728b13ff4510"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::test_protected_default_route_guard_never_withdraws_default_or_lan_routes",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified the assertions. The fixture fails with the original text matcher and passes with the parsed /48 guard in an isolated Rust harness.",
+      "source_files": [
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::route_ownership_matches_equivalent_ipv6_spellings",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified the assertions. The fixture fails with the original text matcher and passes with the parsed /48 guard in an isolated Rust harness.",
+      "source_files": [
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        }
+      ]
+    },
+    {
+      "selector": "lifecycle::tests::route_ownership_requires_a_valid_ula_host_route",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent source review verified the assertions. The fixture fails with the original text matcher and passes with the parsed /48 guard in an isolated Rust harness.",
+      "source_files": [
+        {
+          "path": "src/lifecycle.rs",
+          "sha256": "d672c7bc9ba6bdcb6cece49f185dd67d788cd591be47b8c9c513c708b0f33c88"
+        }
+      ]
+    }
+  ]
+}

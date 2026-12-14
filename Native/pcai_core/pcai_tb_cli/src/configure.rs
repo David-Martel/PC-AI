@@ -1,7 +1,7 @@
 use crate::handshake::{discover_repair_peers, discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    compute_commutative_pairwise_ipv4, default_registry_candidates, load_peer_registry_checked,
-    repo_registry_candidates, resolve_peer_identity, ThunderboltPeerIdentity,
+    compute_commutative_pairwise_ipv4, load_peer_registry_checked, resolve_peer_identity, resolve_registry_location,
+    RegistryOrigin, ThunderboltPeerIdentity,
 };
 use crate::platform::hidden_command;
 use crate::platform::{collect_platform_snapshot, verify_live_adapter_identity, ThunderboltAdapterState};
@@ -236,43 +236,104 @@ fn remove_ipv4_address_on_interface<R: CommandRunner>(
     }
 }
 
-fn apply_interface_mtu<R: CommandRunner>(runner: &R, if_index: u32, if_alias: &str, mtu: u32) -> (bool, String) {
+#[derive(Default)]
+struct InterfaceMtuRollback {
+    ipv4: Option<u32>,
+    #[cfg(windows)]
+    ipv6: Option<u32>,
+}
+
+#[cfg(windows)]
+fn set_windows_interface_mtu<R: CommandRunner>(runner: &R, if_index: u32, family: &str, mtu: u32) -> (bool, String) {
+    runner.run(
+        "netsh",
+        &[
+            "interface",
+            family,
+            "set",
+            "subinterface",
+            &if_index.to_string(),
+            &format!("mtu={mtu}"),
+            "store=persistent",
+        ],
+    )
+}
+
+#[cfg(not(windows))]
+fn set_linux_interface_mtu<R: CommandRunner>(runner: &R, if_alias: &str, mtu: u32) -> (bool, String) {
+    runner.run("ip", &["link", "set", "dev", if_alias, "mtu", &mtu.to_string()])
+}
+
+fn apply_interface_mtu<R: CommandRunner>(
+    runner: &R,
+    adapter: &ThunderboltAdapterState,
+    mtu: u32,
+) -> (InterfaceMtuRollback, Option<String>) {
     #[cfg(target_os = "windows")]
     {
-        let _ = if_alias;
-        let idx_str = if_index.to_string();
-        let mtu_arg = format!("mtu={mtu}");
-        let (ok4, msg4) = runner.run(
-            "netsh",
-            &[
-                "interface",
-                "ipv4",
-                "set",
-                "subinterface",
-                &idx_str,
-                &mtu_arg,
-                "store=persistent",
-            ],
-        );
-        let (ok6, msg6) = runner.run(
-            "netsh",
-            &[
-                "interface",
-                "ipv6",
-                "set",
-                "subinterface",
-                &idx_str,
-                &mtu_arg,
-                "store=persistent",
-            ],
-        );
-        (ok4 && ok6, format!("v4:{msg4} v6:{msg6}"))
+        let previous4 = adapter.ipv4_mtu_bytes;
+        let previous6 = adapter.ipv6_mtu_bytes;
+        if previous4 == 0 || previous6 == 0 {
+            return (
+                InterfaceMtuRollback::default(),
+                Some("Cannot change interface MTU without the current IPv4 and IPv6 values.".to_string()),
+            );
+        }
+
+        let index = adapter.interface_index;
+        let (ok4, msg4) = if previous4 == mtu {
+            (true, "unchanged".to_string())
+        } else {
+            set_windows_interface_mtu(runner, index, "ipv4", mtu)
+        };
+        let (ok6, msg6) = if previous6 == mtu {
+            (true, "unchanged".to_string())
+        } else {
+            set_windows_interface_mtu(runner, index, "ipv6", mtu)
+        };
+        (
+            InterfaceMtuRollback {
+                ipv4: (ok4 && previous4 != mtu).then_some(previous4),
+                ipv6: (ok6 && previous6 != mtu).then_some(previous6),
+            },
+            (!(ok4 && ok6)).then(|| format!("v4:{msg4} v6:{msg6}")),
+        )
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = if_index;
-        let mtu_str = mtu.to_string();
-        runner.run("ip", &["link", "set", "dev", if_alias, "mtu", &mtu_str])
+        let (ok, msg) = set_linux_interface_mtu(runner, &adapter.interface_alias, mtu);
+        (
+            InterfaceMtuRollback {
+                ipv4: (ok && adapter.ipv4_mtu_bytes > 0).then_some(adapter.ipv4_mtu_bytes),
+            },
+            (!ok).then_some(msg),
+        )
+    }
+}
+
+fn rollback_interface_mtu<R: CommandRunner>(
+    runner: &R,
+    adapter: &ThunderboltAdapterState,
+    previous: &InterfaceMtuRollback,
+    rollback_log: &mut Vec<String>,
+) {
+    let index = adapter.interface_index;
+    let alias = &adapter.interface_alias;
+    #[cfg(windows)]
+    for (family, mtu) in [("ipv6", previous.ipv6), ("ipv4", previous.ipv4)] {
+        if let Some(mtu) = mtu {
+            let (ok, msg) = set_windows_interface_mtu(runner, index, family, mtu);
+            rollback_log.push(format!(
+                "Rollback InterfaceMtu to {mtu} ({family}) on {alias} (ifIndex {index}): ok={ok} ({msg})"
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(mtu) = previous.ipv4 {
+        let (ok, msg) = set_linux_interface_mtu(runner, alias, mtu);
+        rollback_log.push(format!(
+            "Rollback InterfaceMtu to {mtu} on {alias} (ifIndex {index}): ok={ok} ({msg})"
+        ));
     }
 }
 
@@ -401,6 +462,7 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
     runner: &R,
     adapter: &ThunderboltAdapterState,
     actions: &[PlannedAction],
+    previous_mtu: &InterfaceMtuRollback,
 ) -> Vec<String> {
     let mut rollback_log = Vec::new();
     let if_idx = adapter.interface_index;
@@ -411,13 +473,6 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
             continue;
         }
         match act.category.as_str() {
-            "InterfaceMtu" if adapter.ipv4_mtu_bytes > 0 => {
-                let (ok, msg) = apply_interface_mtu(runner, if_idx, alias, adapter.ipv4_mtu_bytes);
-                rollback_log.push(format!(
-                    "Rollback InterfaceMtu to {} on {alias} (ifIndex {if_idx}): ok={ok} ({msg})",
-                    adapter.ipv4_mtu_bytes
-                ));
-            }
             "InterfaceMetric" if adapter.metric_known && adapter.ipv4_metric > 0 => {
                 let (ok, msg) = apply_interface_metric(runner, if_idx, alias, adapter.ipv4_metric);
                 rollback_log.push(format!(
@@ -449,6 +504,7 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
             _ => {}
         }
     }
+    rollback_interface_mtu(runner, adapter, previous_mtu, &mut rollback_log);
     rollback_log
 }
 
@@ -542,13 +598,14 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
         command_summary: format!("Set MTU={mtu_bytes} on {alias} (ifIndex {if_idx})"),
         error: None,
     };
-    if !mtu_ok && apply {
-        let (ok, msg) = apply_interface_mtu(runner, if_idx, alias, mtu_bytes);
-        mtu_action.applied = ok;
-        if !ok {
-            mtu_action.error = Some(msg);
-        }
-    }
+    let previous_mtu = if !mtu_ok && apply {
+        let (previous, error) = apply_interface_mtu(runner, adapter, mtu_bytes);
+        mtu_action.applied = error.is_none();
+        mtu_action.error = error;
+        previous
+    } else {
+        InterfaceMtuRollback::default()
+    };
     actions.push(mtu_action);
 
     // 1b. Check Interface Metric (idempotent — explicitly enforce --metric on both IPv4 & IPv6 interfaces)
@@ -715,7 +772,7 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
         .iter()
         .any(|a| a.error.is_some() || (apply && !a.already_in_desired_state && !a.applied));
     let rollback_log = if apply && has_failure {
-        rollback_applied_adapter_actions(runner, adapter, &actions)
+        rollback_applied_adapter_actions(runner, adapter, &actions, &previous_mtu)
     } else {
         Vec::new()
     };
@@ -1590,30 +1647,29 @@ pub fn install_framework_with_paths(
     })
 }
 
+/// Chooses the registry file that `install` copies to the per-OS default location.
+///
+/// The source is the `--registry` flag or `PCAI_TB_REGISTRY` and nothing else: the per-OS default is the
+/// destination, and no repository file is a source because the repository ships only an example. Returns `None`
+/// (install the binary only) when neither names a file.
+///
+/// # Errors
+///
+/// Returns an error when the named registry is missing or does not validate.
 pub fn resolve_install_registry_source(explicit_registry: Option<&Path>) -> Result<Option<PathBuf>> {
-    resolve_install_registry_source_from_candidates(
-        explicit_registry,
-        &repo_registry_candidates(),
-        &default_registry_candidates(None),
-    )
+    resolve_install_registry_source_from(resolve_registry_location(explicit_registry).as_ref())
 }
 
-fn resolve_install_registry_source_from_candidates(
-    explicit_registry: Option<&Path>,
-    repository_candidates: &[PathBuf],
-    fallback_candidates: &[PathBuf],
+fn resolve_install_registry_source_from(
+    location: Option<&crate::identity::RegistryLocation>,
 ) -> Result<Option<PathBuf>> {
-    if let Some(explicit) = explicit_registry {
-        let (_, loaded_reg_path) = load_peer_registry_checked(Some(explicit))?;
-        return Ok(loaded_reg_path.map(PathBuf::from));
-    }
-    for candidate in repository_candidates.iter().chain(fallback_candidates) {
-        if candidate.is_file() {
-            let (_, loaded_reg_path) = load_peer_registry_checked(Some(candidate))?;
-            return Ok(loaded_reg_path.map(PathBuf::from));
+    match location {
+        Some(loc) if loc.origin != RegistryOrigin::Default => {
+            let (_, loaded_reg_path) = load_peer_registry_checked(Some(&loc.path))?;
+            Ok(loaded_reg_path.map(PathBuf::from))
         }
+        _ => Ok(None),
     }
-    Ok(None)
 }
 
 pub fn install_framework(apply: bool, explicit_registry: Option<&Path>) -> Result<InstallFrameworkReport> {
@@ -1644,10 +1700,20 @@ pub fn install_framework(apply: bool, explicit_registry: Option<&Path>) -> Resul
 
     let reg_src_buf = resolve_install_registry_source(explicit_registry)?;
     let mut target_configs = Vec::new();
-    if reg_src_buf.is_some() && !home.is_empty() {
-        let hp = PathBuf::from(&home);
-        target_configs.push(hp.join(".machine").join("thunderbolt-peers.json"));
-        target_configs.push(hp.join(".config").join("pcai").join("thunderbolt-peers.json"));
+    if reg_src_buf.is_some() {
+        let xdg = env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let home_path = if home.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(&home))
+        };
+        target_configs.extend(crate::identity::default_registry_path_for(
+            home_path.as_deref(),
+            xdg.as_deref(),
+            cfg!(windows),
+        ));
     }
 
     install_framework_with_paths(&exe_path, &target_bins, reg_src_buf.as_deref(), &target_configs, apply)
@@ -1658,15 +1724,15 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    fn repo_registry_path() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.json")
+    fn example_registry_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.example.json")
     }
 
     // Protects absent-device reporting; detects vacuous success and successful
     // Apply with no present adapter. Needs fixtures only; breadcrumb: registration_preflight_actions.
     #[test]
     fn registration_absence_is_an_explicit_failed_action() {
-        let id = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&repo_registry_path())).unwrap();
+        let id = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&example_registry_path())).unwrap();
         for apply in [false, true] {
             let actions = registration_preflight_actions(&id, 0, apply, Some(&id));
             assert_eq!(actions.len(), 1);
@@ -1682,7 +1748,7 @@ mod tests {
     // registered-host impersonation. Needs fixture registry; breadcrumb: registration_preflight_actions.
     #[test]
     fn registration_apply_requires_matching_registered_os_identity() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let local = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let other = resolve_peer_identity(Some("minisforum"), None, Some(&reg)).unwrap();
         let unknown = resolve_peer_identity(Some("unregistered-machine"), None, Some(&reg)).unwrap();
@@ -1719,9 +1785,123 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    fn run_windows_mtu_transaction(mtu4: u32, mtu6: u32, fail_command: &str) -> (Vec<PlannedAction>, Vec<String>) {
+        let registry = example_registry_path();
+        let local_id = resolve_peer_identity(Some("windows-mtu-fixture"), None, Some(&registry)).unwrap();
+        let adapter = ThunderboltAdapterState {
+            interface_index: 23,
+            interface_alias: "USB4 test adapter".to_string(),
+            interface_description: "USB4(TM) P2P Network Adapter".to_string(),
+            adapter_guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            mac_address: "AA-BB-CC-DD-EE-01".to_string(),
+            operational_status: "Up".to_string(),
+            speed_known: false,
+            transmit_link_speed_bps: 0,
+            receive_link_speed_bps: 0,
+            link_speed_gbps: 0.0,
+            ipv4_mtu_bytes: mtu4,
+            ipv6_mtu_bytes: mtu6,
+            metric_known: true,
+            ipv4_metric: 25,
+            ipv6_metric: 25,
+            xdomain_peer_device_name: None,
+            xdomain_peer_unique_id: None,
+            external_owner: None,
+            addresses: vec![],
+            neighbors: vec![],
+        };
+        let runner = MockFailingCommandRunner {
+            fail_category_substring: fail_command.to_string(),
+            invocations: Mutex::new(Vec::new()),
+        };
+        let (actions, _) = plan_and_apply_adapter_actions_with_rollback(
+            &runner, &adapter, &local_id, None, true, false, 62000, 5, false, None,
+        );
+        let mtu_commands = runner
+            .invocations
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .filter(|command| command.contains("mtu="))
+            .collect();
+        (actions, mtu_commands)
+    }
+
+    // Protects Windows MTU custody and detects loss of rollback after a selective IPv6 setter failure.
+    // Needs a mocked Windows command runner and example registry; breadcrumb: plan_and_apply_adapter_actions_with_rollback.
+    #[cfg(windows)]
+    #[test]
+    fn windows_mtu_partial_apply_restores_only_changed_family() {
+        for (failed_family, rollback) in [
+            (
+                "ipv6",
+                "netsh interface ipv4 set subinterface 23 mtu=1500 store=persistent",
+            ),
+            (
+                "ipv4",
+                "netsh interface ipv6 set subinterface 23 mtu=9000 store=persistent",
+            ),
+        ] {
+            let failure = format!("{failed_family} set subinterface 23 mtu=62000");
+            let (actions, commands) = run_windows_mtu_transaction(1500, 9000, &failure);
+            let mtu = actions.iter().find(|action| action.category == "InterfaceMtu").unwrap();
+
+            assert!(!mtu.applied && mtu.error.is_some());
+            assert_eq!(
+                commands,
+                [
+                    "netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent",
+                    "netsh interface ipv6 set subinterface 23 mtu=62000 store=persistent",
+                    rollback,
+                ]
+            );
+        }
+    }
+
+    // Protects distinct Windows family preimages and detects an IPv4 value copied into IPv6 on rollback.
+    // Needs a mocked Windows metric failure and example registry; breadcrumb: rollback_applied_adapter_actions.
+    #[cfg(windows)]
+    #[test]
+    fn windows_mtu_later_failure_restores_each_family_preimage() {
+        let (actions, commands) = run_windows_mtu_transaction(1500, 9000, "metric=5");
+        let mtu = actions.iter().find(|action| action.category == "InterfaceMtu").unwrap();
+
+        assert!(mtu.applied && mtu.error.is_none());
+        assert!(check_applied_actions(&actions).is_err());
+        assert_eq!(
+            commands,
+            [
+                "netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent",
+                "netsh interface ipv6 set subinterface 23 mtu=62000 store=persistent",
+                "netsh interface ipv6 set subinterface 23 mtu=9000 store=persistent",
+                "netsh interface ipv4 set subinterface 23 mtu=1500 store=persistent",
+            ]
+        );
+    }
+
+    // Protects successful and idempotent Windows MTU updates and detects writes without a known preimage.
+    // Needs the mocked Windows adapter and example registry; breadcrumb: apply_interface_mtu.
+    #[cfg(windows)]
+    #[test]
+    fn windows_mtu_preserves_already_configured_or_unknown_family() {
+        let no_command_fails = "fixture-no-command-matches-this-token";
+        let (actions, commands) = run_windows_mtu_transaction(1500, 62000, no_command_fails);
+        assert!(check_applied_actions(&actions).is_ok());
+        assert_eq!(
+            commands,
+            ["netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent"]
+        );
+
+        let (actions, commands) = run_windows_mtu_transaction(1500, 0, no_command_fails);
+        let mtu = actions.iter().find(|action| action.category == "InterfaceMtu").unwrap();
+        assert!(!mtu.applied && mtu.error.is_some());
+        assert!(commands.is_empty());
+    }
+
     #[test]
     fn test_plan_and_apply_adapter_actions_enforces_metric_surfaces_failures_and_rolls_back() {
-        let reg_path = repo_registry_path();
+        let reg_path = example_registry_path();
         let adapter = ThunderboltAdapterState {
             interface_index: 23,
             interface_alias: "Ethernet 3".to_string(),
@@ -1752,7 +1932,7 @@ mod tests {
             fail_category_substring: if cfg!(target_os = "windows") {
                 "metric=5".to_string()
             } else {
-                "fd00:7462:7032::9/128".to_string()
+                "fd00:db8:1::9/128".to_string()
             },
             invocations: Mutex::new(Vec::new()),
         };
@@ -1795,10 +1975,10 @@ mod tests {
 
     #[test]
     fn test_plan_and_apply_adapter_actions_preserves_external_owner_custody() {
-        let reg_path = repo_registry_path();
+        let reg_path = example_registry_path();
         let adapter = ThunderboltAdapterState {
             interface_index: 9,
-            interface_alias: "ms01-milly".to_string(),
+            interface_alias: "ms01-peer-b".to_string(),
             interface_description: "USB4/Thunderbolt P2P (veth)".to_string(),
             adapter_guid: "00000009-0000-0000-0000-000000000000".to_string(),
             mac_address: "AA-BB-CC-DD-EE-09".to_string(),
@@ -1812,15 +1992,15 @@ mod tests {
             metric_known: true,
             ipv4_metric: 10,
             ipv6_metric: 10,
-            xdomain_peer_device_name: Some("millylaptop1".to_string()),
+            xdomain_peer_device_name: Some("example-peer-b".to_string()),
             xdomain_peer_unique_id: Some("bab38780-0019-a9b4-ffff-ffffffffffff".to_string()),
             external_owner: Some("ms01-usb4-extension (ifalias=ms01-usb4:owner)".to_string()),
             addresses: vec![],
             neighbors: vec![],
         };
 
-        let local_id =
-            resolve_peer_identity(Some("minisforum"), Some("millylaptop1"), Some(&reg_path)).expect("resolve local_id");
+        let local_id = resolve_peer_identity(Some("minisforum"), Some("example-peer-b"), Some(&reg_path))
+            .expect("resolve local_id");
         let runner = MockFailingCommandRunner {
             fail_category_substring: "never".to_string(),
             invocations: Mutex::new(Vec::new()),
@@ -1830,7 +2010,7 @@ mod tests {
             &runner,
             &adapter,
             &local_id,
-            Some("millylaptop1"),
+            Some("example-peer-b"),
             true,
             false,
             62000,
@@ -1897,42 +2077,56 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_root);
     }
 
-    // Protects install precedence without the caller's checkout, cwd or home.
-    // Detects fallback precedence and malformed/absent explicit registry regressions.
-    // Needs private temporary files; breadcrumb: resolve_install_registry_source_from_candidates.
+    // Protects the install source rule: only --registry or PCAI_TB_REGISTRY name a source, the per-OS
+    // default is the destination, and no repository file is ever a source. Detects a regression to
+    // copying a checkout file or the default over itself, and a bad explicit file passing silently.
+    // Needs private temporary files and no process environment; breadcrumb: resolve_install_registry_source_from.
     #[test]
-    fn test_resolve_install_registry_source_hermetic_precedence_and_errors() {
+    fn test_resolve_install_registry_source_uses_only_flag_or_environment() {
+        use crate::identity::{resolve_registry_location_from, RegistryOrigin};
         let temp = tempfile::tempdir().unwrap();
-        let repo = temp.path().join("repository.json");
-        let fallback = temp.path().join("fallback.json");
-        let explicit = temp.path().join("explicit.json");
+        let named = temp.path().join("named.json");
         let missing = temp.path().join("missing.json");
+        let home = temp.path().join("home");
+        let default_path = crate::identity::default_registry_path_for(Some(&home), None, cfg!(windows)).unwrap();
+        fs::create_dir_all(default_path.parent().unwrap()).unwrap();
         let fixture = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../Config/thunderbolt-peers.json"
+            "/../../../Config/thunderbolt-peers.example.json"
         ));
-        for path in [&repo, &fallback, &explicit] {
-            fs::write(path, fixture).unwrap();
-        }
-        let resolve = |path: Option<&Path>, repos: &[PathBuf], defaults: &[PathBuf]| {
-            resolve_install_registry_source_from_candidates(path, repos, defaults)
+        fs::write(&named, fixture).unwrap();
+        fs::write(&default_path, fixture).unwrap();
+        let locate = |flag: Option<&Path>, env_value: Option<&std::ffi::OsStr>| {
+            resolve_registry_location_from(flag, env_value, Some(&home), None, cfg!(windows))
         };
+
+        // A flag and an environment value are sources.
+        let by_flag = locate(Some(&named), None);
+        assert_eq!(by_flag.as_ref().map(|l| l.origin), Some(RegistryOrigin::Flag));
         assert_eq!(
-            resolve(None, std::slice::from_ref(&repo), std::slice::from_ref(&fallback)).unwrap(),
-            Some(repo.clone())
+            resolve_install_registry_source_from(by_flag.as_ref()).unwrap(),
+            Some(named.clone())
         );
+        let by_env = locate(None, Some(named.as_os_str()));
+        assert_eq!(by_env.as_ref().map(|l| l.origin), Some(RegistryOrigin::Environment));
         assert_eq!(
-            resolve(None, std::slice::from_ref(&missing), std::slice::from_ref(&fallback)).unwrap(),
-            Some(fallback.clone())
+            resolve_install_registry_source_from(by_env.as_ref()).unwrap(),
+            Some(named.clone())
         );
-        assert_eq!(
-            resolve(Some(&explicit), std::slice::from_ref(&repo), &[fallback]).unwrap(),
-            Some(explicit)
-        );
-        assert_eq!(resolve(None, std::slice::from_ref(&missing), &[]).unwrap(), None);
-        assert!(resolve(Some(&missing), std::slice::from_ref(&repo), &[]).is_err());
-        fs::write(&repo, "invalid JSON").unwrap();
-        assert!(resolve(None, &[repo], &[]).is_err());
+
+        // The default path is the destination, never a source, even when a valid file already sits there.
+        let by_default = locate(None, None);
+        assert_eq!(by_default.as_ref().map(|l| l.origin), Some(RegistryOrigin::Default));
+        assert_eq!(resolve_install_registry_source_from(by_default.as_ref()).unwrap(), None);
+        assert_eq!(resolve_install_registry_source_from(None).unwrap(), None);
+
+        // A missing or malformed named file is an error, not a fall-through to the default.
+        let bad_flag = locate(Some(&missing), None);
+        assert!(resolve_install_registry_source_from(bad_flag.as_ref()).is_err());
+        let bad_env = locate(None, Some(missing.as_os_str()));
+        assert!(resolve_install_registry_source_from(bad_env.as_ref()).is_err());
+        fs::write(&named, "invalid JSON").unwrap();
+        assert!(resolve_install_registry_source_from(locate(Some(&named), None).as_ref()).is_err());
     }
 
     #[test]
@@ -2052,9 +2246,9 @@ mod tests {
             &[
                 ("fe80::d700:9058:d9e:d2a7", 64),
                 ("fe80::b:19", 64),
-                ("fe80::d700:50", 64),
-                ("fd00:7462:7032:d700:0:9058:d9e:d2a7", 128),
-                ("fd00:7462:7032::50", 128),
+                ("fe80::5e:53:50", 64),
+                ("fd00:db8:1:d700:0:9058:d9e:d2a7", 128),
+                ("fd00:db8:1::50", 128),
                 ("172.31.255.22", 30),
             ],
             &["fe80::9:28"],
@@ -2167,17 +2361,17 @@ mod tests {
     // Needs: repository registry and recorded NUC state. Breadcrumb: plan_and_apply_unregister_actions.
     #[test]
     fn unregister_plan_matches_recorded_nuc_registration_and_spares_other_adapter() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let gen7 = resolve_peer_identity(Some("dtm-p1gen7"), None, Some(&reg)).unwrap();
-        for recorded in ["fe80::d700:9058:d9e:d2a7", "fe80::d700:50"] {
+        for recorded in ["fe80::d700:9058:d9e:d2a7", "fe80::5e:53:50"] {
             assert!(nuc
                 .all_link_local_addresses
                 .iter()
                 .any(|a| ipv6_addrs_equal(a, recorded)));
         }
-        for recorded in ["fd00:7462:7032:d700:0:9058:d9e:d2a7", "fd00:7462:7032::50"] {
+        for recorded in ["fd00:db8:1:d700:0:9058:d9e:d2a7", "fd00:db8:1::50"] {
             assert!(nuc.all_ula_addresses.iter().any(|a| ipv6_addrs_equal(a, recorded)));
         }
         // The NUC's recorded route table held both Gen9 ULAs on ifIndex 19 at metric 5.
@@ -2222,7 +2416,7 @@ mod tests {
     // Needs: route-table fixtures. Breadcrumb: installed_ipv6_host_routes and explicit_peers.
     #[test]
     fn unregister_finds_routes_from_the_table_or_an_explicit_peer() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let bare = hub_adapter(
@@ -2258,7 +2452,7 @@ mod tests {
     // a failed address removal as applied. Needs: recording runner. Breadcrumb: unregister Apply.
     #[test]
     fn unregister_apply_distinguishes_absent_routes_from_failed_removals() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let installed = route_table(19, &gen9.all_ula_addresses);
@@ -2306,7 +2500,7 @@ mod tests {
     // Breadcrumb: plan_and_apply_unregister_actions RouteTableRead gate.
     #[test]
     fn unreadable_route_table_refuses_unregister_on_that_adapter() {
-        let reg = repo_registry_path();
+        let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), None, Some(&reg)).unwrap();
         let mut runner = RecordingRunner::new(None, &[String::new()]);

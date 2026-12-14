@@ -108,6 +108,13 @@ debounce: a run that starts inside it waits out the rest and then observes, so a
 seconds after a disconnect is still checked rather than dropped. A boot trigger needs
 elevation, so the per-user task relies on logon; the owner's SYSTEM task adds boot.
 
+PowerShell peer identity and route withdrawal select the same ULA `/48`. An
+explicit `ulaPrefix` takes precedence over legacy `ipam.ulaPrefix`, then the
+built-in default applies. Withdrawal compares the first 48 bits of each `/128`
+destination and requires a positively evaluated USB4 interface. Padded or
+compressed IPv6 spellings leave ownership unchanged. See the
+[route ownership controls](../../Tests/Portable/usb4-route-ownership-review.md).
+
 The per-user tasks are registered with the S4U logon type: they run with the user's filtered
 (least-privilege) token whether or not the user is logged on, in session 0 without a console
 window, and without a stored password. That matters on hosts reached only over SSH (dtm-work,
@@ -236,7 +243,7 @@ The check reads an optional `config.json` in its status root and refuses unknown
 | `restartAllowList` | `pcai-usb4-observer.service` (`\PC-AI\Configure-ThunderboltSwitchRoutes` is not listed: its deployment can run the startup coordinator, which applies) |
 | `tcpProbePort` | `22` (0 disables) |
 | `pcaiTbPath` | `null`: Apply mode uses `%ProgramData%/pcai-usb4/bin/pcai-tb.exe` only if admin-owned; Observe also searches PATH and `~/bin` |
-| `registryPath` | `null`: `%ProgramData%/pcai-usb4/thunderbolt-peers.json`, then (Observe only) `~/.machine/` and the checkout's `Config/` |
+| `registryPath` | `null`: (Observe only) `PCAI_TB_REGISTRY`, then `%ProgramData%/pcai-usb4/thunderbolt-peers.json`, then (Observe only) the per-OS default (`~/.machine/` on Windows, `$XDG_CONFIG_HOME/pcai/`, then `~/.machine/` elsewhere). Never a file in the checkout, and Apply mode ignores the environment variable |
 
 Each run also checks this host's own USB4 registration against an adapter instance ledger and, after a cable-path
 change creates a new adapter instance, re-applies it (Apply mode, same gates) or prints the reviewed commands

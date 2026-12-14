@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "base_commit": "360f8bb1c3cce02c5702494e28e2f43cc6d431ce",
+  "hash_normalization": "SHA-256 of UTF-8 after CRLF conversion to LF. Each selector extent starts at its indented cfg attribute and ends at its closing brace.",
+  "source_files": {
+    "Native/pcai_core/pcai_tb_cli/src/configure.rs": "0ffe64f15fed412caf0fd11ba13c2a2cc2dc1aa80dd66287940cd4eb7693ad40",
+    "docs/usb4/peer-networking.md": "bd83404e344e97ffa520da03c78291fbace61255a7f90401dfdae63006c6141d"
+  },
+  "independent_review": {
+    "reviewer": "codex-p1gen9-pcai",
+    "reviewer_type": "agent",
+    "reviewed_utc": "2026-12-11",
+    "scope": "Reviewed the Windows MTU setter outcomes, both partial failure orderings, per-family restoration and rollback order on a later registration failure."
+  },
+  "reviews": [
+    {
+      "selector": "configure::tests::windows_mtu_partial_apply_restores_only_changed_family",
+      "selector_sha256": "7f1fa28ea23ea6313c221179af57d36b4b3d68be52d930c98c1b4cb197fd1c7b",
+      "disposition": "keep",
+      "scope": "The native registration planner uses the requested interface and restores only the family whose setter succeeded, whichever family fails."
+    },
+    {
+      "selector": "configure::tests::windows_mtu_later_failure_restores_each_family_preimage",
+      "selector_sha256": "f201d99ce1f3e529d86948d4c24c38c6dd3ece6bda683a0e3a80f9ed724f0ce3",
+      "disposition": "keep",
+      "scope": "After both MTU writes succeed and a later command fails, Windows receives the distinct IPv6 and IPv4 preimages in reverse write order."
+    },
+    {
+      "selector": "configure::tests::windows_mtu_preserves_already_configured_or_unknown_family",
+      "selector_sha256": "a2918d292120c07406f5dd7479dbf2e6ee53d23fa2605f9bdf514523b826cd9f",
+      "disposition": "keep",
+      "scope": "A successful registration updates the family that differs. A zero snapshot prevents MTU writes to both families."
+    }
+  ],
+  "validation": {
+    "baseline_windows": "All three selectors failed on 360f8bb1 with the original native planner and injected Windows commands.",
+    "candidate_windows": "All three selectors passed in a native Windows rustc test harness that compiled the actual registration planner, MTU setter and rollback code with a synthetic identity and command fixtures. Hosted CI covers the full Cargo crate. No live adapter was used."
+  }
+}

@@ -13,7 +13,7 @@ param(
     [string]$PolicyPath=(Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'pcai-usb4/windows-partners.json'),
     [string]$StatePath=(Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'pcai-usb4/windows-owned-edges.json'),
     [string]$TbExecutable=(Join-Path $HOME 'bin/pcai-tb.exe'),
-    [string]$RegistryPath=(Join-Path $HOME '.machine/thunderbolt-peers.json'),
+    [string]$RegistryPath,
     [string]$EvidenceDirectory=(Join-Path $HOME '.machine/logs/usb4-boot'),
     [switch]$DryRun,
     [Alias('h','help')][switch]$ShowHelp
@@ -76,7 +76,9 @@ $record=Invoke-Usb4StartupOperations -ControllerOperation {
 } -ObserverOperation {
     $arguments=@('-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',
         (Join-Path $PSScriptRoot 'Configure-ThunderboltSwitchRoutes.ps1'),'-TbExecutable',$TbExecutable,
-        '-RegistryPath',$RegistryPath,'-EvidenceDirectory',$EvidenceDirectory)
+        '-EvidenceDirectory',$EvidenceDirectory)
+    # Without -RegistryPath pcai-tb resolves PCAI_TB_REGISTRY, then ~/.machine/thunderbolt-peers.json.
+    if ($RegistryPath) {$arguments+=@('-RegistryPath',$RegistryPath)}
     if ($DryRun) {$arguments+='-DryRun'}
     Invoke-VigilBoundedProcess -FilePath $pwsh -Arguments $arguments -TimeoutSeconds 45
 } -PublishOperation {

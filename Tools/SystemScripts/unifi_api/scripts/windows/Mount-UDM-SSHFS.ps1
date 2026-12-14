@@ -1,5 +1,5 @@
 param(
-    [string]$TargetHost = "192.168.1.1",
+    [string]$TargetHost = $env:PCAI_UDM_HOST,
     [string]$User = "root",
     [string]$RemotePath = "/",
     [ValidatePattern("^[A-Za-z]$")]
@@ -7,6 +7,8 @@ param(
     [string]$SshfsPath = "C:\Program Files\SSHFS-Win\bin\sshfs.exe",
     [switch]$Unmount
 )
+if (-not $Unmount -and [string]::IsNullOrWhiteSpace($TargetHost)) { throw "Pass -TargetHost or set PCAI_UDM_HOST to the UDM address (kept in local configuration, not in this repository)." }
+
 
 # Check WinFsp installation (check directory, not specific binary — layout varies by version)
 $winFspDir = "C:\Program Files\WinFsp"

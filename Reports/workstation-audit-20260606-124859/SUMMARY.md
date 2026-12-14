@@ -173,7 +173,7 @@ Validation artifacts:
 - `webmanagement-sc-qc-before-fix.txt`
 - `webmanagement-sc-query-before-fix.txt`
 - `netsh-http-sslcert-127.0.0.1_50443.txt`
-- `cert-Cert__LocalMachine_Windows_Web_Management.json`
+- `cert-Cert__LocalMachine_Windows_Web_Management.json` (removed from the repository on 2026-12-10: a 16 MB dump of 38,659 test certificates whose names were host addresses; the churn it showed is the finding described above)
 - `Check-HttpEventRecent.ps1`
 
 The certificate store was left intact. The service stop/manual-start change

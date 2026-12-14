@@ -4,9 +4,10 @@
 .SYNOPSIS
 Inspect a Windows USB4 NetworkDirect preview host and an optional direct link.
 .DESCRIPTION
-Reports Windows build, Secure Boot, the preview feature flag and the local
-path selected for one peer. The operator supplies the exact Microsoft-published
-preview build once available and can pass a fresh USB4 route plan for the peer.
+Reports Windows build and enrollment hints, Secure Boot, the preview feature
+flag, host-level USB4 RDMA device interfaces and the selected path to one peer.
+It recognizes Microsoft's documented launch build. Supply PublishedBuild to
+pin a later published build for a lab pair.
 This command does not change firmware, registry, BCD, provider or network state,
 run nd tools, or establish that the peer has the same build or working RDMA.
 See docs/usb4/rdma-preview.md.
@@ -120,15 +121,119 @@ function Test-PcaiUsb4RdmaDirectRoute {
         $egress.DestinationPrefix -eq $Pair.Subnet)
 }
 
+function Get-PcaiUsb4RdmaPublishedFloor {
+    # Microsoft USB team's December 4, 2026 setup guide for Experimental (Future Platforms).
+    [version]'29716.1001'
+}
+
 function Get-PcaiUsb4RdmaBlocker {
     [CmdletBinding()]
     param([string]$Build, [string]$PublishedBuild, [string]$SecureBoot, [bool]$FeatureEnabled, [string]$RouteStatus)
-    if (-not $PublishedBuild) { 'PublishedBuildRequired' }
-    elseif ($PublishedBuild -ne $Build) { 'BuildMismatch' }
+    $version = $null
+    if ($Build -notmatch '^[0-9]{5}\.[0-9]{1,6}$' -or -not [version]::TryParse($Build, [ref]$version)) {
+        'BuildUnknown'
+    } elseif ($version -lt (Get-PcaiUsb4RdmaPublishedFloor)) {
+        'BelowPublishedBuild'
+    } elseif (-not $PublishedBuild -and $version -ne (Get-PcaiUsb4RdmaPublishedFloor)) {
+        'PublishedBuildRequired'
+    } elseif ($PublishedBuild -and $PublishedBuild -ne $Build) {
+        'BuildMismatch'
+    }
     if ($SecureBoot -eq 'Enabled') { 'SecureBootEnabled' }
     elseif ($SecureBoot -ne 'Disabled') { 'SecureBootUnknown' }
     if (-not $FeatureEnabled) { 'InterDomainRdmaDisabledOrUnknown' }
     if ($RouteStatus -ne 'Matched') { 'DirectRouteNotMatched' }
+}
+
+function New-PcaiUsb4RdmaConfigManagerOperations {
+    if (-not ('Pcai.Usb4RdmaPreflightNative' -as [type])) {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace Pcai
+{
+    public static class Usb4RdmaPreflightNative
+    {
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_Interface_List_SizeW", ExactSpelling = true)]
+        public static extern uint GetListSize(out uint length, ref Guid classGuid, IntPtr deviceId, uint flags);
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_Interface_ListW", ExactSpelling = true)]
+        public static extern uint GetList(ref Guid classGuid, IntPtr deviceId,
+            [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 3, ArraySubType = UnmanagedType.U2)] ushort[] buffer,
+            uint length, uint flags);
+    }
+}
+'@
+    }
+    @{
+        Size = {
+            param([guid]$ClassGuid)
+            [uint32]$length = 0
+            # CM_GET_DEVICE_INTERFACE_LIST_PRESENT is zero.
+            $code = [Pcai.Usb4RdmaPreflightNative]::GetListSize([ref]$length, [ref]$ClassGuid, [IntPtr]::Zero, 0)
+            @{ Result = $code; Length = $length }
+        }
+        Read = {
+            param([guid]$ClassGuid, [uint32]$Length)
+            $buffer = [uint16[]]::new($Length)
+            $code = [Pcai.Usb4RdmaPreflightNative]::GetList([ref]$ClassGuid, [IntPtr]::Zero, $buffer, $Length, 0)
+            @{ Result = $code; Buffer = [char[]]$buffer }
+        }
+    }
+}
+
+function Get-PcaiUsb4RdmaDeviceInterfaces {
+    param([hashtable]$Operations)
+    # Microsoft's USB4 NetworkDirect provider enumerates this interface class.
+    $classGuid = [guid]'f2e7ce00-5bd5-4e0c-b4a0-4a2d3fcce7a3'
+    $report = [ordered]@{ state = 'Unavailable'; scope = 'Host'; classGuid = $classGuid.ToString('D')
+        count = $null; probe = 'Initialize'; nativeResult = $null }
+    if (-not $Operations -and -not $IsWindows) {
+        $report.state = 'NotCollected'
+        return [pscustomobject]$report
+    }
+    try {
+        if (-not $Operations) { $Operations = New-PcaiUsb4RdmaConfigManagerOperations }
+        for ($attempt = 0; $attempt -lt 3; $attempt++) {
+            $report.probe = 'Size'; $report.nativeResult = $null
+            $size = & $Operations.Size $classGuid
+            if ($size.Result -isnot [uint32]) { break }
+            $report.nativeResult = $size.Result
+            if ($size.Result -ne 0 -or $size.Length -isnot [uint32] -or
+                $size.Length -lt 1 -or $size.Length -gt 65536) { break }
+            $report.probe = 'Read'; $report.nativeResult = $null
+            $read = & $Operations.Read $classGuid $size.Length
+            if ($read.Result -isnot [uint32]) { break }
+            $report.nativeResult = $read.Result
+            if ($read.Result -eq 0x1a) { continue } # CR_BUFFER_SMALL when the device list grows.
+            if ($read.Result -ne 0) { break }
+
+            $report.probe = 'Decode'
+            if ($read.Buffer -isnot [char[]] -or $read.Buffer.Length -ne $size.Length) { break }
+            $buffer = [string]::new($read.Buffer)
+            if ($buffer -ceq "`0") { $count = 0 }
+            else {
+                $terminator = $buffer.IndexOf("`0`0", [StringComparison]::Ordinal)
+                if ($terminator -lt 0 -or $buffer.Substring($terminator + 2).Trim([char]0).Length -ne 0) { break }
+                $paths = if ($terminator -eq 0) { @() } else { $buffer.Substring(0, $terminator).Split([char]0) }
+                $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($path in $paths) {
+                    if (-not $path -or $path -match '[\x00-\x1f\x7f]' -or -not $unique.Add($path)) {
+                        return [pscustomobject]$report
+                    }
+                }
+                $count = $unique.Count
+            }
+            $report.count = $count
+            $report.state = if ($count) { 'Present' } else { 'Absent' }
+            $report.probe = 'Complete'
+            break
+        }
+    } catch { return [pscustomobject]$report }
+    [pscustomobject]$report
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -143,11 +248,18 @@ $report = [ordered]@{
     qualification = 'PreflightOnly'
     authenticated = $false
     rdmaVerified = $false
+    rdmaDeviceInterfaces = Get-PcaiUsb4RdmaDeviceInterfaces
 }
 if (-not $IsWindows) { [pscustomobject]$report; return }
 
 $os = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+$report.edition = $os.EditionID
+$report.displayVersion = $os.DisplayVersion
 $report.build = "$($os.CurrentBuild).$($os.UBR)"
+$report.insiderBranchHint = try {
+    Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\WindowsSelfHost\Applicability' -Name BranchName -ErrorAction Stop
+} catch { $null }
+$report.minimumPublishedBuild = (Get-PcaiUsb4RdmaPublishedFloor).ToString()
 $report.publishedBuild = $PublishedBuild
 $report.secureBoot = try { if (Confirm-SecureBootUEFI -ErrorAction Stop) { 'Enabled' } else { 'Disabled' } } catch { 'Unknown' }
 $report.interDomainRdmaEnabled = try {

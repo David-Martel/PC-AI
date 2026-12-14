@@ -21,7 +21,7 @@ Every identifier here **locates** a peer. None **authenticates** it. The identif
 
 | Identifier | Where it comes from | What it gives |
 | --- | --- | --- |
-| Registry peer id | `Config/thunderbolt-peers.json` (name, alias, `tbHostAlias`, `nodeIdHex`) | Short and hash-derived link-local and ULA addresses, registry IPv4 addresses |
+| Registry peer id | the peer registry, `thunderbolt-peers.json` (name, alias, `tbHostAlias`, `nodeIdHex`; shape in `Config/thunderbolt-peers.example.json`) | Short and hash-derived link-local and ULA addresses, registry IPv4 addresses |
 | MAC | `-MacAddress`, or `expectedPeerMacs` in the registry's `topologyLinks` | The modified EUI-64 link-local address; a filter for neighbour-cache rows |
 | Neighbour entry | IPv6 neighbour cache (CIM `MSFT_NetNeighbor`, the same source as `Find-ThunderboltPeer`) on the live USB4 interfaces | An address that was actually seen on a link, with its MAC and state |
 | Deterministic address | SHA-256 of the canonical peer name, the same derivation as Drivers | `fe80::d700:<h0>:<h1>:<h2>` and `fd00:7462:7032:d700::<h0>:<h1>:<h2>` |
@@ -54,7 +54,7 @@ Candidates carry `Address` (with the zone, `fe80::...%25`), `IPAddress` (an `[ip
 
 ## Reconnecting across topologies
 
-A link-local address is ambiguous: `fe80::d700:50` can exist on every interface. The zone is the Windows `ifIndex`, and
+A link-local address is ambiguous: `fe80::1` can exist on every interface. The zone is the Windows `ifIndex`, and
 the `ifIndex` changes with a replug, another port, a different hub or a driver reinstall. So:
 
 * With no interface pinned, one candidate per live USB4, Thunderbolt or P2P adapter that is Up is emitted. The matcher
@@ -70,7 +70,7 @@ that.
 ## Egress proof for ULA and registry IPv4 addresses
 
 A scoped link-local address names its interface in the zone, so a connect cannot leave anywhere else. A registry ULA
-(`fd00:7462:7032::...`) or IPv4 address names no interface: the OS picks the egress. On a roaming network that routes
+(`<ula-prefix>::...`) or IPv4 address names no interface: the OS picks the egress. On a roaming network that routes
 the same prefix, that connect would reach an unrelated host and the result would call it the peer. So such a candidate
 is admitted only with proof:
 

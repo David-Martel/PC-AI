@@ -5,10 +5,12 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$Command,
 
-    [string]$Server = "10.10.20.214",
+    [string]$Server = $env:PCAI_REMOTE_SERVER,
     [int]$Port = 9999,
     [int]$TimeoutSeconds = 30
 )
+if ([string]::IsNullOrWhiteSpace($Server)) { throw "Pass -Server or set PCAI_REMOTE_SERVER to the remote server address (kept in local configuration, not in this repository)." }
+
 
 function Invoke-TCPCommand {
     param(

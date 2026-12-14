@@ -24,9 +24,11 @@ all writes and benchmark traffic even when `-Apply` is present. `-h` / `-help`
 display help. No report files are created automatically; output is a structured
 object that an operator may explicitly export.
 
-Supply a reviewed `-ConfigPath` whose `peers` map includes the explicit `-Peer`.
-The bundled [USB4 peer registry](../../../Config/thunderbolt-peers.json) leaves
-the `peers` map empty. Its `fleetPeers` entries describe native CLI identities.
+Supply a reviewed `-ConfigPath` whose `peers` map includes the explicit `-Peer`. Without `-ConfigPath` the
+script reads `PCAI_TB_REGISTRY`, then the per-OS default (`~/.machine/thunderbolt-peers.json` on Windows,
+`$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` and then `~/.machine/thunderbolt-peers.json` elsewhere). The real registry holds fleet addressing and is not in
+the repository; the [example registry](../../../Config/thunderbolt-peers.example.json) shows the shape with
+documentation values and leaves the `peers` map empty. Its `fleetPeers` entries describe native CLI identities.
 For a current LAN deployment, verify the hostname, SSH host key, adapter driver,
 carrier and nonconflicting routes before applying. See the
 [fleet deployment scope](../../../docs/usb4/fabric-deployment.md#fleet-deployment-scope)
@@ -74,10 +76,15 @@ the Linux profile can remain configured and the error is surfaced. Rollback
 removes only the added Windows /30 address and owned Linux profile. Undo
 module persistence only if it is no longer needed.
 
-After applying Configure, the tool verifies SSH over the Thunderbolt address with
-the local source bound and checks Linux's return route. Its `ThunderboltSsh`
-result includes a usable command that reuses the existing alias's user/key and
-LAN host-key identity with strict checking. This leaves the LAN alias unchanged.
+After applying Configure, the tool opens one fresh, source-bound SSH connection
+with the alias's existing user, key and pinned host identity. It verifies the
+actual SSH socket addresses and requires one return route from the Linux peer
+address on the selected interface, with no gateway. The `ThunderboltSsh` result
+includes a direct command with proxies and connection sharing disabled. LAN
+management continues to use the existing alias. The
+[direct SSH fixtures](../../../Tests/Unit/ThunderboltLinuxPeer.Tests.ps1) use
+synthetic sockets and routes. The [review record](../../../Tests/Integration/thunderbolt-linux-direct-ssh-proof-review.json)
+binds the reviewed fixtures to the implementation.
 
 Benchmark requires configured addresses and a source-bound Windows route through
 the selected adapter. The default uses separate forward and reverse iperf3 trials

@@ -1,0 +1,597 @@
+{
+  "schema_version": 1,
+  "hash_normalization": "UTF-8 bytes with CRLF converted to LF",
+  "author": "claude-registry-out-of-repo",
+  "guide": "docs/networking/ssh-resolution.md",
+  "reviews": [
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::keeps the function body identical across every copy",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::prefers an explicit path over a valid environment value",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::uses the environment value when there is no explicit path",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::fails closed when the environment value names a missing file",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::defaults to ~/.machine on Windows and ignores XDG there",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::defaults to $XDG_CONFIG_HOME/pcai elsewhere, and to ~/.config/pcai when XDG is unset or relative",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::returns no path when there is no home, never a repository path",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::puts the default for this process outside the repository checkout",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Resolve-PcaiPeerRegistryPath::copy <Name>::searches ~/.machine after the XDG path elsewhere and returns the first file that exists",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Default registry search order shared with pcai-tb::<Name> (<Copy>)",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Get-ThunderboltPeerIdentity registry warning::warns once, naming the searched paths, when no default registry exists",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent review of the fresh identity dependency and exact source. Fixture installs the shared resolver. Standalone checks covered legacy, explicit, null and missing registry values; combined Pester passed.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiOwnedUlaPrefix::accepts a three-hextet fd00::/8 prefix and returns it lower-cased",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiOwnedUlaPrefix::falls back to the built-in default when the registry sets no prefix",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Get-PcaiOwnedUlaPrefix::refuses <Prefix>",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Peer registry consumers use the resolver, not a repository file::has no reference to Config/thunderbolt-peers.json in <_>",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Peer registry consumers use the resolver, not a repository file::ignores PCAI_TB_REGISTRY in Apply mode and honours it in Observe mode",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Shipped example files::loads the registry example through Get-ThunderboltPeerIdentity",
+      "disposition": "keep",
+      "reviewer": "Codex admission_queue independent technical review",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-11",
+      "base_commit": "6876e2c7b692ed5e9b57c42a347418dfd31a857c",
+      "rationale": "Independent review of the fresh identity dependency and exact source. Fixture installs the shared resolver. Standalone checks covered legacy, explicit, null and missing registry values; combined Pester passed.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Shipped example files::passes Assert-Usb4NetworkPolicy for the USB4 peer policy example",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    },
+    {
+      "selector": "Shipped example files::ignores a real Config/thunderbolt-peers.json",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "d0f1e90fca3ae315b31e7268f4993d337e5cd0e9",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "Tests/Unit/PcaiPeerRegistryPath.Tests.ps1",
+          "sha256": "14f8a5aaeafe39827f6a310b6da28b85fbfd04edb2d83347441b3e103ff2d0d9"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Resolve-PcaiPeerRegistryPath.ps1",
+          "sha256": "f3f372826dba29caabc01be67fb08ff17e39a62c50edf094c4b32d66cffe1a10"
+        },
+        {
+          "path": "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1",
+          "sha256": "838783d7f732272fb81744aebb46a8bf75b63cd6a4311be10c69e4b94e66c5f8"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Private/Get-PcaiOwnedUlaPrefix.ps1",
+          "sha256": "0591b453538460d629c1a4d44e85f69529fd9ce4da7207accbd59190247045be"
+        },
+        {
+          "path": "Modules/PC-AI.Drivers/Public/Get-ThunderboltPeerIdentity.ps1",
+          "sha256": "fc093d384af5e58ebb21d4187469d15e1d75c7a85d0884a4b11eddc3d21bfe7d"
+        }
+      ]
+    }
+  ]
+}

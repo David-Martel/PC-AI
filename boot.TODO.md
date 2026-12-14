@@ -40,7 +40,8 @@ See [the topology maintenance review](Reports/usb4-topology-maintenance.md) and
         The local copy retried an absent peer for weeks: 1.86 MB of exit-255 log
         lines.
       - Read the peer address and host-key alias from
-        [`Config/thunderbolt-peers.json`](Config/thunderbolt-peers.json). Note:
+        your local peer registry (`~/.machine/thunderbolt-peers.json`; shape in
+        [`Config/thunderbolt-peers.example.json`](Config/thunderbolt-peers.example.json)). Note:
         `tbHostAlias` `dtm-carbon-two-tb` has no Host entry in the Gen9
         `~/.ssh/config`.
       - Start only on the [link-health](docs/usb4/link-health.md) PnP and
@@ -177,9 +178,9 @@ Evidence and scope: [workstation load review](Reports/workstation-load-20261004.
       aggregate-module autoload trigger. Local/remote OneDrive shims differ; reconcile
       sync/source ownership before replacing either, or deploying an old full profile.
 - [ ] Resolve the Super-NUC's actual identity/access and remote agent ownership.
-      DTM-WORK's home-network DNS resolves dtm-super-nuc to 10.10.15.38 and TCP/22
+      DTM-WORK's home-network DNS resolves dtm-super-nuc to 192.0.2.13 and TCP/22
       responds there; authenticated SSH returned dtm-super-nuc through DTM-WORK.
-      The old 192.168.1.169 routing hint does not respond. Whether this is the user's
+      The old 192.0.2.14 routing hint does not respond. Whether this is the user's
       possible supernuc-two and which agent owns its work remain unresolved.
 - [x] Validate dtm-super-nuc-vpn strict-key access through dtm-work-vpn with an isolated
       known-hosts file. Authenticated ComputerName is DTM-SUPER-NUC; existing aliases stay
@@ -1424,6 +1425,9 @@ pwsh -File Tools\Test-ScheduledTaskHealth.ps1 -LocalOnly -FailOnIssue -OutputJso
 - [x] `CloudCache-MountWatchdog` — its 15-minute repetition never armed, because
   a repetition pattern arms only when its trigger fires and the task was
   registered after boot. Now armed at install time.
+- [ ] Qualify the [watchdog priority policy](docs/scheduled-tasks/PRIORITY.md) on a
+  Windows host using a throwaway task. Check priority readback and rollback before
+  applying it to the tasks named in the policy.
 - [ ] **`AgentHubRunner` has no trigger and cannot self-start** (dead since
   2026-08-04, `0x41306`). Decide whether it should run as a Windows service or
   carry a boot trigger. Note `agent-bus health` passing refers to the AgentHub

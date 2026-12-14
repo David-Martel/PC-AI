@@ -1,0 +1,13 @@
+{
+  "comment": "Shared by Rust (identity.rs tests) and Pester (PcaiPeerRegistryPath.Tests.ps1) so both resolvers keep the same default search order. {HOME} and {XDG} are replaced by absolute temporary directories; separators are compared as '/'. candidates is the full search order; present lists which candidate indexes exist as files; selected is the candidate chosen (the first that exists, else the first, which is where writers such as register put a new registry); warns is whether the reader warns that no registry was found.",
+  "cases": [
+    { "name": "linux, XDG set, nothing present", "windows": false, "xdg": true, "candidates": ["{XDG}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"], "present": [], "selected": 0, "warns": true },
+    { "name": "linux, XDG set, only ~/.machine present", "windows": false, "xdg": true, "candidates": ["{XDG}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"], "present": [1], "selected": 1, "warns": false },
+    { "name": "linux, XDG set, both present", "windows": false, "xdg": true, "candidates": ["{XDG}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"], "present": [0, 1], "selected": 0, "warns": false },
+    { "name": "linux, XDG set, only XDG present", "windows": false, "xdg": true, "candidates": ["{XDG}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"], "present": [0], "selected": 0, "warns": false },
+    { "name": "linux, XDG unset, only ~/.machine present", "windows": false, "xdg": false, "candidates": ["{HOME}/.config/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"], "present": [1], "selected": 1, "warns": false },
+    { "name": "linux, XDG unset, both present", "windows": false, "xdg": false, "candidates": ["{HOME}/.config/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"], "present": [0, 1], "selected": 0, "warns": false },
+    { "name": "windows, nothing present", "windows": true, "xdg": true, "candidates": ["{HOME}/.machine/thunderbolt-peers.json"], "present": [], "selected": 0, "warns": true },
+    { "name": "windows, ~/.machine present, XDG ignored", "windows": true, "xdg": true, "candidates": ["{HOME}/.machine/thunderbolt-peers.json"], "present": [0], "selected": 0, "warns": false }
+  ]
+}

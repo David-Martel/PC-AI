@@ -1,9 +1,10 @@
 use crate::configure::{plan_and_apply_adapter_actions, CommandRunner, PlannedAction, StdCommandRunner};
 use crate::handshake::{discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, load_peer_registry_checked,
-    local_hostname, resolve_peer_identity, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
-    Usb4LifecycleState,
+    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, ipv6_in_subnet,
+    load_peer_registry_checked, local_hostname, parse_ipv6_cidr, registry_ula_prefix, resolve_peer_identity,
+    validate_ula_prefix, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
+    Usb4LifecycleState, DEFAULT_ULA_PREFIX,
 };
 use crate::platform::{collect_platform_snapshot, PlatformThunderboltSnapshot, ThunderboltAdapterState};
 use anyhow::Result;
@@ -788,8 +789,26 @@ fn reapply_admitted_links(links: &[PeerLinkLifecycleStatus], mut reapply: impl F
 }
 
 /// Returns true if a route prefix is a default route (`0.0.0.0/0`, `::/0`) or outside PC-AI's
-/// deterministic P2P pools (`fd00:7462:7032::/48` and `172.31.240.0/20`).
+/// deterministic P2P pools (the built-in ULA prefix [`DEFAULT_ULA_PREFIX`] and `172.31.240.0/20`).
+///
+/// Use [`is_protected_default_or_non_owned_route_in`] when a registry may set its own `ulaPrefix`.
 pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
+    is_protected_default_or_non_owned_route_in(prefix, DEFAULT_ULA_PREFIX)
+}
+
+/// Returns whether a route must stay protected under the registry's ULA prefix.
+///
+/// An IPv6 route is owned only if it is a valid `/128` inside the three-hextet ULA prefix.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::lifecycle::is_protected_default_or_non_owned_route_in;
+///
+/// assert!(!is_protected_default_or_non_owned_route_in("fd00:db8::7/128", "fd00:0db8:0000"));
+/// assert!(is_protected_default_or_non_owned_route_in("fd00:db8::/64", "fd00:0db8:0000"));
+/// ```
+pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str) -> bool {
     let norm = prefix.trim().to_ascii_lowercase();
     if norm.is_empty()
         || norm == "0.0.0.0/0"
@@ -803,9 +822,16 @@ pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
     {
         return true;
     }
-    let owned_v6 = norm.starts_with("fd00:7462:7032:");
-    let owned_v4 = norm.starts_with("172.31.24") || norm.starts_with("172.31.25");
-    !(owned_v6 || owned_v4)
+    if norm.starts_with("172.31.24") || norm.starts_with("172.31.25") {
+        return false;
+    }
+    let Some(address) = norm.strip_suffix("/128").and_then(|address| address.parse().ok()) else {
+        return true;
+    };
+    if validate_ula_prefix(ula_prefix).is_err() {
+        return true;
+    }
+    !parse_ipv6_cidr(&format!("{ula_prefix}::/48")).is_ok_and(|subnet| ipv6_in_subnet(address, subnet))
 }
 
 /// Evaluates the lifecycle state for a single topology link using hardware state,
@@ -956,7 +982,7 @@ fn bound_route_adapter<'a>(
     Ok(adapter)
 }
 
-/// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in `fd00:7462:7032::/48`
+/// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in the registry's ULA prefix
 /// and pairwise `/30` or `/32` in `172.31.240.0/20`) for peers whose lifecycle state is not `Ready`,
 /// while preserving configured bridge custody, active pairs such as `dtm-p1gen7<->dtm-p1gen9`,
 /// and default routes (`0.0.0.0/0`, `::/0`).
@@ -970,6 +996,12 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 ) -> Vec<StaleRouteWithdrawalAction> {
     let mut actions = Vec::new();
     let mut active_ready_scopes: HashSet<(String, u32)> = HashSet::new();
+    let ula_prefix = registry_ula_prefix(
+        load_peer_registry_checked(registry_path)
+            .ok()
+            .and_then(|(r, _)| r)
+            .as_ref(),
+    );
 
     for pl in peer_links {
         if pl.lifecycle_state == Usb4LifecycleState::Ready && pl.canary.canary_passed && !pl.evidence.expired {
@@ -1065,7 +1097,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         for ula in &peer_id.all_ula_addresses {
             let prefix = format!("{ula}/128");
-            if is_protected_default_or_non_owned_route(&prefix) {
+            if is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
                 continue;
             }
             let cmd_summary =
@@ -1125,7 +1157,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         if let Ok(pair_v4) = compute_commutative_pairwise_ipv4(local_host_canon, &pl.peer_host) {
             let prefix = format!("{}/32", pair_v4.peer_ipv4_address);
-            if !is_protected_default_or_non_owned_route(&prefix) {
+            if !is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
                 // Only withdraw if the local adapter actually holds the stale pairwise /30 IPv4 for this disconnected peer
                 let has_stale_v4 = target_if_idx > 0
                     && adapters
@@ -1259,6 +1291,8 @@ struct RawWindowsAdapterPowerItem {
     pub ns_offload: Option<String>,
     pub device_sleep_on_disconnect: Option<String>,
     #[serde(default)]
+    pub pnp_device_id: Option<String>,
+    #[serde(default)]
     pub pnp_ancestry: Vec<String>,
 }
 
@@ -1381,6 +1415,20 @@ function Get-ObservedServiceStatus {
         throw
     }
 }
+function Resolve-PmSetting {
+    [CmdletBinding()]
+    param([object]$Value, [string]$DefaultValue)
+    if ($null -eq $Value) { return $DefaultValue }
+    $text = ([string]$Value).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return $DefaultValue }
+    switch ($text) {
+        '0' { 'Unsupported' }
+        '1' { 'Disabled' }
+        '2' { 'Enabled' }
+        '3' { 'Inactive' }
+        default { $text }
+    }
+}
 $powercfgOut = (& powercfg.exe /a 2>$null | Out-String)
 if ($LASTEXITCODE -ne 0) { throw "powercfg failed with exit $LASTEXITCODE" }
 $evAvailable = $false
@@ -1398,30 +1446,30 @@ $e507 = $ev | Where-Object Id -eq 507 | Select-Object -First 1
 $tbSvc = Get-ObservedServiceStatus 'TBService'
 $shareTbSvc = Get-ObservedServiceStatus 'ShareTBService'
 $saSvc = Get-ObservedServiceStatus 'SharedAccess'
-$dockRouters = @(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB4\VID_*' } | ForEach-Object { [string]$_.InstanceId })
-$pms = @()
-foreach ($n in @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceDescription -match 'USB4|Thunderbolt|P2P' -or $_.Name -match 'Ethernet 4|Ethernet 5|Thunderbolt|USB4' })) {
-    $pm = Get-NetAdapterPowerManagement -Name $n.Name
-    if (-not $pm) { throw 'Power management record unavailable for observed adapter.' }
-    $ancestry = @()
-    $cur = [string]$n.PnPDeviceID
-    $depth = 0
-    while ($cur -and $depth -lt 10) {
-        $ancestry += $cur
-        $parentProp = Get-PnpDeviceProperty -InstanceId $cur -KeyName 'DEVPKEY_Device_Parent'
-        $cur = if ($parentProp -and $parentProp.Data) { [string]$parentProp.Data } else { $null }
-        $depth++
+$dockRouters = @(Get-CimInstance -Namespace 'root/cimv2' -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'USB4\\VID_%'" -ErrorAction Stop | ForEach-Object { [string]$_.PNPDeviceID } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+$adapterFilter = "InterfaceDescription LIKE '%USB4%' OR InterfaceDescription LIKE '%Thunderbolt%' OR InterfaceDescription LIKE '%P2P%' OR Name LIKE '%Thunderbolt%' OR Name LIKE '%USB4%' OR Name = 'Ethernet 4' OR Name = 'Ethernet 5'"
+$adapters = @(Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapter' -Filter $adapterFilter -ErrorAction Stop)
+$pmByName = @{}
+if ($adapters.Count -gt 0) {
+    foreach ($record in @(Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterPowerManagementSettingData' -ErrorAction Stop)) {
+        if ($record -and $record.Name) { $pmByName[[string]$record.Name] = $record }
     }
+}
+$pms = @()
+foreach ($n in $adapters) {
+    $pm = $pmByName[[string]$n.Name]
+    if (-not $pm) { throw 'Power management record unavailable for observed adapter.' }
     $pms += [pscustomobject]@{
         InterfaceAlias = [string]$n.Name
         InterfaceDescription = [string]$n.InterfaceDescription
-        SelectiveSuspend = if ($pm) { [string]$pm.SelectiveSuspend } else { 'Enabled' }
-        WakeOnMagicPacket = if ($pm) { [string]$pm.WakeOnMagicPacket } else { 'Unsupported' }
-        WakeOnPattern = if ($pm) { [string]$pm.WakeOnPattern } else { 'Unsupported' }
-        ArpOffload = if ($pm) { [string]$pm.ArpOffload } else { 'Unsupported' }
-        NsOffload = if ($pm) { [string]$pm.NSOffload } else { 'Unsupported' }
-        DeviceSleepOnDisconnect = if ($pm) { [string]$pm.DeviceSleepOnDisconnect } else { 'Inactive' }
-        PnpAncestry = $ancestry
+        SelectiveSuspend = Resolve-PmSetting $pm.SelectiveSuspend 'Enabled'
+        WakeOnMagicPacket = Resolve-PmSetting $pm.WakeOnMagicPacket 'Unsupported'
+        WakeOnPattern = Resolve-PmSetting $pm.WakeOnPattern 'Unsupported'
+        ArpOffload = Resolve-PmSetting $pm.ArpOffload 'Unsupported'
+        NsOffload = Resolve-PmSetting $pm.NSOffload 'Unsupported'
+        DeviceSleepOnDisconnect = Resolve-PmSetting $pm.DeviceSleepOnDisconnect 'Inactive'
+        PnpDeviceId = [string]$n.PnPDeviceID
+        PnpAncestry = @()
     }
 }
 [pscustomobject]@{
@@ -1531,11 +1579,14 @@ pub fn collect_modern_standby_and_power_capabilities(
                             pm.device_sleep_on_disconnect.as_deref().unwrap_or("Inactive"),
                             &adapter.operational_status,
                         );
-                        caps.push(base_cap.with_pnp_and_link_speed(
-                            pm.pnp_ancestry.clone(),
-                            &parsed.dock_routers,
-                            speed_bps,
-                        ));
+                        let ancestry = if !pm.pnp_ancestry.is_empty() {
+                            pm.pnp_ancestry.clone()
+                        } else if let Some(pnp_id) = pm.pnp_device_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                            crate::platform::windows::query_pnp_ancestry(pnp_id, 10)
+                        } else {
+                            Vec::new()
+                        };
+                        caps.push(base_cap.with_pnp_and_link_speed(ancestry, &parsed.dock_routers, speed_bps));
                     }
                 }
                 return (standby, caps, svc_telemetry);
@@ -1591,6 +1642,7 @@ pub async fn run_usb4_lifecycle_evaluation(
     let now = Utc::now();
     let raw_host = local_hostname();
     let (reg_opt, _) = load_peer_registry_checked(registry_path)?;
+    let route_ula_prefix = registry_ula_prefix(reg_opt.as_ref());
     let reg = reg_opt.unwrap_or(PeerRegistryFile {
         schema_version: Some(serde_json::Value::from(1)),
         ula_prefix: None,
@@ -1899,7 +1951,7 @@ pub async fn run_usb4_lifecycle_evaluation(
         && stale_route_withdrawals
             .iter()
             .filter(|w| !w.preserved)
-            .all(|w| !is_protected_default_or_non_owned_route(&w.route_prefix));
+            .all(|w| !is_protected_default_or_non_owned_route_in(&w.route_prefix, &route_ula_prefix));
 
     if let Some(error) = svc_telemetry.collection_error {
         warnings.push(error);
@@ -2231,18 +2283,42 @@ mod tests {
         }
     }
 
+    // Protects Windows lifecycle power collection from 7-8s CDXML compatibility module imports
+    // (NetAdapter/PnpDevice) that blew the 10s provider timeout on hosts such as dtm-carbon-two.
+    // Detects regressions back to Get-NetAdapter/Get-PnpDevice/Get-PnpDeviceProperty.
+    // Needs only the embedded script string; breadcrumb: windows_power_provider_script.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_power_provider_script_avoids_cdxml_compat_cmdlets() {
+        let script = windows_power_provider_script();
+        for forbidden in [
+            "Get-NetAdapter",
+            "Get-NetAdapterPowerManagement",
+            "Get-PnpDevice",
+            "Get-PnpDeviceProperty",
+        ] {
+            assert!(
+                !script.contains(forbidden),
+                "windows_power_provider_script must avoid slow CDXML cmdlet '{forbidden}'"
+            );
+        }
+        assert!(script.contains("Get-CimInstance"));
+        assert!(script.contains("MSFT_NetAdapter"));
+        assert!(script.contains("MSFT_NetAdapterPowerManagementSettingData"));
+        assert!(script.contains("Win32_PnPEntity"));
+    }
+
     // Protects actual PowerShell provider semantics without touching host providers.
-    // Detects access errors becoming NotInstalled, silent inventory failure and
-    // conflation of ShareTBService with TBService. Needs Windows pwsh and fixture
-    // functions only; breadcrumb: windows_power_provider_script and result parser.
+    // Detects access errors becoming NotInstalled, silent CIM inventory failure, broken
+    // uint16 enum decoding, and conflation of ShareTBService with TBService. Needs Windows
+    // pwsh and fixture functions only; breadcrumb: windows_power_provider_script and result parser.
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_power_provider_script_distinguishes_absence_access_failure_and_services() {
         let prelude = r#"
 function powercfg.exe { $global:LASTEXITCODE=0; 'The following sleep states are available: Standby (S3)' }
 function Get-WinEvent { [CmdletBinding()]param($FilterHashtable,$MaxEvents) @() }
-function Get-PnpDevice { [CmdletBinding()]param([switch]$PresentOnly) @() }
-function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) @() }
+function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) @() }
 "#;
         let missing = r#"function Get-Service { [CmdletBinding()]param($Name)
 $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No service fixture'),'NoServiceFoundForGivenName',[Management.Automation.ErrorCategory]::ObjectNotFound,$Name);$PSCmdlet.ThrowTerminatingError($e) }
@@ -2254,21 +2330,51 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(parsed.adapters.is_empty());
         for failure in [
             "function Get-Service { [CmdletBinding()]param($Name) throw [UnauthorizedAccessException]::new('service fixture access denied') }",
-            "function Get-PnpDevice { [CmdletBinding()]param([switch]$PresentOnly) throw [UnauthorizedAccessException]::new('PnP fixture access denied') }",
-            "function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) throw [UnauthorizedAccessException]::new('adapter fixture access denied') }",
-            "function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P'} }; function Get-NetAdapterPowerManagement { [CmdletBinding()]param($Name) throw [UnauthorizedAccessException]::new('power fixture access denied') }",
+            "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'Win32_PnPEntity') { throw [UnauthorizedAccessException]::new('PnP fixture access denied') }; @() }",
+            "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'MSFT_NetAdapter') { throw [UnauthorizedAccessException]::new('adapter fixture access denied') }; @() }",
+            "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'MSFT_NetAdapter') { [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P';PnPDeviceID='USB4\\FIXTURE\\0'} } elseif ($ClassName -eq 'MSFT_NetAdapterPowerManagementSettingData') { throw [UnauthorizedAccessException]::new('power fixture access denied') } else { @() } }",
         ] {
             let script = format!("{prelude}{missing}\n{failure}\n{}", windows_power_provider_script());
             assert!(collect_windows_power_provider_with(&script, windows_power_provider_command).unwrap_err().to_string().contains("access denied"));
         }
         let services = r#"function Get-Service { [CmdletBinding()]param($Name) [pscustomobject]@{Status=$(if($Name -eq 'TBService'){'Stopped'}else{'Running'})} }
 "#;
-        let script = format!("{prelude}{services}{}", windows_power_provider_script());
+        let cim_enum_fixture = r#"function Get-CimInstance {
+    [CmdletBinding()]param($Namespace,$ClassName,$Filter)
+    switch ($ClassName) {
+        'Win32_PnPEntity' { [pscustomobject]@{PNPDeviceID='USB4\VID_8087&PID_5786\FIXTURE'} }
+        'MSFT_NetAdapter' { [pscustomobject]@{Name="User's\USB4";InterfaceDescription='USB4(TM) P2P Network Adapter #2';PnPDeviceID='USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\FIXTURE'} }
+        'MSFT_NetAdapterPowerManagementSettingData' {
+            if ($Filter) { throw "unexpected WQL filter for power management query: $Filter" }
+            [pscustomobject]@{Name="User's\USB4";SelectiveSuspend=2;WakeOnMagicPacket=0;WakeOnPattern=1;ArpOffload=0;NSOffload=0;DeviceSleepOnDisconnect=3}
+        }
+        default { @() }
+    }
+}
+"#;
+        let script = format!(
+            "{prelude}{services}{cim_enum_fixture}{}",
+            windows_power_provider_script()
+        );
         let parsed = collect_windows_power_provider_with(&script, windows_power_provider_command).unwrap();
         assert_eq!(parsed.tb_service_status.as_deref(), Some("Stopped"));
         assert_eq!(parsed.share_tb_service_status.as_deref(), Some("Running"));
         assert_eq!(parsed.shared_access_status.as_deref(), Some("Running"));
-        let empty_power = "function Get-NetAdapter { [CmdletBinding()]param([switch]$IncludeHidden) [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P'} }; function Get-NetAdapterPowerManagement { [CmdletBinding()]param($Name) $null }";
+        assert_eq!(parsed.dock_routers, vec!["USB4\\VID_8087&PID_5786\\FIXTURE"]);
+        assert_eq!(parsed.adapters.len(), 1);
+        assert_eq!(parsed.adapters[0].interface_alias, "User's\\USB4");
+        assert_eq!(parsed.adapters[0].selective_suspend.as_deref(), Some("Enabled"));
+        assert_eq!(parsed.adapters[0].wake_on_magic_packet.as_deref(), Some("Unsupported"));
+        assert_eq!(parsed.adapters[0].wake_on_pattern.as_deref(), Some("Disabled"));
+        assert_eq!(
+            parsed.adapters[0].device_sleep_on_disconnect.as_deref(),
+            Some("Inactive")
+        );
+        assert_eq!(
+            parsed.adapters[0].pnp_device_id.as_deref(),
+            Some("USB4\\VEN_045E&DEV_0000083F&PROT_USB4NET\\FIXTURE")
+        );
+        let empty_power = "function Get-CimInstance { [CmdletBinding()]param($Namespace,$ClassName,$Filter) if ($ClassName -eq 'MSFT_NetAdapter') { [pscustomobject]@{Name='fixture';InterfaceDescription='USB4 P2P';PnPDeviceID='USB4\\FIXTURE\\0'} } else { @() } }";
         let script = format!(
             "{prelude}{services}\n{empty_power}\n{}",
             windows_power_provider_script()
@@ -2951,8 +3057,91 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(!is_protected_default_or_non_owned_route("172.31.241.249/32"));
     }
 
+    // Protects the Apply boundary: only /128 routes inside the registry's own three-hextet ULA prefix count as
+    // PC-AI's, so a registry prefix can never make PC-AI withdraw a neighbouring or foreign ULA route. Detects a
+    // prefix match without the hextet boundary (fd00:db8:1 claiming fd00:db8:10::), the built-in prefix still
+    // being owned under a different registry prefix, and the default route losing protection.
+    // Needs nothing; breadcrumb: is_protected_default_or_non_owned_route_in.
     #[test]
-    fn test_lifecycle_transitions_and_stale_route_withdrawal_preserves_gen7_gen9_and_milly_bridge() {
+    fn route_ownership_is_bounded_by_the_registry_ula_prefix() {
+        let own = "fd00:db8:1";
+        let builtin_route = format!("{DEFAULT_ULA_PREFIX}::7/128");
+        assert!(!is_protected_default_or_non_owned_route_in("fd00:db8:1::7/128", own));
+        assert!(!is_protected_default_or_non_owned_route_in(
+            "FD00:DB8:1:d700::9/128",
+            own
+        ));
+        for foreign in [
+            "fd00:db8:10::7/128",
+            "fd00:db8:2::7/128",
+            "fd00:db8::7/128",
+            builtin_route.as_str(),
+            "fd99::99/128",
+            "fe80::1/128",
+            "::/0",
+        ] {
+            assert!(
+                is_protected_default_or_non_owned_route_in(foreign, own),
+                "{foreign} must stay protected"
+            );
+        }
+        // The built-in prefix is owned only when it is the effective prefix.
+        assert!(!is_protected_default_or_non_owned_route_in(
+            &builtin_route,
+            DEFAULT_ULA_PREFIX
+        ));
+    }
+
+    // Protects withdrawal of owned host routes when Windows reports a different IPv6 spelling.
+    // Detects a text-prefix check that leaves a stale route or accepts a neighboring subnet.
+    // Needs no live adapters. Breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_matches_equivalent_ipv6_spellings() {
+        for (owned_prefix, route) in [
+            ("fd00:db8:1", "fd00:db8:1::7/128"),
+            ("fd00:0db8:0001", "fd00:db8:1::7/128"),
+            ("fd00:db8:1", "FD00:0DB8:0001:0000:0000:0000:0000:0007/128"),
+            ("fd00:db8:0", "fd00:db8::7/128"),
+            ("fd00:0:0", "fd00::7/128"),
+        ] {
+            assert!(
+                !is_protected_default_or_non_owned_route_in(route, owned_prefix),
+                "{route} must be owned by {owned_prefix}"
+            );
+        }
+        assert!(is_protected_default_or_non_owned_route_in(
+            "fd00:db8:0010::7/128",
+            "fd00:0db8:0001"
+        ));
+    }
+
+    // Protects larger or invalid IPv6 routes from stale host-route withdrawal.
+    // Detects acceptance of a non-host route or an invalid address or registry prefix.
+    // Needs no live adapters. Breadcrumb: is_protected_default_or_non_owned_route_in.
+    #[test]
+    fn route_ownership_requires_a_valid_ula_host_route() {
+        let owned_prefix = "fd00:db8:1";
+        for protected in [
+            "fd00:db8:1::7",
+            "fd00:db8:1::/48",
+            "fd00:db8:1::/64",
+            "fd00:db8:1::6/127",
+            "fd00:db8:1:not-ipv6/128",
+            "fd00:db8:1::7/129",
+        ] {
+            assert!(
+                is_protected_default_or_non_owned_route_in(protected, owned_prefix),
+                "{protected} must stay protected"
+            );
+        }
+        assert!(is_protected_default_or_non_owned_route_in(
+            "2001:db8:1::7/128",
+            "2001:db8:1"
+        ));
+    }
+
+    #[test]
+    fn test_lifecycle_transitions_and_stale_route_withdrawal_preserves_gen7_gen9_and_peer_b_bridge() {
         let known = sample_known_peers();
         let adapter = sample_gen9_adapter();
         let power = Usb4AdapterPowerCapabilities::evaluate(
@@ -2998,11 +3187,11 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             ..Default::default()
         };
 
-        let milly_bridge_link = TopologyLinkSpec {
-            link_id: "ms01-milly-usb4-bridge".to_string(),
+        let peer_b_bridge_link = TopologyLinkSpec {
+            link_id: "ms01-peer-b-usb4-bridge".to_string(),
             source_host: "minisforum".to_string(),
-            source_interface: "usb4-milly".to_string(),
-            target_host: "millylaptop1".to_string(),
+            source_interface: "usb4-peer-b".to_string(),
+            target_host: "example-peer-b".to_string(),
             target_interface: "Ethernet 4".to_string(),
             link_intent: "transparent-bridge".to_string(),
             bridge_domain: Some("ms01-switch/sw0".to_string()),
@@ -3126,11 +3315,11 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert_eq!(state_ms01, Usb4LifecycleState::Disconnected);
         assert!(!transit_ms01);
 
-        let milly_canary = IdentityBoundCanaryResult {
-            expected_peer: "millylaptop1".to_string(),
-            observed_peer: Some("millylaptop1".to_string()),
+        let peer_b_canary = IdentityBoundCanaryResult {
+            expected_peer: "example-peer-b".to_string(),
+            observed_peer: Some("example-peer-b".to_string()),
             interface_index: None,
-            interface_alias: Some("usb4-milly".to_string()),
+            interface_alias: Some("usb4-peer-b".to_string()),
             target_address: None,
             scope_id: None,
             handshake_method: Some("ExternalBridgeCustodyPreserved".to_string()),
@@ -3139,19 +3328,19 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             canary_passed: true,
             failure_reason: None,
         };
-        let (state_milly, _, _) = evaluate_link_lifecycle_state(
-            &milly_bridge_link,
+        let (state_peer_b, _, _) = evaluate_link_lifecycle_state(
+            &peer_b_bridge_link,
             "dtm-p1gen9",
             None,
             None,
             &standby_awake,
             &ev_fresh,
-            &milly_canary,
+            &peer_b_canary,
             false,
         );
-        assert_eq!(state_milly, Usb4LifecycleState::Ready);
+        assert_eq!(state_peer_b, Usb4LifecycleState::Ready);
 
-        // Verify route withdrawal withdraws stale minisforum USB4 routes while preserving gen7-gen9 and Milly bridge
+        // Verify route withdrawal withdraws stale minisforum USB4 routes while preserving gen7-gen9 and peer-b bridge
         let peer_links = vec![
             PeerLinkLifecycleStatus {
                 link_id: gen7_link.link_id.clone(),
@@ -3234,13 +3423,13 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 canary: ms01_canary,
             },
             PeerLinkLifecycleStatus {
-                link_id: milly_bridge_link.link_id.clone(),
+                link_id: peer_b_bridge_link.link_id.clone(),
                 local_host: "dtm-p1gen9".to_string(),
-                local_interface: "usb4-milly".to_string(),
-                peer_host: "millylaptop1".to_string(),
+                local_interface: "usb4-peer-b".to_string(),
+                peer_host: "example-peer-b".to_string(),
                 peer_interface: "Ethernet 4".to_string(),
                 link_intent: "transparent-bridge".to_string(),
-                lifecycle_state: state_milly,
+                lifecycle_state: state_peer_b,
                 always_on_transit_capable: false,
                 transit_prohibition_reasons: Vec::new(),
                 preserve_existing_pair: false,
@@ -3271,7 +3460,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 link_speed_is_hardware_maximum: false,
                 measured_payload_gbps_samples: Vec::new(),
                 evidence: ev_fresh,
-                canary: milly_canary,
+                canary: peer_b_canary,
             },
         ];
 
@@ -3297,10 +3486,10 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(withdrawals
             .iter()
             .any(|w| w.peer_name == "dtm-p1gen7" && w.preserved && !w.withdrawn));
-        // Milly bridge must be preserved
+        // peer-b bridge must be preserved
         assert!(withdrawals
             .iter()
-            .any(|w| w.link_id == "ms01-milly-usb4-bridge" && w.preserved && !w.withdrawn));
+            .any(|w| w.link_id == "ms01-peer-b-usb4-bridge" && w.preserved && !w.withdrawn));
         // Disconnected minisforum USB4 ULA route must be withdrawn
         assert!(withdrawals.iter().any(|w| w.peer_name == "minisforum"
             && w.route_prefix == "fd00:7462:7032::1/128"

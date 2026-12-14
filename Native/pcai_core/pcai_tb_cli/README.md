@@ -38,32 +38,66 @@ The [client contracts](tests/client_plan_contract.rs) and their
 [review register](tests/client-plan-review.json) cover this separate entrypoint;
 portable tests do not qualify installed USB4 hardware or a runnable session.
 
+## Peer registry location
+
+The peer registry (`thunderbolt-peers.json`) holds real fleet addressing, so it is never a repository file.
+`pcai-tb` looks for it in this order and stops at the first rule that applies:
+
+1. `--registry <path>`
+2. the `PCAI_TB_REGISTRY` environment variable
+3. the per-OS default: `%USERPROFILE%\.machine\thunderbolt-peers.json` on Windows; otherwise
+   `$XDG_CONFIG_HOME/pcai/thunderbolt-peers.json` (`~/.config/pcai/thunderbolt-peers.json` when `XDG_CONFIG_HOME`
+   is unset or relative), then `~/.machine/thunderbolt-peers.json`, the fleet's private config directory on every OS
+
+A path from the flag or the variable must name a regular file; a missing one is an error, never a fall-through to
+the default. When no default file exists the command still runs on its built-in defaults, but prints one warning
+to stderr (never to stdout, so `--compact` JSON stays clean) that names every path it searched. The executable's
+directory, the working directory and any checkout are not searched.
+
+The repository ships [`Config/thunderbolt-peers.example.json`](../../../Config/thunderbolt-peers.example.json) with
+documentation values only (RFC 5737 IPv4, RFC 3849 IPv6, RFC 7042 MACs). Copy it to the default location and
+replace the values with your fleet's to start; `Config/thunderbolt-peers.json` is gitignored so a real copy cannot
+be committed by accident. `pcai-tb install --apply` copies the file named by `--registry` or `PCAI_TB_REGISTRY` to
+the default location and never copies a repository file. The test
+[`example_config_guard`](tests/example_config_guard.rs) fails when a shipped example holds an address outside the
+documentation ranges. See also the [SSH resolver guide](../../../docs/networking/ssh-resolution.md).
+
 ## Subcommands
+
+The examples below read the registry from the default location. Add `--registry <path>` (for example the example
+file above) to read another.
 
 ```bash
 pcai-tb status --compact
 pcai-tb stream-preflight --compact
-pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb discover --timeout-ms 220 --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb register --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb switch --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb verify-custody --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb observe --registry ../../../Config/thunderbolt-peers.json --compact
-pcai-tb vnv --registry ../../../Config/thunderbolt-peers.json --output vnv-evidence.json --compact
-pcai-tb route-plan --input observation.json --policy route-policy.json --registry ../../../Config/thunderbolt-peers.json
-pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19 --registry ../../../Config/thunderbolt-peers.json
+pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --compact
+pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.example.json --compact
+pcai-tb discover --timeout-ms 500 --compact
+pcai-tb register --peer dtm-super-nuc --compact
+pcai-tb switch --compact
+pcai-tb verify-custody --compact
+pcai-tb observe --compact
+pcai-tb vnv --output vnv-evidence.json --compact
+pcai-tb route-plan --input observation.json --policy route-policy.json
+pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19
 pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
+pcai-tb connect example-target --via example-relay -v  # after direct usb4/lan, before the tailnet: through a fleet host
 pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
+pcai-tb ssh-config --links <obs.json> --identity-file <key>   # plus verified --via relays and IdentityAgent none
+pcai-tb ssh-config --from <host> --links <obs.json>           # render as another fleet host (dry run for that host)
 pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
 pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.json   # pcai.fleet-inventory/1
 pcai-tb inventory show --host example-gated --json --inventory ../../../Config/fleet-inventory.example.json
 pcai-tb inventory import --from-fleet-paths fleet-paths.json --from-thunderbolt-peers thunderbolt-peers.json [--prefer fleet-paths] [--out fleet-inventory.json]
+pcai-tb fabric routes --from example-roamer --location home [--links links.json] --inventory ../../../Config/fleet-inventory.example.json
 ```
 
 `connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
 LAN DNS and tailnet DNS, an RFC 8305 race, and a host-key check against `known_hosts` before ssh gets the stream. They
 are described in [fleet SSH resolution](../../../docs/networking/ssh-resolution.md); their test review register is
-[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json).
+[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json). `connect --via` adds a relay path class (through another
+fleet host, over its USB4 link or the LAN), described in [relays](../../../docs/networking/ssh-relays.md) with the
+register [tests/ssh-relay-review.json](tests/ssh-relay-review.json).
 
 `inventory` is the single fleet host table that `connect`, `ssh-config` and the launchers will read in later changes: per-host
 names, host-key identity, ordered routes (USB4, LAN, 10 GbE LAN, IoT, tailnet, jump, Cloudflare tunnel) with locations and
@@ -77,6 +111,12 @@ older findings as counts). `inventory validate --headscale-nodes` cross-checks t
 See [fleet host inventory](../../../docs/networking/fleet-inventory.md) and the design with its reviewer comments,
 [fleet fabric routing](../../../docs/design/FLEET_FABRIC_ROUTING_DESIGN.md); the test review register is
 [tests/fleet-inventory-review.json](tests/fleet-inventory-review.json).
+
+`fabric routes` reads the inventory and optional `pcai.fabric-links/1` observations and ranks every route from one host to
+each other host: direct routes, and one-hop relays through a fleet host when one hop of the relay is a cabled USB4 link. Hops
+observed down or presenting an unpinned host key are reported but never selected; USB4 links observed but not declared are
+reported as drift. It never touches the network. See [fleet route graph](../../../docs/networking/fabric-routes.md); the
+test review register is [tests/fabric-routes-review.json](tests/fabric-routes-review.json).
 
 Use `stream-preflight` to check local Linux USB4STREAM control and device visibility.
 It reports the observed `CONFIG_USB4_STREAM` setting from `/proc/config.gz` or
@@ -120,7 +160,7 @@ source reviewed. These controls do not qualify physical unplug, reboot or sleep.
 
 `src/switch.rs` tests fail-closed evaluation for:
 - Exact Linux custody `ifalias` equality (`ms01-switch:<owner>` and `ms01-usb4:<owner>`), rejecting prefix collisions (`ms01-switch:<owner>-extra`), wrong `phase`, missing displaced interfaces, or mismatched veth peer `ifindex`/`link_index`.
-- Shared `flock(LOCK_SH | LOCK_NB)` acquisition and root-owned non-symlink directory/file mode verification before reading `/var/lib/ms01-network-switch/current.json` and `/var/lib/ms01-network-switch/usb4-milly/current.json`.
+- Shared `flock(LOCK_SH | LOCK_NB)` acquisition and root-owned non-symlink directory/file mode verification before reading `/var/lib/ms01-network-switch/current.json` and `/var/lib/ms01-network-switch/<interface>/current.json`.
 - Read-only invocation and validation of `/usr/local/sbin/ms01-usb4-extension check` (`schema: "vigil.ms01-usb4-check/v1"`), distinct from PC-AI's internal `PcaiLinuxUsb4Observation` (`schema: "pcai.linux-usb4-observation/v1"`).
 - Exact IPv4 route destination + netmask + gateway verification (`Active Routes:` on Windows, `ip -4 -j route show` on Linux) and exact IPv6 address token matching on Windows (`::9` does not match `::99`).
 - Fail-closed Windows interface metric hierarchy checks when `entries`/`connected` is empty or any connected `usb4-p2p`/`wired-lan`/`wifi` interface has `metric: None`.
@@ -131,7 +171,7 @@ source reviewed. These controls do not qualify physical unplug, reboot or sleep.
 From the `Native/pcai_core` workspace:
 
 ```bash
-pcai-tb benchmark --iterations 5 --registry ../../Config/thunderbolt-peers.json --compact
+pcai-tb benchmark --iterations 5 --compact
 ```
 
 [Discovery profiling](src/benchmark.rs) times native platform inventory, native
@@ -158,7 +198,12 @@ contract to the source.
 ## Deployment limits
 
 The Windows lifecycle power/service provider has a ten-second process deadline
-and a 256 KiB capture limit per output stream. It falls back to Windows PowerShell
+and a 256 KiB capture limit per output stream. It queries `Win32_PnPEntity`,
+`MSFT_NetAdapter`, and `MSFT_NetAdapterPowerManagementSettingData` directly
+through built-in `Get-CimInstance` (avoiding `NetAdapter`/`PnpDevice` CDXML
+compatibility module imports that can exceed the 10 s deadline on cold hosts)
+and walks PnP parent ancestry natively via `cfgmgr32` (`CM_Locate_DevNodeW` /
+`CM_Get_Parent`). It falls back to Windows PowerShell
 only when `pwsh` cannot be found, rather than retrying a timeout or failed query.
 Service absence is recorded only for the exact missing-service error; provider
 failures yield Unknown service/standby state, no invented power records, and a

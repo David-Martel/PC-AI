@@ -547,6 +547,88 @@ function Assert-Usb4NetworkPolicy {
     Assert-InstallCondition ((Get-FileHash -LiteralPath $releaseRollbackPlan.releaseManifestPath -Algorithm SHA256).Hash -eq $releaseRollbackPlan.releaseManifestSha256 -and (Test-Path -LiteralPath (Join-Path $releaseRollbackPlan.revisionPath 'preimages/PC-AI-ThunderboltPeerAgent.xml'))) 'Failed release install discarded exact recovery evidence.'
     Write-Output 'PASS: FailedReleaseInstallationPreservesPreimagesAndRollsBack'
 
+    # Selector: InstalledPeerSshAccessRequiresExactOptIn.
+    # Protects an installed Peer policy, approved helper and explicit SSH scope.
+    # Detects default, DryRun or WhatIf Apply, wrong hashes, ambiguous adapters,
+    # non-Peer mode and discarded delegate receipts. Needs owned temp files and
+    # inert OS boundaries. Breadcrumb: Invoke-Usb4InstalledPeerSshAccess.
+    $sshPolicy = Join-Path $workspace 'approved-ssh-peer-policy.json'
+    $sshPolicyFields = @{ schemaVersion = 1; hostName = 'fixture-host'; mode = 'Peer'
+        adapterMac = '02-00-00-00-00-01'; peerMac = '02-00-00-00-00-02'
+        localIPv4 = '172.31.252.133'; peerIPv4 = '172.31.252.134'; prefixLength = 30 }
+    [IO.File]::WriteAllText($sshPolicy, ($sshPolicyFields | ConvertTo-Json))
+    $sshRoot = Join-Path $workspace 'ssh-onboarding-runtime'
+    $sshInstallPlan = Get-Usb4PeerInstallPlan -PolicySource $sshPolicy -ControllerSource $controller -Destination $sshRoot -Executable $executable -CurrentHost 'fixture-host'
+    $sshInstallerOperations = New-TaskFixture
+    $sshInstall = Invoke-Usb4PeerInstall -Plan $sshInstallPlan -Operations $sshInstallerOperations -Apply
+    Assert-InstallCondition ($sshInstall.State -ceq 'Installed' -and -not $sshInstall.PSObject.Properties['sshReceipt']) 'Ordinary controller Apply implicitly onboarded SSH.'
+    $script:TaskCalls.Clear()
+    $sshHelper = Join-Path $workspace 'approved-ssh-helper.ps1'
+    [IO.File]::WriteAllText($sshHelper, @'
+function Invoke-Usb4PeerSshAccess {
+    param([Collections.IDictionary]$Request, [switch]$Apply)
+    if ($Apply) { $script:SshFixtureApplyCount++ }
+    @{ schema = 'pcai.usb4-peer-ssh-access/v1'; status = $(if ($Apply) { 'Added' } else { 'Planned' });
+        request = $Request; helperRoot = $PSScriptRoot; qualification = 'NotRuntimeQualified' }
+}
+'@)
+    $script:SshFixtureApplyCount = 0
+    $script:SshFixtureAdapters = @([pscustomobject]@{ Name = 'fixture USB4'; InterfaceGuid = '342a52c7-65cd-4001-841a-d7fbf3f091b4'
+            Status = 'Up'; MacAddress = '02-00-00-00-00-01'; PnPDeviceID = 'USB4\VEN_8086&PROT_USB4NET\FIXTURE' })
+    $sshArgs = @{ Root = $sshRoot; CurrentHost = 'fixture-host'; ExpectedPolicySha256 = $sshInstallPlan.policySha256
+        HelperPath = $sshHelper; ExpectedHelperSha256 = (Get-FileHash -LiteralPath $sshHelper).Hash
+        ProgramPath = 'C:\Windows\System32\OpenSSH\sshd.exe'; ServiceBinding = 'Executable'
+        InstallerOperations = $sshInstallerOperations; GetAdapters = { $script:SshFixtureAdapters } }
+    foreach ($sshReceipt in @((Invoke-Usb4InstalledPeerSshAccess @sshArgs),
+            (Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply -DryRun),
+            (Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply -WhatIf 6>$null))) {
+        Assert-InstallCondition ($sshReceipt.status -ceq 'Planned' -and $sshReceipt.helperRoot -ceq $workspace) 'Planning applied SSH or lost the approved helper script root.'
+    }
+    Assert-InstallCondition ($script:SshFixtureApplyCount -eq 0) 'Planning, DryRun or WhatIf applied the helper.'
+    $productionPlanArgs = $sshArgs.Clone()
+    $productionPlanArgs.HelperPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../Tools/SystemScripts/Networking/Set-Usb4PeerSshAccess.ps1'))
+    $productionPlanArgs.ExpectedHelperSha256 = (Get-FileHash -LiteralPath $productionPlanArgs.HelperPath).Hash
+    $productionReceipt = Invoke-Usb4InstalledPeerSshAccess @productionPlanArgs -Apply -DryRun
+    Assert-InstallCondition ($productionReceipt.status -ceq 'Planned' -and -not $productionReceipt.mutationAttempted -and
+        $productionReceipt.plan.rule.localPorts -ceq '22' -and $productionReceipt.plan.rule.localAddresses -ceq $sshPolicyFields.localIPv4 -and
+        $productionReceipt.plan.rule.remoteAddresses -ceq $sshPolicyFields.peerIPv4) 'The real pinned helper did not plan the exact private TCP22 scope without mutation.'
+    $pinnedHash = $sshArgs.ExpectedPolicySha256
+    $sshArgs.ExpectedPolicySha256 = '0' * 64
+    Assert-InstallThrows { Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply } 'policy.*hash'
+    $sshArgs.ExpectedPolicySha256 = $pinnedHash
+    $installedPolicyBytes = [IO.File]::ReadAllBytes($sshInstallPlan.policyPath)
+    [IO.File]::AppendAllText($sshInstallPlan.policyPath, "`n")
+    Assert-InstallThrows { Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply } 'file hash mismatch'
+    [IO.File]::WriteAllBytes($sshInstallPlan.policyPath, $installedPolicyBytes)
+    $helperBytes = [IO.File]::ReadAllBytes($sshHelper)
+    [IO.File]::AppendAllText($sshHelper, "`n")
+    Assert-InstallThrows { Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply } 'helper.*hash'
+    [IO.File]::WriteAllBytes($sshHelper, $helperBytes)
+    $approvedAdapter = $script:SshFixtureAdapters[0]
+    $script:SshFixtureAdapters += $approvedAdapter
+    Assert-InstallThrows { Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply } 'exact.*USB4.*adapter'
+    $script:SshFixtureAdapters = @($approvedAdapter)
+    $sshPolicyFields.mode = 'Provider'
+    [IO.File]::WriteAllText($sshPolicy, ($sshPolicyFields | ConvertTo-Json))
+    $providerRoot = Join-Path $workspace 'provider-ssh-refusal'
+    $providerPlan = Get-Usb4PeerInstallPlan -PolicySource $sshPolicy -ControllerSource $controller -Destination $providerRoot -Executable $executable -CurrentHost 'fixture-host'
+    $savedSshTaskStore = $script:TaskStore
+    $providerOperations = New-TaskFixture
+    $null = Invoke-Usb4PeerInstall -Plan $providerPlan -Operations $providerOperations -Apply
+    $providerArgs = $sshArgs.Clone()
+    $providerArgs.Root = $providerRoot; $providerArgs.ExpectedPolicySha256 = $providerPlan.policySha256
+    $providerArgs.InstallerOperations = $providerOperations
+    Assert-InstallThrows { Invoke-Usb4InstalledPeerSshAccess @providerArgs -Apply } 'Peer policy'
+    $script:TaskStore = $savedSshTaskStore
+    $script:TaskCalls.Clear()
+    $sshReceipt = Invoke-Usb4InstalledPeerSshAccess @sshArgs -Apply
+    $request = $sshReceipt.request
+    Assert-InstallCondition ($script:SshFixtureApplyCount -eq 1 -and $sshReceipt.status -ceq 'Added' -and $sshReceipt.qualification -ceq 'NotRuntimeQualified') 'Approved explicit Apply did not return the original helper receipt exactly once.'
+    Assert-InstallCondition ($request.ExpectedHostName -ceq 'fixture-host' -and $request.InterfaceGuid -ceq $approvedAdapter.InterfaceGuid -and $request.ExpectedInterfaceAlias -ceq $approvedAdapter.Name -and $request.ExpectedMac -ceq $sshPolicyFields.adapterMac -and $request.ExpectedPeerMac -ceq $sshPolicyFields.peerMac -and $request.ServiceBinding -ceq 'Executable' -and $request.ProgramPath -ceq $sshArgs.ProgramPath -and $request.Action -ceq 'Add') 'Helper request lost an explicitly enrolled host, adapter, executable or binding.'
+    Assert-InstallCondition ($request.LocalAddress.Count -eq 1 -and $request.LocalAddress[0] -ceq $sshPolicyFields.localIPv4 -and $request.RemoteAddress.Count -eq 1 -and $request.RemoteAddress[0] -ceq $sshPolicyFields.peerIPv4 -and $request.EnrolledPrivatePolicy.mode -ceq 'Peer') 'Helper request broadened or swapped the private address pair.'
+    Assert-InstallCondition (@($script:TaskCalls | Where-Object { $_ -notlike 'verify-acl:*' }).Count -eq 0) 'Onboarding changed the controller task or runtime ACL.'
+    Write-Output 'PASS: InstalledPeerSshAccessRequiresExactOptIn'
+
     if ($IsWindows) {
         # Selector: WindowsTaskSchemaAndServiceAccount. This invokes the actual
         # scheduler parser in memory, never registering or running a task.

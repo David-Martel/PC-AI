@@ -7,7 +7,7 @@ test-group = 'heavy-model'
 
 # Profile for the Linux self-hosted gate (.github/workflows/linux-ci.yml): `cargo nextest run --profile linux-ci`.
 # The pcai-media-model tests are the `heavy-model` group above: several build a vision tower or a VQ-VAE decoder on the
-# CPU in a debug build and ran over four minutes each on four idle cores of vigil1 (2026-10-20, one 220% CPU for 5 min).
+# CPU in a debug build and ran over four minutes each on four idle cores of a lab host (2026-10-20, one 220% CPU for 5 min).
 # They check tensor shapes and run no Linux-specific code, so the Linux gate skips the package; the default profile,
 # used by the Windows lanes and local runs, still runs it. Replace this filter if those tests get a smaller model.
 #

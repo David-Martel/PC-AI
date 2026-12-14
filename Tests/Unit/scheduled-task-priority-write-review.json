@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "review_base_commit": "3b300590ff9ebce8130f125170ca2ba290b6a192",
+  "previous_review": "Tests/Unit/scheduled-task-priority-backup-review.json",
+  "hash_normalization": "SHA-256 of UTF-8 LF text. Test hashes cover the leading rationale, complete It extent including parametrized cases, and final LF.",
+  "source_bindings": {
+    "Tools/Set-ScheduledTaskPriority.ps1": "1949c4faed05e22f904671a3a243a25d10112b133c6d2497435cedff22ee1455",
+    "Tests/Unit/ScheduledTaskPriorityBackup.Tests.ps1": "da2946ab67a3056a49540b7b6e5fa547d8f110767a4ef3de9e380bc3045f8cec"
+  },
+  "independent_review": {
+    "reviewer": "/root",
+    "reviewer_type": "independent Codex technical source review",
+    "reviewed_utc": "2026-12-11",
+    "scope": "Reviewed the exact tool and portable scheduler fixtures. Observed drift leaves no new first backup, Revert retains prior backup custody, and both modes verify the exact task priority before reporting success. The scheduler API supplies no atomic compare-and-set operation. No live scheduler was used."
+  },
+  "reviews": [
+    {
+      "selector": "keeps and restores distinct first backups for ambiguous old names",
+      "selector_sha256": "784eda46e8685118eece3dafdba16ed59345fb3ce64528334a0b6037cb1895d5",
+      "disposition": "keep",
+      "review_scope": "Unchanged selector continues to cover distinct task identities, implicit priority 7, repeat Apply and rollback without altering either backup."
+    },
+    {
+      "selector": "refuses another task backup before any <Mode>",
+      "selector_sha256": "a5856138f4bb2750002c5151c5eacb2cd2f2fd13e930d3df3a876f75b8057e28",
+      "disposition": "keep",
+      "review_scope": "Unchanged selector rejects a valid backup bound to the wrong task before either write."
+    },
+    {
+      "selector": "preserves a legacy backup and refuses <Mode> without a bound backup",
+      "selector_sha256": "f7351ee97911b25a0d309f293037cc24b16fae9d780aa6837a7e69cb7e53ff0d",
+      "disposition": "keep",
+      "review_scope": "Unchanged selector checks that both modes preserve unrelated legacy XML and that the priority stays untouched."
+    },
+    {
+      "selector": "reports <Mode> as <Expected> after the scheduler write",
+      "selector_sha256": "2336f407dab5e2abb7f32c5737fe0d5c752db8689c8feb6429feee26c571161c",
+      "disposition": "keep",
+      "review_scope": "The write can return without persisting the requested value. The previously unverified Revert failed the negative control, and both successful writes passed the positive controls."
+    },
+    {
+      "selector": "preserves a concurrent priority change before <Mode>",
+      "selector_sha256": "25673c6a974467efc053bd7bbd39017ae067290e0fdcb6de5af7f7db744226c9",
+      "disposition": "keep",
+      "review_scope": "Both modes refuse a changed priority before making a settings call. An aborted first Apply creates no backup, and Revert preserves the digest of the existing backup."
+    },
+    {
+      "selector": "does not publish an inconsistent first backup after export-time priority drift",
+      "selector_sha256": "6db6e1e947aa6673c258a4e1a60508474f45fdc81333d1fa222c34291e5af329",
+      "disposition": "keep",
+      "review_scope": "A changed XML priority originally led to a write and publication of an inconsistent first backup. The current guard refuses both side effects."
+    },
+    {
+      "selector": "<Case> shows the proposed change without writing",
+      "selector_sha256": "8d436a1012c15a587b4ade6b5ab003da9cadf6f7f17e6caa818a4519a00a50fd",
+      "disposition": "keep",
+      "review_scope": "Default preview and both DryRun spellings return a proposed change with zero exports and writes and no backup directory."
+    }
+  ],
+  "author_validation": {
+    "date_utc": "2026-12-11",
+    "baseline": "25 passed and 4 failed on the merged pre-fix script. Revert falsely returned success, both pre-write drift cases failed, and export-time drift was accepted.",
+    "intermediate": "The strengthened Apply drift selector failed after adding the initial write guard because an aborted Apply still published a backup.",
+    "windows": "29 passed, 0 failed, 4 HostLocal selectors excluded with Pester 5.7.1. PSScriptAnalyzer reported zero diagnostics for the tool.",
+    "ubuntu_wsl": "29 passed, 0 failed, 4 HostLocal selectors excluded with Pester 5.7.1."
+  }
+}

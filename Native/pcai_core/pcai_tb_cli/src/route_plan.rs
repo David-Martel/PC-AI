@@ -348,6 +348,70 @@ fn conflicting_route<'a>(list: &'a [RouteAction], action: &RouteAction) -> Optio
     })
 }
 
+/// Follows the emitted routes and checks that the selected interfaces can carry the leg.
+fn trace_planned_hops(
+    start: &str,
+    destination_host: &str,
+    source: Ipv4Addr,
+    destination: Ipv4Addr,
+    edges: &[Edge],
+    actions: &BTreeMap<String, Vec<RouteAction>>,
+) -> Result<Vec<String>> {
+    let destination_prefix = format!("{destination}/32 via ");
+    let mut host = start;
+    let mut ingress = None;
+    let mut hops = vec![start.to_owned()];
+    loop {
+        let host_actions = actions.get(host).map_or(&[][..], Vec::as_slice);
+        let route = host_actions
+            .iter()
+            .filter(|action| action.kind == RouteActionKind::HostRoute)
+            .find_map(|action| {
+                action
+                    .target
+                    .strip_prefix(&destination_prefix)
+                    .map(|gateway| (action.interface_index, gateway))
+            });
+        // A /32 host route wins over an on-link /30.
+        let next_address = route.map_or(Ok(destination), |(_, gateway)| gateway.parse())?;
+        let (outgoing, next) = edges
+            .iter()
+            .filter_map(|edge| Some((edge.end(host)?, edge.other(host)?)))
+            .find(|(outgoing, next)| {
+                next.address == next_address && route.is_none_or(|(index, _)| outgoing.interface_index == index)
+            })
+            .ok_or_else(|| anyhow::anyhow!("No emitted USB4 next hop at {host} toward {destination_host}"))?;
+
+        if let Some(index) = ingress {
+            ensure!(
+                host_actions
+                    .iter()
+                    .any(|action| { action.kind == RouteActionKind::Forwarding && action.interface_index == index }),
+                "No planned IPv4 forwarding for the ingress on {host} toward {destination_host}"
+            );
+        } else {
+            ensure!(
+                outgoing.address == source,
+                "Emitted USB4 route from {start} to {destination_host} does not preserve its source interface"
+            );
+        }
+        ensure!(
+            !hops.contains(&next.host),
+            "Emitted USB4 routes from {start} to {destination_host} form a loop"
+        );
+        hops.push(next.host.clone());
+        if next.host == destination_host {
+            ensure!(
+                next.address == destination,
+                "Emitted USB4 route arrives at {destination_host} on the wrong interface"
+            );
+            return Ok(hops);
+        }
+        host = &next.host;
+        ingress = Some(next.interface_index);
+    }
+}
+
 /// The ifIndex still names the adapter the plan observed (MAC and GUID). Windows reuses an index
 /// for a new adapter after a replug, so an index alone never authorizes a change.
 fn adapter_matches(index: u32, mac: &str, guid: &str) -> String {
@@ -684,7 +748,8 @@ pub fn build_route_plan(
             // replies, leave only through the interface that owns their source address. A leg's
             // first host already routing the target through another interface would keep that
             // route and send the packet nowhere, so the pair is blocked instead of Routed.
-            // Transit hosts forward on any route, so a different next hop there is only dropped.
+            // A transit conflict keeps the earlier route. Check both legs against those choices
+            // after all actions are committed.
             let endpoint_conflicts: Vec<String> = staged
                 .iter()
                 .filter(|(_, _, origin)| *origin)
@@ -761,6 +826,22 @@ pub fn build_route_plan(
                 reason: None,
             });
         }
+    }
+
+    for path in plan.paths.iter_mut().filter(|path| path.status == PathStatus::Routed) {
+        let first = &edge_list[adjacency[&path.from][&path.hops[1]]];
+        let source = first
+            .end(&path.from)
+            .ok_or_else(|| anyhow::anyhow!("Missing planned USB4 source on {}", path.from))?
+            .address;
+        let destination = path
+            .destination_ipv4
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("Missing planned USB4 destination on {}", path.to))?
+            .parse()?;
+        let hops = trace_planned_hops(&path.from, &path.to, source, destination, &edge_list, &actions)?;
+        trace_planned_hops(&path.to, &path.from, destination, source, &edge_list, &actions)?;
+        path.hops = hops;
     }
 
     plan.warnings.extend(conflicts);
@@ -1333,6 +1414,47 @@ mod tests {
         assert_every_routed_pair_round_trips(&plan);
         let recorded = build_route_plan(&observation(), &policy(&["dtm-super-nuc"]), &fleet(), now()).unwrap();
         assert_every_routed_pair_round_trips(&recorded);
+    }
+
+    // Protects per-hop diagnostics. Detects reporting the BFS candidate when a
+    // previously emitted transit route carries traffic through another branch.
+    // Needs an eight-link synthetic mesh; breadcrumb: build_route_plan result paths.
+    #[test]
+    fn routed_hops_follow_the_retained_transit_routes() {
+        let links = [
+            ("a", "b"),
+            ("a", "f"),
+            ("a", "g"),
+            ("c", "d"),
+            ("c", "g"),
+            ("d", "e"),
+            ("d", "h"),
+            ("f", "h"),
+        ];
+        let known: BTreeSet<String> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let plan = build_route_plan(
+            &mesh_observation(&links),
+            &policy(&["a", "c", "d", "f", "g", "h"]),
+            &known,
+            now(),
+        )
+        .unwrap();
+        let route = path(&plan, "e", "b");
+
+        assert_eq!(route.status, PathStatus::Routed);
+        assert_eq!(route.hops, ["e", "d", "h", "f", "a", "b"]);
+        assert_eq!(path(&plan, "b", "a").hops, ["b", "a"]);
+        assert_eq!(
+            plan.warnings
+                .iter()
+                .filter(|warning| warning.contains("dropped conflicting"))
+                .count(),
+            2
+        );
+        assert_every_routed_pair_round_trips(&plan);
     }
 
     // Protects: a pair is reported Routed only when the destination's reply can leave through

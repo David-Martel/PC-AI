@@ -27,10 +27,15 @@ on:
   push:
     branches: [main]
 
-# One runner serves one job at a time, so a superseded run would hold it and delay the run that matters.
+# One runner serves one job at a time, so a superseded pull-request run would hold it and delay the run that matters:
+# a new head of the same PR cancels the old one. A push to main is never cancelled: each main commit gets its own
+# group, because the merge autopilot judges main by the newest commit whose required checks completed. Grouped by ref,
+# every merge cancelled the previous commit's run, ci-gate (`if: always()`) reported the cancelled jobs as a failure,
+# and the breaker held every merge for the next run (2026-12-14: red on eda61bf1, c52a52e8 and dc00c780 without a
+# single failing test). Guarded by Tests/Unit/WorkflowConcurrency.Tests.ps1.
 concurrency:
-  group: linux-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: linux-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

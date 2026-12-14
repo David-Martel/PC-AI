@@ -64,7 +64,9 @@ for trusted (non-fork) pull requests, and on `ubuntu-latest` otherwise; their Wi
 
 Every `pull_request`-triggered workflow declares a top-level `concurrency:` group so rebased or re-pushed PR runs
 cancel superseded runs without cancelling `push` to `main` runs (`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`,
-with `linux-ci.yml` as the documented single-runner exception). `Tests/Unit/WorkflowConcurrency.Tests.ps1` enforces
+with no exception). `linux-ci.yml` and the `gitops-contracts.yml` it calls also key `push` runs by commit
+(`github.sha`), so a merge never cancels the previous main commit's run: a cancelled run made `ci-gate` fail, and the
+merge autopilot's main breaker then held every merge until the next run finished. `Tests/Unit/WorkflowConcurrency.Tests.ps1` enforces
 this policy (with synthetic positive controls) and runs in `linux-ci.yml` via `Tests/linux-ci-pester.txt`.
 
 ### Active workflows

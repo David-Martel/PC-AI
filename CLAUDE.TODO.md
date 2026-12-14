@@ -117,7 +117,9 @@ Priority (no training required):
 - [x] FunctionGemma: to_vec1 replaces to_scalar
 - [ ] FunctionGemma: ring buffer KV cache (uses Tensor::cat at model.rs:669)
 - [ ] FunctionGemma: GPU Gumbel sampling (uses CPU to_scalar at model.rs:1130)
-- [ ] FunctionGemma: remove unused streaming/block_len fields
+- [x] FunctionGemma: remove unused streaming/block_len fields (2026-12-14: the last copies,
+      `router_kv_cache_streaming`/`router_kv_cache_block_len` in `RuntimeConfig` and both shipped
+      `Config/pcai-functiongemma*.json`, are gone; `shipped_configs_have_no_unknown_runtime_keys` guards re-entry)
 - [ ] pcai-inference: propagate any applicable optimizations
 
 ### Understanding Pipeline — COMPLETE

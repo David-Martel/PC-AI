@@ -80,12 +80,6 @@ pub struct RuntimeConfig {
     /// Where to store KV cache entries: `"gpu"` or `"cpu"`.
     pub router_kv_cache_store: String,
 
-    /// Enable streaming KV cache eviction.
-    pub router_kv_cache_streaming: bool,
-
-    /// Block length for streaming KV eviction (0 = disabled).
-    pub router_kv_cache_block_len: usize,
-
     /// Default maximum tokens to generate per request.
     pub router_default_max_tokens: u32,
 
@@ -171,8 +165,6 @@ impl Default for RuntimeConfig {
             router_kv_cache_quant: None,
             router_kv_cache_max_len: None,
             router_kv_cache_store: "gpu".to_string(),
-            router_kv_cache_streaming: false,
-            router_kv_cache_block_len: 0,
             router_default_max_tokens: 64,
             router_default_temperature: 0.1,
             router_seed: None,
@@ -346,6 +338,49 @@ mod tests {
         assert!((cfg.runtime.router_default_temperature - 0.1).abs() < f64::EPSILON);
         assert!(cfg.runtime.router_kv_cache);
         assert_eq!(cfg.runtime.router_device, "auto");
+    }
+
+    /// Keys of a `runtime` object that `RuntimeConfig` has no field for.
+    ///
+    /// `RuntimeConfig` uses `#[serde(default)]` without `deny_unknown_fields`,
+    /// so serde drops such keys silently: a misspelt or retired key in a
+    /// shipped config would look configured while doing nothing.
+    fn unknown_runtime_keys(runtime: &Value) -> Vec<String> {
+        let known = serde_json::to_value(RuntimeConfig::default()).expect("default serializes");
+        let known = known.as_object().expect("RuntimeConfig serializes to an object");
+        runtime
+            .as_object()
+            .expect("runtime section is an object")
+            .keys()
+            .filter(|k| !known.contains_key(*k))
+            .cloned()
+            .collect()
+    }
+
+    /// Why: the shipped configs carried `router_kv_cache_streaming` and
+    /// `router_kv_cache_block_len` long after nothing read them. Every key in a
+    /// shipped `runtime` section must name a `RuntimeConfig` field.
+    #[test]
+    fn shipped_configs_have_no_unknown_runtime_keys() {
+        for rel in [
+            "../../Config/pcai-functiongemma.json",
+            "../../Config/pcai-functiongemma-eval.json",
+        ] {
+            let raw = std::fs::read_to_string(rel).unwrap_or_else(|e| panic!("read {rel}: {e}"));
+            let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {rel}: {e}"));
+            let unknown = unknown_runtime_keys(&doc["runtime"]);
+            assert!(
+                unknown.is_empty(),
+                "{rel} has runtime keys RuntimeConfig ignores: {unknown:?}"
+            );
+        }
+    }
+
+    /// Positive control: the check above reports a key the struct lacks.
+    #[test]
+    fn unknown_runtime_keys_reports_an_unread_key() {
+        let runtime = serde_json::json!({ "router_addr": "127.0.0.1:8000", "router_not_a_field": 1 });
+        assert_eq!(unknown_runtime_keys(&runtime), vec!["router_not_a_field".to_string()]);
     }
 
     #[test]

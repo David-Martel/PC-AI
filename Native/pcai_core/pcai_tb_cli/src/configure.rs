@@ -501,7 +501,9 @@ fn linux_metric_slot_known_absent(
     };
     installed
         .get(&addr)
-        .is_none_or(|routes| !routes.iter().any(|r| r.metric == Some(target_metric)))
+        // An entry whose metric is unknown (omitted or unparsed) may occupy the target slot, so it never
+        // counts as absent: fail closed, otherwise rollback could delete a pre-existing route.
+        .is_none_or(|routes| !routes.iter().any(|r| r.metric.is_none_or(|m| m == target_metric)))
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -3616,6 +3618,39 @@ fe80::/64 proto kernel metric 256 pref medium";
             cmds.iter()
                 .any(|c| c == "ip -6 route del fd00:db8:1::10/128 dev eth0 metric 5"),
             "Linux rollback helper must target exact metric: {cmds:?}"
+        );
+    }
+
+    // Protects Linux rollback custody when a pre-existing /128 route for the peer prefix has no parseable
+    // metric (iproute2 omitted it or the token did not parse). Detects `linux_metric_slot_known_absent`
+    // failing open: it would report the target metric slot as free, mark the route as created by this
+    // invocation, and let rollback delete a pre-existing route. Fail closed: an unknown metric may occupy
+    // the slot. Positive control: a known different metric still reports the slot absent. Needs no OS state.
+    // Breadcrumb: linux_metric_slot_known_absent, parse_linux_ipv6_host_routes, ensure_linux_ipv6_host_route.
+    #[test]
+    fn linux_metric_slot_unknown_metric_route_is_never_known_absent() {
+        let listing = "\
+fd00:db8:1::24 via fe80::1 pref medium
+fd00:db8:1::25 metric 100 pref medium
+fd00:db8:1::26 metric 100 pref medium
+fd00:db8:1::26 via fe80::1 pref medium";
+        let routes = parse_linux_ipv6_host_routes(listing);
+        let omitted: std::net::Ipv6Addr = "fd00:db8:1::24".parse().unwrap();
+        let other_metric: std::net::Ipv6Addr = "fd00:db8:1::25".parse().unwrap();
+        let mixed: std::net::Ipv6Addr = "fd00:db8:1::26".parse().unwrap();
+        assert_eq!(routes[&omitted][0].metric, None, "fixture must model an omitted metric");
+
+        assert!(
+            !linux_metric_slot_known_absent(Some(&routes), Some(omitted), 5),
+            "omitted-metric route may occupy the target slot; must not be treated as absent"
+        );
+        assert!(
+            !linux_metric_slot_known_absent(Some(&routes), Some(mixed), 5),
+            "one unknown-metric entry among known ones still leaves the slot unknown"
+        );
+        assert!(
+            linux_metric_slot_known_absent(Some(&routes), Some(other_metric), 5),
+            "positive control: a route with a known different metric leaves the slot absent"
         );
     }
 

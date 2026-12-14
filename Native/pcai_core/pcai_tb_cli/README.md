@@ -72,7 +72,7 @@ pcai-tb status --compact
 pcai-tb stream-preflight --compact
 pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --compact
 pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.example.json --compact
-pcai-tb discover --timeout-ms 220 --compact
+pcai-tb discover --timeout-ms 500 --compact
 pcai-tb register --peer dtm-super-nuc --compact
 pcai-tb switch --compact
 pcai-tb verify-custody --compact
@@ -216,7 +216,12 @@ contract to the source.
 ## Deployment limits
 
 The Windows lifecycle power/service provider has a ten-second process deadline
-and a 256 KiB capture limit per output stream. It falls back to Windows PowerShell
+and a 256 KiB capture limit per output stream. It queries `Win32_PnPEntity`,
+`MSFT_NetAdapter`, and `MSFT_NetAdapterPowerManagementSettingData` directly
+through built-in `Get-CimInstance` (avoiding `NetAdapter`/`PnpDevice` CDXML
+compatibility module imports that can exceed the 10 s deadline on cold hosts)
+and walks PnP parent ancestry natively via `cfgmgr32` (`CM_Locate_DevNodeW` /
+`CM_Get_Parent`). It falls back to Windows PowerShell
 only when `pwsh` cannot be found, rather than retrying a timeout or failed query.
 Service absence is recorded only for the exact missing-service error; provider
 failures yield Unknown service/standby state, no invented power records, and a

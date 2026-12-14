@@ -33,7 +33,7 @@ pose-worker, Windows/Linux and signal-provenance acceptance boundaries.
   and validate mistral.rs upgrades with that backend enabled. CPU-only green CI
   does not establish optional backend compatibility.
 - [ ] Finish shared native ABI/schema versioning, cancellation/progress/error
-  contracts and benchmark-backed acceleration import/search improvements.
+  contracts and benchmark-backed acceleration import/search improvements. — duplicate of TODO.md:622-628 and optimization.TODO.md:272-332 (umbrella)
 - [ ] Validate the full staged PowerShell release in its intended deployment;
   rebuild compiled clients affected by nullable managed measurement signatures.
 - [ ] Obtain Claude's Eko source-ownership acknowledgment; retain the active
@@ -80,15 +80,15 @@ component results; they do not establish fleet or physical acceptance.
 - [x] Restore expected W: through its existing mount task after exact identity and
   no-use preflight; task and fresh boot mount validator return 0. Future-boot
   ordering and the stale diagnostic-report warning remain pending.
-- [ ] Resolve the inherited apport-autoreport vendor upload failure through an
-  appropriate supported path; preserve crash reports and existing telemetry policy.
+- [x] Resolve the inherited apport-autoreport vendor upload failure through an
+  appropriate supported path; preserve crash reports and existing telemetry policy. — obsolete 2026-12-14: the laptop host it describes has left the fleet (retired-host scrub a309e339)
 - [ ] Retire the deregistered CargoTools junction remnants and Python bytecode cache
   once automatic approval review permits the exact guarded filesystem deletions.
-- [ ] Reconcile the default Windows media-server CRT profile at the native build
-  configuration layer; static-profile CPU passes do not close the MD/MT link failure.
-- [ ] Obtain the existing Sunshine provider reference and affected seat/firewall
+- [x] Reconcile the default Windows media-server CRT profile at the native build
+  configuration layer; static-profile CPU passes do not close the MD/MT link failure. — done: d25de421 sets `/MD` for x64 MSVC C++ in `.cargo/config.toml:16-20`; the windows-latest `pcai-media --features upscale` linked tests pass on main (media-upscale.yml run 40898610585) (verified 2026-12-14)
+- [x] Obtain the existing Sunshine provider reference and affected seat/firewall
   scope from its owner, then validate authenticated video/input/reconnect and the
-  full VIGIL UI with matching production ROS message packages.
+  full VIGIL UI with matching production ROS message packages. — obsolete 2026-12-14: the laptop host it describes has left the fleet (retired-host scrub a309e339)
 - [x] Identify direct USB4NET peers and measure simultaneous TCP throughput on
   both edges. Use the [USB4 TCP hardware test](docs/usb4/hardware-testing.md)
   for repeatable underlay measurements and release evidence.
@@ -97,10 +97,10 @@ component results; they do not establish fleet or physical acceptance.
   The four-stream trial dropped to 1.48 / 21.31 Gbps on one edge. A later
   single-stream trial on the merged revision measured 15.42 / 2.46 Gbps on
   the other edge. Retain failed receipts alongside passing runs.
-- [ ] Validate eduroam/MWireless using usable supported credentials, provision
-  AMT with its own management credentials/network, and qualify physical HIL paths.
-- [ ] Validate original-user/browser behavior and remaining Cog revision provenance
-  before deleting the retained ASUS backup.
+- [x] Validate eduroam/MWireless using usable supported credentials, provision
+  AMT with its own management credentials/network, and qualify physical HIL paths. — obsolete 2026-12-14: the laptop host it describes has left the fleet (retired-host scrub a309e339)
+- [x] Validate original-user/browser behavior and remaining Cog revision provenance
+  before deleting the retained ASUS backup. — obsolete 2026-12-14: the laptop host it describes has left the fleet (retired-host scrub a309e339); deleting the retained backup stays an owner data decision
 - [ ] Obtain Claude's corrected F2 tooling matrix. Codex TPM has acknowledged
   ownership of the next fixture-only derived-Needs proposal using existing CSV
   and requirements_dag/sync_docs, preserving IDs and publication boundaries.
@@ -109,10 +109,10 @@ component results; they do not establish fleet or physical acceptance.
   Qt WebChannel; Foxglove WebSocket is not a guidance HTTP/SSE listener. Record
   stale/reconnect and no-command controls in the existing closeout receipt.
 
-- [ ] Review Claude's exact optional CI-runner profile PR and Podman/Docker choice;
+- [x] Review Claude's exact optional CI-runner profile PR and Podman/Docker choice;
   preserve rendering responsiveness with opt-in resource limits, enforce live policy
   during existing-container restart, and validate storage
-  and stop/drain behavior before changing Milly's installed container engine or role.
+  and stop/drain behavior before changing Milly's installed container engine or role. — obsolete 2026-12-14: the laptop host it describes has left the fleet (retired-host scrub a309e339)
 
 These remaining acceptance items keep their existing HOLD/Pending boundaries.
 No production compute placement, release quorum or static DDS membership changed.
@@ -227,19 +227,19 @@ not valid YAML and had never run. Repaired in the 2026-09-07 pass; see
 - [ ] Validate registry rollback after a clean reboot using
   `Tools\Collect-DrivePerformanceSyncRisk.ps1`, `Tools\Test-BootMountHealth.ps1`,
   `Tools\Test-SyncProviderHealth.ps1`, and
-  `Tools\Test-ProcessLassoBootSafety.ps1`.
+  `Tools\Test-ProcessLassoBootSafety.ps1`. — duplicate of boot.TODO.md:930
 - [ ] Decode and triage stale/non-primary OneDrive scheduled task results,
-  especially `0x8004EE04` and `267011`, before deleting or rewriting tasks.
+  especially `0x8004EE04` and `267011`, before deleting or rewriting tasks. — duplicate of boot.TODO.md:1073
 - [ ] Decide whether Dropbox/Proton/other nonessential cloud providers should
-  start after VHD mount health rather than during logon.
+  start after VHD mount health rather than during logon. — duplicate of boot.TODO.md:971
 - [ ] Keep `UnifiUdmDriveStackStartup` disabled until OneDrive has a clean
-  health window; then choose SMB+Rclone repair or an explicit rclone-only mode.
+  health window; then choose SMB+Rclone repair or an explicit rclone-only mode. — duplicate of boot.TODO.md:994
 - [ ] Capture the next touchpad glitch immediately with OneDrive I/O, Process
   Lasso log lines, HID/I2C/Kernel-PnP events, top disk I/O, and sync-provider
-  state.
+  state. — duplicate of boot.TODO.md:1003
 - [ ] Harden or quarantine high-risk `~\bin` startup/network/archive/RAG scripts
   before any new boot/logon use; migrated copies now live under
-  `Tools\SystemScripts`; see `Reports\bin-script-risk-review-20260430.md`.
+  `Tools\SystemScripts`; see `Reports\bin-script-risk-review-20260430.md`. — duplicate of boot.TODO.md:1016
 
 ### 1a. CI And Test-Suite Debt (opened 2026-09-07)
 
@@ -323,7 +323,7 @@ suspicion.
   at 66.9936% (14,616/21,817) against 85%. This verified gate failure and nine
   conflicts with merged main block acceptance. Audit main's separate coverage
   selection/enforcement gap without treating its target-only report as the
-  same contract or carrying forward the historical admission failures.
+  same contract or carrying forward the historical admission failures. — duplicate of TODO.md:26
 - [ ] git-guard's commit-time Rust gate can never PASS in this repo, only
   block. `qa_check_rust` in `git-guard/hooks/common/qa_gate.sh` runs
   `cd "$REPO_ROOT" && cargo fmt --all --check` (and the same for clippy), but
@@ -471,7 +471,7 @@ Still open:
   > for a capture whose query may have failed, `[]` asserts "nothing was logged",
   > which the run cannot support. Whether to re-run the capture or accept the gap
   > remains an audit-record decision for the owner, exactly as recorded above.
-- [ ] **git-guard's JSON gate is locale-dependent and will block commits here.**
+- [x] **git-guard's JSON gate is locale-dependent and will block commits here.**
   `qa_gate.sh:768` runs `json.load(open(f))` with no `encoding=`, so `open()`
   uses the Windows locale codepage (cp1252). Any *valid* UTF-8 JSON containing a
   non-Latin-1 character therefore fails to decode and is reported as "invalid
@@ -480,7 +480,7 @@ Still open:
   so it is pure ASCII with identical decoded content. This is upstream shared
   fleet infrastructure and was deliberately NOT edited from this repo — but any
   future JSON with non-ASCII text will hit it, and the real fix is
-  `encoding="utf-8"` in that one call.
+  `encoding="utf-8"` in that one call. — done: git-guard 34bf03df (#47) parses JSON from source bytes; installed v0.2.24 `qa_gate.sh:1248` reads the file in binary mode (verified 2026-12-14)
 - [x] The `[System.Text.Encoding]::UTF8` writers under `Modules\` that feed
   machine-read files are fixed (2026-12-14): `Update-DriverRegistry` (registry
   JSON), `Backup-NvidiaEnvironment` (backup JSON), `New-DiagnosticReport
@@ -569,9 +569,9 @@ CI gate counts `skipped` as passing.
 - [ ] `powershell-test` takes **36 minutes** and gates `integration-tests`;
   every other job finishes in under four. It is the pipeline's long pole by an
   order of magnitude and is worth profiling or splitting.
-- [ ] The gate counting `skipped` as success is what let a broken job hide for
+- [x] The gate counting `skipped` as success is what let a broken job hide for
   months. Worth deciding whether a job that is skipped *because a dependency
-  failed* should be distinguishable from one skipped by an explicit condition.
+  failed* should be distinguishable from one skipped by an explicit condition. — done: ba4e596c made the ci.yml gate accept `success` only (`.github/workflows/ci.yml:643-651`); the linux-ci.yml aggregate also fails on skipped needs (verified 2026-12-14)
 
 ### 1b. Rust Lint Policy Backlog (opened 2026-09-07)
 
@@ -648,39 +648,39 @@ still listed although upstream removed it in favour of `implicit_clone`.
   `Reports/tooling-maintenance-20261003.md`.
 - [ ] Update status/reporting and agent-facing tooling to use
   `Get-PcaiAccelerationProbe`, `Get-PcaiDirectCoreProbe`, or
-  `Get-PcaiDirectTokenEstimate` when they only need scalar/status data.
+  `Get-PcaiDirectTokenEstimate` when they only need scalar/status data. — duplicate of optimization.TODO.md:252
 - [ ] Split `PC-AI.Acceleration` into a thin loader plus nested command groups
-  so import cost is not paid for every command surface.
+  so import cost is not paid for every command surface. — duplicate of optimization.TODO.md:272
 - [ ] Benchmark import costs by file and command group, then add import-phase
-  timing hooks for regression debugging.
+  timing hooks for regression debugging. — duplicate of optimization.TODO.md:273 and 275
 - [ ] Extend compact/binary native result transport to full-context and
-  telemetry entrypoints.
+  telemetry entrypoints. — duplicate of optimization.TODO.md:307
 - [ ] Add true batched native file-search and directory-manifest APIs for
-  multi-pattern/project-discovery workloads.
+  multi-pattern/project-discovery workloads. — duplicate of optimization.TODO.md:318 and 319
 - [ ] Benchmark native search against `fd`, `rg`, and PowerShell by workload
-  shape before changing preferred backend heuristics.
+  shape before changing preferred backend heuristics. — duplicate of optimization.TODO.md:330
 
 ### 4. LLM, Evaluation, And Large Context
 
 - [ ] Explore large-context offload for `pcai_inference` and FunctionGemma:
   KV-cache offload, chunked softmax attention, CUDA memory pool behavior, and
-  GPUDirect Storage where hardware and drivers support it.
+  GPUDirect Storage where hardware and drivers support it. — duplicate of llm.TODO.md:39 (also 41, 43 and 45)
 - [ ] Match FunctionGemma runtime chat-template behavior to training/evaluation
-  assumptions.
+  assumptions. — duplicate of llm.TODO.md:30
 - [ ] Port Python dataset/schema unit coverage into the Rust FunctionGemma
-  training/runtime surface.
+  training/runtime surface. — duplicate of llm.TODO.md:32
 - [ ] Preserve evaluation baselines when prompts, routing, model defaults, or
-  inference providers change.
+  inference providers change. — duplicate of llm.TODO.md:52
 
 ### 5. Memory And RAG Integrations
 
-- [ ] **DECISION NEEDED — conflicts with fleet policy.** Integrate `rag-redis`
+- [x] **DECISION NEEDED — conflicts with fleet policy.** Integrate `rag-redis`
   from `W:\dropbox-local\rag-redis` with Redis endpoints `6379`/`6380` for tool
   memory and retrieval. The workstation-level instructions state `rag-redis` is
   retired and must not be reintroduced; either drop these two items or record
-  why PC_AI is an exception.
-- [ ] Convert RAG Redis startup tooling to loud, delayed, recoverable automation
-  before considering any logon/startup re-enablement. (Same decision as above.)
+  why PC_AI is an exception. — obsolete 2026-12-14: rag-redis is retired fleet-wide; dropped, as the item allows
+- [x] Convert RAG Redis startup tooling to loud, delayed, recoverable automation
+  before considering any logon/startup re-enablement. (Same decision as above.) — obsolete 2026-12-14: rag-redis is retired fleet-wide; same as boot.TODO.md:1121
 - [ ] Evaluate SIMD distance kernels such as `simsimd` for local vector
   similarity.
 - [ ] Add optional Postgres/MS SQL backed memory storage for long-term tool
@@ -690,11 +690,11 @@ still listed although upstream removed it in favour of `implicit_clone`.
 
 - [ ] Provide progress and streaming updates for long native operations.
 - [ ] Expand fixtures for `AI-Media`, `pcai_media_model`, `pcai_media`,
-  `PcaiNative.MediaModule`, and `Modules/PcaiMedia.psm1`.
+  `PcaiNative.MediaModule`, and `Modules/PcaiMedia.psm1`. — duplicate of optimization.TODO.md:338
 - [ ] Add reproducible benchmarks for media decode, tensor transforms,
-  attention, preprocessing, and async request lifecycle paths.
+  attention, preprocessing, and async request lifecycle paths. — duplicate of optimization.TODO.md:340
 - [ ] Consolidate useful prototype-only `AI-Media/` behavior into the canonical
-  native `pcai_media*` crates.
+  native `pcai_media*` crates. — duplicate of optimization.TODO.md:347
 
 ## Validation Anchors
 

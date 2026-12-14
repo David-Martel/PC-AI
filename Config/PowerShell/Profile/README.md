@@ -122,7 +122,11 @@ pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -
   undoes it. Nothing is reset automatically: a reset acts on whatever is checked out when it
   runs, and the person may have switched again. Branch names compare case-sensitively. Linked
   worktrees that are merged, whose upstream is gone, prunable or detached, stale local
-  branches and your open pull requests are listed. Nothing is deleted.
+  branches and your open pull requests are listed. A linked worktree is checked with its own
+  `git status --porcelain` first: one with uncommitted or untracked files is listed as `dirty`
+  (never `merged`, `upstream gone` or `detached`), is not counted as needing action, and its
+  branch is not listed as stale; one whose status cannot be read is listed as `status unavailable`.
+  Nothing is deleted.
 
 `-Quick` checks only the profile chain and the shims and does not run `--help`; it took about
 1 s inside the script on dtm-p1gen9, where `gh`, `rclone` and `pwsh` each need 1.5-2 s just to

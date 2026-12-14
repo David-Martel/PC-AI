@@ -483,11 +483,11 @@ Done:
   Synaptics I2C touchpad via the EC/Intel-SerialIO-I2C path; TrackPoint (separate
   EC/PS2 path) immune. Possible triggers: sleep/resume, eGPU Thunderbolt power events
   (WHEA PCIe corrected errors recur), EC glitch.
-  - [ ] USER decisive tests: (a) Caps Lock → capitals? (b) `Test-KeyInput.ps1` → do
-    Shift events reach OS? (c) external USB keyboard Shift; (d) osk.exe Shift.
-  - [ ] FIX path if hardware/EC: EC power-drain reset (AC off, hold power 30s / P1
+  - [x] USER decisive tests: (a) Caps Lock → capitals? (b) `Test-KeyInput.ps1` → do
+    Shift events reach OS? (c) external USB keyboard Shift; (d) osk.exe Shift. — obsolete 2026-12-14: superseded by the 2026-09-12 follow-up (lines 204-222); live work is line 143
+  - [x] FIX path if hardware/EC: EC power-drain reset (AC off, hold power 30s / P1
     Gen 7 emergency reset pinhole), then **Lenovo BIOS/EC update** (BIOS 1.20 → check
-    Vantage) + Synaptics touchpad driver update. New tool: `Tools\InputDiagnostics\Test-KeyInput.ps1`.
+    Vantage) + Synaptics touchpad driver update. New tool: `Tools\InputDiagnostics\Test-KeyInput.ps1`. — obsolete 2026-12-14: BIOS is 1.22 and the 1.20 update advice is stale (line 210); EC work is folded into line 143
 
 2026-05-30 — eGPU + Razer resolution (user-confirmed Razer interferes with touchpad):
 - **eGPU identified**: the "RTX 5060 Ti" is in a **Razer Core X V2** over USB4/TB,
@@ -497,9 +497,9 @@ Done:
 - [x] Removed `RazerAppEngine` from HKCU\Run (stops auto-launch / touchpad+Shift
   interference). Backup: `Tools\InputDiagnostics\backups\` (reg export). Restore value:
   RazerAppEngine = '"C:\Program Files\Razer\RazerAppEngine\RazerAppEngine.exe" --url-params=apps=synapse,chroma-app --launch-force-hidden=synapse,chroma-app --autoStart=1'.
-- [ ] USER: full uninstall (elevated, interactive):
+- [x] USER: full uninstall (elevated, interactive):
   `& "C:\Windows\Installer\Razer\installer2\App\RazerInstaller.exe" /uninstall true`
-  (removes Razer Synapse 4.0.662 + Razer Chroma 4.0.662 + 6 Razer services).
+  (removes Razer Synapse 4.0.662 + Razer Chroma 4.0.662 + 6 Razer services). — done: the user uninstalled the Razer software (machine-reliability.TODO.md:100; line 475) (verified 2026-12-14)
 - **eGPU hardware link**: recurring `WHEA-Logger 17` corrected PCIe errors (5/29 21:17
   during the hard-freeze cascade, and 5/30 13:19). Likely the Thunderbolt/USB4 eGPU
   link. [ ] USER: connect Core X V2 to a DEDICATED TB4/USB4 port (NOT daisy-chained
@@ -533,18 +533,18 @@ Above-Normal, IO 3, ProBalance-excluded; dwm/ctfmon/textinputhost boosted+exclud
   - Consolidated machine issues: see [machine-reliability.TODO.md](machine-reliability.TODO.md).
 
 Open (need elevation / user action — preserve evidence per repo convention):
-- [ ] Run elevated `Tools\InputDiagnostics\Repair-InputStackQuickWins.ps1`
+- [x] Run elevated `Tools\InputDiagnostics\Repair-InputStackQuickWins.ps1`
   → disable USB selective suspend (AC+DC) + set CrashDumpEnabled=0x7 (MS rec for
   >32GB RAM) so the next hard freeze is captured. Backup auto-written to
-  `Tools\InputDiagnostics\backups\`.
+  `Tools\InputDiagnostics\backups\`. — done: applied 2026-05-30 with a backup; USB selective suspend off and CrashDumpEnabled 7 (lines 510-515) (verified 2026-12-14)
 - [ ] Resolve power-plan revert: Process Lasso `StartWithPowerPlan=Balanced`
   overrides the 2026-05-02 High Performance switch on every boot. Decide intended
-  plan and reconcile `prolasso.ini` via `Apply-ProcessLassoUiSyncTuning.ps1`.
+  plan and reconcile `prolasso.ini` via `Apply-ProcessLassoUiSyncTuning.ps1`. — duplicate of boot.TODO.md:532
 - [ ] Confirm co-freeze driver with LatencyMon (~10 min under load); update/roll
   back the offending pro-audio / `nvlddmkm` / `Wdf01000` driver.
 - [ ] Trim login storm (Task Manager Startup) and gate heavy AI/dev tools.
-- [ ] Fix `PC_AI-HVSockProxy` (missing path) + `vtss` auto-start failures.
-- [ ] Repair Windows Hello face camera stack (IR camera Error + RealSense).
+- [x] Fix `PC_AI-HVSockProxy` (missing path) + `vtss` auto-start failures. — done: both disabled 2026-05-30 (lines 513-515); HVSockProxy repointed to live paths 2026-06-06 (lines 333-335) (verified 2026-12-14)
+- [x] Repair Windows Hello face camera stack (IR camera Error + RealSense). — obsolete 2026-12-14: Face is enrolled and Windows Hello works (lines 1494-1500); only fingerprint remains (line 1520)
 - [ ] Install sensor/latency tools when online+elevated:
   `winget install REALiX.HWiNFO -e` ; `winget install Resplendence.LatencyMon -e`.
 
@@ -1081,7 +1081,7 @@ Open (need elevation / user action — preserve evidence per repo convention):
   - Determine which tasks are valid for the current user, which belong to stale
     SIDs, and whether any stale tasks are invoking obsolete OneDrive builds.
 
-- [ ] Harden `~\bin` scripts that can amplify boot, sync, or UI latency.
+- [ ] Harden `~\bin` scripts that can amplify boot, sync, or UI latency. — duplicate of boot.TODO.md:1016
   - Review:
     `Reports\bin-script-risk-review-20260430.md`.
   - Current evidence: no obvious active scheduled task was found that directly
@@ -1118,8 +1118,8 @@ Open (need elevation / user action — preserve evidence per repo convention):
   - Do not enable RAG Redis, DNS proxy, archive, installer, or build-cache
     automation at logon until OneDrive WER and zero-send backlog are resolved.
 
-- [ ] Convert RAG Redis startup tooling to loud, delayed, recoverable startup
-  automation before considering re-enablement.
+- [x] Convert RAG Redis startup tooling to loud, delayed, recoverable startup
+  automation before considering re-enablement. — obsolete 2026-12-14: rag-redis is retired fleet-wide; remove the leftover UserBin RAG Redis scripts under line 1016 instead
   - `Setup-RAGRedisAutoStart.ps1` should become report-only by default and
     require `-Apply` to create/remove tasks or write `Start-RAGRedis.ps1`.
   - `Start-RAGRedisNative.ps1` should add `-DryRun`, `--DryRun`, `-h`, `--help`,
@@ -1150,15 +1150,15 @@ Open (need elevation / user action — preserve evidence per repo convention):
 
 ## Optional Follow-Up Optimizations
 
-- [ ] Decide whether to delay nonessential sync providers.
+- [ ] Decide whether to delay nonessential sync providers. — duplicate of boot.TODO.md:971
   - Current tooling inventories OneDrive, Google Drive, Dropbox, iCloud, Proton,
     sync roots, shell overlays, provider processes, and related scheduled tasks.
   - Prefer app-supported startup settings over registry deletion.
   - Keep OneDrive early unless evidence shows the updated VHD/UDM sequencing
     still causes touchpad/UI stalls.
 
-- [ ] Revisit workstation registry tuning only after OneDrive is no longer
-  crash-looping.
+- [x] Revisit workstation registry tuning only after OneDrive is no longer
+  crash-looping. — obsolete 2026-12-14: the three registry candidates were rolled back on 2026-04-30 (lines 923-926), so there is no tuning left to revisit
   - Candidates promoted to active review:
     `NtfsMemoryUsage`, `LargeSystemCache`, and `DisablePagingExecutive`.
   - Do not add `NoRemoteChangeNotify` or `NoRemoteRecursiveEvents`; they are
@@ -1384,11 +1384,11 @@ Applied:
   (graceful: tray pause for 2h, OR programmatic via `OneDrive.exe /shutdown`).
   If glitches stop while paused → hypothesis #2 confirmed; investigate IO
   isolation tactics rather than System Restore.
-- [ ] If glitches persist with sync paused: Step 1 — System Restore to RP 65
+- [x] If glitches persist with sync paused: Step 1 — System Restore to RP 65
   (4/21 Scheduled Checkpoint, predates rollup). Pre-step actions: pause
-  Windows Update 7d, document apps installed since 4/21 for reinstall list.
-- [ ] After any restore: re-apply 4/30 PL UI/sync tuning via
-  `Tools\Apply-ProcessLassoUiSyncTuning.ps1`.
+  Windows Update 7d, document apps installed since 4/21 for reinstall list. — obsolete 2026-12-14: restore point 65 predates eight months of driver and configuration change; targeted repair superseded it (lines 1371-1376)
+- [x] After any restore: re-apply 4/30 PL UI/sync tuning via
+  `Tools\Apply-ProcessLassoUiSyncTuning.ps1`. — obsolete 2026-12-14: conditional on line 1387; the tuning was re-applied on 2026-10-03 anyway (line 1567)
 
 ### Rollback artifacts
 
@@ -1433,11 +1433,11 @@ pwsh -File Tools\Test-ScheduledTaskHealth.ps1 -LocalOnly -FailOnIssue -OutputJso
   carry a boot trigger. Note `agent-bus health` passing refers to the AgentHub
   *service*, not this GitHub Actions *runner*; workflows targeting it queue
   indefinitely. Same class: `RmeRunner`, `Sam3TestbedRunner`.
-- [ ] `Gemini-CLI-Update-stable` returns `0x1` — undiagnosed.
-- [ ] `AutoMount_VHDX_shared-dev` returns `0x33` until the 8 TB enclosure
-  returns and `Restore-DrivesToInternal.ps1` moves the VHDX to `T:\vm\`.
-- [ ] Consider scheduling the reporter itself with `-FailOnIssue` so a newly
-  broken task surfaces within a day instead of a month.
+- [x] `Gemini-CLI-Update-stable` returns `0x1` — undiagnosed. — done: its updater script is missing; the retired task was disabled after XML backup (line 1538; `Reports/boot-storage-review-20260912.md:47-49`) (verified 2026-12-14)
+- [x] `AutoMount_VHDX_shared-dev` returns `0x33` until the 8 TB enclosure
+  returns and `Restore-DrivesToInternal.ps1` moves the VHDX to `T:\vm\`. — done: VHDX moved to `T:\vm\`, task repointed, result 0 (lines 1629-1636) (verified 2026-12-14)
+- [x] Consider scheduling the reporter itself with `-FailOnIssue` so a newly
+  broken task surfaces within a day instead of a month. — done: `\PC-AI Scheduled Task Health` runs every 30 minutes with `-FailOnIssue` (`docs/scheduled-tasks/task-registry.json:2435-2444`) (verified 2026-12-14)
 
 ## Machine configuration state (2026-09-09)
 
@@ -1516,12 +1516,12 @@ interactive profile is `DTM-P1GEN7\david`; the rest are IIS APPPOOL / NT SERVICE
 `NgcSet: NO` describes the *Azure AD* NGC key, not local Hello — do not read it as a
 Hello verdict.)
 
-- [ ] **Reboot** to apply the 32 GB page-file floor and flush the pending renames.
+- [x] **Reboot** to apply the 32 GB page-file floor and flush the pending renames. — obsolete 2026-12-14: the page-file reboot requirement is superseded (line 1548)
 - [ ] Enrol fingerprint — interactive only, Settings > Accounts > Sign-in options.
       The Synaptics sensor is healthy (`status=OK`, driver 6.0.69.1136).
-- [ ] Remove the `Cisco AnyConnect Virtual Miniport Adapter` — reports Error with no
+- [x] Remove the `Cisco AnyConnect Virtual Miniport Adapter` — reports Error with no
       CM problem code, the signature of a virtual adapter left by an uninstalled VPN
-      client. One of the three remaining device errors.
+      client. One of the three remaining device errors. — obsolete 2026-12-14: the removal is unsafe and superseded (lines 1555-1558)
 - [ ] Teach `Test-HardwareHealth.ps1` the memory and reboot-state rows above (page
       file configured vs live, commit headroom, pending-reboot flags) so the table
       of hand-run commands can go away. A machine that is one allocation from its

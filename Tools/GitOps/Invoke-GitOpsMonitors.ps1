@@ -76,9 +76,22 @@ function Get-GitOpsResponse {
     if ($response.ExitCode -ne 0) {
         $status = 'Unavailable'
         $reason = "GitHub inspection failed (exit $($response.ExitCode))."
-        if ($Operation -eq 'code-scanning' -and $response.Stderr -match 'HTTP 404' -and $response.Stderr -match 'Code scanning is not enabled') {
+        # `gh api` prints the error body on stdout and `gh: <message> (HTTP <code>)` on stderr, so a
+        # 404 is read from both streams. Only these exact, known-permanent 404s are Unsupported; any
+        # other 404 stays Unavailable because it can mean a wrong repository or a revoked token.
+        $notFound = $response.Stderr -match 'HTTP 404' -or $response.Stdout -match '"status"\s*:\s*"404"'
+        if ($Operation -eq 'code-scanning' -and $notFound -and "$($response.Stderr)`n$($response.Stdout)" -match 'Code scanning is not enabled') {
             $status = 'Unsupported'
             $reason = 'Code scanning is not enabled.'
+        }
+        elseif ($Operation -eq 'code-scanning' -and $notFound -and "$($response.Stderr)`n$($response.Stdout)" -match 'no analysis found') {
+            $status = 'Unsupported'
+            $reason = 'Code scanning has no analysis for this repository.'
+        }
+        elseif ($Operation -eq 'billing' -and $notFound) {
+            # GitHub retired /user/settings/billing/actions; the quota is unknowable, not a failure.
+            $status = 'Unsupported'
+            $reason = 'The Actions billing endpoint is not available; quota is unknown.'
         }
     }
     else {

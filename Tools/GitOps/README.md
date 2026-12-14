@@ -117,6 +117,14 @@ Unavailable billing exposes `quota_status=Unknown` with exact-null metrics;
 it does not infer zero usage or included entitlement. The endpoint, authentication
 and request deadlines are unchanged.
 
+An HTTP 404 from the retired billing endpoint is `Unsupported`, not `Unavailable`: the quota
+is unknowable, so the report keeps `quota_status=Unknown` with null metrics but the run no
+longer exits `2` or publishes an unavailable inspection on every pass. Other billing failures
+(403, 5xx, timeouts) and a 404 on any other request stay `Unavailable`. The code-scanning
+inspection treats a 404 whose message is `Code scanning is not enabled` or `no analysis found`
+(the `gh api` error body is on stdout, the summary line on stderr) as `Unsupported` for the same
+reason; any other code-scanning 404 stays `Unavailable`.
+
 ### Focused controls and remaining qualification
 
 The [unit fixture](../../Tests/Unit/GitOpsMonitors.Tests.ps1) executes the actual

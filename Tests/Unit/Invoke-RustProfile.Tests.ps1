@@ -66,6 +66,16 @@ Describe 'Invoke-RustProfile' -Tag 'Unit', 'Windows' {
             'exit /b %FAKE_CARGO_EXIT%'
         )
 
+        # Windows PowerShell 5.1 runs this file in the weekly compatibility matrix, and .NET Framework 4.8 has no
+        # ProcessStartInfo.ArgumentList, so the child's command line is built as one string.
+        function ConvertTo-ChildArgumentString {
+            param([string[]]$Arguments)
+            ($Arguments | ForEach-Object {
+                    if ($_ -notmatch '[\s"]' -and $_ -ne '') { $_ }
+                    else { '"' + (($_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"' }
+                }) -join ' '
+        }
+
         function Invoke-ProfileChild {
             param(
                 [Parameter(Mandatory)][string[]]$ScriptArgs,
@@ -79,22 +89,21 @@ Describe 'Invoke-RustProfile' -Tag 'Unit', 'Windows' {
             $psi.UseShellExecute = $false
             $psi.RedirectStandardOutput = $true
             $psi.RedirectStandardError = $true
-            $psi.ArgumentList.Add('-NoLogo'); $psi.ArgumentList.Add('-NoProfile'); $psi.ArgumentList.Add('-NonInteractive')
+            $childArgs = @('-NoLogo', '-NoProfile', '-NonInteractive')
             if ($ReportWrapperAfter) {
                 # -Command keeps the process alive after the script so the env can be inspected.
                 $quoted = ($ScriptArgs | ForEach-Object { "'$_'" }) -join ' '
-                $psi.ArgumentList.Add('-Command')
-                $psi.ArgumentList.Add("& '$($script:Script)' $quoted; 'AFTER_WRAPPER=[' + `$env:RUSTC_WRAPPER + ']'")
+                $childArgs += @('-Command', "& '$($script:Script)' $quoted; 'AFTER_WRAPPER=[' + `$env:RUSTC_WRAPPER + ']'")
             } else {
-                $psi.ArgumentList.Add('-File'); $psi.ArgumentList.Add($script:Script)
-                foreach ($a in $ScriptArgs) { $psi.ArgumentList.Add($a) }
+                $childArgs += @('-File', $script:Script) + $ScriptArgs
             }
-            $psi.Environment['PATH'] = "$($script:FakeBin);$($env:PATH)"
-            $psi.Environment['FAKE_CARGO_LOG'] = $script:CargoLog
-            $psi.Environment['FAKE_CARGO_EXIT'] = "$CargoExit"
-            $psi.Environment['FAKE_BIN_EXIT'] = "$BinExit"
-            $psi.Environment['FAKE_TEST_BIN'] = $script:FakeBinary
-            if ($Wrapper) { $psi.Environment['RUSTC_WRAPPER'] = $Wrapper } else { [void]$psi.Environment.Remove('RUSTC_WRAPPER') }
+            $psi.Arguments = ConvertTo-ChildArgumentString -Arguments $childArgs
+            $psi.EnvironmentVariables['PATH'] = "$($script:FakeBin);$($env:PATH)"
+            $psi.EnvironmentVariables['FAKE_CARGO_LOG'] = $script:CargoLog
+            $psi.EnvironmentVariables['FAKE_CARGO_EXIT'] = "$CargoExit"
+            $psi.EnvironmentVariables['FAKE_BIN_EXIT'] = "$BinExit"
+            $psi.EnvironmentVariables['FAKE_TEST_BIN'] = $script:FakeBinary
+            if ($Wrapper) { $psi.EnvironmentVariables['RUSTC_WRAPPER'] = $Wrapper } else { $psi.EnvironmentVariables.Remove('RUSTC_WRAPPER') }
             $proc = [System.Diagnostics.Process]::Start($psi)
             $errTask = $proc.StandardError.ReadToEndAsync()
             $out = $proc.StandardOutput.ReadToEnd()
@@ -262,6 +271,19 @@ Describe 'Invoke-RustProfile' -Tag 'Unit', 'Windows' {
         It 'fails Flamegraph without -Crate instead of silently succeeding' {
             $r = Invoke-ProfileChild -ScriptArgs @('-Profile', 'Flamegraph')
             $r.ExitCode | Should -Not -Be 0
+        }
+
+        # Protects: a Memory profile that cannot name its target must fail, not report success with no measurement
+        #           (gemini review of #570 at 36ca995d). Flamegraph already did; Memory returned with exit code 0.
+        # Detects: acceptance evidence for memory use being "collected" by a run that profiled nothing.
+        # Needs: the child-process harness above. Positive control: the same Memory call with -Crate returns 0 and runs cargo.
+        It 'fails Memory without -Crate with exit code 2 and runs no cargo command' {
+            $r = Invoke-ProfileChild -ScriptArgs @('-Profile', 'Memory')
+            $r.ExitCode | Should -Be 2
+            $r.CargoLog.Count | Should -Be 0
+            $ok = Invoke-ProfileChild -ScriptArgs @('-Profile', 'Memory', '-Crate', 'pcai-media-model')
+            $ok.ExitCode | Should -Be 0
+            $ok.CargoLog.Count | Should -BeGreaterThan 0
         }
     }
 

@@ -84,6 +84,7 @@ $WorkspaceCrates = @{
     'pcai-media-model'  = 'pcai_media_model'
     'pcai-media'        = 'pcai_media'
     'pcai-media-server' = 'pcai_media_server'
+    'shared_mcp_header' = 'shared_mcp_header'
 }
 $WorkspaceCrateNames = @($WorkspaceCrates.Keys | Sort-Object)
 
@@ -311,6 +312,7 @@ function Invoke-Memory {
 
     if (-not $Crate) {
         Write-Warning "-Crate is required for Memory profiling to identify the target process."
+        $script:ExitCode = 2
         return
     }
 

@@ -7,7 +7,7 @@
     3. Purges all orphaned *_PowerToys_* backup keys from HKCU:\Environment.
     4. Sets canonical developer, Rust/Cargo/SCCache, CMake, GitGuard, and PowerShell environment variables directly in HKCU:\Environment (with CARGO_PREFLIGHT=0 so cargo/rust-analyzer never block on PowerShell hooks).
     5. Deduplicates, removes dead paths, and deterministically orders HKCU:\Environment\Path with user shim directories first (~/.local/bin, ~/bin, ~/.cargo/bin, ~/.dotnet/tools, ~/go/bin, %LOCALAPPDATA%\agy\bin).
-    6. (Not done here.) PSModulePath sanitising and module copies stay in the host's installed script until they get their own reviewed change.
+    6. (Not done here.) PSModulePath sanitising and module publication belong to Tools/Install-PcaiDevModules.ps1 and Tools/Sync-PowerShellModuleRelease.ps1. The copy of this script under ~/.machine matches this file and does not do them either (checked 2026-12-14 on dtm-p1gen9).
     7. Repairs supported developer links and adds a staged Poppler directory with colocated DLLs to the user PATH.
 .PARAMETER DryRun
     Print what the PATH step would do and exit before any write: no backup, registry, module, link or file change.
@@ -257,8 +257,9 @@ $pathContext = Get-MachinePathContext -CargoHome $cargoHome
 # 5. (removed) PSModulePath sanitising and module copies
 # ---------------------------------------------------------------------------
 # Module publication and PSModulePath rewriting are not part of the PATH policy and are not performed here. The copy of this
-# script installed under ~/.machine keeps doing them until a separate change gives them staged, validated publication with
-# replacement checks and configuration merging (see docs/MACHINE_PATH_POLICY.md, Deferred).
+# script under ~/.machine is identical to this file, so nothing on the host does them automatically any more: run
+# Tools/Install-PcaiDevModules.ps1 or Tools/Sync-PowerShellModuleRelease.ps1 when modules change. Staged, validated automatic
+# publication with replacement checks and configuration merging is still deferred (docs/MACHINE_PATH_POLICY.md, Deferred).
 
 # ---------------------------------------------------------------------------
 # 6. User PATH from machine-path.policy.json

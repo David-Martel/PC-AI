@@ -64,7 +64,9 @@ for trusted (non-fork) pull requests, and on `ubuntu-latest` otherwise; their Wi
 
 Every `pull_request`-triggered workflow declares a top-level `concurrency:` group so rebased or re-pushed PR runs
 cancel superseded runs without cancelling `push` to `main` runs (`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`,
-with `linux-ci.yml` as the documented single-runner exception). `Tests/Unit/WorkflowConcurrency.Tests.ps1` enforces
+with no exception). `linux-ci.yml` and the `gitops-contracts.yml` it calls also key `push` runs by commit
+(`github.sha`), so a merge never cancels the previous main commit's run: a cancelled run made `ci-gate` fail, and the
+merge autopilot's main breaker then held every merge until the next run finished. `Tests/Unit/WorkflowConcurrency.Tests.ps1` enforces
 this policy (with synthetic positive controls) and runs in `linux-ci.yml` via `Tests/linux-ci-pester.txt`.
 
 ### Active workflows
@@ -169,8 +171,13 @@ pwsh Tools\validate-doc-accuracy.ps1                                            
 ## Linux self-hosted gate
 
 `.github/workflows/linux-ci.yml` ("CI (Linux self-hosted)") runs on persistent repo-scoped self-hosted Linux runners.
-Its jobs select runners with `runs-on: [self-hosted, Linux, X64, pc-ai-local]`: the role label `pc-ai-local` and no host
-label, so any runner that carries `pc-ai-local` can serve them. It exists because the main `CI` workflow is disabled:
+Its jobs select runners with `runs-on: ${{ fromJSON(vars.PCAI_LINUX_RUNS_ON || '["self-hosted","Linux","X64","pc-ai-local"]') }}`.
+While the variable is unset that is the role label `pc-ai-local` and no host label, so any runner that carries it can
+serve them. The CI failover monitor in sentinel-utils (`tools/merge-autopilot/README.md`, "Preferred pools") sets the
+variable to the ms01 label set (`minisforum-ms01` added) while ms01 can serve CI, because its sccache Redis and runner
+caches are warm, and sets it back to the role labels when ms01 is offline, or saturated while another host is idle.
+With the monitor stopped nothing breaks: delete the variable, or set it to the role labels by hand, to return to
+any-runner routing. It exists because the main `CI` workflow is disabled:
 every job in it runs on `windows-latest` and PC-AI has no Windows runner, so it cannot run on an available runner.
 `CI` stays disabled until a Windows runner for this repo exists.
 

@@ -81,7 +81,7 @@ connections before repeating broad software changes. Travel is frequent; cause u
 - [ ] Review model-specific Lenovo and Windows Update applicability; do not downgrade
   the currently observed BIOS 1.22 to the older 1.20/1.21 cited by historical pages.
 - [ ] Run Lenovo UEFI keyboard tests during/near the symptom; retain intermittent
-  hardware/EC and Windows driver paths until matched evidence separates them.
+  hardware/EC and Windows driver paths until matched evidence separates them. — duplicate of machine-reliability.TODO.md:26
 
 The dated notes below are historical observations, not a current root-cause verdict.
 
@@ -118,21 +118,21 @@ NVIDIA RTX 2000 Ada (internal), **NVIDIA RTX 5060 Ti = eGPU in Razer Core X V2 (
   corrected PCIe errors (5/29 + 5/30) + nvlddmkm + 6× Kernel-Power 41 (one evening only).
 
 ## PENDING — USER ACTIONS (hands-on / hardware / can't be scripted here)
-- [ ] **Sign out / sign back in (or reboot)** — applies HID/USB power changes AND reloads Process
-      Lasso with the new config. (Single most important next step.)
+- [x] **Sign out / sign back in (or reboot)** — applies HID/USB power changes AND reloads Process
+      Lasso with the new config. (Single most important next step.) — done: the machine has rebooted since; the 2026-06-06 post-reboot verifier reports `PostRebootFailureCount = 0` (boot.TODO.md:282-286) and BIOS is now 1.22 (line 14) (verified 2026-12-14)
 - [ ] **Shift localization**: capture the failing state before resetting it, compare
       internal/USB devices in labeled trials, then use model-specific Lenovo diagnostics.
-      Any EC reset follows the exact machine manual after evidence capture.
+      Any EC reset follows the exact machine manual after evidence capture. — duplicate of machine-reliability.TODO.md:56
 - [ ] **Lenovo Vantage**: review current applicable BIOS/EC, Sensel touchpad and GPU
-      updates. Installed BIOS is now 1.22. An available update is not a proven fix.
+      updates. Installed BIOS is now 1.22. An available update is not a proven fix. — duplicate of machine-reliability.TODO.md:81
 - [ ] **eGPU link**: keep Core X V2 on a dedicated TB4/USB4 port with a certified cable; monitor WHEA.
-- [ ] **Behavioral validation**: after sign-in, run a heavy eGPU+Terminal workload and confirm the
-      Shift/touchpad/Terminal-lag issues no longer occur (the PL fix should remove the contention trigger).
+- [x] **Behavioral validation**: after sign-in, run a heavy eGPU+Terminal workload and confirm the
+      Shift/touchpad/Terminal-lag issues no longer occur (the PL fix should remove the contention trigger). — obsolete 2026-12-14: overtaken by the 2026-10-04 status (lines 3-12): native key failures persist independent of the Process Lasso fix; live work is lines 24 and 56
 - [ ] **Decision**: `StartWithPowerPlan=Balanced` in prolasso.ini reverts the 2026-05-02 High-Performance
-      intent every boot. Keep Balanced (battery) or switch to High Performance for eGPU sessions?
-- [ ] Windows Hello **face** separately broken: Integrated IR camera in `Error` + Camera Frame Server
-      crashed ×3 → reinstall/repair camera + RealSense drivers.
-- [ ] Optional: `Optimize-StartupLoad.ps1 -Apply` to trim the 63-entry login storm (HKCU, reversible).
+      intent every boot. Keep Balanced (battery) or switch to High Performance for eGPU sessions? — duplicate of boot.TODO.md:532
+- [x] Windows Hello **face** separately broken: Integrated IR camera in `Error` + Camera Frame Server
+      crashed ×3 → reinstall/repair camera + RealSense drivers. — obsolete 2026-12-14: Face is enrolled and Windows Hello works (boot.TODO.md:1494-1500)
+- [ ] Optional: `Optimize-StartupLoad.ps1 -Apply` to trim the 63-entry login storm (HKCU, reversible). — duplicate of boot.TODO.md:545
 - [ ] Leftover stopped Razer *service* shells (Chroma SDK/Elevation/Game Manager) — harmless; remove
       with the Razer uninstaller cleanup if desired.
 
@@ -154,11 +154,11 @@ Re-ran the input-stack diagnosis from scratch (systematic-debugging). New/update
   (the measurement prior fixes lacked). Run a baseline week, apply T1, compare.
 
 ### Cross-report open items (from Reports triage, regardless of session)
-- [ ] **NVIDIA RTX 2000 Ada — Code 31** (CM_PROB_FAILED_ADD), persists after rescan — restore point + Vantage rollback.
-- [ ] **OneDrive WNS push channel** never registers (290+ pending changes) — needs GUI unlink/relink (`onedrive-triage-20260509`).
+- [x] **NVIDIA RTX 2000 Ada — Code 31** (CM_PROB_FAILED_ADD), persists after rescan — restore point + Vantage rollback. — done: both GPUs on one driver, status OK, problem 0; the fault was a driver version split (boot.TODO.md:1486-1492) (verified 2026-12-14)
+- [ ] **OneDrive WNS push channel** never registers (290+ pending changes) — needs GUI unlink/relink (`onedrive-triage-20260509`). — duplicate of boot.TODO.md:867
 - [ ] **OneDrive ~15 h cumulative CPU** (pathological background churn) — investigate/limit.
 - [ ] **iCloud** sync root orphaned (`C:\Users\david\iCloudDrive`) — reinstall or archive.
-- [ ] Gate C touchpad glitch-time capture before any System Restore (touchpad-glitch Step 1 stays unapproved).
+- [ ] Gate C touchpad glitch-time capture before any System Restore (touchpad-glitch Step 1 stays unapproved). — duplicate of boot.TODO.md:1378
 
 ## TOOLKIT (`Tools/InputDiagnostics/`, Pester 41/41)
 | Script | Purpose | Elevation |

@@ -178,9 +178,9 @@ Evidence and scope: [workstation load review](Reports/workstation-load-20261004.
       aggregate-module autoload trigger. Local/remote OneDrive shims differ; reconcile
       sync/source ownership before replacing either, or deploying an old full profile.
 - [ ] Resolve the Super-NUC's actual identity/access and remote agent ownership.
-      DTM-WORK's home-network DNS resolves dtm-super-nuc to 10.10.15.38 and TCP/22
+      DTM-WORK's home-network DNS resolves dtm-super-nuc to 192.0.2.13 and TCP/22
       responds there; authenticated SSH returned dtm-super-nuc through DTM-WORK.
-      The old 192.168.1.169 routing hint does not respond. Whether this is the user's
+      The old 192.0.2.14 routing hint does not respond. Whether this is the user's
       possible supernuc-two and which agent owns its work remain unresolved.
 - [x] Validate dtm-super-nuc-vpn strict-key access through dtm-work-vpn with an isolated
       known-hosts file. Authenticated ComputerName is DTM-SUPER-NUC; existing aliases stay

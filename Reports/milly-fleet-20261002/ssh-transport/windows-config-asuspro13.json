@@ -2,7 +2,7 @@
   "host": "asuspro13",
   "effective": [
     "user damartel",
-    "hostname 10.60.4.1",
+    "hostname 192.0.2.10",
     "port 22",
     "batchmode no",
     "compression no",

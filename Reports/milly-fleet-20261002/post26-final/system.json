@@ -157,7 +157,7 @@
       "exit": 0,
       "expectedExit": 0,
       "elapsedSeconds": 0.0051,
-      "stdout": "lo               UNKNOWN        127.0.0.1/8 ::1/128 \nenx002427892147  UP             192.168.50.43/24 fe80::1eb8:c702:f7ab:45b1/64 \nwlp0s20f3        UP             192.168.50.192/24 fe80::f63b:d8ff:fef7:67ff/64 \n",
+      "stdout": "lo               UNKNOWN        127.0.0.1/8 ::1/128 \nenx00005e005301  UP             192.0.2.5/24 fe80::5e:53:1/64 \nwlp0s20f3        UP             192.0.2.7/24 fe80::5e:53:2/64 \n",
       "stderr": ""
     },
     {
@@ -170,7 +170,7 @@
       "exit": 0,
       "expectedExit": 0,
       "elapsedSeconds": 0.0098,
-      "stdout": "0-0\ndomain0\nlo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> \nenx002427892147  UP             00:24:27:89:21:47 <BROADCAST,MULTICAST,UP,LOWER_UP> \nwlp0s20f3        UP             f4:3b:d8:f7:67:ff <BROADCAST,MULTICAST,UP,LOWER_UP> \n",
+      "stdout": "0-0\ndomain0\nlo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP> \nenx00005e005301  UP             00:00:5E:00:53:01 <BROADCAST,MULTICAST,UP,LOWER_UP> \nwlp0s20f3        UP             00:00:5e:00:53:02 <BROADCAST,MULTICAST,UP,LOWER_UP> \n",
       "stderr": ""
     },
     {

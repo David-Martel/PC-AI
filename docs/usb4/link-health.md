@@ -229,7 +229,9 @@ uses the plan's rollback lines as before.
 **What auto-apply cannot cover.** When the adapter instance changed (new GUID after a hub-port
 change), the plan's guards fail by design and nothing is applied. `route-plan` needs a fresh
 observation of every host on the path, so the plan must be regenerated and replaced; the
-check says so in its status and bus line. The switch is off by default and stays off until the
+check says so in its status and bus line.
+
+Before regenerating, `pcai-tb route-rekey --previous <plan>` can say whether this is only adapter churn: it re-keys this host's block when the same verified peer now sits behind the moved adapter, and names the peer when a different host does ([re-keying](multi-hop-routing.md#re-keying-after-an-adapter-moves)). The link check does not call it yet. The switch is off by default and stays off until the
 owner writes the policy file.
 
 ## Configuration

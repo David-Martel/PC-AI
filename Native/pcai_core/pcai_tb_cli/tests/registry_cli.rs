@@ -1169,3 +1169,112 @@ fn cli_unregister_and_adapter_selector_are_scoped() {
         assert!(output.stdout.is_empty(), "{args:?} emitted output");
     }
 }
+
+/// Runs the real `route-plan` over the recorded chain and returns its plan file.
+fn recorded_chain_plan(dir: &std::path::Path, input: &std::path::Path, policy: &std::path::Path) -> PathBuf {
+    let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .args([
+            "route-plan",
+            "--input",
+            input.to_str().unwrap(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--registry",
+            example_registry_path().to_str().unwrap(),
+            "--compact",
+        ])
+        .output()
+        .expect("run route-plan");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let plan = dir.join("previous-plan.json");
+    fs::write(&plan, &output.stdout).unwrap();
+    plan
+}
+
+fn run_route_rekey(dir: &std::path::Path, previous: &std::path::Path, live: &std::path::Path) -> std::process::Output {
+    let missing_inventory = dir.join("no-inventory.json");
+    hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_FLEET_INVENTORY", &missing_inventory)
+        .env("USERPROFILE", dir)
+        .env("HOME", dir)
+        .args([
+            "route-rekey",
+            "--previous",
+            previous.to_str().unwrap(),
+            "--input",
+            live.to_str().unwrap(),
+            "--computer",
+            "dtm-p1gen9",
+            "--registry",
+            example_registry_path().to_str().unwrap(),
+            "--compact",
+        ])
+        .output()
+        .expect("run route-rekey")
+}
+
+// Protects: the route-rekey entrypoint re-keys the recorded gen9 endpoint when Windows moved
+// the adapter (new index, GUID, MAC) and the handshake still names the planned peer.
+// Detects: dispatch, option parsing, report-to-live conversion or exit-code regressions.
+// Needs: the sanitized register report fixture. Breadcrumb: src/main.rs run_route_rekey.
+#[test]
+fn cli_route_rekey_rekeys_a_moved_adapter_with_the_same_verified_peer() {
+    let (dir, input, policy) = route_plan_inputs("route-rekey-moved", &["dtm-super-nuc"]);
+    let previous = recorded_chain_plan(&dir, &input, &policy);
+    let live = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/route-rekey-register-report.json");
+    let output = run_route_rekey(&dir, &previous, &live);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema"], "pcai.usb4-route-rekey/v1");
+    assert_eq!(report["endpoints"][0]["outcome"], "rekeyed");
+    let guard = report["plan"]["hosts"][0]["guard"].to_string();
+    assert!(guard.contains("a0000000-0000-4000-8000-000000000999"), "{guard}");
+    assert_eq!(report["plan"]["rekey"]["moves"][0]["to"]["interface_index"], 41);
+    assert_eq!(report["plan"]["apply_supported"], false);
+}
+
+// Protects: the 2026-12-14 gen9 case. A different host answers behind the planned adapter, so
+// nothing is re-keyed, the peer is named and the exit code is 3. Detects: re-keying on MAC
+// alone or a silent zero exit.
+#[test]
+fn cli_route_rekey_refuses_a_different_peer_and_exits_3() {
+    let (dir, input, policy) = route_plan_inputs("route-rekey-peer-changed", &["dtm-super-nuc"]);
+    let previous = recorded_chain_plan(&dir, &input, &policy);
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/route-rekey-register-report.json");
+    let mut live: serde_json::Value = serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+    // The adapter keeps the planned GUID and MAC; another host answers behind it.
+    live["Adapters"][0]["AdapterGuid"] = "{A0000000-0000-4000-8000-000000000928}".into();
+    live["Adapters"][0]["MacAddress"] = "02-00-00-09-00-28".into();
+    live["DiscoveredPeers"][0]["PeerName"] = "dtm-p1gen7".into();
+    let live_path = dir.join("live.json");
+    fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
+    let output = run_route_rekey(&dir, &previous, &live_path);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["endpoints"][0]["outcome"], "peer_changed");
+    assert_eq!(report["endpoints"][0]["verified_peer"], "dtm-p1gen7");
+    assert!(report["plan"].is_null());
+}
+
+// Protects: route-rekey stays read-only and needs a recorded plan. Detects: accepting --apply
+// or running without --previous.
+#[test]
+fn cli_route_rekey_is_read_only_and_requires_a_previous_plan() {
+    let dir = temp_dir("route-rekey-refusals");
+    for args in [vec!["route-rekey", "--apply"], vec!["route-rekey", "--compact"]] {
+        let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+            .args(&args)
+            .output()
+            .expect("run route-rekey");
+        assert!(!output.status.success(), "{args:?} succeeded");
+        assert!(output.stdout.is_empty(), "{args:?} emitted output");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

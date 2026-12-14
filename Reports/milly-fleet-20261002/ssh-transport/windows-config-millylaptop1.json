@@ -2,7 +2,7 @@
   "host": "millylaptop1",
   "effective": [
     "user cog",
-    "hostname 192.168.50.43",
+    "hostname 192.0.2.5",
     "port 22",
     "batchmode no",
     "compression no",

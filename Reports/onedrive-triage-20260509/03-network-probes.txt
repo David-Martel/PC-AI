@@ -19,9 +19,9 @@ graph.microsoft.com:443 -> Reachable=True
 
 InterfaceAlias ServerAddresses
 -------------- ---------------
-Ethernet 8     {192.168.1.1, 1.1.1.1}
-Ethernet 6     {10.10.15.1, 1.1.1.1}
-Wi-Fi          {10.10.20.1}
+Ethernet 8     {192.0.2.4, 1.1.1.1}
+Ethernet 6     {192.0.2.14, 1.1.1.1}
+Wi-Fi          {192.0.2.15}
 
 
 

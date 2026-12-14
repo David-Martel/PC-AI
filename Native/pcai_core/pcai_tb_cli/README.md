@@ -72,7 +72,7 @@ pcai-tb status --compact
 pcai-tb stream-preflight --compact
 pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --compact
 pcai-tb identity --computer dtm-p1gen9 --peer dtm-super-nuc --registry ../../../Config/thunderbolt-peers.example.json --compact
-pcai-tb discover --timeout-ms 220 --compact
+pcai-tb discover --timeout-ms 500 --compact
 pcai-tb register --peer dtm-super-nuc --compact
 pcai-tb switch --compact
 pcai-tb verify-custody --compact
@@ -81,7 +81,10 @@ pcai-tb vnv --output vnv-evidence.json --compact
 pcai-tb route-plan --input observation.json --policy route-policy.json
 pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19
 pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
+pcai-tb connect example-target --via example-relay -v  # after direct usb4/lan, before the tailnet: through a fleet host
 pcai-tb ssh-config                                     # ~/.ssh/config.d/pcai-fleet.conf from fleetPeers (--apply writes)
+pcai-tb ssh-config --links <obs.json> --identity-file <key>   # plus verified --via relays and IdentityAgent none
+pcai-tb ssh-config --from <host> --links <obs.json>           # render as another fleet host (dry run for that host)
 pcai-tb ssh-known-hosts --seed                         # copy already-trusted host keys to host names (--apply appends)
 pcai-tb inventory validate --inventory ../../../Config/fleet-inventory.example.json   # pcai.fleet-inventory/1
 pcai-tb inventory show --host example-gated --json --inventory ../../../Config/fleet-inventory.example.json
@@ -92,7 +95,9 @@ pcai-tb fabric routes --from example-roamer --location home [--links links.json]
 `connect`, `ssh-config` and `ssh-known-hosts` are the fleet SSH resolver: candidates from the live USB4 interfaces,
 LAN DNS and tailnet DNS, an RFC 8305 race, and a host-key check against `known_hosts` before ssh gets the stream. They
 are described in [fleet SSH resolution](../../../docs/networking/ssh-resolution.md); their test review register is
-[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json).
+[tests/ssh-resolver-review.json](tests/ssh-resolver-review.json). `connect --via` adds a relay path class (through another
+fleet host, over its USB4 link or the LAN), described in [relays](../../../docs/networking/ssh-relays.md) with the
+register [tests/ssh-relay-review.json](tests/ssh-relay-review.json).
 
 `inventory` is the single fleet host table that `connect`, `ssh-config` and the launchers will read in later changes: per-host
 names, host-key identity, ordered routes (USB4, LAN, 10 GbE LAN, IoT, tailnet, jump, Cloudflare tunnel) with locations and
@@ -193,7 +198,12 @@ contract to the source.
 ## Deployment limits
 
 The Windows lifecycle power/service provider has a ten-second process deadline
-and a 256 KiB capture limit per output stream. It falls back to Windows PowerShell
+and a 256 KiB capture limit per output stream. It queries `Win32_PnPEntity`,
+`MSFT_NetAdapter`, and `MSFT_NetAdapterPowerManagementSettingData` directly
+through built-in `Get-CimInstance` (avoiding `NetAdapter`/`PnpDevice` CDXML
+compatibility module imports that can exceed the 10 s deadline on cold hosts)
+and walks PnP parent ancestry natively via `cfgmgr32` (`CM_Locate_DevNodeW` /
+`CM_Get_Parent`). It falls back to Windows PowerShell
 only when `pwsh` cannot be found, rather than retrying a timeout or failed query.
 Service absence is recorded only for the exact missing-service error; provider
 failures yield Unknown service/standby state, no invented power records, and a

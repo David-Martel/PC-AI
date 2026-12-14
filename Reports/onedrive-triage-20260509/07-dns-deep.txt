@@ -38,7 +38,7 @@ sb.cdn.skype.com: FAIL: sb.cdn.skype.com : DNS name does not exist.
 Non-authoritative answer:
 
 Server:  unifi.dtmventures.com
-Address:  10.10.15.1
+Address:  192.0.2.14
 
 Name:    www.tm.v4.a.prd.aadg.trafficmanager.net
 Addresses:  40.126.7.32
@@ -58,7 +58,7 @@ Aliases:  login.live.com
 Non-authoritative answer:
 
 Server:  unifi.dtmventures.com
-Address:  10.10.15.1
+Address:  192.0.2.14
 
 Name:    ln-0001.ln-msedge.net
 Addresses:  2620:1ec:50::11
@@ -73,7 +73,7 @@ Aliases:  d.docs.live.net
 Non-authoritative answer:
 
 Server:  unifi.dtmventures.com
-Address:  10.10.15.1
+Address:  192.0.2.14
 
 Name:    dual-spov-0006.spov-msedge.net
 Address:  13.107.137.11
@@ -184,7 +184,7 @@ LocalAddress LocalPort RemoteAddress RemotePort       State CreationTime
 ::               30326 ::                     0       Bound 5/9/2026 2:41:36 PM
 ::               17991 ::                     0       Bound 5/9/2026 2:49:56 PM
 0.0.0.0          28439 0.0.0.0                0       Bound 5/9/2026 3:04:54 PM
-10.10.15.150     28439 13.89.179.13         443 Established 5/9/2026 3:04:54 PM
+192.0.2.16     28439 13.89.179.13         443 Established 5/9/2026 3:04:54 PM
 
 
 --- PID 3792 UDP ---
@@ -192,5 +192,5 @@ LocalAddress LocalPort RemoteAddress RemotePort       State CreationTime
 
 --- All OneDrive-process-related TCP from netstat ---
 
-  TCP    10.10.15.150:28439     13.89.179.13:443       ESTABLISHED     3792
+  TCP    192.0.2.16:28439     13.89.179.13:443       ESTABLISHED     3792
 

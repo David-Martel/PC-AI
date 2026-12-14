@@ -71,7 +71,7 @@ jobs:
             'checks WMI result and keeps launch rejection visible without blocking the hook'
             'anchors a launcher under a checkout with spaces regardless of caller cwd'
           )
-          $contractCount = 67
+          $contractCount = 76
           $lastControl = $contractCount - 1
           function Assert-GitOpsResult {
             param($Run, [string[]]$ExpectedSkipped = @())

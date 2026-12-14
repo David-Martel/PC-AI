@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -52,6 +52,9 @@ impl Drop for TokenDir {
 #[derive(Clone, Debug)]
 struct Seen {
     method: String,
+    /// The JSON-RPC method of the POST body ("" for a DELETE), and its id, in the order the service received them.
+    rpc: String,
+    rpc_id: Option<Value>,
     auth: Option<String>,
     session: Option<String>,
     protocol: Option<String>,
@@ -61,6 +64,30 @@ struct Seen {
 enum Reply {
     Json,
     Sse,
+    /// For `tools/call`: an event stream whose only event is cut off before its blank line, then EOF.
+    SseTruncated,
+    /// For `tools/call`: a complete event that is not the response (a notification), then EOF.
+    SseNoResponse,
+    /// For `tools/call`: the stream breaks mid-body (the advertised length is never delivered).
+    SseReadError,
+    /// For `tools/call`: headers and a keep-alive comment, then silence longer than the bridge timeout.
+    SseStall,
+    /// For `tools/call` and for notifications other than `notifications/initialized`: `200 OK` with an empty body.
+    EmptyOk,
+}
+
+impl Reply {
+    fn is_failure_mode(self) -> bool {
+        !matches!(self, Reply::Json | Reply::Sse)
+    }
+}
+
+/// What the mock service remembers across requests. With `enforce_lifecycle` it behaves like a stateful MCP server:
+/// it refuses any request but `initialize` until `notifications/initialized` has been processed, and processing that
+/// notification takes 300 ms, so a request that overtakes it is rejected.
+struct MockState {
+    initialized: AtomicBool,
+    enforce_lifecycle: bool,
 }
 
 /// A one-thread HTTP/1.1 server that answers like a streamable-HTTP MCP service and checks the bearer token.
@@ -71,13 +98,25 @@ struct MockService {
 
 impl MockService {
     fn start(expected_token: &'static str, reply: Reply) -> Self {
+        Self::start_with(expected_token, reply, false)
+    }
+
+    /// One thread per connection, as a real server has: requests are processed concurrently and a slow one does not
+    /// hold up the next.
+    fn start_with(expected_token: &'static str, reply: Reply, enforce_lifecycle: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}/mcp", listener.local_addr().expect("addr"));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
+        let state = Arc::new(MockState {
+            initialized: AtomicBool::new(false),
+            enforce_lifecycle,
+        });
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                serve_one(stream, expected_token, reply, &log);
+                let log = Arc::clone(&log);
+                let state = Arc::clone(&state);
+                std::thread::spawn(move || serve_one(stream, expected_token, reply, &log, &state));
             }
         });
         Self { url, seen }
@@ -88,7 +127,7 @@ impl MockService {
     }
 }
 
-fn serve_one(stream: TcpStream, expected: &str, reply: Reply, log: &Mutex<Vec<Seen>>) {
+fn serve_one(stream: TcpStream, expected: &str, reply: Reply, log: &Mutex<Vec<Seen>>, state: &MockState) {
     let mut reader = BufReader::new(stream.try_clone().expect("clone"));
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).is_err() {
@@ -115,8 +154,12 @@ fn serve_one(stream: TcpStream, expected: &str, reply: Reply, log: &Mutex<Vec<Se
     }
     let mut body = vec![0; len];
     let _ = reader.read_exact(&mut body);
+    let msg: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let rpc_method = msg["method"].as_str().unwrap_or("").to_owned();
     log.lock().expect("lock").push(Seen {
         method: method.clone(),
+        rpc: rpc_method.clone(),
+        rpc_id: msg.get("id").cloned(),
         auth: auth.clone(),
         session,
         protocol,
@@ -139,12 +182,32 @@ fn serve_one(stream: TcpStream, expected: &str, reply: Reply, log: &Mutex<Vec<Se
         respond("200 OK", "", "");
         return;
     }
-    let msg: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let Some(id) = msg.get("id").filter(|_| msg.get("method").is_some()) else {
+    if rpc_method == "notifications/initialized" {
+        if state.enforce_lifecycle {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        state.initialized.store(true, Ordering::SeqCst);
         respond("202 Accepted", "", "");
         return;
+    }
+    let Some(id) = msg.get("id").filter(|_| msg.get("method").is_some()) else {
+        if reply == Reply::EmptyOk {
+            respond("200 OK", "Content-Type: application/json\r\n", "");
+        } else {
+            respond("202 Accepted", "", "");
+        }
+        return;
     };
-    let rpc_method = msg["method"].as_str().unwrap_or("");
+    let rpc_method = rpc_method.as_str();
+    if state.enforce_lifecycle && rpc_method != "initialize" && !state.initialized.load(Ordering::SeqCst) {
+        let refusal =
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32002, "message": "server not initialized"}});
+        respond("200 OK", "Content-Type: application/json\r\n", &refusal.to_string());
+        return;
+    }
+    if rpc_method == "tools/slow" {
+        std::thread::sleep(Duration::from_millis(700));
+    }
     let result = if rpc_method == "initialize" {
         json!({"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "mock", "version": "0"}})
     } else {
@@ -156,7 +219,41 @@ fn serve_one(stream: TcpStream, expected: &str, reply: Reply, log: &Mutex<Vec<Se
     } else {
         ""
     };
+    // The failure modes break only `tools/call`; `initialize` is a plain JSON answer and any other request (the positive
+    // control) is a complete event stream, so a bridge that mishandles every stream cannot pass.
+    let reply = if !reply.is_failure_mode() || rpc_method == "tools/call" {
+        reply
+    } else if rpc_method == "initialize" {
+        Reply::Json
+    } else {
+        Reply::Sse
+    };
     match reply {
+        Reply::SseTruncated => {
+            let partial = format!("event: message\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"res");
+            respond("200 OK", "Content-Type: text/event-stream\r\n", &partial);
+        }
+        Reply::SseNoResponse => respond(
+            "200 OK",
+            "Content-Type: text/event-stream\r\n",
+            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n",
+        ),
+        Reply::SseReadError => {
+            let _ = write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n: keep-alive\n\n"
+            );
+            let _ = out.flush();
+        }
+        Reply::SseStall => {
+            let _ = write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n: keep-alive\n\n"
+            );
+            let _ = out.flush();
+            std::thread::sleep(Duration::from_secs(8));
+        }
+        Reply::EmptyOk => respond("200 OK", "Content-Type: application/json\r\n", ""),
         Reply::Json => respond(
             "200 OK",
             &format!("Content-Type: application/json\r\n{session_header}"),
@@ -179,12 +276,16 @@ fn serve_one(stream: TcpStream, expected: &str, reply: Reply, log: &Mutex<Vec<Se
 // ---------- running the bridge ----------
 
 fn bridge(dir: &TokenDir, service: &str, url: &str) -> Child {
+    bridge_with_timeout(dir, service, url, "20")
+}
+
+fn bridge_with_timeout(dir: &TokenDir, service: &str, url: &str, secs: &str) -> Child {
     Command::new(env!("CARGO_BIN_EXE_shared-mcp-bridge"))
         .args([
             "--dir",
             dir.path().to_str().expect("utf-8"),
             "--timeout-secs",
-            "20",
+            secs,
             service,
             url,
         ])
@@ -506,6 +607,189 @@ fn non_json_stdin_line_gets_a_parse_error() {
     assert_eq!(read_json_line(&out)["id"], 1);
     assert_eq!(finish(child, Some(out)).0, 0);
     assert!(svc.seen().iter().all(|s| s.method != "POST" || s.auth.is_some()));
+}
+
+/// One raw POST to the mock with the right token, returning the response body.
+fn raw_post(url: &str, body: &Value) -> String {
+    let host = url.trim_start_matches("http://").trim_end_matches("/mcp").to_owned();
+    let mut s = TcpStream::connect(&host).expect("connect");
+    let text = body.to_string();
+    write!(
+        s,
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
+        text.len()
+    )
+    .expect("write");
+    let mut response = String::new();
+    let _ = s.read_to_string(&mut response);
+    response
+}
+
+// Why: a stateful MCP service refuses requests until it has processed `notifications/initialized`. A client sends
+// that notification and the next request back to back, so the bridge must have the notification answered before it
+// sends the request (it used to start one thread per line, so the request could overtake the notification).
+// Positive control: the mock really enforces the lifecycle (a raw early request is refused), so the pass below is
+// not a lenient mock.
+#[test]
+fn initialized_notification_is_answered_before_the_next_request_is_sent() {
+    let svc = MockService::start_with(TOKEN, Reply::Json, true);
+    let early = raw_post(&svc.url, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    assert!(
+        early.contains("server not initialized"),
+        "mock must enforce the lifecycle: {early}"
+    );
+
+    let svc = MockService::start_with(TOKEN, Reply::Json, true);
+    let dir = TokenDir::with("svc", TOKEN);
+    let mut child = bridge(&dir, "svc", &svc.url);
+    let out = lines(&mut child);
+    send(&mut child, &init_msg());
+    assert_eq!(read_json_line(&out)["id"], 1);
+    // Back to back, with no read in between, as a client sends them.
+    send(
+        &mut child,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    );
+    send(&mut child, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let list = read_json_line(&out);
+    assert_eq!(
+        list,
+        json!({"jsonrpc": "2.0", "id": 2, "result": {"echo": "tools/list"}}),
+        "the request overtook the initialized notification"
+    );
+    let (code, rest, err) = finish(child, Some(out));
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(rest.trim().is_empty(), "unexpected output: {rest:?}");
+    let order: Vec<String> = svc
+        .seen()
+        .into_iter()
+        .filter(|s| s.method == "POST")
+        .map(|s| s.rpc)
+        .collect();
+    assert_eq!(order, ["initialize", "notifications/initialized", "tools/list"]);
+}
+
+// Why: a cancel that reaches the service before the request it names is ignored, so the call runs to the end. The
+// bridge must send the cancel after the request, while a long call still must not hold up other requests (it used
+// to be one unordered thread per line, so nothing guaranteed the order). Eight slow calls are each followed at once
+// by their cancel; the service must see every call before its cancel, and a fast request sent after them must be
+// answered before any slow call finishes.
+#[test]
+fn cancel_follows_the_request_it_names_and_slow_calls_stay_concurrent() {
+    let svc = MockService::start(TOKEN, Reply::Json);
+    let dir = TokenDir::with("svc", TOKEN);
+    let mut child = bridge(&dir, "svc", &svc.url);
+    let out = lines(&mut child);
+    send(&mut child, &init_msg());
+    assert_eq!(read_json_line(&out)["id"], 1);
+    send(
+        &mut child,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    );
+    for id in 20..28 {
+        send(&mut child, &json!({"jsonrpc": "2.0", "id": id, "method": "tools/slow"}));
+        send(
+            &mut child,
+            &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}}),
+        );
+    }
+    send(&mut child, &json!({"jsonrpc": "2.0", "id": 99, "method": "tools/list"}));
+    // Concurrency control: the fast request is answered while the 700 ms calls are still running.
+    assert_eq!(read_json_line(&out)["id"], 99, "a slow call held up a later request");
+    for _ in 20..28 {
+        let reply = read_json_line(&out);
+        assert!((20..28).contains(&reply["id"].as_i64().unwrap_or(-1)), "{reply}");
+    }
+    let (code, _, err) = finish(child, Some(out));
+    assert_eq!(code, 0, "stderr: {err}");
+    let seen: Vec<Seen> = svc.seen().into_iter().filter(|s| s.method == "POST").collect();
+    let cancels: Vec<usize> = seen
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.rpc == "notifications/cancelled")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(cancels.len(), 8, "every cancel must reach the service: {seen:?}");
+    // The i-th cancel names the i-th call, so each call must precede the cancel for its own id.
+    for (n, cancel) in cancels.iter().enumerate() {
+        let id = 20 + i64::try_from(n).expect("small");
+        let call = seen
+            .iter()
+            .position(|s| s.rpc == "tools/slow" && s.rpc_id == Some(json!(id)))
+            .unwrap_or_else(|| panic!("call {id} never reached the service: {seen:?}"));
+        assert!(call < *cancel, "the cancel for call {id} overtook it: {seen:?}");
+    }
+}
+
+// Why: a request must always be answered. When an event stream breaks before the matching response, or the service
+// answers 200 with nothing, the bridge used to log and say nothing, leaving the client's request pending forever
+// (and it dispatched a half-received event as if it were a message). Each failure mode must produce one -32000
+// error for that id and no data from the fragment, while the next request, answered by a complete event stream (the
+// positive control), still goes through and the bridge exits 0.
+#[test]
+fn broken_responses_answer_the_request_with_an_error_and_never_forward_a_fragment() {
+    let cases: &[(&str, Reply, &str, &str)] = &[
+        (
+            "truncated event",
+            Reply::SseTruncated,
+            "20",
+            "ended before the response",
+        ),
+        (
+            "no matching response",
+            Reply::SseNoResponse,
+            "20",
+            "ended before the response",
+        ),
+        ("read error", Reply::SseReadError, "20", "failed before the response"),
+        ("timeout", Reply::SseStall, "1", "failed before the response"),
+        ("empty 200 body", Reply::EmptyOk, "20", "empty response"),
+    ];
+    for (name, mode, timeout, expect) in cases {
+        let svc = MockService::start(TOKEN, *mode);
+        let dir = TokenDir::with("svc", TOKEN);
+        let mut child = bridge_with_timeout(&dir, "svc", &svc.url, timeout);
+        let out = lines(&mut child);
+        send(&mut child, &init_msg());
+        assert_eq!(read_json_line(&out)["id"], 1, "{name}");
+        send(
+            &mut child,
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        );
+        send(&mut child, &json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call"}));
+        if *mode == Reply::SseNoResponse {
+            // A server notification inside the stream is not the response: it passes through, then the error follows.
+            assert_eq!(read_json_line(&out)["method"], "notifications/message", "{name}");
+        }
+        let failed = read_json_line(&out);
+        assert_eq!(failed["id"], 5, "{name}: {failed}");
+        assert_eq!(failed["error"]["code"], -32000, "{name}: {failed}");
+        assert!(
+            failed["error"]["message"].as_str().unwrap_or("").contains(expect),
+            "{name}: {failed}"
+        );
+        assert!(
+            failed.get("result").is_none(),
+            "{name}: a fragment was forwarded as data: {failed}"
+        );
+        // A notification the empty-body service answers with an empty 200 gets no reply of its own.
+        send(
+            &mut child,
+            &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 99}}),
+        );
+        // Positive control: the next request is answered by a complete event stream and passes through intact.
+        send(&mut child, &json!({"jsonrpc": "2.0", "id": 6, "method": "tools/list"}));
+        let control = read_json_line(&out);
+        assert_eq!(
+            control,
+            json!({"jsonrpc": "2.0", "id": 6, "result": {"echo": "tools/list"}}),
+            "{name}"
+        );
+        let (code, rest, err) = finish(child, Some(out));
+        assert_eq!(code, 0, "{name}: stderr: {err}");
+        assert!(rest.trim().is_empty(), "{name}: unexpected extra output {rest:?}");
+        assert!(!err.contains(TOKEN), "{name}: stderr leaked the token");
+    }
 }
 
 // Measures one bridge start, an initialize round trip and a clean exit, against the in-process mock. Ignored by

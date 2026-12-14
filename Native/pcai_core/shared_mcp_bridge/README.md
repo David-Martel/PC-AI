@@ -52,10 +52,19 @@ An example stdio entry for a client's MCP config, where the client launches the 
 | The service rejected the token (HTTP 401 or 403) | 3 | a JSON-RPC error (code -32001) for that request | a line saying so, without the token |
 
 How it handles messages:
-- **Each stdin line** is one JSON-RPC message, POSTed with `Accept: application/json, text/event-stream`. Each
-  message gets its own thread, so a slow tool call does not hold up a cancel.
+- **Each stdin line** is one JSON-RPC message, POSTed with `Accept: application/json, text/event-stream`.
+  Ordering is part of the contract. Notifications, client responses and `initialize` are forwarded one at a time on
+  the reading thread, so `notifications/initialized` has been answered before the next line (for example
+  `tools/list`) is read, and a stateful service never sees a request before its initialization. Every other request
+  runs on its own thread, so a slow tool call does not hold up a later request. A `notifications/cancelled` also runs
+  on its own thread but is sent only after the request it names has started sending (plus a 100 ms grace for the
+  connect and write), so a cancel cannot overtake its call.
 - **Responses:** a JSON body is written out as one line. In an event stream, each event's `data`, joined across
-  lines, is written as one line. A notification answered with `202 Accepted` produces no output.
+  lines, is written as one line, once the event's blank line has arrived; a fragment cut off at the end of the stream
+  is discarded, never forwarded. A notification answered with `202 Accepted` produces no output.
+- **A request is always answered.** If the event stream times out, fails while being read, or ends without a response
+  carrying the request's id, or the service answers `200 OK` with an empty body, the request gets a JSON-RPC error
+  (code -32000) naming the failure. A response that already arrived is never followed by a second reply.
 - **Session and protocol:** the `Mcp-Session-Id` header and the `protocolVersion` from `initialize` are sent on
   every later request. On exit the session is closed with `DELETE`.
 - **When the service is unreachable or answers another HTTP error,** the request gets a JSON-RPC error (code
@@ -66,7 +75,11 @@ How it handles messages:
 
 `tests/bridge_contract.rs` pins every row of the contract table against an in-process mock service that enforces
 the token. It includes a no-token control request, which shows that the mock really refuses requests without the
-token.
+token. A second mode of the mock enforces the MCP lifecycle (it refuses requests until it has processed
+`notifications/initialized`, which takes 300 ms) and records the order of the requests it received; the ordering
+tests use it, with a raw early request as the control that proves it refuses. The failure tests (truncated, stalled
+and broken event streams, an event stream with no response, an empty `200`) each send a complete event stream
+afterwards as the positive control.
 
 ## Why Rust
 

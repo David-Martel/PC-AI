@@ -8,13 +8,20 @@
 //!
 //! Exit codes: 0 when stdin closes; 1 when the token file is unusable; 2 for a usage error; 3 when the service
 //! rejects the token (HTTP 401 or 403). Transport errors on one request become a JSON-RPC error for that request.
+//!
+//! Ordering: notifications, client responses and `initialize` are forwarded on the reading thread, one at a time,
+//! so `notifications/initialized` has been answered before the next stdin line is read. Other requests run on their
+//! own threads so a long tool call does not hold up the rest; a `notifications/cancelled` also runs on its own
+//! thread, after the request it names has started sending (see [`Dispatch`]).
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
@@ -110,6 +117,80 @@ fn log(msg: &str) {
     eprintln!("shared-mcp-bridge: {msg}");
 }
 
+/// How long a `notifications/cancelled` waits for the request it names to get onto the wire. A request thread marks
+/// itself started just before it sends; this grace covers the connect and write that follow, which the blocking HTTP
+/// client does not report. A cancel for a call that is still running is delayed by at most this long.
+const CANCEL_SEND_GRACE: Duration = Duration::from_millis(100);
+/// Upper bound on waiting for a named request's thread to start at all (it is spawned before the cancel is read).
+const CANCEL_START_WAIT: Duration = Duration::from_secs(5);
+
+/// Progress of one in-flight request, so a later `notifications/cancelled` cannot overtake it.
+struct Dispatch {
+    state: Mutex<DispatchState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct DispatchState {
+    started: Option<Instant>,
+    done: bool,
+}
+
+impl Dispatch {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(DispatchState::default()),
+            changed: Condvar::new(),
+        }
+    }
+
+    /// The request is about to be sent.
+    fn mark_started(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.started.get_or_insert_with(Instant::now);
+        self.changed.notify_all();
+    }
+
+    /// The request has finished (answered, failed or refused); it can no longer be overtaken.
+    fn mark_done(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.started.get_or_insert_with(Instant::now);
+        st.done = true;
+        self.changed.notify_all();
+    }
+
+    /// Blocks until the request has started and had [`CANCEL_SEND_GRACE`] to reach the service, or has finished.
+    fn wait_until_sent(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let give_up = Instant::now() + CANCEL_START_WAIT;
+        while st.started.is_none() {
+            let left = give_up.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            st = self
+                .changed
+                .wait_timeout(st, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        while !st.done {
+            let Some(started) = st.started else { return };
+            let left = CANCEL_SEND_GRACE.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return;
+            }
+            st = self
+                .changed
+                .wait_timeout(st, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+type Pending = Arc<Mutex<HashMap<String, Arc<Dispatch>>>>;
+
 /// What a forwarded message means for the bridge as a whole.
 enum Outcome {
     Continue,
@@ -151,7 +232,7 @@ impl Bridge {
         }
     }
 
-    fn forward(&self, line: &str) -> Outcome {
+    fn forward(&self, line: &str, dispatch: Option<&Dispatch>) -> Outcome {
         let Ok(msg) = serde_json::from_str::<Value>(line) else {
             log("ignored a stdin line that is not JSON");
             self.emit(&json!({"jsonrpc": "2.0", "id": null,
@@ -174,6 +255,9 @@ impl Bridge {
         }
         if let Some(p) = self.protocol.read().unwrap_or_else(PoisonError::into_inner).clone() {
             req = req.header(PROTOCOL_HEADER, p);
+        }
+        if let Some(d) = dispatch {
+            d.mark_started();
         }
         let resp = match req.send() {
             Ok(r) => r,
@@ -233,7 +317,7 @@ impl Bridge {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/event-stream"));
         if is_sse {
-            self.forward_sse(resp, is_initialize);
+            self.forward_sse(resp, request_id, is_initialize);
         } else {
             self.forward_json(resp, request_id, is_initialize);
         }
@@ -250,6 +334,15 @@ impl Bridge {
             }
         };
         if body.trim().is_empty() {
+            // A request must always get an answer; an empty 200 would leave it pending on stdout forever.
+            if request_id.is_some() {
+                log(&format!("the {} service sent an empty response body", self.service));
+                self.reply_error(
+                    request_id,
+                    -32000,
+                    "shared-mcp-bridge: the service sent an empty response",
+                );
+            }
             return;
         }
         match serde_json::from_str::<Value>(&body) {
@@ -267,8 +360,12 @@ impl Bridge {
         }
     }
 
-    /// Forwards each server-sent event's `data` (joined across lines) as one JSON-RPC message.
-    fn forward_sse(&self, resp: impl Read, is_initialize: bool) {
+    /// Forwards each server-sent event's `data` (joined across lines) as one JSON-RPC message. An event counts only
+    /// once its terminating blank line has arrived; data buffered when the stream stops is an incomplete event and is
+    /// discarded, never dispatched. If `request_id` is set and no response carrying that id was forwarded by the time
+    /// the stream ends, times out or fails, the request gets a -32000 error, so it never stays pending on stdout.
+    fn forward_sse(&self, resp: impl Read, request_id: Option<&Value>, is_initialize: bool) {
+        let answered = Cell::new(false);
         let mut data = String::new();
         let dispatch = |data: &mut String| {
             if data.is_empty() {
@@ -279,15 +376,21 @@ impl Bridge {
                     if is_initialize {
                         self.remember_protocol(&value);
                     }
+                    let is_response = value.get("result").is_some() || value.get("error").is_some();
+                    if is_response && request_id.is_some() && value.get("id") == request_id {
+                        answered.set(true);
+                    }
                     self.emit(&value);
                 }
                 Err(_) => log("skipped a server-sent event whose data is not JSON"),
             }
             data.clear();
         };
+        let mut failure = "the event stream ended before the response";
         for line in BufReader::new(resp).lines() {
             let Ok(line) = line else {
                 log("the event stream ended with a read error");
+                failure = "the event stream failed before the response";
                 break;
             };
             let line = line.trim_end_matches('\r');
@@ -301,7 +404,16 @@ impl Bridge {
             }
             // Comments (":...") and the event, id and retry fields carry nothing the client needs.
         }
-        dispatch(&mut data);
+        if !data.is_empty() {
+            log("discarded an incomplete server-sent event at the end of the stream");
+        }
+        if request_id.is_some() && !answered.get() {
+            log(&format!(
+                "the {} service sent no response for the request",
+                self.service
+            ));
+            self.reply_error(request_id, -32000, &format!("shared-mcp-bridge: {failure}"));
+        }
     }
 
     /// Ends the server session, if it issued one. Best effort: the service may already be gone.
@@ -369,6 +481,7 @@ fn run(cfg: Config) -> ExitCode {
     });
 
     let mut workers: Vec<JoinHandle<()>> = Vec::new();
+    let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else {
             log("stdin read error; shutting down");
@@ -378,13 +491,53 @@ fn run(cfg: Config) -> ExitCode {
             continue;
         }
         workers.retain(|w| !w.is_finished());
-        let b = Arc::clone(&bridge);
-        // One thread per message, so a long tool call does not hold up a cancel or a second request.
-        workers.push(std::thread::spawn(move || {
-            if let Outcome::AuthRejected = b.forward(&line) {
-                std::process::exit(3);
+        let msg = serde_json::from_str::<Value>(&line).ok();
+        let method = msg.as_ref().and_then(|m| m.get("method")).and_then(Value::as_str);
+        let id_key = msg.as_ref().and_then(|m| m.get("id")).map(Value::to_string);
+        // Only a request other than `initialize` runs on its own thread, so a long tool call does not hold up a
+        // cancel or a second request. Everything else (a notification, a client response, `initialize`, an
+        // unparsable line) is forwarded here and finishes before the next line is read: `notifications/initialized`
+        // is therefore answered before a following `tools/list` is sent, and the session id from `initialize` is
+        // known before any later request.
+        match (method, id_key) {
+            (Some(m), Some(key)) if m != "initialize" => {
+                let dispatch = Arc::new(Dispatch::new());
+                pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(key.clone(), Arc::clone(&dispatch));
+                let b = Arc::clone(&bridge);
+                let table = Arc::clone(&pending);
+                workers.push(std::thread::spawn(move || {
+                    let outcome = b.forward(&line, Some(&dispatch));
+                    dispatch.mark_done();
+                    table.lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+                    if let Outcome::AuthRejected = outcome {
+                        std::process::exit(3);
+                    }
+                }));
             }
-        }));
+            (method, _) => {
+                // A cancel is held back until the request it names has been sent, on its own thread so the reader
+                // (and every later line) is not delayed by the wait.
+                let target = (method == Some("notifications/cancelled"))
+                    .then(|| msg.as_ref().and_then(|m| m.pointer("/params/requestId")))
+                    .flatten()
+                    .map(Value::to_string)
+                    .and_then(|k| pending.lock().unwrap_or_else(PoisonError::into_inner).get(&k).cloned());
+                if let Some(d) = target {
+                    let b = Arc::clone(&bridge);
+                    workers.push(std::thread::spawn(move || {
+                        d.wait_until_sent();
+                        if let Outcome::AuthRejected = b.forward(&line, None) {
+                            std::process::exit(3);
+                        }
+                    }));
+                } else if let Outcome::AuthRejected = bridge.forward(&line, None) {
+                    std::process::exit(3);
+                }
+            }
+        }
     }
     for w in workers {
         let _ = w.join();

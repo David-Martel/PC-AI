@@ -9,6 +9,23 @@ pub fn load_chat_template(model_dir: &Path) -> Result<String> {
         .with_context(|| format!("failed to read chat template: {}", template_path.display()))
 }
 
+/// Reads the chat template a training or cache-building command must use.
+///
+/// An `explicit` path is read as given and its failure is an error: a misspelt
+/// `--chat-template` must not fall back to anything. Without one, the template is
+/// `chat_template.jinja` in `default_dir` (the model or tokenizer directory). There
+/// is no template-less result, because the runtime renders every prompt through
+/// this template ([`render_chat_prompt`]) and training on any other format would
+/// teach the router a prompt it never sees when serving.
+pub fn resolve_chat_template(explicit: Option<&Path>, default_dir: &Path) -> Result<String> {
+    match explicit {
+        Some(path) => {
+            fs::read_to_string(path).with_context(|| format!("failed to read --chat-template {}", path.display()))
+        }
+        None => load_chat_template(default_dir),
+    }
+}
+
 pub fn render_chat_template(
     template: &str,
     messages: &Value,
@@ -38,7 +55,7 @@ pub fn render_chat_prompt(
 
 #[cfg(test)]
 mod tests {
-    use super::{render_chat_prompt, render_chat_template};
+    use super::{render_chat_prompt, render_chat_template, resolve_chat_template};
     use serde_json::json;
 
     // A template that reaches every part of the context the renderer builds: nested
@@ -103,5 +120,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("cleanup");
         let err = render_chat_prompt(&dir, &messages(), &tools(), true).expect_err("missing file");
         assert!(format!("{err:#}").contains("chat_template.jinja"), "{err:#}");
+    }
+
+    // An explicit template path wins; a missing explicit path is an error even when the
+    // default directory has a template, so a typo can never fall back silently.
+    #[test]
+    fn resolve_prefers_explicit_and_never_falls_back_from_it() {
+        let dir = std::env::temp_dir().join(format!("fg-resolve-template-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("chat_template.jinja"), "default").expect("write default");
+        let explicit = dir.join("explicit.jinja");
+        std::fs::write(&explicit, "explicit").expect("write explicit");
+
+        assert_eq!(
+            resolve_chat_template(Some(&explicit), &dir).expect("explicit"),
+            "explicit"
+        );
+        assert_eq!(resolve_chat_template(None, &dir).expect("default"), "default");
+
+        let missing = dir.join("misspelt.jinja");
+        let err = resolve_chat_template(Some(&missing), &dir).expect_err("missing explicit");
+        assert!(format!("{err:#}").contains("misspelt.jinja"), "{err:#}");
+
+        std::fs::remove_file(dir.join("chat_template.jinja")).expect("remove default");
+        let err = resolve_chat_template(None, &dir).expect_err("no template anywhere");
+        assert!(format!("{err:#}").contains("chat_template.jinja"), "{err:#}");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

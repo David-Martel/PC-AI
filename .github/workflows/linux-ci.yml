@@ -4,7 +4,11 @@ name: CI (Linux self-hosted)
 # Linux-compatible Pester, PSScriptAnalyzer and native Rust checks use the persistent repo-scoped role labels
 # [self-hosted, Linux, X64, pc-ai-local]. Trusted calls also run GitOps fixture contracts on hosted Windows.
 # That Windows job covers stubbed contracts only; devices, live services and the other Windows surfaces below
-# remain outside this gate. Runner selection uses role labels rather than a fixed host name.
+# remain outside this gate. Runner selection uses role labels rather than a fixed host name: each job reads
+# vars.PCAI_LINUX_RUNS_ON and falls back to the role labels while it is unset, so the workflow works with nothing
+# else running. The sentinel-utils CI failover monitor (tools/merge-autopilot/ci_failover.py) writes that variable:
+# the minisforum-ms01 label set while ms01 can serve CI (its sccache Redis and runner caches are warm), the role labels
+# otherwise (ms01 offline, or saturated while another host is idle). Never pin a job to a host label here.
 #
 # What it deliberately does not cover (needs Windows or a GPU, see CI-CD-GUIDE.md "Linux self-hosted gate"):
 # the Windows-only PowerShell modules (CIM/WMI, registry, drivers, network, Hyper-V), the complete PcaiNative C# test
@@ -27,10 +31,15 @@ on:
   push:
     branches: [main]
 
-# One runner serves one job at a time, so a superseded run would hold it and delay the run that matters.
+# One runner serves one job at a time, so a superseded pull-request run would hold it and delay the run that matters:
+# a new head of the same PR cancels the old one. A push to main is never cancelled: each main commit gets its own
+# group, because the merge autopilot judges main by the newest commit whose required checks completed. Grouped by ref,
+# every merge cancelled the previous commit's run, ci-gate (`if: always()`) reported the cancelled jobs as a failure,
+# and the breaker held every merge for the next run (2026-12-14: red on eda61bf1, c52a52e8 and dc00c780 without a
+# single failing test). Guarded by Tests/Unit/WorkflowConcurrency.Tests.ps1.
 concurrency:
-  group: linux-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: linux-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -50,7 +59,7 @@ jobs:
   # ---------------------------------------------------------------------------
   portable-contracts:
     if: vars.PCAI_LINUX_RUNNER_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, Linux, X64, pc-ai-local]
+    runs-on: ${{ fromJSON(vars.PCAI_LINUX_RUNS_ON || '["self-hosted","Linux","X64","pc-ai-local"]') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -96,7 +105,7 @@ jobs:
   # ---------------------------------------------------------------------------
   pester-lint:
     if: vars.PCAI_LINUX_RUNNER_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, Linux, X64, pc-ai-local]
+    runs-on: ${{ fromJSON(vars.PCAI_LINUX_RUNS_ON || '["self-hosted","Linux","X64","pc-ai-local"]') }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -166,7 +175,7 @@ jobs:
   # ---------------------------------------------------------------------------
   rust-linux:
     if: vars.PCAI_LINUX_RUNNER_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, Linux, X64, pc-ai-local]
+    runs-on: ${{ fromJSON(vars.PCAI_LINUX_RUNS_ON || '["self-hosted","Linux","X64","pc-ai-local"]') }}
     timeout-minutes: 45
     env:
       # The job-local CARGO_HOME does not inherit the image's Cargo configuration.

@@ -24,13 +24,13 @@
     SSH port to test (default: 31415)
 
 .EXAMPLE
-    .\test-connection-methods.ps1 -Server 10.10.20.214
+    .\test-connection-methods.ps1 -Server 192.0.2.14
     .\test-connection-methods.ps1 -Server dtm-work -SkipAuth
 #>
 
 param(
     [Parameter(Mandatory=$false)]
-    [string]$Server = "10.10.20.214",
+    [string]$Server = $env:PCAI_REMOTE_SERVER,
 
     [pscredential]$Credential,
 
@@ -40,6 +40,8 @@ param(
 
     [string]$OutputPath = "$env:USERPROFILE"
 )
+if ([string]::IsNullOrWhiteSpace($Server)) { throw "Pass -Server or set PCAI_REMOTE_SERVER to the remote server address (kept in local configuration, not in this repository)." }
+
 
 $ErrorActionPreference = 'Continue'
 

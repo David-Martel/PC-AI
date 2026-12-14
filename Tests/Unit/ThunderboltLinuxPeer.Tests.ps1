@@ -5,9 +5,9 @@ BeforeAll {
     @{
         schemaVersion = 1
         peers = @{
-            millylaptop1 = @{
-                sshAlias = 'millylaptop1'; expectedHostname = 'millylaptop1'
-                localAddress = '172.31.240.1'; peerAddress = '172.31.240.2'
+            examplepeerb = @{
+                sshAlias = 'examplepeerb'; expectedHostname = 'examplepeerb'
+                localAddress = '172.31.240.77'; peerAddress = '172.31.240.78'
                 prefixLength = 30; mtuBytes = 1500
             }
             asuspro13 = @{
@@ -19,7 +19,7 @@ BeforeAll {
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $profilePath
     $adapter = [pscustomobject]@{ Name = 'Thunderbolt peer'; InterfaceDescription = 'Microsoft USB4 P2P Network Adapter'; Status = 'Up'; ifIndex = 42 }
     $linux = [pscustomobject]@{
-        hostname   = 'millylaptop1'
+        hostname   = 'examplepeerb'
         interfaces = @([pscustomobject]@{ name = 'thunderbolt0'; driver = 'thunderbolt-net'; carrier = '1'; mtu = '1500' })
         addresses  = @([pscustomobject]@{ ifname = 'thunderbolt0'; addr_info = @() })
         routes = @(); iperf3Available = $true; networkManagerAvailable = $true
@@ -44,7 +44,7 @@ Describe 'Explicit Linux peer selection' -Tag 'Unit', 'Portable' {
 
 Describe 'Thunderbolt TCP benchmark modes' -Tag 'Unit', 'Portable' {
     BeforeEach {
-        $benchmarkProfile = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.1'; peerAddress = '172.31.240.2' }
+        $benchmarkProfile = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.77'; peerAddress = '172.31.240.78' }
         $session = @{ Profile = $benchmarkProfile; Adapter = $adapter; RemoteInterface = 'thunderbolt0'; Executable = 'test-iperf3'; Seconds = 4; ServerPort = 55201 }
         Mock Assert-TbBenchmarkRoute {}
         Mock Invoke-TbNative { 'iperf 3.16 (cJSON 1.7.15)' }
@@ -82,7 +82,7 @@ Describe 'Thunderbolt TCP benchmark modes' -Tag 'Unit', 'Portable' {
         $result[0].ReceiverBitsPerSecond.LinuxToWindows | Should -Be 6000
         Should -Invoke Invoke-TbBenchmarkTrial -Times 1 -Exactly -ParameterFilter {
             $ClientOptions -contains '--bidir' -and $ClientOptions -notcontains '-R' -and
-            $Profile.peerAddress -eq '172.31.240.2' -and $Profile.localAddress -eq '172.31.240.1' -and
+            $Profile.peerAddress -eq '172.31.240.78' -and $Profile.localAddress -eq '172.31.240.77' -and
             $RemoteInterface -eq 'thunderbolt0' -and $ServerPort -eq 55201 -and $Seconds -eq 4
         }
     }
@@ -122,9 +122,9 @@ Describe 'USB4 listener script text' -Tag 'Unit', 'Portable' {
     # Needs: PowerShell only. New-TbIperfServerScript is a pure text builder; no ssh, bash or network is used.
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, New-TbIperfServerScript.
     BeforeAll {
-        $peer = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.1'; peerAddress = '172.31.240.2' }
+        $peer = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.77'; peerAddress = '172.31.240.78' }
         $serverScript = (New-TbIperfServerScript -Profile $peer -RemoteInterface 'thunderbolt0' -Seconds 4 -ServerPort 55201).Replace("`r`n", "`n")
-        $routeCheck = "ip -j -4 route get '172.31.240.1' from '172.31.240.2'"
+        $routeCheck = "ip -j -4 route get '172.31.240.77' from '172.31.240.78'"
     }
 
     # Protects: the return path is proven direct before anything listens, so a reply cannot leave through the LAN.
@@ -160,7 +160,7 @@ Describe 'USB4 listener script text' -Tag 'Unit', 'Portable' {
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, New-TbIperfServerScript.
     It 'keeps the listener one-shot, bound, time-limited and cleaned up' {
         $lines = $serverScript.Split("`n")
-        $lines | Should -Contain "timeout --kill-after=3s 19s iperf3 -s -1 -B '172.31.240.2' -p 55201 &"
+        $lines | Should -Contain "timeout --kill-after=3s 19s iperf3 -s -1 -B '172.31.240.78' -p 55201 &"
         $lines | Should -Contain 'trap ''kill "$child" 2>/dev/null || true'' EXIT HUP INT TERM'
         $lines | Should -Contain 'kill -0 "$child"'
         $lines | Should -Contain 'echo PCAI_IPERF_READY'
@@ -176,10 +176,10 @@ Describe 'Duplex return-route guard executed under bash' -Tag 'Unit', 'Portable'
     #        PATH inside the script's own shell, so no real route, listener or host is touched. Skipped with a reason otherwise.
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, New-TbIperfServerScript.
     BeforeAll {
-        $peer = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.1'; peerAddress = '172.31.240.2' }
+        $peer = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.77'; peerAddress = '172.31.240.78' }
         $isWindowsHost = [Environment]::OSVersion.Platform -eq 'Win32NT'
         $duplexScript = (New-TbIperfServerScript -Profile $peer -RemoteInterface 'thunderbolt0' -Seconds 4 -ServerPort 55201).Replace("`r`n", "`n")
-        $directRoute = '[{"dst":"172.31.240.1","dev":"thunderbolt0","prefsrc":"172.31.240.2","flags":[],"uid":1000,"cache":[]}]'
+        $directRoute = '[{"dst":"172.31.240.77","dev":"thunderbolt0","prefsrc":"172.31.240.78","flags":[],"uid":1000,"cache":[]}]'
 
         function Find-TbFixtureTool {
             param([string[]]$Name, [string[]]$Exclude = @(), [scriptblock]$Accept = { $true })
@@ -202,7 +202,7 @@ Describe 'Duplex return-route guard executed under bash' -Tag 'Unit', 'Portable'
                 ip       = @'
 #!/bin/sh
 case "$*" in
-  *'addr show'*) echo '    inet 172.31.240.2/30 brd 172.31.240.3 scope global thunderbolt0' ;;
+  *'addr show'*) echo '    inet 172.31.240.78/30 brd 172.31.240.79 scope global thunderbolt0' ;;
   *'route get'*) cat "$PCAI_FIXTURE_ROUTE"; exit "$PCAI_FIXTURE_IP_EXIT" ;;
   *) echo "unexpected ip call: $*" >&2; exit 99 ;;
 esac
@@ -284,7 +284,7 @@ esac
         $run.ExitCode | Should -Be 0 -Because $run.Stderr
         $run.Stdout | Should -Match 'PCAI_IPERF_READY'
         @($run.ListenerCalls).Count | Should -Be 1
-        $run.ListenerCalls[0] | Should -Be 'timeout --kill-after=3s 19s iperf3 -s -1 -B 172.31.240.2 -p 55201'
+        $run.ListenerCalls[0] | Should -Be 'timeout --kill-after=3s 19s iperf3 -s -1 -B 172.31.240.78 -p 55201'
     }
 
     # Protects: every unsafe or unreadable return route stops the script before the listener, and for the stated reason.
@@ -292,16 +292,16 @@ esac
     # Needs: the bash fixture host; fixture JSON stands in for `ip -j -4 route get`. A stub marker proves the listener never ran.
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, New-TbIperfServerScript.
     It 'refuses <Case> before opening the listener' -ForEach @(
-        @{ Case = 'a route through the LAN NIC'; Json = '[{"dst":"172.31.240.1","gateway":"192.168.1.1","dev":"enp3s0","prefsrc":"192.168.1.20"}]'; IpExit = 0; Reason = '*not direct*' }
-        @{ Case = 'a gateway on the USB4 interface'; Json = '[{"dst":"172.31.240.1","gateway":"172.31.240.9","dev":"thunderbolt0","prefsrc":"172.31.240.2"}]'; IpExit = 0; Reason = '*not direct*' }
-        @{ Case = 'a via route on the USB4 interface'; Json = '[{"dst":"172.31.240.1","via":{"family":"inet","host":"172.31.240.9"},"dev":"thunderbolt0"}]'; IpExit = 0; Reason = '*not direct*' }
-        @{ Case = 'a route with no interface'; Json = '[{"dst":"172.31.240.1","prefsrc":"172.31.240.2"}]'; IpExit = 0; Reason = '*not direct*' }
-        @{ Case = 'an interface named thunderbolt00'; Json = '[{"dst":"172.31.240.1","dev":"thunderbolt00","prefsrc":"172.31.240.2"}]'; IpExit = 0; Reason = '*not direct*' }
+        @{ Case = 'a route through the LAN NIC'; Json = '[{"dst":"172.31.240.77","gateway":"192.0.2.3","dev":"enp3s0","prefsrc":"192.0.2.4"}]'; IpExit = 0; Reason = '*not direct*' }
+        @{ Case = 'a gateway on the USB4 interface'; Json = '[{"dst":"172.31.240.77","gateway":"172.31.240.89","dev":"thunderbolt0","prefsrc":"172.31.240.78"}]'; IpExit = 0; Reason = '*not direct*' }
+        @{ Case = 'a via route on the USB4 interface'; Json = '[{"dst":"172.31.240.77","via":{"family":"inet","host":"172.31.240.89"},"dev":"thunderbolt0"}]'; IpExit = 0; Reason = '*not direct*' }
+        @{ Case = 'a route with no interface'; Json = '[{"dst":"172.31.240.77","prefsrc":"172.31.240.78"}]'; IpExit = 0; Reason = '*not direct*' }
+        @{ Case = 'an interface named thunderbolt00'; Json = '[{"dst":"172.31.240.77","dev":"thunderbolt00","prefsrc":"172.31.240.78"}]'; IpExit = 0; Reason = '*not direct*' }
         @{ Case = 'an empty route list'; Json = '[]'; IpExit = 0; Reason = '*exactly one*' }
-        @{ Case = 'two candidate routes'; Json = '[{"dst":"172.31.240.1","dev":"thunderbolt0"},{"dst":"172.31.240.1","dev":"thunderbolt0"}]'; IpExit = 0; Reason = '*exactly one*' }
+        @{ Case = 'two candidate routes'; Json = '[{"dst":"172.31.240.77","dev":"thunderbolt0"},{"dst":"172.31.240.77","dev":"thunderbolt0"}]'; IpExit = 0; Reason = '*exactly one*' }
         @{ Case = 'garbled route JSON'; Json = 'garbled {'; IpExit = 0; Reason = '*JSON*' }
         @{ Case = 'no route output from a failing ip'; Json = ''; IpExit = 2; Reason = '*JSON*' }
-        @{ Case = 'a failing ip that already printed a direct route'; Json = '[{"dst":"172.31.240.1","dev":"thunderbolt0","prefsrc":"172.31.240.2","flags":[],"uid":1000,"cache":[]}]'; IpExit = 1; Reason = $null }
+        @{ Case = 'a failing ip that already printed a direct route'; Json = '[{"dst":"172.31.240.77","dev":"thunderbolt0","prefsrc":"172.31.240.78","flags":[],"uid":1000,"cache":[]}]'; IpExit = 1; Reason = $null }
     ) {
         if ($fixtureHost.Reason) { Set-ItResult -Skipped -Because $fixtureHost.Reason; return }
         $run = Invoke-TbBashFixture -Bash $fixtureHost.Bash -Python $fixtureHost.Python -WorkDir $fixtureHost.WorkDir -Script $duplexScript -RouteJson $Json -IpExit $IpExit
@@ -331,7 +331,7 @@ Describe 'Duplex receiver rate guard' -Tag 'Unit', 'Portable' {
     # Needs: mocked trial output and tool versions; no process, network or hardware.
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, Invoke-TbBenchmark.
     BeforeEach {
-        $benchmarkProfile = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.1'; peerAddress = '172.31.240.2' }
+        $benchmarkProfile = @{ sshAlias = 'test-peer'; expectedHostname = 'test-peer'; localAddress = '172.31.240.77'; peerAddress = '172.31.240.78' }
         $session = @{ Profile = $benchmarkProfile; Adapter = $adapter; RemoteInterface = 'thunderbolt0'; Executable = 'test-iperf3'; Seconds = 4; ServerPort = 55201 }
         Mock Assert-TbBenchmarkRoute {}
         Mock Invoke-TbNative { 'iperf 3.16 (cJSON 1.7.15)' }
@@ -365,11 +365,11 @@ Describe 'Duplex receiver rate guard' -Tag 'Unit', 'Portable' {
 
 Describe 'Thunderbolt profile safety' {
     It 'uses separate isolated /30 profiles at conservative MTU' {
-        $milly = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $peerB = Get-TbProfile -Path $profilePath -Name examplepeerb
         $asus = Get-TbProfile -Path $profilePath -Name asuspro13
-        $milly.localAddress | Should -Be '172.31.240.1'
-        $milly.peerAddress | Should -Be '172.31.240.2'
-        $milly.mtuBytes | Should -Be 1500
+        $peerB.localAddress | Should -Be '172.31.240.77'
+        $peerB.peerAddress | Should -Be '172.31.240.78'
+        $peerB.mtuBytes | Should -Be 1500
         $asus.localAddress | Should -Be '172.31.240.5'
     }
     It 'rejects unknown profile' {
@@ -377,35 +377,35 @@ Describe 'Thunderbolt profile safety' {
     }
     It 'rejects command injection in SSH alias' {
         $config = Get-Content $profilePath -Raw | ConvertFrom-Json -AsHashtable
-        $config.peers.millylaptop1.sshAlias = 'host;touch /tmp/unsafe'
+        $config.peers.examplepeerb.sshAlias = 'host;touch /tmp/unsafe'
         $path = Join-Path $TestDrive 'unsafe.json'
         $config | ConvertTo-Json -Depth 5 | Set-Content $path
-        { Get-TbProfile -Path $path -Name millylaptop1 } | Should -Throw '*Unsafe*'
+        { Get-TbProfile -Path $path -Name examplepeerb } | Should -Throw '*Unsafe*'
     }
     It 'rejects overlapping profiles' {
         $config = Get-Content $profilePath -Raw | ConvertFrom-Json -AsHashtable
-        $config.peers.asuspro13.localAddress = '172.31.240.2'
+        $config.peers.asuspro13.localAddress = '172.31.240.78'
         $path = Join-Path $TestDrive 'overlap.json'
         $config | ConvertTo-Json -Depth 5 | Set-Content $path
-        { Get-TbProfile -Path $path -Name millylaptop1 } | Should -Throw '*overlap*'
+        { Get-TbProfile -Path $path -Name examplepeerb } | Should -Throw '*overlap*'
     }
     It 'rejects an MTU shell payload instead of performing lexical range comparisons' {
         $config = Get-Content $profilePath -Raw | ConvertFrom-Json -AsHashtable
-        $config.peers.millylaptop1.mtuBytes = "1500'; sudo -n true; #"
+        $config.peers.examplepeerb.mtuBytes = "1500'; sudo -n true; #"
         $path = Join-Path $TestDrive 'mtu-injection.json'
         $config | ConvertTo-Json -Depth 5 | Set-Content $path
-        { Get-TbProfile -Path $path -Name millylaptop1 } | Should -Throw '*must be an integer*'
+        { Get-TbProfile -Path $path -Name examplepeerb } | Should -Throw '*must be an integer*'
     }
     It 'rejects a quoted numeric prefix and fractional MTU' {
         $config = Get-Content $profilePath -Raw | ConvertFrom-Json -AsHashtable
-        $config.peers.millylaptop1.prefixLength = '30'
+        $config.peers.examplepeerb.prefixLength = '30'
         $path = Join-Path $TestDrive 'numeric-types.json'
         $config | ConvertTo-Json -Depth 5 | Set-Content $path
-        { Get-TbProfile -Path $path -Name millylaptop1 } | Should -Throw '*must be an integer*'
-        $config.peers.millylaptop1.prefixLength = 30
-        $config.peers.millylaptop1.mtuBytes = 1500.5
+        { Get-TbProfile -Path $path -Name examplepeerb } | Should -Throw '*must be an integer*'
+        $config.peers.examplepeerb.prefixLength = 30
+        $config.peers.examplepeerb.mtuBytes = 1500.5
         $config | ConvertTo-Json -Depth 5 | Set-Content $path
-        { Get-TbProfile -Path $path -Name millylaptop1 } | Should -Throw '*must be an integer*'
+        { Get-TbProfile -Path $path -Name examplepeerb } | Should -Throw '*must be an integer*'
     }
 }
 
@@ -430,11 +430,11 @@ Describe 'Hardware interface selection' {
         { Select-TbLinuxInterface -Inventory $linux -ExpectedHostname otherhost } | Should -Throw '*identity mismatch*'
     }
     It 'requires real thunderbolt-net driver and carrier' {
-        $inventory = [pscustomobject]@{ hostname = 'millylaptop1'; interfaces = @([pscustomobject]@{ name = 'enx123'; driver = 'r8152'; carrier = '1' }) }
-        { Select-TbLinuxInterface -Inventory $inventory -ExpectedHostname millylaptop1 } | Should -Throw '*thunderbolt-net*'
+        $inventory = [pscustomobject]@{ hostname = 'examplepeerb'; interfaces = @([pscustomobject]@{ name = 'enx123'; driver = 'r8152'; carrier = '1' }) }
+        { Select-TbLinuxInterface -Inventory $inventory -ExpectedHostname examplepeerb } | Should -Throw '*thunderbolt-net*'
         $inventory.interfaces[0].driver = 'thunderbolt-net'
         $inventory.interfaces[0].carrier = '0'
-        { Select-TbLinuxInterface -Inventory $inventory -ExpectedHostname millylaptop1 } | Should -Throw '*carrier*'
+        { Select-TbLinuxInterface -Inventory $inventory -ExpectedHostname examplepeerb } | Should -Throw '*carrier*'
     }
 }
 
@@ -450,7 +450,7 @@ Describe 'Configuration isolation and dry-run' {
         Mock Invoke-TbBenchmark { throw 'Benchmark must not be called in planning tests.' }
     }
     It 'Configure dry-run does not mutate either machine or report success' {
-        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply -IsDryRun
+        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply -IsDryRun
         $result.Applied | Should -BeFalse
         $result.State | Should -Be Observed
         Should -Invoke Invoke-TbSsh -Times 0
@@ -458,7 +458,7 @@ Describe 'Configuration isolation and dry-run' {
         Should -Invoke New-NetIPAddress -Times 0
     }
     It 'Prepare dry-run does not write or run remote commands' {
-        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Prepare -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply -IsDryRun
+        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Prepare -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply -IsDryRun
         $result.Applied | Should -BeFalse
         Should -Invoke Invoke-TbSsh -Times 0
     }
@@ -468,56 +468,56 @@ Describe 'Configuration isolation and dry-run' {
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, Invoke-ThunderboltLinuxPeerMain.
     It 'previews full-duplex traffic without running the benchmark' {
         Mock Assert-TbBenchmarkRoute {}
-        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Benchmark -SelectedPeer millylaptop1 -ProfilePath $profilePath -FullDuplex -EnableApply -IsDryRun
+        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Benchmark -SelectedPeer examplepeerb -ProfilePath $profilePath -FullDuplex -EnableApply -IsDryRun
         $result.Applied | Should -BeFalse
         $result.Plan -join ' ' | Should -Match 'simultaneous'
         Should -Invoke Invoke-TbBenchmark -Times 0 -Exactly
     }
     It 'WhatIf suppresses Configure writes even with Apply' {
-        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply -WhatIf
+        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply -WhatIf
         $result.Applied | Should -BeFalse
         Should -Invoke Invoke-TbSsh -Times 0
         Should -Invoke Set-NetIPInterface -Times 0
     }
     It 'returns Blocked Status when Windows has no peer adapter' {
         Mock Get-NetAdapter { @() }
-        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Status -SelectedPeer millylaptop1 -ProfilePath $profilePath
+        $result = Invoke-ThunderboltLinuxPeerMain -SelectedAction Status -SelectedPeer examplepeerb -ProfilePath $profilePath
         $result.State | Should -Be Blocked
         $result.Blockers.Count | Should -Be 1
     }
     It 'refuses Configure before any mutation when peer hardware is absent' {
         Mock Get-NetAdapter { @() }
-        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply } | Should -Throw '*Cannot Configure*'
+        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply } | Should -Throw '*Cannot Configure*'
         Should -Invoke Invoke-TbSsh -Times 0
         Should -Invoke Set-NetIPInterface -Times 0
     }
     It 'preserves unrelated Windows addresses by refusing to change their adapter' {
         Mock Get-NetIPAddress { @([pscustomobject]@{ IPAddress = '192.168.10.1'; InterfaceIndex = 42; PrefixLength = 24 }) }
-        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply } | Should -Throw '*Unrelated IPv4*'
+        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply } | Should -Throw '*Unrelated IPv4*'
         Should -Invoke Invoke-TbSsh -Times 0
     }
     It 'refuses address or exact subnet route already on another interface' {
-        Mock Get-NetRoute { @([pscustomobject]@{ DestinationPrefix = '172.31.240.0/30'; InterfaceIndex = 7 }) }
-        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply } | Should -Throw '*route belongs*'
+        Mock Get-NetRoute { @([pscustomobject]@{ DestinationPrefix = '172.31.240.76/30'; InterfaceIndex = 7 }) }
+        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply } | Should -Throw '*route belongs*'
     }
     It 'refuses a broader nondefault conflicting route and preserves the other interface' {
         Mock Get-NetRoute { @([pscustomobject]@{ DestinationPrefix = '172.31.0.0/16'; InterfaceIndex = 7 }) }
-        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply } | Should -Throw '*route belongs*'
+        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply } | Should -Throw '*route belongs*'
         Should -Invoke Invoke-TbSsh -Times 0
     }
     It 'detects host routes and ignores the ordinary default route' {
-        Test-TbRouteContainsAddress -Prefix '172.31.240.2' -Address '172.31.240.2' | Should -BeTrue
-        Test-TbRouteContainsAddress -Prefix '172.31.240.4/30' -Address '172.31.240.2' | Should -BeFalse
-        Test-TbRouteContainsAddress -Prefix '0.0.0.0/0' -Address '172.31.240.2' | Should -BeFalse
+        Test-TbRouteContainsAddress -Prefix '172.31.240.78' -Address '172.31.240.78' | Should -BeTrue
+        Test-TbRouteContainsAddress -Prefix '172.31.240.80/30' -Address '172.31.240.78' | Should -BeFalse
+        Test-TbRouteContainsAddress -Prefix '0.0.0.0/0' -Address '172.31.240.78' | Should -BeFalse
     }
     It 'refuses an existing default route on the Thunderbolt adapter' {
         Mock Get-NetRoute { @([pscustomobject]@{ DestinationPrefix = '0.0.0.0/0'; InterfaceIndex = 42 }) }
-        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer millylaptop1 -ProfilePath $profilePath -EnableApply } | Should -Throw '*already has a default route*'
+        { Invoke-ThunderboltLinuxPeerMain -SelectedAction Configure -SelectedPeer examplepeerb -ProfilePath $profilePath -EnableApply } | Should -Throw '*already has a default route*'
         Should -Invoke Invoke-TbSsh -Times 0
     }
     It 'builds a persistent Linux profile without DNS or a gateway' {
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
-        $script = New-TbLinuxConfigureScript -Profile $profile -Name millylaptop1 -Interface thunderbolt0
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
+        $script = New-TbLinuxConfigureScript -Profile $profile -Name examplepeerb -Interface thunderbolt0
         $script | Should -Match "ipv4.gateway '' ipv4.dns ''"
         $script | Should -Match 'ipv4.never-default yes'
         $script | Should -Match '802-3-ethernet.mtu ''1500'''
@@ -572,14 +572,14 @@ public static class VigilProcessCustodyFixture {
     # Needs a mocked SSH process. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Invoke-TbSsh.
     It 'binds direct SSH and disables inherited proxy routing and multiplexing' {
         Mock Invoke-TbNative { 'remote reply' }
-        Invoke-TbSsh -SshAlias millylaptop1 -Address '172.31.240.2' -KnownHostIdentity millylaptop1 `
-            -SourceAddress '172.31.240.1' -Script 'hostname' | Should -Be 'remote reply'
+        Invoke-TbSsh -SshAlias examplepeerb -Address '172.31.240.78' -KnownHostIdentity examplepeerb `
+            -SourceAddress '172.31.240.77' -Script 'hostname' | Should -Be 'remote reply'
         Should -Invoke Invoke-TbNative -Times 1 -ParameterFilter {
-            $Arguments -contains 'HostName=172.31.240.2' -and $Arguments -contains 'HostKeyAlias=millylaptop1' -and
+            $Arguments -contains 'HostName=172.31.240.78' -and $Arguments -contains 'HostKeyAlias=examplepeerb' -and
             $Arguments -contains 'ProxyJump=none' -and $Arguments -contains 'ProxyCommand=none' -and
             $Arguments -contains 'ControlMaster=no' -and $Arguments -contains 'ControlPath=none' -and
             $Arguments[-2] -ceq 'sh' -and $Arguments[-1] -ceq '-s' -and
-            $Arguments -contains '-b' -and $Arguments -contains '172.31.240.1' -and
+            $Arguments -contains '-b' -and $Arguments -contains '172.31.240.77' -and
             $Arguments -contains 'StrictHostKeyChecking=yes' -and $InputText -eq 'hostname'
         }
     }
@@ -588,35 +588,35 @@ public static class VigilProcessCustodyFixture {
     # Needs a mocked SSH process. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Invoke-TbSsh.
     It 'leaves the bootstrap SSH alias and its Bash entrypoint intact' {
         Mock Invoke-TbNative { 'remote reply' }
-        Invoke-TbSsh -SshAlias millylaptop1 -Script 'hostname' | Should -Be 'remote reply'
+        Invoke-TbSsh -SshAlias examplepeerb -Script 'hostname' | Should -Be 'remote reply'
         Should -Invoke Invoke-TbNative -Times 1 -ParameterFilter {
-            ($Arguments -join ' ') -ceq '-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 millylaptop1 bash -s'
+            ($Arguments -join ' ') -ceq '-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 examplepeerb bash -s'
         }
     }
     # Protects the pinned host identity and checks one direct Linux return route.
     # Detects accepting a detached command without binding to both enrolled addresses.
     # Needs mocked SSH config and reply. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Test-TbSshEndpoint.
     It 'uses the pinned host key and requires a source-specific Linux return route' {
-        Mock Invoke-TbNative { "hostname 192.168.50.43`r`nhostkeyalias millylaptop1`r`n" }
-        Mock Invoke-TbSsh { '[{"dev":"thunderbolt0","from":"172.31.240.2"}]' }
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        Mock Invoke-TbNative { "hostname 192.0.2.5`r`nhostkeyalias examplepeerb`r`n" }
+        Mock Invoke-TbSsh { '[{"dev":"thunderbolt0","from":"172.31.240.78"}]' }
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
         $endpoint = Test-TbSshEndpoint -Profile $profile -RemoteInterface thunderbolt0
         $endpoint.Verified | Should -BeTrue
-        $endpoint.KnownHostIdentity | Should -Be millylaptop1
-        $endpoint.SourceAddress | Should -Be '172.31.240.1'
+        $endpoint.KnownHostIdentity | Should -Be examplepeerb
+        $endpoint.SourceAddress | Should -Be '172.31.240.77'
         $endpoint.LinuxReturnRoute.dev | Should -BeExactly 'thunderbolt0'
-        $endpoint.Command | Should -Be 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ProxyJump=none -o ProxyCommand=none -o ControlMaster=no -o ControlPath=none -b 172.31.240.1 -o HostName=172.31.240.2 -o HostKeyAlias=millylaptop1 millylaptop1'
+        $endpoint.Command | Should -Be 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ProxyJump=none -o ProxyCommand=none -o ControlMaster=no -o ControlPath=none -b 172.31.240.77 -o HostName=172.31.240.78 -o HostKeyAlias=examplepeerb examplepeerb'
         Should -Invoke Invoke-TbSsh -Times 1 -ParameterFilter {
-            $KnownHostIdentity -eq 'millylaptop1' -and $SourceAddress -eq '172.31.240.1' -and
-            $Address -eq '172.31.240.2' -and $Script.Contains("ip -j -4 route get '172.31.240.1' from '172.31.240.2'")
+            $KnownHostIdentity -eq 'examplepeerb' -and $SourceAddress -eq '172.31.240.77' -and
+            $Address -eq '172.31.240.78' -and $Script.Contains("ip -j -4 route get '172.31.240.77' from '172.31.240.78'")
         }
     }
     # Protects direct-route verification from incomplete or routed replies across all cases.
     # Detects accepting a gateway on the expected device or accepting an ambiguous reply.
     # Needs mocked authenticated SSH replies. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Test-TbSshEndpoint.
     It 'rejects a <Case> Linux return-route reply' -ForEach @(
-        @{ Case = 'gateway'; Reply = '[{"dev":"thunderbolt0","gateway":"172.31.240.3"}]' }
-        @{ Case = 'via'; Reply = '[{"dev":"thunderbolt0","via":{"addr":"172.31.240.3"}}]' }
+        @{ Case = 'gateway'; Reply = '[{"dev":"thunderbolt0","gateway":"172.31.240.79"}]' }
+        @{ Case = 'via'; Reply = '[{"dev":"thunderbolt0","via":{"addr":"172.31.240.79"}}]' }
         @{ Case = 'non-USB4'; Reply = '[{"dev":"eth0"}]' }
         @{ Case = 'missing'; Reply = '[]' }
         @{ Case = 'duplicate'; Reply = '[{"dev":"thunderbolt0"},{"dev":"thunderbolt0"}]' }
@@ -624,16 +624,16 @@ public static class VigilProcessCustodyFixture {
     ) {
         Mock Invoke-TbNative { "hostname fixture-peer`nhostkeyalias fixture-peer`n" }
         Mock Invoke-TbSsh { $Reply }
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
         { Test-TbSshEndpoint -Profile $profile -RemoteInterface thunderbolt0 } | Should -Throw '*direct USB4 return route*'
     }
     # Protects the enrolled client and server identities of the negotiated SSH connection.
     # Detects trusting a correct route lookup when the live SSH session uses other addresses.
     # Needs a local POSIX sh and fake hostname/ip commands. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Test-TbSshEndpoint.
     It 'checks <Case> socket endpoints before querying the return route' -ForEach @(
-        @{ Case = 'enrolled'; Session = '172.31.240.1 49152 172.31.240.2 22'; Accepted = $true }
-        @{ Case = 'wrong client'; Session = '192.0.2.1 49152 172.31.240.2 22'; Accepted = $false }
-        @{ Case = 'wrong server'; Session = '172.31.240.1 49152 192.0.2.2 22'; Accepted = $false }
+        @{ Case = 'enrolled'; Session = '172.31.240.77 49152 172.31.240.78 22'; Accepted = $true }
+        @{ Case = 'wrong client'; Session = '192.0.2.1 49152 172.31.240.78 22'; Accepted = $false }
+        @{ Case = 'wrong server'; Session = '172.31.240.77 49152 192.0.2.2 22'; Accepted = $false }
         @{ Case = 'missing'; Session = ''; Accepted = $false }
     ) {
         $shell = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -643,12 +643,12 @@ public static class VigilProcessCustodyFixture {
             $script:directProof = $Script
             '[{"dev":"thunderbolt0"}]'
         }
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
         $null = Test-TbSshEndpoint -Profile $profile -RemoteInterface thunderbolt0
         $fixtureCommands = @'
-hostname() { printf '%s\n' millylaptop1; }
+hostname() { printf '%s\n' examplepeerb; }
 ip() {
-    [ "$*" = '-j -4 route get 172.31.240.1 from 172.31.240.2' ] || return 99
+    [ "$*" = '-j -4 route get 172.31.240.77 from 172.31.240.78' ] || return 99
     printf '%s\n' '[{"dev":"thunderbolt0"}]'
 }
 '@
@@ -684,39 +684,39 @@ ip() {
     }
     It 'rejects a source-bound route through LAN' {
         Mock Find-NetRoute { @([pscustomobject]@{ InterfaceIndex = 7 }) }
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
         { Assert-TbBenchmarkRoute -Profile $profile -Adapter $adapter } | Should -Throw '*does not use*'
     }
     It 'rejects missing local configured source address' {
         Mock Find-NetRoute {
-            [pscustomobject]@{ InterfaceIndex = 42; IPAddress = '172.31.240.1' }
-            [pscustomobject]@{ InterfaceIndex = 42; DestinationPrefix = '172.31.240.0/30'; NextHop = '0.0.0.0' }
+            [pscustomobject]@{ InterfaceIndex = 42; IPAddress = '172.31.240.77' }
+            [pscustomobject]@{ InterfaceIndex = 42; DestinationPrefix = '172.31.240.76/30'; NextHop = '0.0.0.0' }
         }
         Mock Get-NetIPAddress { @() }
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
         { Assert-TbBenchmarkRoute -Profile $profile -Adapter $adapter } | Should -Throw '*address is missing*'
     }
     # Protects: receiver traffic is admitted only on the selected USB4 link and source.
     # Detects: a same-index gateway, default route, stale source or ambiguous provider rows.
     # Needs: fake Windows route and address rows. Breadcrumb: Invoke-ThunderboltLinuxPeer.ps1::Assert-TbBenchmarkRoute.
     It 'requires an unambiguous source and on-link peer route for <Case>' -ForEach @(
-        @{ Case = 'connected subnet'; SelectedSource = '172.31.240.1'; Prefix = '172.31.240.0/30'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $true }
-        @{ Case = 'direct host route'; SelectedSource = '172.31.240.1'; Prefix = '172.31.240.2/32'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $true }
-        @{ Case = 'gateway on the same interface'; SelectedSource = '172.31.240.1'; Prefix = '172.31.240.2/32'; Hop = '172.31.240.2'; Extra = $false; State = 'Preferred'; Admit = $false }
-        @{ Case = 'unrelated default route'; SelectedSource = '172.31.240.1'; Prefix = '0.0.0.0/0'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $false }
-        @{ Case = 'different source'; SelectedSource = '172.31.240.2'; Prefix = '172.31.240.0/30'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $false }
-        @{ Case = 'ambiguous route rows'; SelectedSource = '172.31.240.1'; Prefix = '172.31.240.0/30'; Hop = '0.0.0.0'; Extra = $true; State = 'Preferred'; Admit = $false }
-        @{ Case = 'tentative local address'; SelectedSource = '172.31.240.1'; Prefix = '172.31.240.0/30'; Hop = '0.0.0.0'; Extra = $false; State = 'Tentative'; Admit = $false }
+        @{ Case = 'connected subnet'; SelectedSource = '172.31.240.77'; Prefix = '172.31.240.76/30'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $true }
+        @{ Case = 'direct host route'; SelectedSource = '172.31.240.77'; Prefix = '172.31.240.78/32'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $true }
+        @{ Case = 'gateway on the same interface'; SelectedSource = '172.31.240.77'; Prefix = '172.31.240.78/32'; Hop = '172.31.240.78'; Extra = $false; State = 'Preferred'; Admit = $false }
+        @{ Case = 'unrelated default route'; SelectedSource = '172.31.240.77'; Prefix = '0.0.0.0/0'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $false }
+        @{ Case = 'different source'; SelectedSource = '172.31.240.78'; Prefix = '172.31.240.76/30'; Hop = '0.0.0.0'; Extra = $false; State = 'Preferred'; Admit = $false }
+        @{ Case = 'ambiguous route rows'; SelectedSource = '172.31.240.77'; Prefix = '172.31.240.76/30'; Hop = '0.0.0.0'; Extra = $true; State = 'Preferred'; Admit = $false }
+        @{ Case = 'tentative local address'; SelectedSource = '172.31.240.77'; Prefix = '172.31.240.76/30'; Hop = '0.0.0.0'; Extra = $false; State = 'Tentative'; Admit = $false }
     ) {
         $rows = @(
             [pscustomobject]@{ InterfaceIndex = 42; IPAddress = $SelectedSource }
             [pscustomobject]@{ InterfaceIndex = 42; DestinationPrefix = $Prefix; NextHop = $Hop }
         )
         if ($Extra) { $rows += $rows[1] }
-        $live = [pscustomobject]@{ InterfaceIndex = 42; IPAddress = '172.31.240.1'; PrefixLength = 30; AddressState = $State }
+        $live = [pscustomobject]@{ InterfaceIndex = 42; IPAddress = '172.31.240.77'; PrefixLength = 30; AddressState = $State }
         Mock Find-NetRoute { $rows }
         Mock Get-NetIPAddress { $live }
-        $profile = Get-TbProfile -Path $profilePath -Name millylaptop1
+        $profile = Get-TbProfile -Path $profilePath -Name examplepeerb
         if ($Admit) {
             { Assert-TbBenchmarkRoute -Profile $profile -Adapter $adapter } | Should -Not -Throw
         } else {

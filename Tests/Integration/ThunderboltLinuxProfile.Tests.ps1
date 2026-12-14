@@ -6,7 +6,7 @@ BeforeAll {
     if (-not $IsLinux -and -not $env:PCAI_TB_TEST_SSH_ALIAS) { throw 'Set PCAI_TB_TEST_SSH_ALIAS for this explicit Linux-runtime fixture suite.' }
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
     . (Join-Path $repoRoot 'Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1')
-    $profile = @{ expectedHostname = 'fixture-peer'; peerAddress = '172.31.240.2'; mtuBytes = 1500 }
+    $profile = @{ expectedHostname = 'fixture-peer'; peerAddress = '172.31.240.78'; mtuBytes = 1500 }
     $generated = New-TbLinuxConfigureScript -Profile $profile -Name fixture-peer -Interface thunderbolt0
     function Invoke-ProfileFixture([string]$Scenario) {
         $fixture = @'
@@ -35,11 +35,11 @@ nmcli() {
                     other-active) printf '22222222-2222-2222-2222-222222222222\n';;
                     *) printf '%s\n' '--';;
                 esac;;
-            IP4.ADDRESS) if [ "$scenario" != live-v4 ]; then printf '172.31.240.2/30\n'; fi;;
+            IP4.ADDRESS) if [ "$scenario" != live-v4 ]; then printf '172.31.240.78/30\n'; fi;;
             IP6.ADDRESS) if [ "$scenario" != live-v6 ]; then printf 'fe80::2/64\n'; fi;;
-            IP4.GATEWAY) if [ "$scenario" = live-v4-gateway ]; then printf '172.31.240.1\n'; else printf '%s\n' '--'; fi;;
+            IP4.GATEWAY) if [ "$scenario" = live-v4-gateway ]; then printf '172.31.240.77\n'; else printf '%s\n' '--'; fi;;
             IP6.GATEWAY) if [ "$scenario" = live-gateway ]; then printf 'fe80::1\n'; else printf '%s\n' '--'; fi;;
-            IP4.DNS) if [ "$scenario" = live-v4-dns ]; then printf '172.31.240.1\n'; fi;;
+            IP4.DNS) if [ "$scenario" = live-v4-dns ]; then printf '172.31.240.77\n'; fi;;
             IP6.DNS) if [ "$scenario" = live-v6-dns ]; then printf 'fe80::1\n'; fi;;
             *) return 99;;
         esac
@@ -55,15 +55,15 @@ nmcli() {
             ipv6.never-default) if [ "$scenario" = ipv6-default ]; then printf 'no\n'; else printf 'yes\n'; fi;;
             802-3-ethernet.mtu) if [ "$scenario" = stored-mtu ]; then printf '1400\n'; else printf '1500\n'; fi;;
             ipv4.method) printf 'manual\n';;
-            ipv4.addresses) printf '172.31.240.2/30\n';;
+            ipv4.addresses) printf '172.31.240.78/30\n';;
             ipv6.method) case "$scenario" in ipv6) printf 'auto\n';; legacy) printf 'disabled\n';; *) printf 'link-local\n';; esac;;
             ipv6.addr-gen-mode) if [ "$scenario" = stored-iid ]; then printf 'stable-privacy\n'; else printf 'eui64\n'; fi;;
             ipv6.token) if [ "$scenario" = ipv6-token ]; then printf '::1234\n'; fi;;
             ipv6.addresses) if [ "$scenario" = ipv6-address ]; then printf 'fd00::2/64\n'; fi;;
-            ipv4.routes) if [ "$scenario" = routes ]; then printf '10.0.0.0/8 172.31.240.1\n'; fi;;
+            ipv4.routes) if [ "$scenario" = routes ]; then printf '10.0.0.0/8 172.31.240.77\n'; fi;;
             ipv6.gateway) if [ "$scenario" = ipv6-gateway ]; then printf 'fe80::1\n'; fi;;
             ipv6.dns) if [ "$scenario" = ipv6-dns ]; then printf 'fd00::53\n'; fi;;
-            ipv6.routes) if [ "$scenario" = ipv6-route ]; then printf 'fd00::/64 fe80::1\n'; fi;;
+            ipv6.routes) if [ "$scenario" = ipv6-route ]; then printf 'fd00:db8:1::2/64 fe80::1\n'; fi;;
             ipv4.gateway|ipv4.dns) :;;
             *) return 99;;
         esac
@@ -205,7 +205,7 @@ Describe 'Generated Linux profile logic executed by Bash' {
         $r = Invoke-ProfileFixture new
         $r.exitCode | Should -Be 0
         $r.events.Count | Should -Be 3
-        $r.events[0] | Should -Be 'connection add type ethernet ifname thunderbolt0 con-name pcai-tb-fixture-peer ipv4.method manual ipv4.addresses 172.31.240.2/30 ipv4.never-default yes ipv4.ignore-auto-routes yes ipv4.ignore-auto-dns yes ipv6.method link-local ipv6.addr-gen-mode eui64 ipv6.never-default yes connection.autoconnect yes'
+        $r.events[0] | Should -Be 'connection add type ethernet ifname thunderbolt0 con-name pcai-tb-fixture-peer ipv4.method manual ipv4.addresses 172.31.240.78/30 ipv4.never-default yes ipv4.ignore-auto-routes yes ipv4.ignore-auto-dns yes ipv6.method link-local ipv6.addr-gen-mode eui64 ipv6.never-default yes connection.autoconnect yes'
         $r.events[2] | Should -Be 'connection up id pcai-tb-fixture-peer ifname thunderbolt0'
     }
 }

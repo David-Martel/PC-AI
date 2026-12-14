@@ -1,11 +1,13 @@
 # tcp-listener-server.ps1
-# Run this on the SERVER (10.10.20.214) to enable fallback remote command execution
+# Run this on the SERVER (192.0.2.14) to enable fallback remote command execution
 
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'Purpose-built remote command listener: executes an arbitrary command line received over the IP-allowlisted socket; there is no fixed command+args to refactor to the call operator.')]
 param(
     [int]$Port = 9999,
-    [string[]]$AllowedIPs = @("10.10.15.150", "10.10.20.199")
+    [string[]]$AllowedIPs = @($env:PCAI_ALLOWED_CLIENTS -split '[,;\s]+' | Where-Object { $_ })
 )
+
+if (-not $AllowedIPs) { throw 'Pass -AllowedIPs or set PCAI_ALLOWED_CLIENTS (comma-separated client addresses; kept in local configuration, not in this repository).' }
 
 Write-Host "=== TCP Command Listener ===" -ForegroundColor Cyan
 Write-Host "Listening on port $Port" -ForegroundColor Yellow

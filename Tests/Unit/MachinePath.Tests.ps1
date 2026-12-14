@@ -209,6 +209,15 @@ Describe 'Get-MachineBuildJobCap' {
         Get-MachineBuildJobCap -HostName 'x' -ProfileDirectories @((Join-Path $TestDrive 'missing')) | Should -Be 8
     }
 
+    # Protects: Gen9 native builds from consuming all interactive workstation headroom.
+    # Detects: missing or ineffective Gen9 profile, or a profile applied to an unrelated host.
+    # Needs: the checked-in profiles and MachinePath.psm1. The synchronizer consumes this selector.
+    It 'caps Gen9 native builds with the profiles used by machine synchronization' {
+        $profiles = Join-Path $PSScriptRoot '../../Config/machine-profiles'
+        Get-MachineBuildJobCap -HostName 'DTM-P1GEN9' -ProfileDirectories @($profiles) | Should -Be 2
+        Get-MachineBuildJobCap -HostName 'unprofiled-test-host' -ProfileDirectories @($profiles) | Should -Be 8
+    }
+
     # Protects: host-specific build caps in service and agent processes.
     # Detects: a missing process variable silently applying the default job count.
     # Needs: a temporary machine profile and a Windows PowerShell 7 process.

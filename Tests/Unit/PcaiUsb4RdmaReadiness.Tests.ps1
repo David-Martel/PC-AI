@@ -14,7 +14,7 @@ BeforeAll {
         PnPDeviceID = 'USB4\VEN_1D6B&DEV_00000004&PROT_USB4NET\1'
     }
     $script:address = [pscustomobject]@{
-        IPAddress = '172.31.255.21'
+        IPAddress = '172.31.240.69'
         InterfaceIndex = 28
         PrefixLength = 30
         PrefixOrigin = 'Manual'
@@ -23,7 +23,7 @@ BeforeAll {
     $script:route = [pscustomobject]@{
         InterfaceIndex = 28
         NextHop = '0.0.0.0'
-        DestinationPrefix = '172.31.255.20/30'
+        DestinationPrefix = '172.31.240.68/30'
     }
 }
 
@@ -32,10 +32,10 @@ Describe 'USB4 NetworkDirect preview preflight' -Tag 'Unit', 'Portable' {
     # Detects: choosing the wrong edge address on the second link of a chain.
     # Needs: Windows or Linux pwsh and the planner fixture. Breadcrumb: Get-PcaiUsb4RdmaReadiness.ps1::Get-PcaiUsb4RdmaDirectPair.
     It 'extracts the distinct source and destination of the direct /30 edge' {
-        $pair.SourceAddress | Should -Be '172.31.255.21'
-        $pair.PeerAddress | Should -Be '172.31.255.22'
+        $pair.SourceAddress | Should -Be '172.31.240.69'
+        $pair.PeerAddress | Should -Be '172.31.240.70'
         $pair.InterfaceIndex | Should -Be 28
-        $pair.Subnet | Should -Be '172.31.255.20/30'
+        $pair.Subnet | Should -Be '172.31.240.68/30'
     }
 
     # Protects: UTC custody survives JSON deserialization on non-UTC Windows hosts.

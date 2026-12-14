@@ -50,6 +50,24 @@ post-repair sync-health window.
 - `unifi_api`: UDM Windows and on-boot helper scripts required by the migrated
   UDM drive-stack task.
 
+## Local address configuration
+
+Real host addresses are not kept in this repository, so the scripts below take
+them from a parameter first, then an environment variable, and stop with a
+message naming the variable when neither is set. Set the variable in a user
+profile or a scheduled-task environment, not in the repository.
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `PCAI_UDM_HOST` | every `unifi_api` script (`-Target`, `-TargetHost`, `-UdmHost`, `-HostName`, `-Targets`) | address or SSH alias of the UDM; the `root@` prefix is added where a script wants it |
+| `PCAI_USB4_LOCAL_ADDRESS` | `Initialize-ThunderboltLink.ps1`, `Invoke-ThunderboltRcloneMount.ps1` (`-SourceAddress`) | this host's address on the USB4 link |
+| `PCAI_USB4_PEER_ADDRESS` | `Bootstrap-ThunderboltPeerRemote.ps1`, `Invoke-ThunderboltRcloneMount.ps1` (`-PeerAddress`), the suggested peer in `Initialize-ThunderboltLink.ps1` | the peer's address on the USB4 link |
+| `PCAI_REMOTE_SERVER` | `HomeRootArchive` remote-command scripts (`-Server`) | the remote server address |
+| `PCAI_ALLOWED_CLIENTS`, `PCAI_WINRM_CLIENTS` | `tcp-listener-server.ps1`, `setup-server-winrm.ps1` | comma-separated client addresses or ranges to allow |
+
+The peer registry has its own lookup order; see
+[the registry location](Networking/README.md) for `PCAI_TB_REGISTRY`.
+
 ## Bitwarden session reuse
 
 Every `bw unlock` mints a new session key and invalidates the previous one, so only the `\BW-Auto-Unlock` task should mint

@@ -274,9 +274,15 @@ Validation note:
 - [ ] Stop dot-sourcing the full public/private tree on every import.
 - [ ] Add import-phase timing hooks so cold-start regressions are easier to pin
   down.
-- [ ] Repair `Invoke-RustProfile.ps1` crate names, absolute output paths,
+- [x] Repair `Invoke-RustProfile.ps1` crate names, absolute output paths,
   `RUSTC_WRAPPER` restoration and failed-command propagation before treating
-  its fallback timing or memory deltas as acceptance evidence.
+  its fallback timing or memory deltas as acceptance evidence. Done 2026-12-14:
+  crate map now matches the Cargo manifests (`pcai_core_lib`, `pcai-perf`,
+  `pcai-tb`, `pcai_http_guard` added), the caller's wrapper is saved and
+  restored, cargo and profiled-binary exit codes propagate, and the Bench
+  fallback no longer crashes on an empty bench list under strict mode.
+  `Tests/Unit/Invoke-RustProfile.Tests.ps1`: 14 of 23 fail on the old script,
+  23 of 23 pass now.
 
 #### Stage 2.5: Benchmark Integrity And Memory Tracking
 

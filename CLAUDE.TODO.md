@@ -117,7 +117,9 @@ Priority (no training required):
 - [x] FunctionGemma: to_vec1 replaces to_scalar
 - [x] FunctionGemma: ring buffer KV cache (uses Tensor::cat at model.rs:669) — done: 1c2fa4b1 added `PreAllocKvCache` (`Deploy/rust-functiongemma-core/src/model.rs:1217`), which the runtime uses by default (`Deploy/rust-functiongemma-runtime/src/inference.rs:257-260`) (verified 2026-12-14)
 - [x] FunctionGemma: GPU Gumbel sampling (uses CPU to_scalar at model.rs:1130) — obsolete 2026-12-14: the router decodes greedily with on-device argmax (`Deploy/rust-functiongemma-core/src/model.rs:1480`); Gumbel sampling only matters for multinomial sampling
-- [ ] FunctionGemma: remove unused streaming/block_len fields
+- [x] FunctionGemma: remove unused streaming/block_len fields (2026-12-14: the last copies,
+      `router_kv_cache_streaming`/`router_kv_cache_block_len` in `RuntimeConfig` and both shipped
+      `Config/pcai-functiongemma*.json`, are gone; `shipped_configs_have_no_unknown_runtime_keys` guards re-entry)
 - [x] pcai-inference: propagate any applicable optimizations — obsolete 2026-12-14: pcai-inference delegates KV cache and sampling to its llama.cpp and mistral.rs backends, so these candle optimizations do not apply
 
 ### Understanding Pipeline — COMPLETE

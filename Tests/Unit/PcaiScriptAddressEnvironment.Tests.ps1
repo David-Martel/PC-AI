@@ -29,9 +29,10 @@ BeforeDiscovery {
         @{ Script = 'Tools/SystemScripts/HomeRootArchive/test-connection-methods.ps1'; Param = 'Server'; Var = 'PCAI_REMOTE_SERVER'; Windows = $false }
         @{ Script = 'Tools/SystemScripts/HomeRootArchive/tcp-listener-server.ps1'; Param = 'AllowedIPs'; Var = 'PCAI_ALLOWED_CLIENTS'; Windows = $false }
         @{ Script = 'Tools/SystemScripts/HomeRootArchive/setup-server-winrm.ps1'; Param = 'ClientIPs'; Var = 'PCAI_WINRM_CLIENTS'; Windows = $false }
+        @{ Script = 'Tools/SystemScripts/unifi_api/scripts/windows/Fix-IPv6-PrefixPolicy.ps1'; Param = 'GuaPrefix'; Var = 'PCAI_GUA_PREFIX'; Windows = $false }
     )
     # The rclone gate refuses a non-Windows host before it looks at the addresses, so its runtime case is Windows only.
-    $script:RuntimeCases = @($script:Contract | Where-Object { $_.Param -in 'Target', 'TargetHost', 'UdmHost', 'HostName', 'Targets', 'IPv4Address', 'Server', 'AllowedIPs', 'ClientIPs' } |
+    $script:RuntimeCases = @($script:Contract | Where-Object { $_.Param -in 'Target', 'TargetHost', 'UdmHost', 'HostName', 'Targets', 'IPv4Address', 'Server', 'AllowedIPs', 'ClientIPs', 'GuaPrefix' } |
             Sort-Object { $_.Script } -Unique)
     $script:HelpCases = @(
         @{ Script = 'Tools/SystemScripts/unifi_api/scripts/windows/Register-UDMDriveStartupTask.ps1' }
@@ -50,7 +51,7 @@ BeforeAll {
     }
     function Invoke-ScriptWithoutVariable {
         param([string]$Script, [string[]]$Arguments = @())
-        $names = 'PCAI_UDM_HOST', 'PCAI_USB4_LOCAL_ADDRESS', 'PCAI_USB4_PEER_ADDRESS', 'PCAI_REMOTE_SERVER', 'PCAI_ALLOWED_CLIENTS', 'PCAI_WINRM_CLIENTS'
+        $names = 'PCAI_UDM_HOST', 'PCAI_USB4_LOCAL_ADDRESS', 'PCAI_USB4_PEER_ADDRESS', 'PCAI_REMOTE_SERVER', 'PCAI_ALLOWED_CLIENTS', 'PCAI_WINRM_CLIENTS', 'PCAI_GUA_PREFIX'
         $saved = @{}
         foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
         try {
@@ -83,7 +84,9 @@ Describe 'Scripts stop and name the variable when no address is given' -Tag 'Uni
     # after code with side effects. Needs: a child pwsh with the variables unset; every script throws before touching anything.
     # Breadcrumb: the guard line right after each param block.
     It '<Script> exits non-zero and names its variable' -ForEach @($script:RuntimeCases) {
-        if ($Script -like '*setup-server-winrm.ps1' -and -not $script:CanRunElevatedOnlyScripts) {
+        # Fix-IPv6-PrefixPolicy.ps1 checks for an elevated Windows session before it reaches the prefix guard.
+        $elevatedWindowsOnly = $Script -like '*Fix-IPv6-PrefixPolicy.ps1' -and -not ($IsWindows -and $script:CanRunElevatedOnlyScripts)
+        if (($Script -like '*setup-server-winrm.ps1' -and -not $script:CanRunElevatedOnlyScripts) -or $elevatedWindowsOnly) {
             Set-ItResult -Skipped -Because 'the script requires an elevated session on Windows'
             return
         }

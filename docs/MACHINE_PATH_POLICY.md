@@ -115,7 +115,9 @@ broadcasts `WM_SETTINGCHANGE` for running Explorer-launched shells.
   7. Every move is preceded by the backup and the before/after resolution baseline with a failing exit when a command stops resolving.
 
 * **Module publication and PSModulePath rewriting** are not in the tracked `Sync-MachineEnvironment.ps1`. The copy installed under
-  `~/.machine` still performs them. They are a separate concern (replacement validation including `RootModule` payloads and
+  `~/.machine` used to perform them; on dtm-p1gen9 it has been identical to the tracked script since 2026-12-01 (checked
+  2026-12-14), so nothing publishes modules automatically there. Run `Tools/Install-PcaiDevModules.ps1` or
+  `Tools/Sync-PowerShellModuleRelease.ps1` by hand when modules change. They are a separate concern (replacement validation including `RootModule` payloads and
   syntax, linked installs, preserving installed `Config` overrides as `Tools/Install-PcaiDevModules.ps1` does, and keeping OneDrive
   discoverable until a migration succeeds) and get their own change instead of growing this one.
 * The stray `~\.cargo` and `~\.rustup` homes keep being written by a context that lacks `CARGO_HOME`/`RUSTUP_HOME`. Codex's

@@ -160,6 +160,32 @@ cover absence, identity mismatch, unknown identity and admitted matching identit
 The [runtime test review register](tests/runtime-review.json) records the exact
 source reviewed. These controls do not qualify physical unplug, reboot or sleep.
 
+On Windows, [adapter configuration](src/configure.rs) writes both `store=active`
+and `store=persistent` when applying or rolling back interface MTU and interface
+metric so the live `ActiveStore` stays consistent with `PersistentStore`. Both
+MTU and interface metric track symmetric IPv4 and IPv6 preimages: a partial
+apply (one address family or one store succeeding while the other fails) rolls
+back the mutated family, and a later registration failure restores each family's
+distinct preimage in reverse order. Windows IPv4 assignment derives the
+dotted-decimal mask from the prefix length (`prefix_len_to_netmask`). Before
+planning `PeerIPv6ULARoute128`, `register` reads the interface's installed `/128`
+IPv6 routes with metric and on-link status (`installed_ipv6_host_route_entries`).
+A pre-existing peer host route reports `AlreadyInDesiredState=true` and skips
+mutation only when it is already on-link with the requested metric and no
+lower-metric, equal-metric non-on-link or unknown-metric route competes with it.
+Rollback acts on the exact route identity this invocation created or changed,
+never on a prefix: on Windows it deletes only the on-link `::` next-hop entry
+that was added (`netsh interface ipv6 delete route <prefix> <idx> ::`), or
+restores the prior metric of a pre-existing on-link entry updated in place; on
+Linux it deletes only the exact `(prefix, dev, metric)` entry
+(`ip -6 route del <prefix> dev <alias> metric <m>`). A Linux route is recorded
+as created only when the table was readable and every existing entry for the
+prefix has a known metric different from the requested one; an unreadable table
+or an entry with an omitted or unparsed metric is unknown, never absent, so
+rollback cannot remove a pre-existing route.
+If a Windows route apply fails both `add route` and fallback `set route`, both
+errors are preserved in the action report.
+
 `src/switch.rs` tests fail-closed evaluation for:
 - Exact Linux custody `ifalias` equality (`ms01-switch:<owner>` and `ms01-usb4:<owner>`), rejecting prefix collisions (`ms01-switch:<owner>-extra`), wrong `phase`, missing displaced interfaces, or mismatched veth peer `ifindex`/`link_index`.
 - Shared `flock(LOCK_SH | LOCK_NB)` acquisition and root-owned non-symlink directory/file mode verification before reading `/var/lib/ms01-network-switch/current.json` and `/var/lib/ms01-network-switch/<interface>/current.json`.

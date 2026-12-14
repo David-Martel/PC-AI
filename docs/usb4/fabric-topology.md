@@ -20,8 +20,13 @@ uv run --no-project python Tests/Portable/test_usb4_fabric_cli.py --exe PATH_TO_
 ```
 
 The [Windows collector](../../Tools/SystemScripts/Networking/Get-Usb4FabricObservation.ps1)
-queries current adapters and present PnP ancestry. It retains interface GUID, MAC,
-USB4NET instance, root router, local index, addresses and neighbor-cache records.
+queries Windows CIM directly over one shared `CimCmdlets\New-CimSession` with a
+5-second `CimOperationOptions` timeout (`MSFT_NetAdapter` with `IncludeHidden`,
+`Win32_PnPEntity` where `Present=TRUE`, `Win32_PnPEntity.GetDeviceProperties` for
+`DEVPKEY_Device_Parent`, `MSFT_NetIPAddress` with `Store=1`, and `MSFT_NetNeighbor`).
+It retains interface GUID, MAC, USB4NET instance, root router, local index,
+addresses and neighbor-cache records without importing slow CDXML modules
+(`NetAdapter`, `PnpDevice`, `NetTCPIP`).
 Phantom registry entries and display names do not select devices. A missing root
 stays unknown. Provider errors fail collection rather than reporting an empty
 successful inventory. Help and DryRun invoke no hardware provider or child.
@@ -35,9 +40,11 @@ multicast, zero-MAC and failed-probe rows are dropped; the raw neighbor cache is
 bounded separately at 4096 rows. Windows keeps a Permanent row for every joined
 multicast group, so a hub-attached link on dtm-p1gen9 held 65 raw rows and two
 usable ones (2026-11-21); bounding before filtering refused every live host. The
-default child deadline is 30 seconds (maximum 120): the present-device inventory
-took 9.5 s on dtm-p1gen9, 10.8 s on dtm-p1gen7 and 14.1 s on dtm-super-nuc, so
-the former 10-second default failed on two of three hosts.
+default child deadline remains 30 seconds (maximum 120) as safety headroom: the
+former CDXML-based present-device inventory took 9.5 s on dtm-p1gen9, 10.8 s on
+dtm-p1gen7, 14.1 s on dtm-super-nuc and hit the 30-second deadline on
+dtm-carbon-two; direct CIM queries cut cold end-to-end collection on dtm-p1gen9
+from 4.9 s to ~1.4 s (~0.45 s inside the CIM session).
 
 Collect a second host through an existing independently trusted management
 channel. Export each returned object as JSON only to an explicitly chosen private
@@ -103,7 +110,9 @@ binary's bounded input, no-write planning, Apply refusal and disconnected-edge
 differences. Native planner fixtures cover alias changes, replacement devices,
 freshness, local link-local scope and parallel APIPA segments. The
 [collector controls](../../Tests/Portable/Test-Usb4FabricObservation.ps1) separate
-provider failures, absent devices and unknown roots. These are software controls;
+provider failures, absent devices and unknown roots, and assert via AST checks
+that the collector avoids CDXML networking/PnP cmdlets and disposes its CIM
+session. These are software controls;
 physical unplug, sleep, reboot and newly started application sessions require
 their own machine evidence. Nominal Windows link speed is not measured throughput.
 

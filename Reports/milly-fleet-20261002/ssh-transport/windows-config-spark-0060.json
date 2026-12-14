@@ -2,7 +2,7 @@
   "host": "spark-0060",
   "effective": [
     "user damartel",
-    "hostname 10.60.4.2",
+    "hostname 192.0.2.8",
     "port 22",
     "batchmode no",
     "compression no",

@@ -54,77 +54,228 @@ if (-not $Collect) {
 }
 
 function Get-Usb4FabricHost {
-    <# .SYNOPSIS
+    <#
+    .SYNOPSIS
     Read one host's present USB4 identities without probing or changing networking.
     #>
-    param([ValidateSet('local', 'management-ssh')][string]$ObservationSource = 'local')
-$interfaces = @()
-$candidates = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object {
-    ([string]$_.PnPDeviceID).StartsWith('USB4\', [StringComparison]::OrdinalIgnoreCase) -and
-    ([string]$_.PnPDeviceID).IndexOf('PROT_USB4NET', [StringComparison]::OrdinalIgnoreCase) -ge 0
-})
-if ($candidates.Count -gt 64) { throw 'USB4 inventory exceeds the 64-interface bound.' }
-$presentIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-if ($candidates.Count -gt 0) {
-    # Provider failure must not masquerade as a successful empty/undocked report.
-    $presentDevices = @(Get-PnpDevice -PresentOnly -ErrorAction Stop)
-    if ($presentDevices.Count -gt 16384) { throw 'Present-device inventory exceeds its bound.' }
-    foreach ($device in $presentDevices) { [void]$presentIds.Add([string]$device.InstanceId) }
-}
-foreach ($adapter in $candidates) {
-    $pnp = [string]$adapter.PnPDeviceID
-    if (-not $presentIds.Contains($pnp)) { continue }
-    $ancestry = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $cursor = $pnp; $root = $null
-    for ($depth = 0; $cursor -and $depth -lt 16; $depth++) {
-        if (-not $ancestry.Add($cursor)) { throw 'USB4 PnP ancestry contains a cycle.' }
-        if ($cursor.StartsWith('USB4\ROOT_DEVICE_ROUTER', [StringComparison]::OrdinalIgnoreCase)) {
-            if ($presentIds.Contains($cursor)) { $root = $cursor }
-            break
+    [CmdletBinding()]
+    [OutputType([Collections.Specialized.OrderedDictionary])]
+    param(
+        [ValidateSet('local', 'management-ssh')][string]$ObservationSource = 'local',
+        [hashtable]$Provider
+    )
+
+    function Format-Usb4MacAddress {
+        param([Parameter(Mandatory)]$Adapter)
+        $raw = $null
+        if ($null -ne $Adapter.PSObject.Properties['NetworkAddresses']) {
+            foreach ($entry in @($Adapter.NetworkAddresses)) {
+                $candidateText = [string]$entry
+                if (-not [string]::IsNullOrWhiteSpace($candidateText)) {
+                    $raw = $candidateText.Trim()
+                    break
+                }
+            }
         }
-        $cursor = [string](Get-PnpDeviceProperty -InstanceId $cursor -KeyName DEVPKEY_Device_Parent -ErrorAction Stop).Data
+        if ([string]::IsNullOrWhiteSpace($raw) -and $null -ne $Adapter.PSObject.Properties['PermanentAddress']) {
+            $permanent = [string]$Adapter.PermanentAddress
+            if (-not [string]::IsNullOrWhiteSpace($permanent)) {
+                $raw = $permanent.Trim()
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($raw)) { return '' }
+        $compact = $raw.Replace('-', '').Replace(':', '').ToUpperInvariant()
+        if ($compact -match '^[0-9A-F]{12}$') {
+            return ($compact -replace '(.{2})(?!$)', '$1-')
+        }
+        return $raw.ToUpperInvariant()
     }
-    $index = [int]$adapter.ifIndex
+
+    $ownsProvider = $null -eq $Provider
+    $session = $null
+    $queryOptions = $null
+    $adapterOptions = $null
     try {
-        $addresses = @(Get-NetIPAddress -InterfaceIndex $index -PolicyStore ActiveStore -ErrorAction Stop |
-            Where-Object { [string]$_.AddressState -eq 'Preferred' } | ForEach-Object { [string]$_.IPAddress })
+        if ($ownsProvider) {
+            # Use one shared CIM session and 5-second operation options instead of slow
+            # CDXML module imports (NetAdapter, PnpDevice, NetTCPIP).
+            $session = CimCmdlets\New-CimSession -ErrorAction Stop
+            $operationTimeout = [TimeSpan]::FromSeconds(5)
+            $queryOptions = [Microsoft.Management.Infrastructure.Options.CimOperationOptions]::new()
+            $queryOptions.Timeout = $operationTimeout
+            $adapterOptions = [Microsoft.Management.Infrastructure.Options.CimOperationOptions]::new()
+            $adapterOptions.Timeout = $operationTimeout
+            $adapterOptions.SetCustomOption('IncludeHidden', $true, $false)
+
+            $Provider = @{
+                GetAdapters = {
+                    $session.EnumerateInstances('root/StandardCimv2', 'MSFT_NetAdapter', $adapterOptions)
+                }
+                GetPresentPnpDevices = {
+                    $session.QueryInstances(
+                        'root/cimv2',
+                        'WQL',
+                        'SELECT DeviceID FROM Win32_PnPEntity WHERE Present=TRUE',
+                        $queryOptions
+                    )
+                }
+                GetPnpDeviceParent = {
+                    param([string]$DeviceId)
+                    $entity = $null
+                    $methodParams = $null
+                    $methodResult = $null
+                    try {
+                        $entity = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_PnPEntity', 'root/cimv2')
+                        $entity.CimInstanceProperties.Add(
+                            [Microsoft.Management.Infrastructure.CimProperty]::Create(
+                                'DeviceID',
+                                $DeviceId,
+                                [Microsoft.Management.Infrastructure.CimType]::String,
+                                [Microsoft.Management.Infrastructure.CimFlags]::Key
+                            )
+                        )
+                        $methodParams = [Microsoft.Management.Infrastructure.CimMethodParametersCollection]::new()
+                        $methodParams.Add(
+                            [Microsoft.Management.Infrastructure.CimMethodParameter]::Create(
+                                'devicePropertyKeys',
+                                [string[]]@('DEVPKEY_Device_Parent'),
+                                [Microsoft.Management.Infrastructure.CimType]::StringArray,
+                                [Microsoft.Management.Infrastructure.CimFlags]::In
+                            )
+                        )
+                        $methodResult = $session.InvokeMethod(
+                            'root/cimv2',
+                            $entity,
+                            'GetDeviceProperties',
+                            $methodParams,
+                            $queryOptions
+                        )
+                        if ($null -eq $methodResult -or $null -eq $methodResult.ReturnValue -or
+                            [uint32]$methodResult.ReturnValue.Value -ne 0) {
+                            throw "Win32_PnPEntity.GetDeviceProperties failed for '$DeviceId'."
+                        }
+                        $deviceProps = @($methodResult.OutParameters['deviceProperties'].Value)
+                        if ($deviceProps.Count -eq 0 -or $null -eq $deviceProps[0]) { return $null }
+                        $dataProp = $deviceProps[0].CimInstanceProperties['Data']
+                        if ($null -eq $dataProp -or $null -eq $dataProp.Value) { return $null }
+                        [string]$dataProp.Value
+                    }
+                    finally {
+                        if ($null -ne $methodResult) { $methodResult.Dispose() }
+                        if ($null -ne $methodParams) { $methodParams.Dispose() }
+                        if ($null -ne $entity) { $entity.Dispose() }
+                    }
+                }
+                GetIpAddresses = {
+                    param([int]$InterfaceIndex)
+                    $session.QueryInstances(
+                        'root/StandardCimv2',
+                        'WQL',
+                        "SELECT IPAddress, AddressState FROM MSFT_NetIPAddress WHERE InterfaceIndex=$InterfaceIndex AND Store=1",
+                        $queryOptions
+                    )
+                }
+                GetNeighbors = {
+                    param([int]$InterfaceIndex)
+                    $session.QueryInstances(
+                        'root/StandardCimv2',
+                        'WQL',
+                        "SELECT IPAddress, LinkLayerAddress, State, AddressFamily FROM MSFT_NetNeighbor WHERE InterfaceIndex=$InterfaceIndex",
+                        $queryOptions
+                    )
+                }
+            }
+        }
+
+        $interfaces = [Collections.Generic.List[object]]::new()
+        $candidates = @(& $Provider.GetAdapters | Where-Object {
+            $pnpId = [string]$_.PnPDeviceID
+            $pnpId.StartsWith('USB4\', [StringComparison]::OrdinalIgnoreCase) -and
+            $pnpId.IndexOf('PROT_USB4NET', [StringComparison]::OrdinalIgnoreCase) -ge 0
+        })
+        if ($candidates.Count -gt 64) { throw 'USB4 inventory exceeds the 64-interface bound.' }
+
+        $presentIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($candidates.Count -gt 0) {
+            # Provider failure must not masquerade as a successful empty/undocked report.
+            $presentDevices = @(& $Provider.GetPresentPnpDevices)
+            if ($presentDevices.Count -gt 16384) { throw 'Present-device inventory exceeds its bound.' }
+            foreach ($device in $presentDevices) {
+                $deviceId = [string]$device.DeviceID
+                if (-not [string]::IsNullOrEmpty($deviceId)) {
+                    [void]$presentIds.Add($deviceId)
+                }
+            }
+        }
+
+        foreach ($adapter in $candidates) {
+            $pnp = [string]$adapter.PnPDeviceID
+            if (-not $presentIds.Contains($pnp)) { continue }
+
+            $ancestry = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $cursor = $pnp
+            $root = $null
+            for ($depth = 0; $cursor -and $depth -lt 16; $depth++) {
+                if (-not $ancestry.Add($cursor)) { throw 'USB4 PnP ancestry contains a cycle.' }
+                if ($cursor.StartsWith('USB4\ROOT_DEVICE_ROUTER', [StringComparison]::OrdinalIgnoreCase)) {
+                    if ($presentIds.Contains($cursor)) { $root = $cursor }
+                    break
+                }
+                $cursor = [string](& $Provider.GetPnpDeviceParent $cursor)
+            }
+
+            $index = [int]$adapter.InterfaceIndex
+            # CIM QueryInstances returns an empty sequence for addressless or neighborless
+            # adapters, while real provider/session failures propagate directly.
+            $addresses = @(& $Provider.GetIpAddresses $index |
+                Where-Object { [int]$_.AddressState -eq 4 } |
+                ForEach-Object { [string]$_.IPAddress })
+            $rawNeighbors = @(& $Provider.GetNeighbors $index)
+
+            # Windows keeps a Permanent entry for every joined multicast group and an Unreachable
+            # entry for every failed probe on the interface: a real USB4 link held 65 raw rows and
+            # 2 usable ones (dtm-p1gen9, 2026-11-21). Bound the raw provider result generously,
+            # then apply the 64-row contract to the unicast evidence the planner actually receives.
+            if ($rawNeighbors.Count -gt 4096) { throw 'USB4 raw neighbor-cache inventory exceeds its bound.' }
+            $neighbors = @($rawNeighbors | Where-Object {
+                $macText = ([string]$_.LinkLayerAddress).Replace('-', '').Replace(':', '')
+                [int]$_.State -in @(2, 3, 4, 5, 6) -and
+                $macText -match '^[0-9a-fA-F]{12}$' -and $macText -ne '000000000000' -and
+                (([Convert]::ToInt32($macText.Substring(0, 2), 16) -band 1) -eq 0)
+            })
+            if ($neighbors.Count -gt 64 -or $addresses.Count -gt 64) { throw 'USB4 address/neighbor inventory exceeds its bound.' }
+
+            $interfaces.Add([ordered]@{
+                interface_guid = ([guid]$adapter.InterfaceGuid).ToString()
+                mac = (Format-Usb4MacAddress -Adapter $adapter)
+                pnp_instance_id = $pnp
+                root_router_id = $root
+                interface_index = $index
+                interface_alias = [string]$adapter.Name
+                up = ([int]$adapter.InterfaceOperationalStatus -eq 1 -and [int]$adapter.InterfaceAdminStatus -eq 1)
+                addresses = $addresses
+                neighbors = @($neighbors | ForEach-Object { [ordered]@{ address = [string]$_.IPAddress; mac = [string]$_.LinkLayerAddress } })
+            })
+        }
+
+        [ordered]@{
+            observed_at_utc = [DateTimeOffset]::UtcNow.ToString('o')
+            host = [Environment]::MachineName.ToLowerInvariant()
+            source = $ObservationSource
+            interfaces = $interfaces.ToArray()
+            reference_applications = @()
+        }
     }
-    catch {
-        if ($_.FullyQualifiedErrorId -cne 'CmdletizationQuery_NotFound,Get-NetIPAddress' -or
-            $_.CategoryInfo.Category -ne [Management.Automation.ErrorCategory]::ObjectNotFound) { throw }
-        $addresses = @()
+    finally {
+        if ($ownsProvider) {
+            if ($null -ne $adapterOptions) { $adapterOptions.Dispose() }
+            if ($null -ne $queryOptions) { $queryOptions.Dispose() }
+            if ($null -ne $session) { $session.Dispose() }
+        }
+        elseif ($null -ne $Provider -and $Provider.ContainsKey('Dispose') -and $null -ne $Provider.Dispose) {
+            & $Provider.Dispose
+        }
     }
-    try { $neighbors = @(Get-NetNeighbor -InterfaceIndex $index -ErrorAction Stop) }
-    catch {
-        if ($_.FullyQualifiedErrorId -cne 'CmdletizationQuery_NotFound,Get-NetNeighbor' -or
-            $_.CategoryInfo.Category -ne [Management.Automation.ErrorCategory]::ObjectNotFound) { throw }
-        $neighbors = @()
-    }
-    # Windows keeps a Permanent entry for every joined multicast group and an Unreachable
-    # entry for every failed probe on the interface: a real USB4 link held 65 raw rows and
-    # 2 usable ones (dtm-p1gen9, 2026-11-21). Bound the raw provider result generously,
-    # then apply the 64-row contract to the unicast evidence the planner actually receives.
-    if ($neighbors.Count -gt 4096) { throw 'USB4 raw neighbor-cache inventory exceeds its bound.' }
-    $neighbors = @($neighbors | Where-Object {
-        $macText = ([string]$_.LinkLayerAddress).Replace('-', '').Replace(':', '')
-        [string]$_.State -in @('Reachable', 'Stale', 'Delay', 'Probe', 'Permanent') -and
-        $macText -match '^[0-9a-fA-F]{12}$' -and $macText -ne '000000000000' -and
-        (([Convert]::ToInt32($macText.Substring(0, 2), 16) -band 1) -eq 0)
-    })
-    if ($neighbors.Count -gt 64 -or $addresses.Count -gt 64) { throw 'USB4 address/neighbor inventory exceeds its bound.' }
-    $interfaces += @([ordered]@{
-        interface_guid = ([guid]$adapter.InterfaceGuid).ToString()
-        mac = ([string]$adapter.MacAddress).ToUpperInvariant()
-        pnp_instance_id = $pnp; root_router_id = $root
-        interface_index = $index; interface_alias = [string]$adapter.Name
-        up = ($adapter.InterfaceOperationalStatus -eq 1 -and $adapter.AdminStatus -eq 1)
-        addresses = $addresses
-        neighbors = @($neighbors | ForEach-Object { [ordered]@{ address = [string]$_.IPAddress; mac = [string]$_.LinkLayerAddress } })
-    })
-}
-    [ordered]@{ observed_at_utc = [DateTimeOffset]::UtcNow.ToString('o');
-        host = [Environment]::MachineName.ToLowerInvariant(); source = $ObservationSource;
-        interfaces = $interfaces; reference_applications = @() }
 }
 [ordered]@{ schema = 'pcai.usb4-fabric-observation/v1'; ttl_seconds = $TtlSeconds;
     hosts = @((Get-Usb4FabricHost -ObservationSource $Source)) } | ConvertTo-Json -Depth 12 -Compress

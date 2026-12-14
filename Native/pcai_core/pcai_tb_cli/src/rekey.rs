@@ -9,13 +9,21 @@
 //! by a MAC) is the only candidate. A peer that changed behind the same adapter, an unverified
 //! peer and an ambiguous hub are reported and never re-keyed. See `docs/usb4/link-health.md`.
 
-use crate::route_plan::{RoutePlan, ROUTE_PLAN_SCHEMA};
+use crate::route_plan::{PlannedEdgeEnd, RouteActionKind, RoutePlan, ROUTE_PLAN_SCHEMA};
 use anyhow::{ensure, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
 
 pub const REKEY_SCHEMA: &str = "pcai.usb4-route-rekey/v1";
+
+/// One IPv4 address a live adapter holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveIpv4 {
+    pub address: String,
+    pub prefix_length: u8,
+}
 
 /// One live USB4 adapter with the peer verified behind it, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +35,9 @@ pub struct LiveAdapter {
     pub up: bool,
     /// Host name proved by a handshake on this adapter; `None` when nothing was verified.
     pub verified_peer: Option<String>,
+    /// The IPv4 addresses the adapter holds now. A recorded plan that relied on the derived /30
+    /// being present is only re-keyed to an adapter that still holds it.
+    pub ipv4: Vec<LiveIpv4>,
 }
 
 /// Maps every known spelling of a host to one canonical name.
@@ -62,6 +73,12 @@ pub enum EndpointOutcome {
     },
     /// No live adapter carries the planned identity or the planned peer.
     AdapterGone,
+    /// The planned peer is behind exactly one adapter, but the recorded plan relied on the derived
+    /// /30 already being on the old adapter (no apply command, an address guard) and the new one
+    /// does not hold it. Re-keying would emit a plan whose guard aborts and that cannot assign it.
+    AddressMissing {
+        address: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -173,16 +190,55 @@ fn same_identity(a: &AdapterTuple, live: &LiveAdapter) -> bool {
         && a.mac.eq_ignore_ascii_case(&live.mac.replace(':', "-"))
 }
 
-fn live_tuple(live: &LiveAdapter) -> AdapterTuple {
-    AdapterTuple {
+/// The tuple a live adapter would be re-keyed to. Its GUID and MAC are spliced into single-quoted
+/// PowerShell guard and rollback commands, and `--input` is a file, so both must be well-formed
+/// before they reach a command line (the same checks `fabric_plan` applies to an observation).
+fn validated_tuple(live: &LiveAdapter) -> Result<AdapterTuple> {
+    let guid = crate::fabric_plan::normalized_guid(&live.interface_guid)
+        .map_err(|e| anyhow::anyhow!("Live adapter ifIndex {}: {e}", live.interface_index))?;
+    let mac = crate::fabric_plan::normalized_mac(&live.mac)
+        .map_err(|e| anyhow::anyhow!("Live adapter ifIndex {}: {e}", live.interface_index))?;
+    ensure!(live.interface_index > 0, "Live adapter has ifIndex 0");
+    ensure!(
+        !live.interface_alias.is_empty()
+            && live.interface_alias.len() <= 256
+            && !live.interface_alias.chars().any(char::is_control),
+        "Live adapter ifIndex {} has an invalid alias",
+        live.interface_index
+    );
+    Ok(AdapterTuple {
         interface_index: live.interface_index,
-        interface_guid: live
-            .interface_guid
-            .trim_matches(|c| c == '{' || c == '}')
-            .to_ascii_lowercase(),
-        mac: live.mac.replace(':', "-").to_ascii_uppercase(),
+        interface_guid: guid,
+        mac: mac.replace(':', "-").to_ascii_uppercase(),
         interface_alias: live.interface_alias.clone(),
+    })
+}
+
+/// The derived address the recorded plan relied on but did not own (its address action was
+/// `already_present`), when the live adapter does not hold it as the planned /30.
+fn missing_planned_address(
+    previous: &RoutePlan,
+    host: &str,
+    local: &PlannedEdgeEnd,
+    live: &LiveAdapter,
+    names: &PeerNames,
+) -> Option<String> {
+    let block = previous.hosts.iter().find(|h| names.canonical(&h.host) == host)?;
+    let relied_on = block.actions.iter().any(|a| {
+        a.kind == RouteActionKind::EdgeAddress
+            && a.interface_index == local.interface_index
+            && a.already_present
+            && a.target == format!("{}/30", local.ipv4_address)
+    });
+    if !relied_on {
+        return None;
     }
+    let wanted = local.ipv4_address.parse::<Ipv4Addr>().ok();
+    let held = live
+        .ipv4
+        .iter()
+        .any(|a| a.prefix_length == 30 && a.address.parse::<Ipv4Addr>().ok() == wanted && wanted.is_some());
+    (!held).then(|| local.ipv4_address.clone())
 }
 
 /// Classifies this host's endpoints of `previous` against the live adapters and, when every
@@ -235,13 +291,17 @@ pub fn rekey_plan(
         {
             EndpointOutcome::Unchanged
         } else if candidates.len() == 1 {
-            let to = live_tuple(candidates[0]);
-            moves.push(RekeyMove {
-                peer: peer.clone(),
-                from: planned.clone(),
-                to: to.clone(),
-            });
-            EndpointOutcome::Rekeyed { to }
+            let to = validated_tuple(candidates[0])?;
+            if let Some(address) = missing_planned_address(previous, &host, local, candidates[0], names) {
+                EndpointOutcome::AddressMissing { address }
+            } else {
+                moves.push(RekeyMove {
+                    peer: peer.clone(),
+                    from: planned.clone(),
+                    to: to.clone(),
+                });
+                EndpointOutcome::Rekeyed { to }
+            }
         } else if candidates.len() > 1 {
             EndpointOutcome::Ambiguous {
                 candidates: candidates.len(),
@@ -291,18 +351,50 @@ pub fn rekey_plan(
     Ok(report)
 }
 
-fn journal_id(plan: &RoutePlan, host: &str) -> Option<String> {
-    let block = plan.hosts.iter().find(|h| h.host == host)?;
-    block
-        .actions
-        .iter()
-        .flat_map(|a| [a.apply.as_deref(), a.rollback.as_deref()])
-        .flatten()
-        .find_map(|line| {
-            let end = line.find(".journal")?;
-            let id = line.get(end.checked_sub(16)?..end)?;
-            id.bytes().all(|b| b.is_ascii_hexdigit()).then(|| id.to_string())
-        })
+/// Every plan id a host block's commands journal under. The block is found by canonical name,
+/// because a plan recorded under a registry alias names the host by that alias; missing it would
+/// leave the re-keyed commands writing the previous plan's journal.
+fn journal_ids(plan: &RoutePlan, host: &str, names: &PeerNames) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for block in plan.hosts.iter().filter(|h| names.canonical(&h.host) == host) {
+        for line in block
+            .actions
+            .iter()
+            .flat_map(|a| [a.apply.as_deref(), a.rollback.as_deref()])
+            .flatten()
+        {
+            for (end, _) in line.match_indices(".journal") {
+                if let Some(id) = end.checked_sub(16).and_then(|start| line.get(start..end)) {
+                    if id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        ids.insert(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Replaces every adapter MAC and GUID a generated line names, in one pass, so two adapters that
+/// exchange identities (A to B while B to A) or a chain (A to B while B to C) never rewrite a value
+/// twice. Index moves get the same treatment from `remap_indices`.
+fn remap_identities(text: &str, pairs: &[(String, String)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if let Some((from, to)) = pairs
+            .iter()
+            .find(|(from, _)| !from.is_empty() && text[i..].starts_with(from.as_str()))
+        {
+            out.push_str(to);
+            i += from.len();
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn apply_moves(
@@ -345,7 +437,7 @@ fn apply_moves(
             }
         }
     }
-    let old_id = journal_id(previous, host);
+    let old_ids = journal_ids(previous, host, names);
     let new_id = {
         let mut hasher = Sha256::new();
         hasher.update(now.to_rfc3339().as_bytes());
@@ -356,15 +448,18 @@ fn apply_moves(
     };
     let old_clock = crate::route_plan::apply_clock_guard(previous.evaluated_at_utc, previous.expires_at_utc);
     let new_clock = crate::route_plan::apply_clock_guard(now, expires_at);
+    let identity_pairs: Vec<(String, String)> = moves
+        .iter()
+        .flat_map(|m| {
+            [
+                (m.from.mac.clone(), m.to.mac.clone()),
+                (m.from.interface_guid.clone(), m.to.interface_guid.clone()),
+            ]
+        })
+        .collect();
     let rewrite = |text: &str| -> String {
-        let mut text = text.to_string();
-        for m in moves {
-            text = text
-                .replace(&m.from.mac, &m.to.mac)
-                .replace(&m.from.interface_guid, &m.to.interface_guid);
-        }
-        text = text.replace(&old_clock, &new_clock);
-        if let Some(old_id) = &old_id {
+        let mut text = remap_identities(text, &identity_pairs).replace(&old_clock, &new_clock);
+        for old_id in &old_ids {
             text = text.replace(old_id.as_str(), &new_id);
         }
         remap_indices(&text, &index_map)
@@ -376,6 +471,8 @@ fn apply_moves(
             if let Some(&to) = index_map.get(&action.interface_index) {
                 action.interface_index = to;
             }
+            // A forwarding target names its ifIndex ("IPv4 forwarding on ifIndex 19").
+            action.target = remap_indices(&action.target, &index_map);
             action.apply = action.apply.as_deref().map(&rewrite);
             action.rollback = action.rollback.as_deref().map(&rewrite);
             action.note = action.note.as_deref().map(&rewrite);
@@ -437,6 +534,15 @@ pub fn live_adapters_from_report(report: &crate::configure::ThunderboltRegistrat
                 interface_alias: adapter.interface_alias.clone(),
                 up: adapter.operational_status.eq_ignore_ascii_case("up"),
                 verified_peer: if peers.len() == 1 { peers.pop() } else { None },
+                ipv4: adapter
+                    .addresses
+                    .iter()
+                    .filter(|a| a.address_family.eq_ignore_ascii_case("ipv4"))
+                    .map(|a| LiveIpv4 {
+                        address: a.address.clone(),
+                        prefix_length: a.prefix_length,
+                    })
+                    .collect(),
             }
         })
         .collect()
@@ -493,7 +599,44 @@ mod tests {
             interface_alias: alias.into(),
             up: true,
             verified_peer: peer.map(String::from),
+            ipv4: vec![],
         }
+    }
+    fn holding(mut live: LiveAdapter, end: &PlannedEdgeEnd, prefix_length: u8) -> LiveAdapter {
+        live.ipv4.push(LiveIpv4 {
+            address: end.ipv4_address.clone(),
+            prefix_length,
+        });
+        live
+    }
+    /// Each of the NUC's recorded endpoints with the peer it faces.
+    fn nuc_ends(plan: &RoutePlan) -> Vec<(String, PlannedEdgeEnd)> {
+        plan.edges
+            .iter()
+            .flat_map(|e| e.endpoints.iter().map(move |p| (e, p)))
+            .filter(|(_, p)| p.host == "dtm-super-nuc")
+            .map(|(e, p)| {
+                let peer = e.endpoints.iter().find(|q| q.host != "dtm-super-nuc").unwrap();
+                (peer.host.clone(), p.clone())
+            })
+            .collect()
+    }
+    /// The NUC after Windows re-enumerated its ifIndex 19 adapter as 20 while the link to gen7 stayed;
+    /// `moved_prefix` is the prefix of the derived address the moved adapter holds (`None`: none).
+    fn nuc_live(plan: &RoutePlan, moved_prefix: Option<u8>) -> Vec<LiveAdapter> {
+        nuc_ends(plan)
+            .iter()
+            .map(|(peer, end)| {
+                let moved = end.interface_index == 19;
+                let index = if moved { 20 } else { end.interface_index };
+                let live = adapter(index, &end.interface_guid, &end.mac, &end.interface_alias, Some(peer));
+                match (moved, moved_prefix) {
+                    (true, None) => live,
+                    (true, Some(prefix)) => holding(live, end, prefix),
+                    (false, _) => holding(live, end, 30),
+                }
+            })
+            .collect()
     }
     fn names() -> PeerNames {
         let mut names = PeerNames::new();
@@ -691,31 +834,8 @@ mod tests {
     #[test]
     fn a_host_with_two_edges_rekeys_only_the_one_that_moved() {
         let before = plan_from(HUB_CHAIN);
-        let nuc: Vec<_> = before
-            .edges
-            .iter()
-            .flat_map(|e| e.endpoints.iter().map(move |p| (e, p)))
-            .filter(|(_, p)| p.host == "dtm-super-nuc")
-            .collect();
-        assert_eq!(nuc.len(), 2);
-        let live: Vec<LiveAdapter> = nuc
-            .iter()
-            .map(|(edge, end)| {
-                let peer = edge
-                    .endpoints
-                    .iter()
-                    .find(|p| p.host != "dtm-super-nuc")
-                    .unwrap()
-                    .host
-                    .clone();
-                let index = if end.interface_index == 19 {
-                    20
-                } else {
-                    end.interface_index
-                };
-                adapter(index, &end.interface_guid, &end.mac, &end.interface_alias, Some(&peer))
-            })
-            .collect();
+        assert_eq!(nuc_ends(&before).len(), 2);
+        let live = nuc_live(&before, Some(30));
         let report = rekey_plan(&before, "dtm-super-nuc", &live, &names(), t0(), expires()).unwrap();
         let outcomes: Vec<_> = report.endpoints.iter().map(|e| &e.outcome).collect();
         assert_eq!(
@@ -741,6 +861,236 @@ mod tests {
         );
         assert!(!text.contains("-InterfaceIndex 19 "), "{text}");
         assert_eq!(plan.rekey.as_ref().unwrap().moves.len(), 1);
+        // The transit host's forwarding actions name the ifIndex in their target too.
+        let forwarding: Vec<_> = block
+            .actions
+            .iter()
+            .filter(|a| a.kind == crate::route_plan::RouteActionKind::Forwarding)
+            .collect();
+        assert!(forwarding.iter().any(|a| a.interface_index == 20), "{forwarding:?}");
+        for action in forwarding {
+            assert_eq!(
+                action.target,
+                format!("IPv4 forwarding on ifIndex {}", action.interface_index)
+            );
+        }
+    }
+
+    // Protects: the recorded plan relied on the derived /30 being on the NUC's old adapter (its
+    // address action is already_present, with no apply command and an address guard). Moving to
+    // an adapter that does not hold it would emit a plan that aborts at that guard, so the
+    // endpoint is refused and the address named. Positive control: the same move onto an adapter
+    // that holds the /30 re-keys. Detects: dropping the live-address check.
+    #[test]
+    fn a_moved_adapter_without_the_relied_on_address_is_refused() {
+        let before = plan_from(HUB_CHAIN);
+        let (_, moved_end) = nuc_ends(&before)
+            .into_iter()
+            .find(|(_, e)| e.interface_index == 19)
+            .unwrap();
+        let block = before.hosts.iter().find(|h| h.host == "dtm-super-nuc").unwrap();
+        let relied = block
+            .actions
+            .iter()
+            .find(|a| a.kind == crate::route_plan::RouteActionKind::EdgeAddress && a.interface_index == 19)
+            .unwrap();
+        assert!(relied.already_present && relied.apply.is_none(), "premise: {relied:?}");
+        for prefix in [None, Some(24)] {
+            let live = nuc_live(&before, prefix);
+            let report = rekey_plan(&before, "dtm-super-nuc", &live, &names(), t0(), expires()).unwrap();
+            assert!(report.plan.is_none(), "{prefix:?}");
+            assert!(
+                report.endpoints.iter().any(|e| e.outcome
+                    == EndpointOutcome::AddressMissing {
+                        address: moved_end.ipv4_address.clone()
+                    }),
+                "{prefix:?}: {:?}",
+                report.endpoints
+            );
+        }
+        let live = nuc_live(&before, Some(30));
+        let report = rekey_plan(&before, "dtm-super-nuc", &live, &names(), t0(), expires()).unwrap();
+        assert!(report.plan.is_some());
+    }
+
+    /// Guard and rollback texts that name `index`: each must carry that adapter's MAC and GUID only.
+    fn assert_identity(
+        block: &crate::route_plan::HostRoutePlan,
+        index: u32,
+        tuple: &AdapterTuple,
+        other: &AdapterTuple,
+    ) {
+        let marker = format!("-InterfaceIndex {index} ");
+        let texts: Vec<&str> = block
+            .guard
+            .iter()
+            .map(String::as_str)
+            .chain(block.actions.iter().filter_map(|a| a.rollback.as_deref()))
+            .filter(|t| t.contains(&marker) && t.contains("MacAddress"))
+            .collect();
+        assert!(!texts.is_empty(), "no guard or rollback names ifIndex {index}");
+        for text in texts {
+            assert!(
+                text.contains(&tuple.mac) && text.contains(&tuple.interface_guid),
+                "ifIndex {index} lost its identity: {text}"
+            );
+            assert!(
+                !text.contains(&other.mac) && !text.contains(&other.interface_guid),
+                "ifIndex {index} kept another adapter's identity: {text}"
+            );
+        }
+    }
+    fn rekeyed_nuc(live_for: impl Fn(&[(String, PlannedEdgeEnd)]) -> Vec<LiveAdapter>) -> (RoutePlan, RekeyReport) {
+        let before = plan_from(HUB_CHAIN);
+        let live = live_for(&nuc_ends(&before));
+        let report = rekey_plan(&before, "dtm-super-nuc", &live, &names(), t0(), expires()).unwrap();
+        (before, report)
+    }
+    fn tuple(end: &PlannedEdgeEnd) -> AdapterTuple {
+        tuple_of(end)
+    }
+
+    // Protects: two local adapters that exchange peers (ifIndex 19 now carries the identity that
+    // 12 had, and the reverse). The guard and rollback checks must name each adapter's new
+    // identity, not the one both collapse to when replacements run one after another. Detects:
+    // sequential replace of the MAC and GUID. Positive control: assert_identity needs non-empty
+    // guard texts per index.
+    #[test]
+    fn adapters_that_swap_identities_are_rekeyed_simultaneously() {
+        let (_, report) = rekeyed_nuc(|ends| {
+            let a = ends.iter().find(|(_, e)| e.interface_index == 19).unwrap();
+            let b = ends.iter().find(|(_, e)| e.interface_index == 12).unwrap();
+            vec![
+                holding(
+                    adapter(19, &b.1.interface_guid, &b.1.mac, "Ethernet 5", Some(&a.0)),
+                    &a.1,
+                    30,
+                ),
+                holding(
+                    adapter(12, &a.1.interface_guid, &a.1.mac, "Ethernet 6", Some(&b.0)),
+                    &b.1,
+                    30,
+                ),
+            ]
+        });
+        let plan = report.plan.expect("both endpoints resolve");
+        let before = plan_from(HUB_CHAIN);
+        let ends = nuc_ends(&before);
+        let a = tuple(&ends.iter().find(|(_, e)| e.interface_index == 19).unwrap().1);
+        let b = tuple(&ends.iter().find(|(_, e)| e.interface_index == 12).unwrap().1);
+        let block = plan.hosts.iter().find(|h| h.host == "dtm-super-nuc").unwrap();
+        assert_identity(block, 19, &b, &a);
+        assert_identity(block, 12, &a, &b);
+    }
+
+    // Protects: a chain (one adapter takes the identity the other had while the other takes a new
+    // one). The first replacement must not be rewritten again by the second. Both directions run,
+    // because which move is listed first depends on the edge order. Detects: sequential replace.
+    #[test]
+    fn adapters_that_chain_identities_are_rekeyed_simultaneously() {
+        let new_guid = "a0000000-0000-4000-8000-0000000009c3";
+        let new_mac = "02-00-00-09-00-C3";
+        for (takes_other, takes_new) in [(19_u32, 12_u32), (12, 19)] {
+            let (before, report) = rekeyed_nuc(|ends| {
+                let first = ends.iter().find(|(_, e)| e.interface_index == takes_other).unwrap();
+                let second = ends.iter().find(|(_, e)| e.interface_index == takes_new).unwrap();
+                vec![
+                    holding(
+                        adapter(
+                            takes_other,
+                            &second.1.interface_guid,
+                            &second.1.mac,
+                            "Ethernet 5",
+                            Some(&first.0),
+                        ),
+                        &first.1,
+                        30,
+                    ),
+                    holding(
+                        adapter(takes_new, new_guid, new_mac, "Ethernet 7", Some(&second.0)),
+                        &second.1,
+                        30,
+                    ),
+                ]
+            });
+            let plan = report.plan.expect("both endpoints resolve");
+            let ends = nuc_ends(&before);
+            let first = tuple(&ends.iter().find(|(_, e)| e.interface_index == takes_other).unwrap().1);
+            let second = tuple(&ends.iter().find(|(_, e)| e.interface_index == takes_new).unwrap().1);
+            let fresh = AdapterTuple {
+                interface_index: takes_new,
+                interface_guid: new_guid.into(),
+                mac: new_mac.into(),
+                interface_alias: "Ethernet 7".into(),
+            };
+            let block = plan.hosts.iter().find(|h| h.host == "dtm-super-nuc").unwrap();
+            assert_identity(block, takes_other, &second, &first);
+            assert_identity(block, takes_new, &fresh, &first);
+            assert_identity(block, takes_new, &fresh, &second);
+        }
+    }
+
+    // Protects: a plan recorded under a registry alias. The journal id is found by canonical
+    // host name, so the re-keyed commands journal under a new plan id instead of the previous
+    // plan's file. Detects: comparing the raw host name when looking the block up.
+    #[test]
+    fn a_plan_recorded_under_an_alias_gets_a_new_journal_id() {
+        let mut names = names();
+        names.insert("dtm-p1gen9", &["gen9-alias".to_string()]);
+        let canonical = plan_from(HUB_CHAIN);
+        let old = journal_ids(&canonical, "dtm-p1gen9", &names);
+        assert!(!old.is_empty(), "premise: gen9's block journals its changes");
+        let aliased = serde_json::to_string(&canonical)
+            .unwrap()
+            .replace("\"dtm-p1gen9\"", "\"gen9-alias\"");
+        let before: RoutePlan = serde_json::from_str(&aliased).unwrap();
+        let live = [adapter(40, GEN9_GUID, GEN9_MAC, "Ethernet 18", Some("dtm-super-nuc"))];
+        let report = rekey_plan(&before, "dtm-p1gen9", &live, &names, t0(), expires()).unwrap();
+        let plan = report.plan.expect("a re-keyed plan");
+        let new = journal_ids(&plan, "dtm-p1gen9", &names);
+        assert!(!new.is_empty());
+        assert!(new.is_disjoint(&old), "re-keyed commands still use {old:?}: {new:?}");
+    }
+
+    // Protects: the live GUID and MAC come from a file and are spliced into single-quoted
+    // PowerShell, so a malformed value is an error, never a command. Positive control: braces,
+    // upper case and colons normalize to the plan's spelling and re-key.
+    #[test]
+    fn malformed_live_identities_are_rejected_before_any_command_is_built() {
+        let before = plan_from(HUB_CHAIN);
+        let good_guid = "a0000000-0000-4000-8000-000000000999";
+        let good_mac = "02-00-00-09-00-99";
+        for (guid, mac) in [
+            ("a0000000-0000-4000-8000-000000000999'; Remove-Item C:\\x; '", good_mac),
+            (good_guid, "02-00-00-09-00-99'; Remove-Item C:\\x; '"),
+            ("", good_mac),
+            (good_guid, ""),
+            ("00000000-0000-0000-0000-000000000000", good_mac),
+            (good_guid, "FF-FF-FF-FF-FF-FF"),
+        ] {
+            let live = [adapter(41, guid, mac, "Ethernet 22", Some("dtm-super-nuc"))];
+            let error = rekey_plan(&before, "dtm-p1gen9", &live, &names(), t0(), expires()).unwrap_err();
+            assert!(error.to_string().contains("ifIndex 41"), "{guid:?} {mac:?}: {error}");
+        }
+        let live = [adapter(
+            41,
+            "{A0000000-0000-4000-8000-000000000999}",
+            "02:00:00:09:00:99",
+            "Ethernet 22",
+            Some("dtm-super-nuc"),
+        )];
+        let report = rekey_plan(&before, "dtm-p1gen9", &live, &names(), t0(), expires()).unwrap();
+        assert_eq!(
+            report.endpoints[0].outcome,
+            EndpointOutcome::Rekeyed {
+                to: AdapterTuple {
+                    interface_index: 41,
+                    interface_guid: good_guid.into(),
+                    mac: good_mac.into(),
+                    interface_alias: "Ethernet 22".into(),
+                }
+            }
+        );
     }
     #[test]
     fn schema_constants_are_stable() {

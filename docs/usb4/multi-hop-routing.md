@@ -157,6 +157,14 @@ peer, never on a MAC:
 | `peer_unverified` | The planned identity is present at a new index and no handshake verified a peer | no |
 | `ambiguous` | Several adapters carry the planned peer and none is the planned one | no |
 | `adapter_gone` | Neither the planned identity nor the planned peer is live | no |
+| `address_missing` | One live adapter carries the planned peer, but the recorded plan relied on the derived /30 being on the old adapter and the new one does not hold it as a /30 | no, the address is named |
+
+A live adapter's GUID and MAC come from the `--input` file and are spliced into the guard and
+rollback commands, so a malformed value (not a GUID, not a unicast MAC, empty or zero) is an error
+that names the ifIndex and prints no plan. When adapters exchange or chain identities, every
+identity and ifIndex is rewritten in one pass, and a forwarding action's target follows its ifIndex.
+The journal id is found through the canonical host name, so a plan recorded under a registry alias
+still gets a fresh id.
 
 The report carries a plan only when every local endpoint is `unchanged` or `rekeyed` and at least
 one moved; otherwise the exit code is 3. The plan holds this host's block, the edges and paths it

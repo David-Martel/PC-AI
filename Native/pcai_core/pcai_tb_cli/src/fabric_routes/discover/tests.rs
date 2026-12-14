@@ -638,6 +638,7 @@ async fn the_inventory_pinned_key_is_found_whatever_type_known_hosts_holds() {
                     known: PinnedKeys {
                         accepted: vec![("ssh-rsa".to_string(), ed25519_blob(RSA_KEY))],
                         revoked: Vec::new(),
+                        alias_pinned: true,
                     },
                 },
             )]);
@@ -1024,4 +1025,61 @@ async fn an_empty_but_read_usb4_list_records_declared_links_down() {
         plan.iter().any(|p| p.kind == RouteKind::Usb4 && p.absent.is_none()),
         "{plan:#?}"
     );
+}
+
+// Protects: the key check for an alias that `known_hosts` does not pin. `@revoked` lines revoke a key for every
+// host, so pinned_keys_for gathers all of them into every alias; one unrelated revocation must not turn an
+// unpinned host into a key mismatch and so reject every route to it (gemini review of #560 at 4eed9495).
+// Detects: a check that maps "not the accepted key" to a mismatch without asking whether the alias is pinned.
+// Positive controls: a pinned alias that presents another key is still a mismatch, a key revoked by an unrelated
+// line is a mismatch whoever presents it, a pinned key that was itself revoked is a mismatch, and a pinned alias
+// whose every key was revoked stays pinned (it must not read as unpinned). Needs: nothing.
+// Breadcrumb: HostPins::check, known_hosts::pinned_keys_for.
+#[test]
+fn an_unrelated_revoked_line_does_not_make_an_unpinned_host_a_mismatch() {
+    use crate::known_hosts::{parse_known_hosts, pinned_keys_for};
+    use base64::Engine as _;
+    let b64 = |seed: u8| base64::engine::general_purpose::STANDARD.encode(ed25519_blob(seed));
+    let probe = |seed: u8| HostKeyProbe {
+        server_ident: "SSH-2.0-fixture".to_string(),
+        algorithm: "ssh-ed25519".to_string(),
+        key_blob: ed25519_blob(seed),
+    };
+    let (other_host, revoked_elsewhere, presented) = (b64(21), b64(22), 23u8);
+    let pins = |text: &str| HostPins {
+        fingerprints: Vec::new(),
+        known: pinned_keys_for(
+            "example-target",
+            &parse_known_hosts(text, std::path::Path::new("known_hosts")),
+        ),
+    };
+
+    // The reviewed case: another host's pin and an unrelated revocation, nothing for example-target.
+    let unpinned = pins(&format!(
+        "example-other ssh-ed25519 {other_host}\n@revoked * ssh-ed25519 {revoked_elsewhere}\n"
+    ));
+    assert!(!unpinned.known.revoked.is_empty() && unpinned.known.accepted.is_empty() && !unpinned.known.alias_pinned);
+    assert_eq!(unpinned.check(&probe(presented)), KeyCheck::Unpinned);
+    // Same host with no known_hosts content at all.
+    assert_eq!(pins("").check(&probe(presented)), KeyCheck::Unpinned);
+    // A key that is revoked is refused even for an alias with no pin.
+    assert_eq!(unpinned.check(&probe(22)), KeyCheck::Mismatch);
+
+    // Pinned alias, matching and different keys.
+    let pinned = pins(&format!(
+        "example-target ssh-ed25519 {}\n@revoked * ssh-ed25519 {revoked_elsewhere}\n",
+        b64(TARGET_KEY)
+    ));
+    assert_eq!(pinned.check(&probe(TARGET_KEY)), KeyCheck::Match);
+    assert_eq!(pinned.check(&probe(presented)), KeyCheck::Mismatch);
+    assert_eq!(pinned.check(&probe(22)), KeyCheck::Mismatch);
+
+    // The pinned key itself revoked: the alias is still pinned, so another key is a mismatch, not unpinned.
+    let all_revoked = pins(&format!(
+        "example-target ssh-ed25519 {0}\n@revoked * ssh-ed25519 {0}\n",
+        b64(TARGET_KEY)
+    ));
+    assert!(all_revoked.known.accepted.is_empty() && all_revoked.known.alias_pinned);
+    assert_eq!(all_revoked.check(&probe(TARGET_KEY)), KeyCheck::Mismatch);
+    assert_eq!(all_revoked.check(&probe(presented)), KeyCheck::Mismatch);
 }

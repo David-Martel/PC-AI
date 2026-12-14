@@ -130,7 +130,9 @@ A probe opens TCP to the SSH port and reads the host key, with the same code `pc
 ssh client and never logs in. The hop is `up` when a key arrived within `--timeout-ms` (default 3000) and `down`
 otherwise, with the reason in `notes`. All probes run at once, so a run takes about one timeout. The key is judged
 against the target's `identity.hostKeyFingerprints` when the inventory lists any, else against the known_hosts pins for
-its `hostKeyAlias` (`--known-hosts`, default the user's files); with neither it is `unpinned`. When the inventory lists
+its `hostKeyAlias` (`--known-hosts`, default the user's files); with neither it is `unpinned`. A known_hosts alias
+is pinned only when a line names it: `@revoked` lines revoke a key for every host, so an unrelated one never turns an
+unpinned host into a `mismatch`, while a revoked key is a `mismatch` for any host that presents it. When the inventory lists
 fingerprints, every host key type the probe can name is offered: ed25519, ECDSA P-256, P-384 and P-521, and RSA. They
 carry no type, so a known_hosts entry of another type must not narrow the choice. If the key the server picks is not
 pinned, each other key type is asked for in turn before the hop is recorded as a mismatch.

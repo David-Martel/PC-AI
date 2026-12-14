@@ -117,12 +117,14 @@ impl HostPins {
                 KeyCheck::Mismatch
             };
         }
-        if self.known.accepted.is_empty() && self.known.revoked.is_empty() {
-            return KeyCheck::Unpinned;
-        }
         match verdict(&self.known, &probe.key_blob) {
             KeyVerdict::Match => KeyCheck::Match,
-            _ => KeyCheck::Mismatch,
+            // A revoked key is never acceptable, whichever host's line revoked it.
+            KeyVerdict::Revoked => KeyCheck::Mismatch,
+            // `known_hosts` revocations are global, so an unrelated `@revoked` line must not turn an alias with no
+            // pin into a mismatch; only an alias that is pinned can see a different key.
+            KeyVerdict::Mismatch if self.known.alias_pinned => KeyCheck::Mismatch,
+            KeyVerdict::Mismatch => KeyCheck::Unpinned,
         }
     }
 }

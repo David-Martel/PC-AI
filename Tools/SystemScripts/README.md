@@ -68,6 +68,14 @@ profile or a scheduled-task environment, not in the repository.
 The peer registry has its own lookup order; see
 [the registry location](Networking/README.md) for `PCAI_TB_REGISTRY`.
 
+## GPU preference helper
+
+`Machine/Configure-GpuAcceleration.ps1` sets the per-user DirectX preference (`GpuPreference=2;`, High performance) for Ollama,
+FFmpeg/FFprobe (the WinGet link and its target) and `pcai-tb.exe`, so they run on the discrete GPU of a hybrid-graphics laptop. It
+leaves OBS unchanged unless `-ObsPreference` says otherwise, supports `-WhatIf`, and `-Rollback` removes only the entries it
+manages. Tests use a throwaway registry key: `Tests/Unit/ConfigureGpuAcceleration.Tests.ps1`. The companion environment values
+(`CUDA_MODULE_LOADING`, `OLLAMA_*`) come from `Machine/Sync-MachineEnvironment.ps1`.
+
 ## Bitwarden session reuse
 
 Every `bw unlock` mints a new session key and invalidates the previous one, so only the `\BW-Auto-Unlock` task should mint

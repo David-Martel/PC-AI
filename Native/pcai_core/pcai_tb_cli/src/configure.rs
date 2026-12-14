@@ -169,6 +169,17 @@ fn remove_ipv6_address_on_interface<R: CommandRunner>(
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+fn prefix_len_to_netmask(prefix_len: u8) -> String {
+    let clamped = prefix_len.min(32);
+    let bits = if clamped == 0 {
+        0u32
+    } else {
+        !0u32 << (32 - u32::from(clamped))
+    };
+    std::net::Ipv4Addr::from(bits).to_string()
+}
+
 fn apply_ipv4_address_on_interface<R: CommandRunner>(
     runner: &R,
     if_index: u32,
@@ -179,11 +190,7 @@ fn apply_ipv4_address_on_interface<R: CommandRunner>(
     #[cfg(target_os = "windows")]
     {
         let idx_str = if_index.to_string();
-        let mask = if prefix_len == 30 {
-            "255.255.255.252"
-        } else {
-            "255.255.255.0"
-        };
+        let mask = prefix_len_to_netmask(prefix_len);
         let _ = if_alias;
         runner.run(
             "netsh",
@@ -244,18 +251,42 @@ struct InterfaceMtuRollback {
 }
 
 #[cfg(windows)]
-fn set_windows_interface_mtu<R: CommandRunner>(runner: &R, if_index: u32, family: &str, mtu: u32) -> (bool, String) {
-    runner.run(
+fn set_windows_interface_mtu<R: CommandRunner>(
+    runner: &R,
+    if_index: u32,
+    family: &str,
+    mtu: u32,
+) -> (bool, bool, String) {
+    let idx_str = if_index.to_string();
+    let mtu_arg = format!("mtu={mtu}");
+    let (ok_active, msg_active) = runner.run(
         "netsh",
         &[
             "interface",
             family,
             "set",
             "subinterface",
-            &if_index.to_string(),
-            &format!("mtu={mtu}"),
+            &idx_str,
+            &mtu_arg,
+            "store=active",
+        ],
+    );
+    let (ok_persistent, msg_persistent) = runner.run(
+        "netsh",
+        &[
+            "interface",
+            family,
+            "set",
+            "subinterface",
+            &idx_str,
+            &mtu_arg,
             "store=persistent",
         ],
+    );
+    (
+        ok_active && ok_persistent,
+        ok_active || ok_persistent,
+        format!("active:{msg_active} persistent:{msg_persistent}"),
     )
 }
 
@@ -281,20 +312,20 @@ fn apply_interface_mtu<R: CommandRunner>(
         }
 
         let index = adapter.interface_index;
-        let (ok4, msg4) = if previous4 == mtu {
-            (true, "unchanged".to_string())
+        let (ok4, mutated4, msg4) = if previous4 == mtu {
+            (true, false, "unchanged".to_string())
         } else {
             set_windows_interface_mtu(runner, index, "ipv4", mtu)
         };
-        let (ok6, msg6) = if previous6 == mtu {
-            (true, "unchanged".to_string())
+        let (ok6, mutated6, msg6) = if previous6 == mtu {
+            (true, false, "unchanged".to_string())
         } else {
             set_windows_interface_mtu(runner, index, "ipv6", mtu)
         };
         (
             InterfaceMtuRollback {
-                ipv4: (ok4 && previous4 != mtu).then_some(previous4),
-                ipv6: (ok6 && previous6 != mtu).then_some(previous6),
+                ipv4: (mutated4 && previous4 != mtu).then_some(previous4),
+                ipv6: (mutated6 && previous6 != mtu).then_some(previous6),
             },
             (!(ok4 && ok6)).then(|| format!("v4:{msg4} v6:{msg6}")),
         )
@@ -322,7 +353,7 @@ fn rollback_interface_mtu<R: CommandRunner>(
     #[cfg(windows)]
     for (family, mtu) in [("ipv6", previous.ipv6), ("ipv4", previous.ipv4)] {
         if let Some(mtu) = mtu {
-            let (ok, msg) = set_windows_interface_mtu(runner, index, family, mtu);
+            let (ok, _, msg) = set_windows_interface_mtu(runner, index, family, mtu);
             rollback_log.push(format!(
                 "Rollback InterfaceMtu to {mtu} ({family}) on {alias} (ifIndex {index}): ok={ok} ({msg})"
             ));
@@ -337,59 +368,128 @@ fn rollback_interface_mtu<R: CommandRunner>(
     }
 }
 
-fn apply_interface_metric<R: CommandRunner>(runner: &R, if_index: u32, if_alias: &str, metric: u32) -> (bool, String) {
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct InterfaceMetricRollback {
+    ipv4: Option<u32>,
+    ipv6: Option<u32>,
+}
+
+#[cfg(windows)]
+fn set_windows_interface_metric<R: CommandRunner>(
+    runner: &R,
+    if_index: u32,
+    family: &str,
+    metric: u32,
+) -> (bool, bool, String) {
+    let idx_str = if_index.to_string();
+    let metric_arg = format!("metric={metric}");
+    let (ok_active, msg_active) = runner.run(
+        "netsh",
+        &[
+            "interface",
+            family,
+            "set",
+            "interface",
+            &idx_str,
+            &metric_arg,
+            "store=active",
+        ],
+    );
+    let (ok_persistent, msg_persistent) = runner.run(
+        "netsh",
+        &[
+            "interface",
+            family,
+            "set",
+            "interface",
+            &idx_str,
+            &metric_arg,
+            "store=persistent",
+        ],
+    );
+    (
+        ok_active && ok_persistent,
+        ok_active || ok_persistent,
+        format!("active:{msg_active} persistent:{msg_persistent}"),
+    )
+}
+
+fn apply_interface_metric<R: CommandRunner>(
+    runner: &R,
+    adapter: &ThunderboltAdapterState,
+    metric: u32,
+) -> (InterfaceMetricRollback, Option<String>) {
     #[cfg(target_os = "windows")]
     {
-        let _ = if_alias;
-        let idx_str = if_index.to_string();
-        let metric_arg = format!("metric={metric}");
-        let (ok4, msg4) = runner.run(
-            "netsh",
-            &[
-                "interface",
-                "ipv4",
-                "set",
-                "interface",
-                &idx_str,
-                &metric_arg,
-                "store=persistent",
-            ],
-        );
-        let (ok6, msg6) = runner.run(
-            "netsh",
-            &[
-                "interface",
-                "ipv6",
-                "set",
-                "interface",
-                &idx_str,
-                &metric_arg,
-                "store=persistent",
-            ],
-        );
-        (ok4 && ok6, format!("v4:{msg4} v6:{msg6}"))
+        let index = adapter.interface_index;
+        let previous4 = adapter.metric_known.then_some(adapter.ipv4_metric).filter(|&m| m > 0);
+        let previous6 = adapter.metric_known.then_some(adapter.ipv6_metric).filter(|&m| m > 0);
+
+        let (ok4, mutated4, msg4) = if previous4 == Some(metric) {
+            (true, false, "unchanged".to_string())
+        } else {
+            set_windows_interface_metric(runner, index, "ipv4", metric)
+        };
+        let (ok6, mutated6, msg6) = if previous6 == Some(metric) {
+            (true, false, "unchanged".to_string())
+        } else {
+            set_windows_interface_metric(runner, index, "ipv6", metric)
+        };
+        (
+            InterfaceMetricRollback {
+                ipv4: mutated4.then_some(previous4).flatten(),
+                ipv6: mutated6.then_some(previous6).flatten(),
+            },
+            (!(ok4 && ok6)).then(|| format!("v4:{msg4} v6:{msg6}")),
+        )
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (runner, if_index, if_alias, metric);
-        (true, "Linux applies metric on per-route entries".to_string())
+        let _ = (runner, adapter, metric);
+        (InterfaceMetricRollback::default(), None)
     }
 }
 
-fn apply_ipv6_host_route<R: CommandRunner>(
+fn rollback_interface_metric<R: CommandRunner>(
+    runner: &R,
+    adapter: &ThunderboltAdapterState,
+    previous: &InterfaceMetricRollback,
+    rollback_log: &mut Vec<String>,
+) {
+    #[cfg(windows)]
+    {
+        let index = adapter.interface_index;
+        let alias = &adapter.interface_alias;
+        for (family, metric) in [("ipv6", previous.ipv6), ("ipv4", previous.ipv4)] {
+            if let Some(metric) = metric {
+                let (ok, _, msg) = set_windows_interface_metric(runner, index, family, metric);
+                rollback_log.push(format!(
+                    "Rollback InterfaceMetric to {metric} ({family}) on {alias} (ifIndex {index}): ok={ok} ({msg})"
+                ));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (runner, adapter, previous, rollback_log);
+    }
+}
+
+fn ensure_ipv6_host_route<R: CommandRunner>(
     runner: &R,
     if_index: u32,
     if_alias: &str,
     ula_addr: &str,
     metric: u32,
-) -> (bool, String) {
+) -> (bool, bool, String) {
     #[cfg(target_os = "windows")]
     {
         let _ = if_alias;
         let idx_str = if_index.to_string();
         let prefix = format!("{ula_addr}/128");
         let metric_arg = format!("metric={metric}");
-        let (ok, msg) = runner.run(
+        let (ok_add, msg_add) = runner.run(
             "netsh",
             &[
                 "interface",
@@ -402,10 +502,10 @@ fn apply_ipv6_host_route<R: CommandRunner>(
                 &metric_arg,
             ],
         );
-        if ok {
-            (true, msg)
+        if ok_add {
+            (true, true, msg_add)
         } else {
-            runner.run(
+            let (ok_set, msg_set) = runner.run(
                 "netsh",
                 &[
                     "interface",
@@ -417,7 +517,16 @@ fn apply_ipv6_host_route<R: CommandRunner>(
                     "::",
                     &metric_arg,
                 ],
-            )
+            );
+            if ok_set {
+                (true, false, msg_set)
+            } else {
+                (
+                    false,
+                    false,
+                    format!("add route failed ({msg_add}); set route failed ({msg_set})"),
+                )
+            }
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -425,7 +534,7 @@ fn apply_ipv6_host_route<R: CommandRunner>(
         let _ = if_index;
         let prefix = format!("{ula_addr}/128");
         let metric_str = metric.to_string();
-        runner.run(
+        let (ok, msg) = runner.run(
             "ip",
             &[
                 "-6",
@@ -437,7 +546,8 @@ fn apply_ipv6_host_route<R: CommandRunner>(
                 "metric",
                 &metric_str,
             ],
-        )
+        );
+        (ok, ok, msg)
     }
 }
 
@@ -463,6 +573,8 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
     adapter: &ThunderboltAdapterState,
     actions: &[PlannedAction],
     previous_mtu: &InterfaceMtuRollback,
+    previous_metric: &InterfaceMetricRollback,
+    created_ipv6_host_routes: &std::collections::BTreeSet<String>,
 ) -> Vec<String> {
     let mut rollback_log = Vec::new();
     let if_idx = adapter.interface_index;
@@ -473,13 +585,6 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
             continue;
         }
         match act.category.as_str() {
-            "InterfaceMetric" if adapter.metric_known && adapter.ipv4_metric > 0 => {
-                let (ok, msg) = apply_interface_metric(runner, if_idx, alias, adapter.ipv4_metric);
-                rollback_log.push(format!(
-                    "Rollback InterfaceMetric to {} on {alias} (ifIndex {if_idx}): ok={ok} ({msg})",
-                    adapter.ipv4_metric
-                ));
-            }
             "LocalIPv6LinkLocal" | "LocalIPv6ULA" => {
                 let (ok, msg) = remove_ipv6_address_on_interface(runner, if_idx, alias, &act.target);
                 rollback_log.push(format!(
@@ -489,10 +594,12 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
             }
             "PeerIPv6ULARoute128" => {
                 let prefix = act.target.split(" ->").next().unwrap_or(&act.target);
-                let (ok, msg) = remove_ipv6_host_route(runner, if_idx, alias, prefix);
-                rollback_log.push(format!(
-                    "Rollback PeerIPv6ULARoute128 ({prefix}) on {alias} (ifIndex {if_idx}): ok={ok} ({msg})"
-                ));
+                if created_ipv6_host_routes.contains(prefix) {
+                    let (ok, msg) = remove_ipv6_host_route(runner, if_idx, alias, prefix);
+                    rollback_log.push(format!(
+                        "Rollback PeerIPv6ULARoute128 ({prefix}) on {alias} (ifIndex {if_idx}): ok={ok} ({msg})"
+                    ));
+                }
             }
             "PairwiseIPv4Subnet30" => {
                 let cidr = act.target.split(" (").next().unwrap_or(&act.target);
@@ -504,6 +611,7 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
             _ => {}
         }
     }
+    rollback_interface_metric(runner, adapter, previous_metric, &mut rollback_log);
     rollback_interface_mtu(runner, adapter, previous_mtu, &mut rollback_log);
     rollback_log
 }
@@ -621,13 +729,14 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
         command_summary: format!("Set Metric={interface_metric} on {alias} (ifIndex {if_idx})"),
         error: None,
     };
-    if !metric_ok && apply {
-        let (ok, msg) = apply_interface_metric(runner, if_idx, alias, interface_metric);
-        metric_action.applied = ok;
-        if !ok {
-            metric_action.error = Some(msg);
-        }
-    }
+    let previous_metric = if !metric_ok && apply {
+        let (previous, error) = apply_interface_metric(runner, adapter, interface_metric);
+        metric_action.applied = error.is_none();
+        metric_action.error = error;
+        previous
+    } else {
+        InterfaceMetricRollback::default()
+    };
     actions.push(metric_action);
 
     // 2. Local Deterministic Link-Local Addresses (fe80::d700:...)
@@ -677,25 +786,35 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
     }
 
     // 4. Per-Port On-Link /128 ULA Routes & Optional Pairwise /30 IPv4 for Authenticated Fleet Peer
+    let mut created_ipv6_host_routes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     if let Some(peer_name) = peer_name_opt {
         match resolve_peer_identity(Some(peer_name), Some(&local_id.computer_name), registry_path) {
             Ok(peer_id) if peer_id.is_known_fleet_peer => {
+                let installed_routes = installed_ipv6_host_routes(runner, if_idx, alias);
                 for peer_ula in &peer_id.all_ula_addresses {
+                    let route_exists = installed_routes
+                        .as_ref()
+                        .zip(peer_ula.parse::<std::net::Ipv6Addr>().ok())
+                        .is_some_and(|(installed, ip)| installed.contains(&ip));
                     let mut r_act = PlannedAction {
                         interface_index: if_idx,
                         interface_alias: alias.clone(),
                         category: "PeerIPv6ULARoute128".to_string(),
                         target: format!("{peer_ula}/128 -> ifIndex {if_idx} ({peer_name})"),
-                        already_in_desired_state: false,
+                        already_in_desired_state: route_exists,
                         applied: false,
                         command_summary: format!(
                             "Ensure on-link /128 route for {peer_ula}/128 via {alias} (ifIndex {if_idx}) metric={interface_metric}"
                         ),
                         error: None,
                     };
-                    if apply {
-                        let (ok, msg) = apply_ipv6_host_route(runner, if_idx, alias, peer_ula, interface_metric);
+                    if !route_exists && apply {
+                        let (ok, created, msg) =
+                            ensure_ipv6_host_route(runner, if_idx, alias, peer_ula, interface_metric);
                         r_act.applied = ok;
+                        if ok && created {
+                            created_ipv6_host_routes.insert(format!("{peer_ula}/128"));
+                        }
                         if !ok {
                             r_act.error = Some(msg);
                         }
@@ -772,7 +891,14 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
         .iter()
         .any(|a| a.error.is_some() || (apply && !a.already_in_desired_state && !a.applied));
     let rollback_log = if apply && has_failure {
-        rollback_applied_adapter_actions(runner, adapter, &actions, &previous_mtu)
+        rollback_applied_adapter_actions(
+            runner,
+            adapter,
+            &actions,
+            &previous_mtu,
+            &previous_metric,
+            &created_ipv6_host_routes,
+        )
     } else {
         Vec::new()
     };
@@ -1833,16 +1959,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_mtu_partial_apply_restores_only_changed_family() {
-        for (failed_family, rollback) in [
-            (
-                "ipv6",
-                "netsh interface ipv4 set subinterface 23 mtu=1500 store=persistent",
-            ),
-            (
-                "ipv4",
-                "netsh interface ipv6 set subinterface 23 mtu=9000 store=persistent",
-            ),
-        ] {
+        for (failed_family, rollback_family, rollback_mtu) in [("ipv6", "ipv4", 1500), ("ipv4", "ipv6", 9000)] {
             let failure = format!("{failed_family} set subinterface 23 mtu=62000");
             let (actions, commands) = run_windows_mtu_transaction(1500, 9000, &failure);
             let mtu = actions.iter().find(|action| action.category == "InterfaceMtu").unwrap();
@@ -1851,9 +1968,14 @@ mod tests {
             assert_eq!(
                 commands,
                 [
+                    "netsh interface ipv4 set subinterface 23 mtu=62000 store=active",
                     "netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent",
+                    "netsh interface ipv6 set subinterface 23 mtu=62000 store=active",
                     "netsh interface ipv6 set subinterface 23 mtu=62000 store=persistent",
-                    rollback,
+                    &format!("netsh interface {rollback_family} set subinterface 23 mtu={rollback_mtu} store=active"),
+                    &format!(
+                        "netsh interface {rollback_family} set subinterface 23 mtu={rollback_mtu} store=persistent"
+                    ),
                 ]
             );
         }
@@ -1872,9 +1994,13 @@ mod tests {
         assert_eq!(
             commands,
             [
+                "netsh interface ipv4 set subinterface 23 mtu=62000 store=active",
                 "netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent",
+                "netsh interface ipv6 set subinterface 23 mtu=62000 store=active",
                 "netsh interface ipv6 set subinterface 23 mtu=62000 store=persistent",
+                "netsh interface ipv6 set subinterface 23 mtu=9000 store=active",
                 "netsh interface ipv6 set subinterface 23 mtu=9000 store=persistent",
+                "netsh interface ipv4 set subinterface 23 mtu=1500 store=active",
                 "netsh interface ipv4 set subinterface 23 mtu=1500 store=persistent",
             ]
         );
@@ -1890,7 +2016,10 @@ mod tests {
         assert!(check_applied_actions(&actions).is_ok());
         assert_eq!(
             commands,
-            ["netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent"]
+            [
+                "netsh interface ipv4 set subinterface 23 mtu=62000 store=active",
+                "netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent",
+            ]
         );
 
         let (actions, commands) = run_windows_mtu_transaction(1500, 0, no_command_fails);
@@ -2565,6 +2694,392 @@ mod tests {
             bind_peer_hint(&adapters, &mut agreeing, "dtm-p1gen9", Some("02-00-00-0B-00-19"))
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[cfg(windows)]
+    fn run_windows_metric_transaction(
+        metric4: u32,
+        metric6: u32,
+        fail_command: &str,
+    ) -> (Vec<PlannedAction>, Vec<String>, Vec<String>) {
+        let registry = example_registry_path();
+        let local_id = resolve_peer_identity(Some("windows-metric-fixture"), None, Some(&registry)).unwrap();
+        let adapter = ThunderboltAdapterState {
+            interface_index: 23,
+            interface_alias: "USB4 test adapter".to_string(),
+            interface_description: "USB4(TM) P2P Network Adapter".to_string(),
+            adapter_guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            mac_address: "AA-BB-CC-DD-EE-01".to_string(),
+            operational_status: "Up".to_string(),
+            speed_known: false,
+            transmit_link_speed_bps: 0,
+            receive_link_speed_bps: 0,
+            link_speed_gbps: 0.0,
+            ipv4_mtu_bytes: 62000,
+            ipv6_mtu_bytes: 62000,
+            metric_known: true,
+            ipv4_metric: metric4,
+            ipv6_metric: metric6,
+            xdomain_peer_device_name: None,
+            xdomain_peer_unique_id: None,
+            external_owner: None,
+            addresses: vec![],
+            neighbors: vec![],
+        };
+        let runner = MockFailingCommandRunner {
+            fail_category_substring: fail_command.to_string(),
+            invocations: Mutex::new(Vec::new()),
+        };
+        let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
+            &runner, &adapter, &local_id, None, true, false, 62000, 5, false, None,
+        );
+        let metric_commands = runner
+            .invocations
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .filter(|command| command.contains("metric="))
+            .collect();
+        (actions, metric_commands, rollback_log)
+    }
+
+    // Protects Windows ActiveStore and PersistentStore convergence for interface metric and MTU.
+    // Detects writing only store=persistent, which leaves live ActiveStore at the stale metric/MTU.
+    // Needs a mocked Windows command runner and example registry; breadcrumb: apply_interface_metric, set_windows_interface_mtu.
+    #[cfg(windows)]
+    #[test]
+    fn windows_active_and_persistent_stores_used_for_metric_and_mtu() {
+        let registry = example_registry_path();
+        let local_id = resolve_peer_identity(Some("windows-store-fixture"), None, Some(&registry)).unwrap();
+        let adapter = ThunderboltAdapterState {
+            interface_index: 23,
+            interface_alias: "USB4 test adapter".to_string(),
+            interface_description: "USB4(TM) P2P Network Adapter".to_string(),
+            adapter_guid: "{11111111-2222-3333-4444-555555555555}".to_string(),
+            mac_address: "AA-BB-CC-DD-EE-01".to_string(),
+            operational_status: "Up".to_string(),
+            speed_known: false,
+            transmit_link_speed_bps: 0,
+            receive_link_speed_bps: 0,
+            link_speed_gbps: 0.0,
+            ipv4_mtu_bytes: 1500,
+            ipv6_mtu_bytes: 1500,
+            metric_known: true,
+            ipv4_metric: 25,
+            ipv6_metric: 25,
+            xdomain_peer_device_name: None,
+            xdomain_peer_unique_id: None,
+            external_owner: None,
+            addresses: vec![],
+            neighbors: vec![],
+        };
+        let runner = MockFailingCommandRunner {
+            fail_category_substring: "fixture-never-matches".to_string(),
+            invocations: Mutex::new(Vec::new()),
+        };
+        let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
+            &runner, &adapter, &local_id, None, true, false, 62000, 5, false, None,
+        );
+        assert!(check_applied_actions(&actions).is_ok(), "{actions:?}");
+        assert!(rollback_log.is_empty());
+        let commands = runner.invocations.into_inner().unwrap();
+        for expected in [
+            "netsh interface ipv4 set subinterface 23 mtu=62000 store=active",
+            "netsh interface ipv4 set subinterface 23 mtu=62000 store=persistent",
+            "netsh interface ipv6 set subinterface 23 mtu=62000 store=active",
+            "netsh interface ipv6 set subinterface 23 mtu=62000 store=persistent",
+            "netsh interface ipv4 set interface 23 metric=5 store=active",
+            "netsh interface ipv4 set interface 23 metric=5 store=persistent",
+            "netsh interface ipv6 set interface 23 metric=5 store=active",
+            "netsh interface ipv6 set interface 23 metric=5 store=persistent",
+        ] {
+            assert!(
+                commands.iter().any(|cmd| cmd == expected),
+                "missing expected command '{expected}' in {commands:?}"
+            );
+        }
+    }
+
+    // Protects Windows partial interface-metric apply rollback when IPv4 succeeds and IPv6 fails
+    // (and the reverse). Detects leaving one family mutated when InterfaceMetric.applied is false.
+    // Needs a mocked Windows command runner; breadcrumb: apply_interface_metric, rollback_interface_metric.
+    #[cfg(windows)]
+    #[test]
+    fn windows_metric_partial_apply_rolls_back_changed_family() {
+        for (failed_family, rollback_family, rollback_metric) in [("ipv6", "ipv4", 15), ("ipv4", "ipv6", 35)] {
+            let failure = format!("{failed_family} set interface 23 metric=5");
+            let (actions, commands, rollback_log) = run_windows_metric_transaction(15, 35, &failure);
+            let metric = actions
+                .iter()
+                .find(|action| action.category == "InterfaceMetric")
+                .unwrap();
+
+            assert!(!metric.applied && metric.error.is_some());
+            assert!(
+                rollback_log
+                    .iter()
+                    .any(|entry| entry.contains(&format!("Rollback InterfaceMetric to {rollback_metric}"))),
+                "expected rollback log for {rollback_family} metric {rollback_metric}: {rollback_log:?}"
+            );
+            assert_eq!(
+                commands,
+                [
+                    "netsh interface ipv4 set interface 23 metric=5 store=active",
+                    "netsh interface ipv4 set interface 23 metric=5 store=persistent",
+                    "netsh interface ipv6 set interface 23 metric=5 store=active",
+                    "netsh interface ipv6 set interface 23 metric=5 store=persistent",
+                    &format!(
+                        "netsh interface {rollback_family} set interface 23 metric={rollback_metric} store=active"
+                    ),
+                    &format!(
+                        "netsh interface {rollback_family} set interface 23 metric={rollback_metric} store=persistent"
+                    ),
+                ]
+            );
+        }
+
+        // Single-store failure (active succeeds, persistent fails) must also roll back the mutated family.
+        let (actions, commands, _) =
+            run_windows_metric_transaction(15, 35, "ipv4 set interface 23 metric=5 store=persistent");
+        let metric = actions
+            .iter()
+            .find(|action| action.category == "InterfaceMetric")
+            .unwrap();
+        assert!(!metric.applied && metric.error.is_some());
+        assert_eq!(
+            commands,
+            [
+                "netsh interface ipv4 set interface 23 metric=5 store=active",
+                "netsh interface ipv4 set interface 23 metric=5 store=persistent",
+                "netsh interface ipv6 set interface 23 metric=5 store=active",
+                "netsh interface ipv6 set interface 23 metric=5 store=persistent",
+                "netsh interface ipv6 set interface 23 metric=35 store=active",
+                "netsh interface ipv6 set interface 23 metric=35 store=persistent",
+                "netsh interface ipv4 set interface 23 metric=15 store=active",
+                "netsh interface ipv4 set interface 23 metric=15 store=persistent",
+            ]
+        );
+    }
+
+    // Protects distinct Windows IPv4 and IPv6 metric preimages during rollback after a later failure.
+    // Detects restoring both families to adapter.ipv4_metric or restoring only store=persistent.
+    // Needs a mocked Windows address failure; breadcrumb: InterfaceMetricRollback, rollback_interface_metric.
+    #[cfg(windows)]
+    #[test]
+    fn windows_metric_later_failure_restores_distinct_family_preimages() {
+        let (actions, commands, _) = run_windows_metric_transaction(15, 35, "add address");
+        let metric = actions
+            .iter()
+            .find(|action| action.category == "InterfaceMetric")
+            .unwrap();
+
+        assert!(metric.applied && metric.error.is_none());
+        assert!(check_applied_actions(&actions).is_err());
+        assert_eq!(
+            commands,
+            [
+                "netsh interface ipv4 set interface 23 metric=5 store=active",
+                "netsh interface ipv4 set interface 23 metric=5 store=persistent",
+                "netsh interface ipv6 set interface 23 metric=5 store=active",
+                "netsh interface ipv6 set interface 23 metric=5 store=persistent",
+                "netsh interface ipv6 set interface 23 metric=35 store=active",
+                "netsh interface ipv6 set interface 23 metric=35 store=persistent",
+                "netsh interface ipv4 set interface 23 metric=15 store=active",
+                "netsh interface ipv4 set interface 23 metric=15 store=persistent",
+            ]
+        );
+
+        // Idempotent family: IPv4 already at 5, only IPv6 should be touched.
+        let (actions, commands, _) = run_windows_metric_transaction(5, 35, "fixture-never-matches");
+        assert!(check_applied_actions(&actions).is_ok());
+        assert_eq!(
+            commands,
+            [
+                "netsh interface ipv6 set interface 23 metric=5 store=active",
+                "netsh interface ipv6 set interface 23 metric=5 store=persistent",
+            ]
+        );
+    }
+
+    // Protects pre-existing /128 peer routes during apply and rollback.
+    // Detects unconditional PeerIPv6ULARoute128 already_in_desired_state=false and rollback deleting
+    // routes that were already installed before registration ran, while still rolling back newly added routes.
+    // Needs example registry and RecordingRunner; breadcrumb: plan_and_apply_adapter_actions_with_rollback.
+    #[test]
+    fn preexisting_peer_ipv6_host_route_is_not_deleted_on_rollback() {
+        let reg = example_registry_path();
+        let nuc = resolve_peer_identity(Some("dtm-super-nuc"), Some("dtm-p1gen9"), Some(&reg)).unwrap();
+        let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), Some("dtm-super-nuc"), Some(&reg)).unwrap();
+        assert!(
+            gen9.all_ula_addresses.len() >= 2,
+            "fixture peer must expose at least two ULAs to test both pre-existing and newly added routes"
+        );
+        let preexisting_ula = &gen9.all_ula_addresses[0];
+        let missing_ula = &gen9.all_ula_addresses[1];
+        let pair = compute_commutative_pairwise_ipv4(&nuc.computer_name, &gen9.computer_name).unwrap();
+
+        let local_addrs: Vec<(&str, u8)> = nuc
+            .all_link_local_addresses
+            .iter()
+            .map(|a| (a.as_str(), 64))
+            .chain(nuc.all_ula_addresses.iter().map(|a| (a.as_str(), 128)))
+            .collect();
+        let adapter = hub_adapter(
+            19,
+            "02-00-00-0B-00-19",
+            "{a0000000-0000-4000-8000-000000000b19}",
+            &local_addrs,
+            &[],
+        );
+
+        let runner = RecordingRunner::new(
+            Some(&pair.local_ipv4_address),
+            &[route_table(19, std::slice::from_ref(preexisting_ula))],
+        );
+        let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
+            &runner,
+            &adapter,
+            &nuc,
+            Some("dtm-p1gen9"),
+            true,
+            false,
+            62000,
+            5,
+            true,
+            Some(&reg),
+        );
+
+        assert!(check_applied_actions(&actions).is_err());
+        let route_actions: Vec<&PlannedAction> =
+            actions.iter().filter(|a| a.category == "PeerIPv6ULARoute128").collect();
+        let pre_action = route_actions
+            .iter()
+            .find(|a| a.target.starts_with(&format!("{preexisting_ula}/128")))
+            .expect("pre-existing route action");
+        assert!(
+            pre_action.already_in_desired_state && !pre_action.applied,
+            "pre-existing route must be marked already_in_desired_state without re-applying: {pre_action:?}"
+        );
+        let new_action = route_actions
+            .iter()
+            .find(|a| a.target.starts_with(&format!("{missing_ula}/128")))
+            .expect("missing route action");
+        assert!(
+            !new_action.already_in_desired_state && new_action.applied,
+            "missing route must be applied: {new_action:?}"
+        );
+
+        let commands = runner.invocations.into_inner().unwrap();
+        let is_delete_for = |cmd: &str, ula: &str| {
+            cmd.contains(&format!("{ula}/128")) && (cmd.contains("delete route") || cmd.contains("route del"))
+        };
+        assert!(
+            !commands.iter().any(|cmd| is_delete_for(cmd, preexisting_ula)),
+            "rollback must NEVER delete a pre-existing /128 peer route: {commands:?}"
+        );
+        assert!(
+            commands.iter().any(|cmd| is_delete_for(cmd, missing_ula)),
+            "rollback must delete the newly added /128 peer route: {commands:?}"
+        );
+        assert!(
+            !rollback_log.iter().any(|entry| entry.contains(preexisting_ula)),
+            "rollback log must not record removing the pre-existing route: {rollback_log:?}"
+        );
+        assert!(
+            rollback_log.iter().any(|entry| entry.contains(missing_ula)),
+            "rollback log must record removing the newly added route: {rollback_log:?}"
+        );
+    }
+
+    // Protects IPv4 prefix-length to dotted-decimal netmask conversion for Windows netsh.
+    // Detects hardcoded /30 vs /24 fallback that silently misconfigured /16, /28, /32 masks.
+    // Needs no external state; breadcrumb: prefix_len_to_netmask, apply_ipv4_address_on_interface.
+    #[test]
+    fn prefix_len_to_netmask_maps_ipv4_prefix_lengths() {
+        for (prefix_len, expected) in [
+            (0, "0.0.0.0"),
+            (8, "255.0.0.0"),
+            (16, "255.255.0.0"),
+            (24, "255.255.255.0"),
+            (28, "255.255.255.240"),
+            (30, "255.255.255.252"),
+            (31, "255.255.255.254"),
+            (32, "255.255.255.255"),
+            (33, "255.255.255.255"),
+        ] {
+            assert_eq!(prefix_len_to_netmask(prefix_len), expected, "prefix_len={prefix_len}");
+        }
+
+        #[cfg(windows)]
+        {
+            let runner = RecordingRunner::new(None, &[]);
+            let (ok, _) = apply_ipv4_address_on_interface(&runner, 23, "Ethernet 23", "192.0.2.10", 28);
+            assert!(ok);
+            let commands = runner.invocations.into_inner().unwrap();
+            assert_eq!(
+                commands,
+                ["netsh interface ipv4 add address name=23 addr=192.0.2.10 mask=255.255.255.240"]
+            );
+        }
+    }
+
+    // Protects Windows route-apply diagnostics when add-route falls back to set-route and both fail.
+    // Detects discarding the original add-route error message. Needs a mocked Windows runner;
+    // breadcrumb: ensure_ipv6_host_route.
+    #[cfg(windows)]
+    #[test]
+    fn windows_ipv6_host_route_failure_preserves_add_and_set_errors() {
+        struct AddAndSetFailingRunner;
+        impl CommandRunner for AddAndSetFailingRunner {
+            fn run(&self, _program: &str, args: &[&str]) -> (bool, String) {
+                if args.contains(&"add") {
+                    (false, "add-route-denied".to_string())
+                } else if args.contains(&"set") {
+                    (false, "set-route-not-found".to_string())
+                } else {
+                    (false, "show-route-unavailable".to_string())
+                }
+            }
+        }
+
+        let reg = example_registry_path();
+        let nuc = resolve_peer_identity(Some("dtm-super-nuc"), Some("dtm-p1gen9"), Some(&reg)).unwrap();
+        let local_addrs: Vec<(&str, u8)> = nuc
+            .all_link_local_addresses
+            .iter()
+            .map(|a| (a.as_str(), 64))
+            .chain(nuc.all_ula_addresses.iter().map(|a| (a.as_str(), 128)))
+            .collect();
+        let adapter = hub_adapter(
+            19,
+            "02-00-00-0B-00-19",
+            "{a0000000-0000-4000-8000-000000000b19}",
+            &local_addrs,
+            &[],
+        );
+
+        let (actions, _) = plan_and_apply_adapter_actions_with_rollback(
+            &AddAndSetFailingRunner,
+            &adapter,
+            &nuc,
+            Some("dtm-p1gen9"),
+            true,
+            false,
+            62000,
+            5,
+            false,
+            Some(&reg),
+        );
+        let route_act = actions
+            .iter()
+            .find(|a| a.category == "PeerIPv6ULARoute128")
+            .expect("route action");
+        assert!(!route_act.applied);
+        let err = route_act.error.as_deref().expect("route error");
+        assert!(
+            err.contains("add-route-denied") && err.contains("set-route-not-found"),
+            "expected both add and set route errors to be preserved, got: {err}"
         );
     }
 }

@@ -50,10 +50,26 @@ Describe 'Stale artifact sweep task custody' {
         }
         # Runs the registrar against in-memory scheduler stand-ins. $State records every scheduler call; no real task is touched.
         function Invoke-FixtureRegistrar {
-            param($State, [hashtable]$Parameters = @{})
+            param($State, [hashtable]$Parameters = @{}, [string]$TaskName = $script:TaskName)
             $backupDir = $State.BackupDir
             & {
-                function Get-ScheduledTask { param([string]$TaskPath, $ErrorAction) $State.Calls.Add('Get'); @($State.Tasks) }
+                # Models the real scheduler cmdlet: -TaskName takes wildcards and is case-insensitive; a query that matches nothing
+                # throws CmdletizationQuery_NotFound; listing a folder with no task in it throws ..._NotFound_TaskPath (the case that
+                # broke first registration on a host whose root folder was empty). $State.GetError simulates any other failure.
+                function Get-ScheduledTask {
+                    param([string]$TaskName, [string]$TaskPath, $ErrorAction)
+                    $State.Calls.Add('Get')
+                    if ($State.GetError) { throw $State.GetError }
+                    $fail = { param($id) throw ([Management.Automation.ErrorRecord]::new([Exception]::new('No MSFT_ScheduledTask objects found'), $id, [Management.Automation.ErrorCategory]::ObjectNotFound, $null)) }
+                    $inFolder = @($State.Tasks | Where-Object { $_.TaskPath -eq $TaskPath })
+                    if (-not $TaskName) {
+                        if ($inFolder.Count -eq 0) { & $fail 'CmdletizationQuery_NotFound_TaskPath,Get-ScheduledTask' }
+                        return $inFolder
+                    }
+                    $hit = @($inFolder | Where-Object { $_.TaskName -like $TaskName })
+                    if ($hit.Count -eq 0) { & $fail 'CmdletizationQuery_NotFound,Get-ScheduledTask' }
+                    $hit
+                }
                 function Export-ScheduledTask { param([string]$TaskName, [string]$TaskPath, $ErrorAction) $State.Calls.Add('Export'); '<Task><Fixture /></Task>' }
                 function Unregister-ScheduledTask {
                     param([string]$TaskName, [string]$TaskPath, $Confirm, $ErrorAction)
@@ -72,7 +88,7 @@ Describe 'Stale artifact sweep task custody' {
                 function New-ScheduledTaskSettingsSet { [pscustomobject]@{} }
                 function New-ScheduledTaskPrincipal { [pscustomobject]@{} }
                 function Get-Command { [pscustomobject]@{ Source = 'pwsh-fixture' } }
-                try { $null = & $script:Registrar @Parameters -TaskName $script:TaskName -DeployedRoot $TestDrive -BackupDir $backupDir; $State.Error = $null }
+                try { $null = & $script:Registrar @Parameters -TaskName $TaskName -DeployedRoot $TestDrive -BackupDir $backupDir; $State.Error = $null }
                 catch { $State.Error = $_.Exception.Message }
             }
         }
@@ -81,7 +97,7 @@ Describe 'Stale artifact sweep task custody' {
             [pscustomobject]@{
                 Calls = New-Object System.Collections.Generic.List[string]; Tasks = $Tasks; UnregisterWorks = $UnregisterWorks
                 BackupDir = (Join-Path $TestDrive ('backups-' + [guid]::NewGuid().ToString('N').Substring(0, 6)))
-                BackupAtUnregister = -1; BackupAtRegister = -1; Force = $null; Error = $null
+                BackupAtUnregister = -1; BackupAtRegister = -1; Force = $null; Error = $null; GetError = $null
             }
         }
     }
@@ -115,6 +131,54 @@ Describe 'Stale artifact sweep task custody' {
         Invoke-FixtureRegistrar -State $state -Parameters @{ Unregister = $true }
         $state.Error | Should -BeNullOrEmpty
         $state.Calls | Should -Not -Contain 'Unregister'
+    }
+    # Protects: the task lookup treats "the scheduler has no such task" as absent and every other scheduler failure as a failure
+    #           (gemini review of #507 at 06aad530: an empty root folder threw on first registration and on absent-task -Unregister).
+    # Detects: a folder listing that throws NotFound_TaskPath on an empty root, a case-sensitive name match that misses a task the
+    #          case-insensitive scheduler holds, and a scheduler error that reads as "absent" and goes on to register or remove.
+    # Needs: the registrar source and in-memory scheduler stand-ins (the stand-in throws what the real cmdlet throws).
+    # Breadcrumb: Tools/SystemScripts/Machine/Register-StaleArtifactSweepTask.ps1::Get-SweepTaskExact
+    It 'registers into a root folder that holds no task at all (positive control: the lookup runs and finds nothing)' {
+        $state = New-RegistrarState -Tasks @()
+        Invoke-FixtureRegistrar -State $state -Parameters @{}
+        $state.Error | Should -BeNullOrEmpty
+        $state.Calls | Should -Contain 'Get'
+        $state.Calls | Should -Contain 'Register'
+        $state.Tasks.Count | Should -Be 1
+    }
+    It 'finds its own task under a different letter case when unregistering and when replacing' {
+        $other = [pscustomobject]@{ TaskName = $script:TaskName.ToLowerInvariant(); TaskPath = '\'; Actions = @([pscustomobject]@{ Execute = 'pwsh.exe'; Arguments = '-File C:\fixture\Invoke-StaleArtifactSweep.ps1 -Mode Report' }) }
+        $state = New-RegistrarState -Tasks @($other)
+        Invoke-FixtureRegistrar -State $state -Parameters @{ Unregister = $true }
+        $state.Error | Should -BeNullOrEmpty
+        $state.Calls | Should -Contain 'Unregister'
+        $state.Tasks.Count | Should -Be 0
+        $state2 = New-RegistrarState -Tasks @($other)
+        Invoke-FixtureRegistrar -State $state2 -Parameters @{}
+        $state2.Error | Should -BeNullOrEmpty
+        $state2.Force | Should -BeTrue -Because 'the existing task was recognised, so it is replaced after a backup, not registered over blindly'
+        $state2.BackupAtRegister | Should -Be 1
+    }
+    It 'does not read a scheduler failure as an absent task' {
+        foreach ($mode in @{}, @{ Unregister = $true }) {
+            $state = New-RegistrarState -Tasks @()
+            $state.GetError = 'scheduler service unavailable (fixture)'
+            Invoke-FixtureRegistrar -State $state -Parameters $mode
+            $state.Error | Should -Match 'scheduler service unavailable'
+            $state.Calls | Should -Not -Contain 'Register'
+            $state.Calls | Should -Not -Contain 'Unregister'
+        }
+    }
+    It 'rejects a TaskName with wildcard or path characters before any scheduler call' -ForEach @(
+        @{ Name = '*' }, @{ Name = 'Stale-*' }, @{ Name = 'Stale-Artifact-Sweep-Report?' }, @{ Name = '[a-z]*' }, @{ Name = '..\Backup' }, @{ Name = 'a/b' }
+    ) {
+        # The other task would match the wildcard; a lookup that ran with this name could select, export or remove it.
+        $victim = [pscustomobject]@{ TaskName = 'Stale-Artifact-Sweep-Report'; TaskPath = '\'; Actions = @([pscustomobject]@{ Execute = 'pwsh.exe'; Arguments = '-File C:\fixture\Invoke-StaleArtifactSweep.ps1' }) }
+        $state = New-RegistrarState -Tasks @($victim)
+        Invoke-FixtureRegistrar -State $state -Parameters @{ Unregister = $true } -TaskName $Name
+        $state.Error | Should -Match 'must start with a letter or digit'
+        $state.Calls.Count | Should -Be 0
+        $state.Tasks.Count | Should -Be 1
     }
     It 'does not unregister under -WhatIf' {
         $state = New-RegistrarState -Tasks @(New-FixtureTask)

@@ -25,6 +25,9 @@
 param(
     [switch]$Unregister,
     [switch]$DefinitionOnly,
+    # Letters, digits, space, dot, underscore and hyphen only. The name reaches Get-/Export-/Unregister-ScheduledTask, which take
+    # wildcards, and a backup file name; a wildcard or path character here could select or remove some other task.
+    [ValidateScript({ if ($_ -match '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$') { $true } else { throw "-TaskName '$_' must start with a letter or digit and contain only letters, digits, space, '.', '_' and '-' (no wildcards or path characters)." } })]
     [string]$TaskName = 'Stale-Artifact-Sweep-Report',
     [string]$DeployedRoot = (Join-Path $env:USERPROFILE '.local\share\pc-ai\deployed'),
     [string]$BackupDir = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'stale-sweep\task-backups')
@@ -53,9 +56,16 @@ function Get-StaleSweepTaskSpec {
 }
 
 function Get-SweepTaskExact {
-    # The task with exactly this name in the root folder, or $null. Get-ScheduledTask -TaskName takes wildcards, so list the
-    # folder and compare the name ourselves; a scheduler error propagates instead of reading as "absent".
-    @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -ceq $TaskName -and $_.TaskPath -eq '\' }) | Select-Object -First 1
+    # The task with this name in the root folder, or $null. -TaskName takes wildcards, which the parameter validation rules out,
+    # and Task Scheduler names are case-insensitive, so the comparison is too. Listing the whole folder would throw
+    # CmdletizationQuery_NotFound_TaskPath when the root folder holds no task at all (a fresh host, or after unregistering the
+    # only one). A not-found answer is "absent"; any other scheduler error propagates instead of reading as "absent".
+    try { $found = @(Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop) }
+    catch {
+        if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $null }
+        throw
+    }
+    @($found | Where-Object { $_.TaskName -ieq $TaskName -and $_.TaskPath -eq '\' }) | Select-Object -First 1
 }
 
 function Test-SweepTaskIsOurs {

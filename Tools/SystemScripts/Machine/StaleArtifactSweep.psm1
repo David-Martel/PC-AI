@@ -370,9 +370,20 @@ namespace StaleSweep
             if (Fs.DirKey(dst) != expectedKey) { Native.MoveFileW(dst, p); return null; }
             return dst;
         }
-        public static void Restore(string quarantined, string original)
+        // 0 when the quarantined tree is back at its original path, otherwise the win32 error of the failed rename. The
+        // caller must report a nonzero result: a tree left under its .sweep- name is invisible to the next run.
+        public static int Restore(string quarantined, string original)
         {
-            Native.MoveFileW(quarantined, Fs.Prefix(original.TrimEnd('\\')));
+            if (Native.MoveFileW(Fs.Prefix(quarantined), Fs.Prefix(original.TrimEnd('\\')))) return 0;
+            int err = Marshal.GetLastWin32Error();
+            return err == 0 ? -1 : err;
+        }
+        // True when something exists at the path. Uses the same Win32 lookup as the delete, so the answer does not depend
+        // on how the PowerShell file system provider treats a \\?\ path.
+        public static bool Exists(string path)
+        {
+            Ent e;
+            return Fs.Stat(Fs.Prefix(path.TrimEnd('\\')), out e);
         }
         sealed class FileRec { public string Path; public Ent E; public ulong Id; public uint Links; public bool IdKnown; }
         // Deletes the tree the report named, and nothing it cannot prove is plainly regenerable. Kept and reported, never
@@ -390,6 +401,9 @@ namespace StaleSweep
             if (!Fs.Stat(quarantined, out self)) { errors.Add(Fs.Clean(quarantined) + " (missing)"); return 0; }
             if (self.IsReparse) { errors.Add(Fs.Clean(quarantined) + " (is a reparse point; kept)"); return 0; }
             if ((self.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(quarantined) + " (system attribute; kept)"); return 0; }
+            // A protected directory is kept whole. Deleting the files inside it and sparing only the emptied shell would
+            // override the protection while appearing to honour it.
+            if (self.IsDir && (self.Attr & READONLY) != 0) { errors.Add(Fs.Clean(quarantined) + " (read-only directory; kept)"); return 0; }
             if (!self.IsDir)
             {
                 if ((self.Attr & READONLY) != 0) { errors.Add(Fs.Clean(quarantined) + " (read-only; kept)"); return 0; }
@@ -409,7 +423,13 @@ namespace StaleSweep
                 {
                     string p = d + "\\" + e.Name;
                     if (e.IsReparse) { links.Add(new KeyValuePair<string, Ent>(p, e)); continue; }
-                    if (e.IsDir) { st.Push(p); continue; }
+                    if (e.IsDir)
+                    {
+                        // Not descended into, so nothing inside a protected directory is deleted.
+                        if ((e.Attr & SYSTEM) != 0) { errors.Add(Fs.Clean(p) + " (system attribute directory; kept)"); continue; }
+                        if ((e.Attr & READONLY) != 0) { errors.Add(Fs.Clean(p) + " (read-only directory; kept)"); continue; }
+                        st.Push(p); continue;
+                    }
                     FileRec f = new FileRec(); f.Path = p; f.E = e;
                     uint nl; ulong id;
                     // Unknown identity fails closed: the file is kept, not deleted on a guess that it has one name.
@@ -648,6 +668,8 @@ function Test-SweepPathChain {
     # Fails closed: an unreadable or missing component is not "fine", it is a reason to refuse.
     param([string]$Path)
     try { $cur = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/') } catch { return $false }
+    # A bare drive ("T:") names that drive's current directory, not its root; keep the root's backslash.
+    if ($cur -match '^[A-Za-z]:$') { $cur += '\' }
     while ($cur) {
         try { $attr = [int][IO.File]::GetAttributes($cur) } catch { return $false }
         if (($attr -band 0x400) -ne 0) { return $false }
@@ -685,6 +707,17 @@ function Write-SweepLogRecord {
         Write-Verbose "Apply log write failed: $($_.Exception.Message)"
         return $false
     }
+}
+
+function Restore-SweepQuarantine {
+    # Puts a partly deleted tree back at its original path. Returns $null when it is back (or nothing remains to put back),
+    # otherwise a sentence naming the failure and where the tree now is: a restore that fails must show in the result and
+    # the exit code, never leave kept files stranded under a .sweep- name unannounced.
+    param([string]$Quarantined, [string]$Original)
+    if (-not [StaleSweep.Deleter]::Exists($Quarantined)) { return $null }
+    $code = [StaleSweep.Deleter]::Restore($Quarantined, $Original)
+    if ($code -eq 0) { return $null }
+    "restore failed (win32 $code); kept files remain under $([StaleSweep.Fs]::Clean($Quarantined))"
 }
 
 function Remove-StaleArtifact {
@@ -766,11 +799,12 @@ function Remove-StaleArtifact {
                 $errs = New-Object 'System.Collections.Generic.List[string]'
                 $freed = [StaleSweep.Deleter]::DeleteTree($q, $cur.DirKey, $errs)
                 $row.FreedGB = [math]::Round($freed / 1GB, 3)
-                if ($errs.Count -gt 0 -and (Test-Path -LiteralPath $q)) {
+                $restoreFailure = $null
+                if ($errs.Count -gt 0) {
                     # What was kept stays at its original path, so a later run finds it instead of a stray .sweep- folder.
-                    [StaleSweep.Deleter]::Restore($q, $it.Path)
+                    $restoreFailure = Restore-SweepQuarantine -Quarantined $q -Original $it.Path
                 }
-                $row.Result = if ($errs.Count -eq 0) { 'deleted' } else { "partial: $($errs.Count) kept or failed, first $($errs[0])" }
+                $row.Result = if ($errs.Count -eq 0) { 'deleted' } else { "partial: $($errs.Count) kept or failed, first $($errs[0])$(if ($restoreFailure) { "; $restoreFailure" })" }
             }
         }
         $obj = [pscustomobject]$row

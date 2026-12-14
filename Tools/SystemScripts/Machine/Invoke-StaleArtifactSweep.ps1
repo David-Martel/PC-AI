@@ -136,10 +136,11 @@ if ($Mode -eq 'Report') {
     $docker = $null
     if ($Category -contains 'Docker') { $docker = Get-StaleDockerPlan -DockerPath $DockerPath -AllowRunnerEngine:$AllowDockerRunnerEngine }
     $regen = @($items | Where-Object Class -eq 'regenerable')
+    $regenGB = 0.0; foreach ($r in $regen) { $regenGB += $r.ReclaimGB }   # Measure-Object has no Sum on an empty list under StrictMode
     $report = [ordered]@{
         schema = $schema; host = $env:COMPUTERNAME; generatedUtc = [datetime]::UtcNow.ToString('o'); mode = 'Report'
         minAgeDays = $MinAgeDays; tempMinAgeDays = $TempMinAgeDays; roots = @($Roots); categories = @($Category)
-        totals = [ordered]@{ regenerableGB = [math]::Round(($regen | Measure-Object ReclaimGB -Sum).Sum, 3); regenerableItems = $regen.Count; scannedItems = $items.Count }
+        totals = [ordered]@{ regenerableGB = [math]::Round($regenGB, 3); regenerableItems = $regen.Count; scannedItems = $items.Count }
         docker = $docker
         items = @($items | Sort-Object ReclaimGB -Descending)
     }

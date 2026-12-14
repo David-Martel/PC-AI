@@ -429,6 +429,22 @@ Describe 'Invoke-StaleArtifactSweep.ps1 (black box)' -Skip:(-not $script:OnWindo
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
     }
 
+    # Protects: Report mode on a host (or category) with nothing regenerable. The totals were computed with Measure-Object -Sum,
+    #           whose .Sum does not exist on an empty list under Set-StrictMode -Version Latest (gemini review of #507 at 06aad530).
+    # Detects: the monthly report task failing on exactly the hosts that are already clean. Needs: Windows pwsh, an empty root.
+    # Positive control: the report-1 test above shows the same totals are produced when there is something to report.
+    It 'Report on a root with nothing regenerable succeeds and reports zero totals' {
+        $empty = Join-Path $script:BB 'bb-empty-root'; New-Item -ItemType Directory $empty | Out-Null
+        $rp = Join-Path $script:Root 'report-empty.json'
+        $res = Invoke-Sweep @('-Mode', 'Report', '-Roots', $empty, '-Category', 'BuildOutput', '-ReportPath', $rp, '-SkipProcessScan')
+        $res.Exit | Should -Be 0 -Because $res.Out
+        $res.Out | Should -Match 'regenerable: 0.00 GB in 0 items'
+        $rep = Get-Content $rp -Raw | ConvertFrom-Json
+        $rep.totals.regenerableItems | Should -Be 0
+        $rep.totals.regenerableGB | Should -Be 0
+        $rep.totals.scannedItems | Should -Be 0
+    }
+
     # Protects: the report-only process-scan override is refused by the Apply CLI.
     # Detects: the CLI accepting a switch that bypasses fresh process inventory.
     # Needs: Windows pwsh, a disposable Git fixture, and an isolated child process.
@@ -751,6 +767,102 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
             (Get-Item $ro).IsReadOnly | Should -BeTrue
             Test-Path "$r\target\debug\big.bin" | Should -BeFalse   # positive control: the plain file went
         } finally { (Get-Item $ro -ErrorAction SilentlyContinue).IsReadOnly = $false }
+    }
+    It 'keeps SYSTEM and read-only directories inside the tree whole instead of emptying them' {
+        # Why: descending into a protected directory and deleting its files, then sparing only the empty shell, overrides the
+        # protection while looking as if it were honoured (gemini review of #507 at 06aad530).
+        $r = New-FixtureRepo -Name 'protected-dirs' -IgnoreTarget
+        $sysDir = Join-Path $r 'target\debug\sysdir'; $roDir = Join-Path $r 'target\debug\rodir'; $plainDir = Join-Path $r 'target\debug\plaindir'
+        foreach ($d in $sysDir, $roDir, $plainDir) { New-Item -ItemType Directory $d | Out-Null; [IO.File]::WriteAllBytes((Join-Path $d 'inside.bin'), (New-Object byte[] 4096)) }
+        Set-Age -Path $r -When $script:Old
+        (Get-Item $sysDir -Force).Attributes = 'Directory, System'; (Get-Item $roDir -Force).Attributes = 'Directory, ReadOnly'
+        try {
+            $items = Get-OneItem $r
+            $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
+            $res[0].Result | Should -BeLike 'partial*directory; kept*'
+            Test-Path (Join-Path $sysDir 'inside.bin') | Should -BeTrue
+            Test-Path (Join-Path $roDir 'inside.bin') | Should -BeTrue
+            # Positive controls: a plain sibling directory and the plain file went, so "kept" is the attribute rule and not a no-op.
+            Test-Path (Join-Path $plainDir 'inside.bin') | Should -BeFalse
+            Test-Path "$r\target\debug\big.bin" | Should -BeFalse
+            # The partial tree is back at its original path, not stranded under a .sweep- name.
+            Test-Path "$r\target" | Should -BeTrue
+            @(Get-ChildItem -LiteralPath $r -Force | Where-Object Name -like '*.sweep-*').Count | Should -Be 0
+        } finally {
+            foreach ($d in $sysDir, $roDir) { if (Test-Path -LiteralPath $d) { (Get-Item -LiteralPath $d -Force).Attributes = 'Directory' } }
+        }
+    }
+    It 'keeps a read-only top-level temp directory whole' {
+        $t = Join-Path $script:Root 'tmp-readonly-dir'; New-Item -ItemType Directory $t | Out-Null
+        $d = Join-Path $t 'locked-dir'; New-Item -ItemType Directory $d | Out-Null
+        $f = Join-Path $d 'old.dmp'; [IO.File]::WriteAllBytes($f, (New-Object byte[] (2MB))); (Get-Item $f).LastWriteTimeUtc = $script:Old
+        (Get-Item $d).LastWriteTimeUtc = $script:Old
+        $plain = Join-Path $t 'plain-dir'; New-Item -ItemType Directory $plain | Out-Null
+        $pf = Join-Path $plain 'old.dmp'; [IO.File]::WriteAllBytes($pf, (New-Object byte[] (2MB))); (Get-Item $pf).LastWriteTimeUtc = $script:Old; (Get-Item $plain).LastWriteTimeUtc = $script:Old
+        (Get-Item $d -Force).Attributes = 'Directory, ReadOnly'
+        try {
+            $items = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
+            $items.Count | Should -Be 2
+            $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
+            ($res | Where-Object Path -eq $d).Result | Should -BeLike 'partial*read-only directory*'
+            Test-Path $f | Should -BeTrue
+            # positive control: the plain directory beside it is deleted by the same call
+            ($res | Where-Object Path -eq $plain).Result | Should -Be 'deleted'
+            Test-Path $plain | Should -BeFalse
+        } finally { if (Test-Path -LiteralPath $d) { (Get-Item -LiteralPath $d -Force).Attributes = 'Directory' } }
+    }
+    It 'Restore reports a failed rename and Exists answers without the PowerShell provider' {
+        # Why: the restore result was discarded, so a tree that could not be put back stayed under its .sweep- name unannounced.
+        $d = Join-Path $script:Root 'restore-fail'; New-Item -ItemType Directory $d | Out-Null; Set-Content "$d\kept.txt" 'x'
+        $q = [StaleSweep.Deleter]::Quarantine($d, [StaleSweep.Fs]::DirKey($d))
+        $q | Should -Not -BeNullOrEmpty
+        [StaleSweep.Deleter]::Exists($q) | Should -BeTrue
+        New-Item -ItemType Directory $d | Out-Null          # something now occupies the original path
+        $code = [StaleSweep.Deleter]::Restore($q, $d)
+        $code | Should -Not -Be 0
+        [StaleSweep.Deleter]::Exists($q) | Should -BeTrue    # still where it was: nothing was lost
+        Remove-Item -LiteralPath $d
+        [StaleSweep.Deleter]::Restore($q, $d) | Should -Be 0    # positive control: with the path free it is restored
+        Test-Path "$d\kept.txt" | Should -BeTrue
+        [StaleSweep.Deleter]::Exists($q) | Should -BeFalse
+        [StaleSweep.Deleter]::Exists((Join-Path $script:Root 'restore-never-existed')) | Should -BeFalse
+    }
+    It 'names a failed restore in the result so the run exits nonzero' {
+        $mk = {
+            $r = New-FixtureRepo -Name ('restore-' + [guid]::NewGuid().ToString('N').Substring(0, 6)) -IgnoreTarget
+            $sys = Join-Path $r 'target\debug\sys.bin'; [IO.File]::WriteAllBytes($sys, (New-Object byte[] 4096)); (Get-Item $sys -Force).Attributes = 'System'
+            Set-Age -Path $r -When $script:Old
+            $r
+        }
+        $r = & $mk
+        Mock Restore-SweepQuarantine -ModuleName StaleArtifactSweep { 'restore failed (win32 5); kept files remain under X' }
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items (Get-OneItem $r) -Roots $r -MinAgeDays 30 -Now $script:Now)
+        $res[0].Result | Should -BeLike 'partial:*restore failed (win32 5)*'
+    }
+    It 'leaves no restore sentence when the restore worked (positive control)' {
+        $r = New-FixtureRepo -Name 'restore-ok' -IgnoreTarget
+        $sys = Join-Path $r 'target\debug\sys.bin'; [IO.File]::WriteAllBytes($sys, (New-Object byte[] 4096)); (Get-Item $sys -Force).Attributes = 'System'
+        Set-Age -Path $r -When $script:Old
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items (Get-OneItem $r) -Roots $r -MinAgeDays 30 -Now $script:Now)
+        $res[0].Result | Should -BeLike 'partial:*'
+        $res[0].Result | Should -Not -Match 'restore failed'
+        Test-Path $sys | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $r -Force | Where-Object Name -like '*.sweep-*').Count | Should -Be 0
+    }
+    It 'Test-SweepPathChain inspects the drive root, not the working directory of that drive' {
+        # Why: "T:" with the backslash trimmed means "the current directory on T:", so a new top-level folder on a drive
+        # was judged by wherever the process happened to be (gemini review of #507 at 06aad530).
+        $drive = Split-Path -Qualifier $script:Root
+        $real = Join-Path $script:Root 'cwd-real'; New-Item -ItemType Directory $real | Out-Null
+        $link = Join-Path $script:Root 'cwd-link'; New-Junction -Link $link -Target $real
+        $saved = [Environment]::CurrentDirectory
+        try {
+            [Environment]::CurrentDirectory = $real
+            Test-SweepPathChain -Path "$drive\" | Should -BeTrue                  # positive control: a plain working directory
+            [Environment]::CurrentDirectory = $link
+            Test-SweepPathChain -Path "$drive\" | Should -BeTrue -Because 'the drive root is a plain directory whatever the working directory is'
+            Test-SweepPathChain -Path $link | Should -BeFalse                       # the junction itself is still refused
+        } finally { [Environment]::CurrentDirectory = $saved }
     }
     It 'preserves a read-only top-level temp file' {
         $t = Join-Path $script:Root 'tmp-readonly'; New-Item -ItemType Directory $t | Out-Null

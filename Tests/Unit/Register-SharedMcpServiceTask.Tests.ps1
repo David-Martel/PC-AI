@@ -167,7 +167,7 @@ Describe 'Invoke-SharedMcpRegistration' {
         $out = Invoke-SharedMcpRegistration -Name t -Executable $script:Self -Port 8499 -LauncherPath $script:Launcher -DryRun -BackupDirectory $script:Backups
         $out -join "`n" | Should -Match 'Would register scheduled task ''SharedMcp-t'''
         Invoke-SharedMcpRegistration -Name t -Unregister -DryRun -BackupDirectory $script:Backups | Should -Match 'Would back up and remove'
-        foreach ($cmd in 'Get-ScheduledTask', 'Export-ScheduledTask', 'Stop-ScheduledTask', 'Register-ScheduledTask', 'Start-ScheduledTask', 'Unregister-ScheduledTask') {
+        foreach ($cmd in 'Get-ScheduledTask', 'Export-ScheduledTask', 'Disable-ScheduledTask', 'Enable-ScheduledTask', 'Stop-ScheduledTask', 'Register-ScheduledTask', 'Start-ScheduledTask', 'Unregister-ScheduledTask', 'Get-PortListener') {
             Should -Invoke $cmd -Times 0 -Exactly
         }
         Test-Path -LiteralPath $script:Backups | Should -BeFalse
@@ -191,6 +191,20 @@ Describe 'Invoke-SharedMcpRegistration' {
     It 'refuses an empty export instead of treating it as a backup' {
         Mock Export-ScheduledTask { '' }
         { Invoke-SharedMcpRegistration -Name t -Unregister -BackupDirectory $script:Backups } | Should -Throw '*empty*'
+        Should -Invoke Unregister-ScheduledTask -Times 0 -Exactly
+    }
+
+    It 'stops before touching the running service when the backup directory cannot be written' {
+        # Why: a failed export is one way to lose the rollback artifact; an unwritable directory is the other. The
+        # "directory" here is a regular file, so creating or writing the backup under it fails on every platform.
+        $blocker = Join-Path $TestDrive 'not-a-directory'
+        Set-Content -LiteralPath $blocker -Value 'x'
+        { Invoke-SharedMcpRegistration -Name t -Executable $script:Self -LauncherPath $script:Launcher -BackupDirectory $blocker } |
+            Should -Throw
+        foreach ($cmd in 'Disable-ScheduledTask', 'Stop-ScheduledTask', 'Register-ScheduledTask', 'Unregister-ScheduledTask') {
+            Should -Invoke $cmd -Times 0 -Exactly
+        }
+        { Invoke-SharedMcpRegistration -Name t -Unregister -BackupDirectory $blocker } | Should -Throw
         Should -Invoke Unregister-ScheduledTask -Times 0 -Exactly
     }
 

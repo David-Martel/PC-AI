@@ -34,6 +34,8 @@ BeforeAll {
         New-Item -ItemType Directory -Path $script:Root | Out-Null
         $script:Old = [datetime]::UtcNow.AddDays(-100)
         $script:Now = [datetime]::UtcNow
+        # Every direct call to Remove-StaleArtifact supplies a log path, as the CLI does: a removal without one is refused.
+        $script:TestLog = Join-Path $script:Root 'direct-calls\apply.jsonl'
     }
 
     function Set-Age {
@@ -213,7 +215,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         $gone = New-FixtureRepo -Name 'del-target' -IgnoreTarget -Under $dir
         $items = @(Find-StaleBuildOutput -Roots $dir -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         $items.Count | Should -Be 1
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -Be 'deleted'
         Test-Path "$gone\target" | Should -BeFalse
         Test-Path "$gone\src\lib.rs" | Should -BeTrue
@@ -231,7 +233,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         Set-Age -Path $r -When $script:Old
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         $items.Count | Should -Be 1
-        (Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)[0].Result | Should -Be 'deleted'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)[0].Result | Should -Be 'deleted'
         Test-Path "$r\target" | Should -BeFalse
         Get-Content "$sentinelDir\keep.txt" | Should -Be 'must survive'
     }
@@ -240,7 +242,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         $r = New-FixtureRepo -Name 'in-use' -IgnoreTarget
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         $fs = [IO.File]::Open("$r\target\debug\big.bin", 'Open', 'Read', 'None')
-        try { $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now) }
+        try { $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now) }
         finally { $fs.Dispose() }
         $res[0].Result | Should -BeLike 'skipped*'
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
@@ -250,7 +252,7 @@ Describe 'Remove-StaleArtifact on build output' -Skip:(-not $script:OnWindows) {
         $r = New-FixtureRepo -Name 'went-active' -IgnoreTarget
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' })
         Set-Content "$r\src\lib.rs" '// edited just now'
-        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $r -MinAgeDays 30)
         $res[0].Result | Should -BeLike 'skipped: class is now active'
         Test-Path "$r\target\debug\big.bin" | Should -BeTrue
     }
@@ -272,7 +274,7 @@ Describe 'Stale artifact Apply process inventory' -Skip:(-not $script:OnWindows)
         @{ Scenario = 'blank fields'; Inventory = { [pscustomobject]@{ CommandLine = $null; ExecutablePath = $null } } }
     ) {
         Mock Get-CimInstance -ModuleName StaleArtifactSweep -MockWith $Inventory
-        $result = Remove-StaleArtifact -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
+        $result = Remove-StaleArtifact -LogPath $script:TestLog -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
         $result.Result | Should -Be 'refused: running process inventory unavailable'
         $result.FreedGB | Should -Be 0
         Test-Path (Join-Path $script:InventoryItem.Path 'debug/big.bin') | Should -BeTrue
@@ -286,7 +288,7 @@ Describe 'Stale artifact Apply process inventory' -Skip:(-not $script:OnWindows)
         Mock Get-CimInstance -ModuleName StaleArtifactSweep {
             [pscustomobject]@{ CommandLine = 'unrelated.exe'; ExecutablePath = $null }
         }
-        $result = Remove-StaleArtifact -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
+        $result = Remove-StaleArtifact -LogPath $script:TestLog -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
         $result.Result | Should -Be 'whatif'
         $result.FreedGB | Should -Be 0
         Test-Path (Join-Path $script:InventoryItem.Path 'debug/big.bin') | Should -BeTrue
@@ -308,7 +310,7 @@ Describe 'Stale artifact Apply process inventory' -Skip:(-not $script:OnWindows)
             } else { 'unrelated.exe' }
             [pscustomobject]@{ CommandLine = $null; ExecutablePath = $executable }
         }
-        $result = Remove-StaleArtifact -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
+        $result = Remove-StaleArtifact -LogPath $script:TestLog -Items $script:InventoryItem -Roots $script:InventoryRepo -Now $script:Now -WhatIf
         $result.Result | Should -Be 'skipped: class is now active'
         Test-Path (Join-Path $script:InventoryItem.Path 'debug/big.bin') | Should -BeTrue
     }
@@ -353,7 +355,7 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
     It 'deletes only the regenerable entries and never follows the junction' {
         $items = @($script:TEntries | Where-Object Class -eq 'regenerable')
         $items.Count | Should -Be 2
-        $res = @(Remove-StaleArtifact -Items $items -TempPaths $script:Tmp -TempMinAgeDays 7 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -TempPaths $script:Tmp -TempMinAgeDays 7 -Now $script:Now)
         ($res.Result | Sort-Object -Unique) | Should -Be 'deleted'
         Test-Path $script:TOld | Should -BeFalse
         Test-Path $script:TFile | Should -BeFalse
@@ -491,7 +493,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $in = Join-Path $script:Root 'allowed-area'; New-Item -ItemType Directory $in | Out-Null
         $out = New-FixtureRepo -Name 'outside-the-roots' -IgnoreTarget
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$out\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots $in -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $forged -Roots $in -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'refused: outside*'
         Test-Path "$out\target\debug\big.bin" | Should -BeTrue
     }
@@ -502,7 +504,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $rootWithLink = Join-Path $script:Root 'root-with-link'; New-Item -ItemType Directory $rootWithLink | Out-Null
         cmd /c mklink /J "`"$rootWithLink\hop`"" "`"$real`"" | Out-Null
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$rootWithLink\hop\behind-link\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = '' })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots $rootWithLink -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $forged -Roots $rootWithLink -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'refused: a reparse point*'
         Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
     }
@@ -516,14 +518,14 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $items.Count | Should -Be 1
         $item = $items[0]
         $item.DirKey | Should -Not -BeNullOrEmpty
-        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'whatif'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items @($item) @params -WhatIf).Result | Should -Be 'whatif'
 
         $item.DirKey = ''
-        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
         $item.DirKey = @('123', '456')
-        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
         $item.PSObject.Properties.Remove('DirKey')
-        (Remove-StaleArtifact -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items @($item) @params -WhatIf).Result | Should -Be 'skipped: report object identity is missing or invalid'
         Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
     }
     It 'skips when the path now names a different object than the report saw' {
@@ -538,7 +540,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         Set-Content "$r\target\CACHEDIR.TAG" 'Signature: 8a477f597d28d172789f06886806bc55'
         [IO.File]::WriteAllBytes("$r\target\debug\replacement.bin", (New-Object byte[] (2MB)))
         Set-Age -Path "$r\target" -When $script:Old
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'skipped: not the object*'
         Test-Path "$r\target\debug\replacement.bin" | Should -BeTrue
     }
@@ -549,7 +551,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $sentinel = Join-Path $script:Root 'relink-sentinel'; New-Item -ItemType Directory $sentinel | Out-Null; Set-Content "$sentinel\keep.txt" 'x'
         Rename-Item "$r\target" 'target-old'
         cmd /c mklink /J "`"$r\target`"" "`"$sentinel`"" | Out-Null
-        $res = @(Remove-StaleArtifact -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $dir -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'skipped*'
         Get-Content "$sentinel\keep.txt" | Should -Be 'x'
     }
@@ -562,7 +564,7 @@ Describe 'Remove-StaleArtifact refuses what the report cannot be trusted with' -
         $sys = Join-Path $r 'target\debug\sys.bin'; [IO.File]::WriteAllBytes($sys, (New-Object byte[] 4096)); (Get-Item $sys -Force).Attributes = 'System'
         Set-Age -Path $r -When $script:Old
         $items = @(Find-StaleBuildOutput -Roots $r -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
-        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
         $res[0].Result | Should -BeLike 'partial*'
         Test-Path $linked | Should -BeTrue          # in-tree name of the shared file is kept
         Test-Path $outside | Should -BeTrue
@@ -658,7 +660,7 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
         $linkRoot = Join-Path $script:Root 'rootlink-link'; New-Junction -Link $linkRoot -Target $real
         @(Find-StaleBuildOutput -Roots $linkRoot -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @()).Count | Should -Be 0
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$linkRoot\viaroot\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey("$repo\target") })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots $linkRoot -MinAgeDays 30 -Now $script:Now -WhatIf)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $forged -Roots $linkRoot -MinAgeDays 30 -Now $script:Now -WhatIf)
         $res[0].Result | Should -BeLike 'refused: a reparse point*'
         Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
     }
@@ -668,14 +670,14 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
         $repo = New-FixtureRepo -Name 'viaancestor' -IgnoreTarget -Under "$real\area"
         $hop = Join-Path $script:Root 'ancestor-hop'; New-Junction -Link $hop -Target $real
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$hop\area\viaancestor\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey("$repo\target") })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots "$hop\area" -MinAgeDays 30 -Now $script:Now -WhatIf)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $forged -Roots "$hop\area" -MinAgeDays 30 -Now $script:Now -WhatIf)
         $res[0].Result | Should -BeLike 'refused: a reparse point*'
         Test-Path "$repo\target\debug\big.bin" | Should -BeTrue
     }
     It 'returns a refusal, not an exception, when an intermediate directory is missing' {
         $dir = Join-Path $script:Root 'missing-mid'; New-Item -ItemType Directory $dir | Out-Null
         $forged = @([pscustomobject]@{ Category = 'BuildOutput'; Kind = 'rust-target'; Path = "$dir\gone\target"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = 'abc' })
-        $res = @(Remove-StaleArtifact -Items $forged -Roots $dir -MinAgeDays 30 -Now $script:Now -WhatIf)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $forged -Roots $dir -MinAgeDays 30 -Now $script:Now -WhatIf)
         $res[0].Result | Should -BeLike 'refused*'
     }
     It 'applies the same chain check to temp entries: a temp folder behind a junction is refused' {
@@ -685,12 +687,12 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
         [IO.File]::WriteAllBytes("$entry\data.bin", (New-Object byte[] (2MB))); Set-Age -Path $entry -When $script:Old
         $linkTmp = Join-Path $script:Root 'tmplink-link'; New-Junction -Link $linkTmp -Target $realTmp
         $forged = @([pscustomobject]@{ Category = 'Temp'; Kind = 'temp-dir'; Path = "$linkTmp\big-old-dir"; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey($entry) })
-        $res = @(Remove-StaleArtifact -Items $forged -TempPaths $linkTmp -TempMinAgeDays 7 -Now $script:Now -WhatIf)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $forged -TempPaths $linkTmp -TempMinAgeDays 7 -Now $script:Now -WhatIf)
         $res[0].Result | Should -BeLike 'refused: a reparse point*'
         @(Find-StaleTempEntry -Paths $linkTmp -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @()).Count | Should -Be 0
         # positive control: the same entry through the real, unredirected folder is accepted by the gate
         $ok = @([pscustomobject]@{ Category = 'Temp'; Kind = 'temp-dir'; Path = $entry; ReclaimGB = 0.002; Class = 'regenerable'; DirKey = [StaleSweep.Fs]::DirKey($entry) })
-        (Remove-StaleArtifact -Items $ok -TempPaths $realTmp -TempMinAgeDays 7 -Now $script:Now -WhatIf)[0].Result | Should -Be 'whatif'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items $ok -TempPaths $realTmp -TempMinAgeDays 7 -Now $script:Now -WhatIf)[0].Result | Should -Be 'whatif'
     }
 
     It 'Quarantine refuses an empty expected identity and renames nothing' {
@@ -726,13 +728,13 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
         $solo = Join-Path $t 'old-solo.dmp'; [IO.File]::WriteAllBytes($solo, (New-Object byte[] (2MB))); (Get-Item $solo).LastWriteTimeUtc = $script:Old
         $items = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Class -eq 'regenerable' -and $_.Path -like '*old-a.dmp' })
         $items.Count | Should -Be 1
-        $res = @(Remove-StaleArtifact -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
         $res[0].Result | Should -BeLike 'partial*hardlink*'
         Test-Path $a | Should -BeTrue
         Test-Path $b | Should -BeTrue
         # positive control: an unlinked old dump in the same folder is deleted by the same code
         $soloItem = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object { $_.Path -like '*old-solo.dmp' })
-        (Remove-StaleArtifact -Items $soloItem -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)[0].Result | Should -Be 'deleted'
+        (Remove-StaleArtifact -LogPath $script:TestLog -Items $soloItem -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)[0].Result | Should -Be 'deleted'
         Test-Path $solo | Should -BeFalse
     }
     It 'preserves a read-only file inside the tree instead of clearing the attribute' {
@@ -742,7 +744,7 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
         [IO.File]::WriteAllBytes($ro, (New-Object byte[] 4096)); (Get-Item $ro).IsReadOnly = $true
         Set-Age -Path $r -When $script:Old
         $items = Get-OneItem $r
-        $res = @(Remove-StaleArtifact -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -Roots $r -MinAgeDays 30 -Now $script:Now)
         try {
             $res[0].Result | Should -BeLike 'partial*read-only*'
             Test-Path $ro | Should -BeTrue
@@ -755,7 +757,7 @@ Describe 'Remove-StaleArtifact custody hardening (2026-12-11 gemini and 2026-12-
         $f = Join-Path $t 'locked.dmp'; [IO.File]::WriteAllBytes($f, (New-Object byte[] (2MB))); (Get-Item $f).LastWriteTimeUtc = $script:Old; (Get-Item $f).IsReadOnly = $true
         $items = @(Find-StaleTempEntry -Paths $t -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable')
         $items.Count | Should -Be 1
-        $res = @(Remove-StaleArtifact -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
+        $res = @(Remove-StaleArtifact -LogPath $script:TestLog -Items $items -TempPaths $t -TempMinAgeDays 7 -Now $script:Now)
         try {
             $res[0].Result | Should -BeLike 'partial*read-only*'
             Test-Path $f | Should -BeTrue
@@ -802,5 +804,56 @@ Describe 'Invoke-StaleArtifactSweep.ps1 report destination (black box)' -Skip:(-
         $res.Exit | Should -Be 2 -Because $res.Out
         @(Get-ChildItem $realLogs -Recurse -Force).Count | Should -Be 0
         Test-Path "$script:Fx\target\debug\big.bin" | Should -BeTrue
+    }
+}
+
+Describe 'Remove-StaleArtifact never deletes unlogged' -Skip:(-not $script:OnWindows) {
+    # Why: the log is the audit trail for a destructive run. It must not be separately declinable or skippable: if the intent
+    # record cannot be written, the removal does not happen.
+    BeforeAll {
+        function Get-Regenerable { param([string]$Repo) @(Find-StaleBuildOutput -Roots $Repo -MinAgeDays 30 -Now $script:Now -ProcessCommandLine @() | Where-Object Class -eq 'regenerable') }
+    }
+    It 'writes an intent record before the removal and an outcome record after it (positive control)' {
+        $r = New-FixtureRepo -Name 'logged-delete' -IgnoreTarget
+        $log = Join-Path $script:Root 'unlogged-pos\apply.jsonl'
+        $res = @(Remove-StaleArtifact -Items (Get-Regenerable $r) -Roots $r -MinAgeDays 30 -Now $script:Now -LogPath $log)
+        $res[0].Result | Should -Be 'deleted'
+        Test-Path "$r\target" | Should -BeFalse
+        $lines = @(Get-Content -LiteralPath $log | ForEach-Object { $_ | ConvertFrom-Json })
+        $lines.Count | Should -Be 2
+        $lines[0].Intent | Should -Be 'remove'
+        $lines[0].Path | Should -Be "$r\target"
+        $lines[1].Result | Should -Be 'deleted'
+    }
+    It 'refuses and deletes nothing when the log directory cannot be created' {
+        $r = New-FixtureRepo -Name 'log-unwritable-dir' -IgnoreTarget
+        $blocker = Join-Path $script:Root 'log-blocker-file'; Set-Content $blocker 'a file where the log folder should be'
+        $res = @(Remove-StaleArtifact -Items (Get-Regenerable $r) -Roots $r -MinAgeDays 30 -Now $script:Now -LogPath "$blocker\apply.jsonl")
+        $res[0].Result | Should -BeLike 'refused: intent record*'
+        Test-Path "$r\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'refuses and deletes nothing when the log file is locked against writing' {
+        $r = New-FixtureRepo -Name 'log-locked' -IgnoreTarget
+        $log = Join-Path $script:Root 'log-locked.jsonl'; Set-Content $log ''
+        $lock = [IO.File]::Open($log, 'Open', 'ReadWrite', 'None')
+        try { $res = @(Remove-StaleArtifact -Items (Get-Regenerable $r) -Roots $r -MinAgeDays 30 -Now $script:Now -LogPath $log) }
+        finally { $lock.Dispose() }
+        $res[0].Result | Should -BeLike 'refused: intent record*'
+        Test-Path "$r\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'refuses and deletes nothing without a -LogPath' {
+        $r = New-FixtureRepo -Name 'no-log-path' -IgnoreTarget
+        $res = @(Remove-StaleArtifact -Items (Get-Regenerable $r) -Roots $r -MinAgeDays 30 -Now $script:Now)
+        $res[0].Result | Should -BeLike 'refused: no -LogPath*'
+        Test-Path "$r\target\debug\big.bin" | Should -BeTrue
+    }
+    It 'writes no log and creates no log folder under -WhatIf' {
+        $r = New-FixtureRepo -Name 'one-decision' -IgnoreTarget
+        $log = Join-Path $script:Root 'one-decision-logs\apply.jsonl'
+        $res = @(Remove-StaleArtifact -Items (Get-Regenerable $r) -Roots $r -MinAgeDays 30 -Now $script:Now -LogPath $log -WhatIf)
+        $res[0].Result | Should -Be 'whatif'
+        Test-Path $log | Should -BeFalse
+        Test-Path (Split-Path -Parent $log) | Should -BeFalse
+        Test-Path "$r\target\debug\big.bin" | Should -BeTrue
     }
 }

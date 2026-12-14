@@ -672,6 +672,21 @@ function Test-SweepAncestry {
     }
     return $false
 }
+function Write-SweepLogRecord {
+    # Append one JSON line to the Apply log, creating its directory. Returns $true only when the line was written; a failure
+    # is returned, not thrown, so the caller can refuse the action the record was meant to cover.
+    param([string]$Path, $Record)
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop -Confirm:$false | Out-Null }
+        ($Record | ConvertTo-Json -Compress) | Add-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop -Confirm:$false
+        return $true
+    } catch {
+        Write-Verbose "Apply log write failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 function Remove-StaleArtifact {
     <#
     .SYNOPSIS
@@ -684,6 +699,9 @@ function Remove-StaleArtifact {
         open handle. The rename is checked against the file ID again. Inside the tree, SYSTEM-attribute entries and hardlinks
         that have a name outside the tree are kept and reported, and junctions are removed as links, never followed.
         Every item is refused if the current Windows process inventory fails or supplies no usable command lines or paths.
+        A removal is never unlogged: -LogPath is required to delete, and an intent record is appended to it, under the same
+        ShouldProcess decision as the removal, before the rename. If there is no log path or the record cannot be written, the
+        item is refused and nothing is touched. The log is not separately declinable.
         -WhatIf performs every check and the scan but renames, deletes and logs nothing.
     #>
     [CmdletBinding(SupportsShouldProcess)]
@@ -737,6 +755,10 @@ function Remove-StaleArtifact {
         elseif ($cur.DirKey -ne $it.DirKey) { $row.Result = 'skipped: not the object the report named (identity changed)' }
         elseif (-not (Test-SweepOwner -Path $it.Path)) { $row.Result = 'skipped: owner is not this user or an administrator group' }
         elseif (-not $PSCmdlet.ShouldProcess($it.Path, 'Remove')) { $row.Result = 'whatif' }
+        elseif (-not $LogPath) { $row.Result = 'refused: no -LogPath; a removal must be recorded before it happens' }
+        elseif (-not (Write-SweepLogRecord -Path $LogPath -Record ([ordered]@{ Intent = 'remove'; Path = $it.Path; Kind = $it.Kind; DirKey = $cur.DirKey; ReportedGB = $it.ReclaimGB }))) {
+            $row.Result = 'refused: intent record could not be written to the log; nothing deleted'
+        }
         else {
             $q = [StaleSweep.Deleter]::Quarantine($it.Path, $cur.DirKey)
             if (-not $q) { $row.Result = 'skipped: rename refused (in use, reparse point or identity changed)' }
@@ -752,12 +774,10 @@ function Remove-StaleArtifact {
             }
         }
         $obj = [pscustomobject]$row
-        # The log directory is created here, at the first row that is written, and only when the caller confirms the write
-        # (-WhatIf and a declined -Confirm skip it). Nothing is created ahead of the first item.
-        if ($LogPath -and $row.Result -ne 'whatif' -and $PSCmdlet.ShouldProcess($LogPath, 'Append log row')) {
-            $logDir = Split-Path -Parent $LogPath
-            if ($logDir -and -not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Path $logDir -Force -Confirm:$false | Out-Null }
-            ($obj | ConvertTo-Json -Compress) | Add-Content -LiteralPath $LogPath -Encoding UTF8 -Confirm:$false
+        # Outcome row. There is no separate confirmation for the log: the removal's own ShouldProcess decision covers it, and the
+        # intent record above already exists for every removal. -WhatIf and a declined -Confirm (Result 'whatif') write nothing.
+        if ($LogPath -and -not $WhatIfPreference -and $row.Result -ne 'whatif') {
+            if (-not (Write-SweepLogRecord -Path $LogPath -Record $obj)) { Write-Warning "Could not append the outcome of $($it.Path) to $LogPath." }
         }
         $obj
     }

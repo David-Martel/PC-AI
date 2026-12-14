@@ -9,8 +9,6 @@
     "router_kv_cache_quant": "int8",
     "router_kv_cache_max_len": 4096,
     "router_kv_cache_store": "gpu",
-    "router_kv_cache_streaming": false,
-    "router_kv_cache_block_len": 0,
     "router_default_max_tokens": 64,
     "router_default_temperature": 0.1,
     "router_seed": 42,

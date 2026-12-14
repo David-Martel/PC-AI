@@ -611,15 +611,29 @@ function Get-PcaiRepoState {
     $merged = @((& $run @('branch', '--format=%(refname:lstrip=2)', '--merged', $target)).Stdout -split "`n" | ForEach-Object Trim | Where-Object { $_ })
     $gone = @((& $run @('for-each-ref', '--format=%(refname:lstrip=2)|%(upstream:track)', 'refs/heads')).Stdout -split "`n" |
             Where-Object { $_ -like '*|`[gone`]*' } | ForEach-Object { ($_ -split '\|')[0] })
-    $staleBranches = @(@($merged + $gone) | Sort-Object -Unique -CaseSensitive | Where-Object { $_ -and $_ -cne $def -and $_ -cne $branch })
+    # `git branch --merged` reads only refs, so it cannot see uncommitted work. Each linked
+    # worktree's own porcelain status decides whether it is safe to call merged or stale; a
+    # failed status read is reported as unverified and never as removable.
     $linked = @($worktrees | Select-Object -Skip 1 | ForEach-Object {
+            $dirty = $null
+            if (-not $_.Prunable) {
+                $wtStatus = Invoke-PcaiToolingCommand -FilePath 'git' -ArgumentList @('-C', $_.Path, 'status', '--porcelain=v1', '--untracked-files=normal') -TimeoutSeconds 30
+                if ($wtStatus.ExitCode -eq 0) { $dirty = [bool]$wtStatus.Stdout.Trim() }
+            }
             $why = @()
             if ($_.Prunable) { $why += 'prunable' }
-            if ($_.Branch -and $_.Branch -cin $merged) { $why += 'merged' }
-            if ($_.Branch -and $_.Branch -cin $gone) { $why += 'upstream gone' }
-            if ($_.Detached) { $why += 'detached' }
-            [pscustomobject]@{ Path = $_.Path; Branch = $_.Branch; Locked = $_.Locked; NeedsAction = [bool]$why; Why = ($why -join ', ') }
+            elseif ($null -eq $dirty) { $why += 'status unavailable' }
+            elseif ($dirty) { $why += 'dirty (uncommitted work, not removable)' }
+            else {
+                if ($_.Branch -and $_.Branch -cin $merged) { $why += 'merged' }
+                if ($_.Branch -and $_.Branch -cin $gone) { $why += 'upstream gone' }
+                if ($_.Detached) { $why += 'detached' }
+            }
+            [pscustomobject]@{ Path = $_.Path; Branch = $_.Branch; Locked = $_.Locked; Prunable = $_.Prunable; Dirty = $dirty; NeedsAction = ([bool]$why -and $dirty -ne $true); Why = ($why -join ', ') }
         })
+    # A branch checked out in a dirty or unverified linked worktree is in use, not stale.
+    $inUse = @($linked | Where-Object { $_.Branch -and -not $_.Prunable -and $_.Dirty -ne $false } | ForEach-Object Branch)
+    $staleBranches = @(@($merged + $gone) | Sort-Object -Unique -CaseSensitive | Where-Object { $_ -and $_ -cne $def -and $_ -cne $branch -and $_ -cnotin $inUse })
     return [pscustomobject]@{
         Path = $Repo.Path; Slug = $Repo.Slug; Name = $Repo.Name; DefaultBranch = $def; Branch = $branch; Head = $head; Target = $target
         TrackedChanges = $tracked; Untracked = $untracked; HiddenChanges = $hiddenChanges; HasStash = $hasStash; Ahead = $ahead; Behind = $behind; Busy = $busy

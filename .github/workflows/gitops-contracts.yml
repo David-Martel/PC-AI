@@ -5,7 +5,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: gitops-contracts-${{ github.event.pull_request.number || github.ref }}
+  # Per PR, or per commit for a call from a main push, so a merge never cancels the previous main commit's contracts
+  # (see the linux-ci.yml concurrency note).
+  group: gitops-contracts-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 jobs:
   # Protects: all 67 GitOps fixture contracts and refusal of uninspected or incompletely executed results on each OS.

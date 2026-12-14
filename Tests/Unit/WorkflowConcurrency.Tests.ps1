@@ -31,7 +31,7 @@ BeforeAll {
             [string]$Name,
             [Parameter(Mandatory)]
             [string]$Text,
-            [string[]]$AllowUnconditionalCancelOnMixedPush = @('linux-ci.yml')
+            [string[]]$AllowUnconditionalCancelOnMixedPush = @()
         )
 
         $reasons = [System.Collections.Generic.List[string]]::new()
@@ -111,7 +111,10 @@ BeforeAll {
 Describe 'Pull-request workflows cancel superseded runs' -Tag 'Unit', 'Portable' {
     # Protects: A rebased or re-pushed pull request (Dependabot rebases its branches on every main change) cancels
     # the run it superseded instead of letting both occupy the self-hosted pc-ai runners, while mixed push+PR
-    # workflows avoid cancelling main push runs (except linux-ci.yml's documented single-runner serialization).
+    # workflows avoid cancelling main push runs. linux-ci.yml was exempt until 2026-12-14: each merge cancelled the
+    # previous main commit's run, its `if: always()` ci-gate reported the cancelled jobs as a failure, and the merge
+    # autopilot's main breaker then held every PC-AI merge for the next commit's 40+ minute run (red on eda61bf1,
+    # c52a52e8 and dc00c780, none of which failed a test).
     # Detects: A pull_request/pull_request_target workflow with no top-level concurrency group, an empty group,
     # cancel-in-progress: false, a cancel-in-progress expression that omits one of the workflow's declared PR triggers,
     # unconditional cancel-in-progress: true on a new mixed PR+push workflow, or this guard falling out of
@@ -126,6 +129,19 @@ Describe 'Pull-request workflows cancel superseded runs' -Tag 'Unit', 'Portable'
                 Where-Object { $_ -and -not $_.StartsWith('#') }
         )
         $entries | Should -Contain 'WorkflowConcurrency.Tests.ps1' -Because 'ci.yml is disabled, so linux-ci.yml pester-lint only runs files listed in Tests/linux-ci-pester.txt'
+    }
+
+    It 'keys linux-ci.yml push runs by commit so a merge never cancels the previous main commit''s gate' {
+        # Protects: the merge autopilot judges main by the newest commit whose required checks completed. A push run
+        # grouped by ref is cancelled (or, while queued, replaced) by the next merge, so that commit's ci-gate fails
+        # without any test failing and the breaker holds every merge.
+        # Detects: a linux-ci.yml or gitops-contracts.yml concurrency group that falls back to github.ref.
+        foreach ($name in 'linux-ci.yml', 'gitops-contracts.yml') {
+            $text = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../../.github/workflows/$name") -Raw
+            $group = [regex]::Match($text, '(?m)^  group:[ \t]+(?<val>[^\r\n]+)').Groups['val'].Value
+            $group | Should -Match 'github\.sha' -Because "$name must give each main commit its own concurrency group"
+            $group | Should -Not -Match 'github\.ref\b' -Because "$name grouped by ref lets the next merge cancel this commit's run"
+        }
     }
 
     It 'discovers pull_request workflows so the check cannot pass vacuously' -ForEach @(@{ Count = $script:PullRequestWorkflows.Count }) {

@@ -511,6 +511,61 @@ Describe 'Workflow producer schema contracts through actual scripts' -Tag Workfl
         Assert-NoWorkflowFixtureLeak -Result $r -Report $w
     }
 
+    # Protects: the monitor does not raise a standing alarm for GitHub endpoints that answer a permanent 404.
+    # Detects: the retired /user/settings/billing/actions endpoint forcing billing=Unavailable and exit 2 on every run, or a
+    #   code-scanning "no analysis found" 404 (reported on stdout) being treated as an unreadable repository.
+    # Needs: PowerShell 7, Pester 5 and the actual-script child fixture; every gh request is stubbed. The 404 bodies are the
+    #   shape `gh api` prints: the JSON error on stdout, `gh: <message> (HTTP 404)` on stderr.
+    # Positive control: the same 404 on the runs request, and billing 403/500, still fail the inspection with exit 2.
+    # Breadcrumb: Tools/GitOps/Invoke-GitOpsMonitors.ps1::Get-GitOpsResponse.
+    It 'classifies the retired billing endpoint 404 as Unsupported with unknown quota and null metrics' {
+        $r = Complete-Fixture (Start-Fixture -Script Watch-WorkflowHealth.ps1 -Scenario @{ billing = @{ ExitCode = 1; Stdout = '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'; Stderr = 'gh: Not Found (HTTP 404)' } })
+        $w = Get-WorkflowFixtureReport $r
+        $r.ExitCode | Should -Be 0
+        $w.inspection_status | Should -Be Available
+        $w.billing.status | Should -Be Unsupported
+        $w.billing.quota_status | Should -Be Unknown
+        ($null -eq $w.billing.used) | Should -BeTrue
+        ($null -eq $w.billing.included) | Should -BeTrue
+        ($w.inspections | Where-Object operation -EQ billing).reason | Should -Be 'The Actions billing endpoint is not available; quota is unknown.'
+    }
+    It 'still reports real workflow findings when the billing endpoint is unsupported' {
+        $r = Complete-Fixture (Start-Fixture -Script Watch-WorkflowHealth.ps1 -Scenario @{ runs = $script:findings.runs; billing = @{ ExitCode = 1; Stdout = ''; Stderr = 'gh: Not Found (HTTP 404)' } })
+        $w = Get-WorkflowFixtureReport $r
+        $r.ExitCode | Should -Be 1
+        $w.billing.status | Should -Be Unsupported
+        $w.problems[0] | Should -Be 'failure: fixture-ci (run 42)'
+    }
+    It 'does not publish an unavailable inspection for an unsupported billing endpoint through the combined monitor' {
+        $r = Complete-Fixture (Start-Fixture -Scenario @{ billing = @{ ExitCode = 1; Stdout = ''; Stderr = 'gh: Not Found (HTTP 404)' } }); $c = Get-Combined $r
+        $r.ExitCode | Should -Be 0
+        $c.inspection_status | Should -Be Available
+        $c.detail.workflow.billing.status | Should -Be Unsupported
+    }
+    It 'keeps <Label> Unavailable so the 404 rule cannot hide a real failure' -ForEach @(
+        @{ Label = 'a billing 403'; Scenario = @{ billing = @{ ExitCode = 1; Stdout = ''; Stderr = 'gh: Resource not accessible (HTTP 403)' } } }
+        @{ Label = 'a billing 500'; Scenario = @{ billing = @{ ExitCode = 1; Stdout = ''; Stderr = 'gh: Server Error (HTTP 500)' } } }
+        @{ Label = 'a runs 404'; Scenario = @{ runs = @{ ExitCode = 1; Stdout = '{"message":"Not Found","status":"404"}'; Stderr = 'gh: Not Found (HTTP 404)' } } }
+    ) {
+        $r = Complete-Fixture (Start-Fixture -Script Watch-WorkflowHealth.ps1 -Scenario $Scenario)
+        $r.ExitCode | Should -Be 2
+        (Get-WorkflowFixtureReport $r).inspection_status | Should -Be Unavailable
+    }
+    It 'classifies a code-scanning "no analysis found" 404 as Unsupported' {
+        $r = Complete-Fixture (Start-Fixture -Scenario @{ 'code-scanning' = @{ ExitCode = 1; Stdout = '{"message":"no analysis found","documentation_url":"https://docs.github.com/rest","status":"404"}'; Stderr = 'gh: no analysis found (HTTP 404)' } }); $c = Get-Combined $r
+        $r.ExitCode | Should -Be 0
+        $c.inspection_status | Should -Be Available
+        ($c.detail.upstream.inspections | Where-Object operation -EQ code-scanning).status | Should -Be Unsupported
+    }
+    It 'classifies the same message as Unsupported when only stdout carries it' {
+        $r = Complete-Fixture (Start-Fixture -Scenario @{ 'code-scanning' = @{ ExitCode = 1; Stdout = '{"message":"no analysis found","status":"404"}'; Stderr = '' } })
+        $r.ExitCode | Should -Be 0
+    }
+    It 'keeps a code-scanning "no analysis found" message Unavailable when the status is not 404' {
+        $r = Complete-Fixture (Start-Fixture -Scenario @{ 'code-scanning' = @{ ExitCode = 1; Stdout = '{"message":"no analysis found","status":"500"}'; Stderr = 'gh: no analysis found (HTTP 500)' } })
+        $r.ExitCode | Should -Be 2
+    }
+
     # Protects: unavailable billing remains explicitly unknown and cannot project private or coercible nonnumeric metric values.
     # Detects: null-only validation accepting strings, Booleans, arrays or objects as minutes, leaking those values, or returning anonymous null billing.
     # Needs: PowerShell 7, Pester 5, and the existing actual-script child fixture; no live billing API, network or credentials.

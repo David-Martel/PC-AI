@@ -44,3 +44,36 @@ Describe 'Linux CI aggregate gate' -Tag 'Unit', 'Portable' {
         $script:GateText | Should -Match 'job\["result"\] != "success"'
     }
 }
+
+Describe 'Linux CI runner routing' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        $script:SelfHostedRunsOn = @([regex]::Matches($script:WorkflowText, '(?m)^    runs-on: (?<value>.*self-hosted.*?)\s*$') |
+                ForEach-Object { $_.Groups['value'].Value })
+        $script:ExpectedRunsOn = '${{ fromJSON(vars.PCAI_LINUX_RUNS_ON || ''["self-hosted","Linux","X64","pc-ai-local"]'') }}'
+    }
+
+    # Protects: the owner's rule (2026-12-14) that CI prefers the ms01 runners, where the sccache Redis and the runner
+    # caches are warm, without pinning to them, and that one offline machine never blocks a pipeline. The sentinel-utils
+    # CI failover monitor moves PCAI_LINUX_RUNS_ON between the ms01 label set and the role labels; a job with fixed
+    # labels is out of its reach.
+    # Detects: a self-hosted job whose runs-on does not read the variable with the role labels as its default. An unset
+    # variable would then pin CI to the wrong runners or leave the monitor unable to route around an offline host.
+    # Needs: the workflow text only. Breadcrumb: .github/workflows/linux-ci.yml (runs-on of portable-contracts,
+    # pester-lint and rust-linux).
+    It 'routes every self-hosted job through PCAI_LINUX_RUNS_ON with the role labels as the default' {
+        $script:SelfHostedRunsOn.Count | Should -Be 3 -Because 'portable-contracts, pester-lint and rust-linux are the self-hosted jobs'
+        foreach ($value in $script:SelfHostedRunsOn) {
+            $value | Should -BeExactly $script:ExpectedRunsOn
+        }
+    }
+
+    # Protects: any-runner routing as the fallback. A host label in runs-on would pin the job to one machine and block
+    # it while that machine is offline.
+    # Detects: a runs-on line that names a host (minisforum-ms01, dtm-super-nuc, dtm-work, dtm-p1gen7 or dtm-p1gen9).
+    # Needs: the workflow text only. Breadcrumb: .github/workflows/linux-ci.yml runs-on lines.
+    It 'names no host label in any runs-on' {
+        $runsOn = @([regex]::Matches($script:WorkflowText, '(?m)^\s*runs-on: .*$') | ForEach-Object { $_.Value })
+        $runsOn.Count | Should -BeGreaterThan 3 -Because 'the runs-on lines must be parsed, not empty'
+        $runsOn | Should -Not -Match 'minisforum|dtm-super-nuc|dtm-work|dtm-p1gen'
+    }
+}

@@ -50,10 +50,14 @@ baseline for this loaded session.
       logical cores; Defender, System, desktop and WMI also contributed.
 - [ ] Review runner/client startup cadence with owners after their jobs finish; preserve
       active usability, Clarius and fleet deployment workloads.
-- [ ] Reconcile GitOps monitor routing and duplicate launches: its default BusUrl still
+- [x] Reconcile GitOps monitor routing and duplicate launches: its default BusUrl still
       targets localhost:8400 rather than the configured fleet authority, and the launcher
       starts a detached worker per push. Review bounded publication and per-repo reuse
       before changing shared monitoring behavior; no measured gain is established.
+      Done (verified 2026-12-14 on main a4f510e3): Invoke-GitOpsMonitors.ps1 posts through the
+      agent-bus client and its configured server_urls, refuses -BusUrl, and holds a per-checkout
+      mutex lease (Local\PC_AI_GitOps_<key>) so a push cannot start a second worker; the README
+      line that still named localhost:8400 is corrected in the same PR.
 - [ ] Benchmark cold/login and steady-state resource use after validated fixes in a
       comparable workload window; do not label uncontrolled timings as speedup evidence.
 
@@ -254,9 +258,9 @@ Validation note:
   or Rust-tool presence.
 - [ ] Update status/reporting scripts and agent-facing tooling to call
   `Get-PcaiDirectCoreProbe` or `Get-PcaiDirectTokenEstimate` when they only
-  need scalar Rust DLL checks or token counts and do not need the C# bridge.
+  need scalar Rust DLL checks or token counts and do not need the C# bridge. — duplicate of optimization.TODO.md:252
 - [ ] Keep full `Get-PcaiCapabilities` / `Get-PcaiNativeStatus` only for callers
-  that need live C# bridge state, module coverage, or service details.
+  that need live C# bridge state, module coverage, or service details. — duplicate of optimization.TODO.md:252
 - [x] Add Pester regression coverage for manifest-relative repository/native
   discovery, checkout precedence and environment fallback. Five new tests plus
   three portable bootstrap tests pass; see
@@ -271,7 +275,7 @@ Validation note:
   startup verifier's injected-delay control pass; see the October 3 report.
 - [ ] Split `PC-AI.Acceleration` into a thin loader and nested command groups.
 - [ ] Benchmark import costs per imported file / command group.
-- [ ] Stop dot-sourcing the full public/private tree on every import.
+- [ ] Stop dot-sourcing the full public/private tree on every import. — duplicate of optimization.TODO.md:272
 - [ ] Add import-phase timing hooks so cold-start regressions are easier to pin
   down.
 - [x] Repair `Invoke-RustProfile.ps1` crate names, absolute output paths,
@@ -337,7 +341,7 @@ Validation note:
   changing preferred backends.
 - [ ] Finish removing mutex-heavy result collection in the remaining Rust
   search/manifest hot paths by using thread-local buffers plus bounded merge
-  steps.
+  steps. — duplicate of optimization.TODO.md:327
 
 #### Stage 4: Media-Agent Optimization
 
@@ -359,10 +363,10 @@ Validation note:
   - `lto = thin`
   - lower `codegen-units`
   - PGO on the hottest DLL/CLI crates
-- [ ] Treat the current release profile in `Native/pcai_core/Cargo.toml` as
-  build-speed oriented, not production-performance oriented.
-- [ ] Keep Windows builds centered on the Rust `*-pc-windows-msvc` path for the
-  hybrid repo unless a specific native library requires a different linker.
+- [x] Treat the current release profile in `Native/pcai_core/Cargo.toml` as
+  build-speed oriented, not production-performance oriented. — done: `Native/pcai_core/Cargo.toml:109-114` documents thin LTO at moderate compile cost and `codegen-units = 16` for faster builds; the production profile matrix stays open at line 352 (verified 2026-12-14)
+- [x] Keep Windows builds centered on the Rust `*-pc-windows-msvc` path for the
+  hybrid repo unless a specific native library requires a different linker. — done: no tracked Cargo config, toolchain file or workflow selects a `*-windows-gnu` target; `.cargo/config.toml:16-20` sets only MSVC-target C++ flags (verified 2026-12-14)
 - [ ] Treat Intel oneAPI as a native-library acceleration option for Rust/C#,
   not as a replacement managed-code compiler.
 - [ ] Evaluate oneMKL / oneDNN style FFI targets only for hotspots that

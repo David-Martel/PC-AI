@@ -344,7 +344,7 @@ Describe 'Registry and latency helper contracts' -Tag 'Unit', 'Network', 'Window
         $result.Error | Should -Be 'synthetic transport refusal'
     }
     # Why: PowerShell 7 Test-Connection does not return nothing for an unreachable host; it returns one object per probe
-    # with Status = 'TimedOut'. The old `if ($pingResults)` treated those as replies, so a powered-off host (100.64.0.6)
+    # with Status = 'TimedOut'. The old `if ($pingResults)` treated those as replies, so a powered-off host (198.51.100.2)
     # and an unused address (10.10.15.250) both reported Success = True with 0% loss, and Get-NetworkDiagnostics always
     # showed connectivity as passing.
     It 'reports an unreachable host (all probes TimedOut) as failed with 100 percent loss' {

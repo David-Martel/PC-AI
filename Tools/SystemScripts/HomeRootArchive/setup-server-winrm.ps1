@@ -18,15 +18,17 @@
 
 .EXAMPLE
     .\setup-server-winrm.ps1
-    .\setup-server-winrm.ps1 -ClientIPs @("192.168.1.100", "10.0.0.50")
+    .\setup-server-winrm.ps1 -ClientIPs @("192.0.2.7", "192.0.2.8")
     .\setup-server-winrm.ps1 -DiagnoseOnly
 #>
 
 param(
-    [string[]]$ClientIPs = @("10.10.15.150", "10.10.20.199", "10.10.15.0/24", "10.10.20.0/24"),
+    [string[]]$ClientIPs = @($env:PCAI_WINRM_CLIENTS -split '[,;\s]+' | Where-Object { $_ }),
     [switch]$Force,
     [switch]$DiagnoseOnly
 )
+
+if (-not $ClientIPs) { throw 'Pass -ClientIPs or set PCAI_WINRM_CLIENTS (comma-separated addresses or ranges of the allowed WinRM clients; kept in local configuration, not in this repository).' }
 
 $ErrorActionPreference = 'Continue'
 
@@ -86,7 +88,7 @@ function Test-IPInRange {
 
     if ($Range -eq '*') { return $true }
 
-    # Handle CIDR notation (e.g., 10.10.15.0/24)
+    # Handle CIDR notation (e.g., 192.0.2.9/24)
     if ($Range -match '/') {
         # Simplified - just check if same subnet
         $rangeBase = ($Range -split '/')[0] -replace '\.\d+$', ''
@@ -94,7 +96,7 @@ function Test-IPInRange {
         return $rangeBase -eq $ipBase
     }
 
-    # Handle range notation (e.g., 10.10.15.1-10.10.15.100)
+    # Handle range notation (e.g., 192.0.2.6-192.0.2.10)
     if ($Range -match '^(\d+\.\d+\.\d+)\.(\d+)-\d+\.\d+\.\d+\.(\d+)$') {
         $base = $Matches[1]
         $start = [int]$Matches[2]
@@ -106,7 +108,7 @@ function Test-IPInRange {
         }
     }
 
-    # Handle wildcard (e.g., 10.10.15.*)
+    # Handle wildcard (e.g., 198.51.100.*)
     if ($Range -match '\*') {
         $pattern = '^' + ($Range -replace '\*', '\d+' -replace '\.', '\.') + '$'
         return $IP -match $pattern
@@ -233,8 +235,8 @@ function Get-GPORemediationSteps {
 
   3. Change the IPv4 filter to one of:
      - *                           (allow all - simplest)
-     - 10.10.15.*, 10.10.20.*      (allow both subnets)
-     - 10.10.15.0-10.10.15.255, 10.10.20.0-10.10.20.255
+     - 198.51.100.*, 198.51.100.*      (allow both subnets)
+     - 192.0.2.9-192.0.2.11, 192.0.2.12-192.0.2.13
 
   4. Click OK, then run: gpupdate /force
 

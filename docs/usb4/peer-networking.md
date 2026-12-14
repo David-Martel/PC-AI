@@ -304,17 +304,33 @@ exercise controller-created history against real installer admission.
 Keep journal-recovery archives outside the installation root, for example under
 its sibling `journal-recovery` directory; the installer does not adopt them.
 
-For the narrow case of a disabled ExistingWinNat consumer interrupted while
-observing its rollback, [Resolve-Usb4PeerJournal.ps1](../../Tools/SystemScripts/Networking/Resolve-Usb4PeerJournal.ps1)
-provides an explicit file-only retirement. Declare the exact host, adapter,
-interrupted attempt, installed controller/policy hashes and damaged/trusted state
-hashes. Run with `-DryRun` first. An incomplete identity, unknown custody field,
-in-flight mutation, non-address ownership, or any remaining possibly owned
-address refuses retirement. The tool archives the exact damaged bytes, pending
-backup and disabled task, writes a prepared receipt, and reobserves absence under
-both mutexes before publishing `{}`. It leaves the task disabled and preserves
-foreign network settings. An existing archive requires explicit review of the
-interrupted recovery; it is never overwritten automatically.
+For two narrow interrupted shapes, [Resolve-Usb4PeerJournal.ps1](../../Tools/SystemScripts/Networking/Resolve-Usb4PeerJournal.ps1)
+provides an explicit file-only retirement of a disabled controller's journal:
+
+- An ExistingWinNat **consumer** interrupted while observing its rollback, which
+  owns only addresses.
+- An ExistingWinNat **provider** whose rollback stopped inside `RemoveAddress` of
+  one of its own addresses on the enrolled adapter's original index. Its other
+  custody is retired only when live state shows none of it in effect: every owned
+  and policy address is absent on every interface, every owned route (destination
+  and next hop) is absent on every interface, each owned forwarding interface reads
+  its pre-transition value, the approved NAT existed before the transaction and is
+  unchanged, and no address inside the reserved NAT child remains on the host. DNS
+  or ICS custody, any other in-flight mutation, or a recorded operation error
+  refuses. A forwarding interface whose hardware address changed is a different
+  device; it is refused unless its GUID is declared with
+  `-AcceptForwardingAdapterChange` after review, and the receipt records both
+  addresses.
+
+Declare the exact host, adapter, interrupted attempt, installed controller/policy
+hashes and damaged/trusted state hashes; for an undamaged journal, back it up and
+declare the same hash for both. Run with `-DryRun` first. An incomplete identity,
+unknown custody field, or any remaining possibly owned address refuses
+retirement. The tool archives the exact damaged bytes, pending backup and disabled
+task, writes a prepared receipt, and reobserves absence under both mutexes before
+publishing `{}`. It leaves the task disabled and preserves foreign network
+settings. An existing archive requires explicit review of the interrupted
+recovery; it is never overwritten automatically.
 
 The [publication and retirement tests](../../Tests/Portable/Test-Usb4StatePublication.ps1)
 exercise actual temporary-file publication, locks, byte preservation and refusal;
@@ -336,6 +352,14 @@ Measure bidirectional payload throughput and CPU before tuning MTU, parallelism
 or SMB. Nominal 20 Gbps link reporting is not payload throughput. Preserve the
 current MTU until the actual peer and upstream path are qualified. USB4 Ethernet
 and SMB multichannel do not establish RDMA or SMB Direct capability.
+
+The legacy [native registration command](../../Native/pcai_core/pcai_tb_cli/src/configure.rs)
+can set IPv4 and IPv6 interface MTUs on Windows. If registration fails, it
+restores each successfully changed family to its own recorded value. If a
+family already matches the requested MTU, registration leaves that setting
+alone. The [rollback review](../../Native/pcai_core/pcai_tb_cli/tests/windows-mtu-rollback-review.json)
+records the Windows command-mock controls. Run them from the repository root
+with `cargo test --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb windows_mtu_`.
 
 Linux contributors should use maintained `thunderbolt_net` and native networking
 such as NetworkManager's `shared` downstream mode, with explicit uplink policy.

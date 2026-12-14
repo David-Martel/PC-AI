@@ -15,25 +15,25 @@ function Assert-Refused([scriptblock]$Operation, [string]$Message) {
     Assert-Check $refused $Message
 }
 function Initialize-Fixture([string]$Mode = 'Peer') {
-    $script:policy = @{ schemaVersion = 1; hostName = 'fixture-host'; mode = $Mode; adapterMac = 'C0-94-EB-14-4D-CA';
-        peerMac = '08-93-C1-7B-39-51'; peerLinkLocal = 'fe80::d700:9'; localIPv4 = '172.31.252.133'; peerIPv4 = '172.31.252.134'; prefixLength = 30;
-        localUla = 'fd00:7462:7032::7'; peerUla = 'fd00:7462:7032::9'
+    $script:policy = @{ schemaVersion = 1; hostName = 'fixture-host'; mode = $Mode; adapterMac = '00-00-5E-00-53-46';
+        peerMac = '00-00-5e-00-53-01'; peerLinkLocal = 'fe80::200:5eff:fe00:5301'; localIPv4 = '172.31.240.81'; peerIPv4 = '172.31.240.82'; prefixLength = 30;
+        localUla = 'fd00:db8:1::5'; peerUla = 'fd00:db8:1::4'
     }
     if ($Mode -ne 'Peer') {
         $script:policy.sharing = @{ providerAddress = '192.168.137.1'; consumerAddress = '192.168.137.2'; prefixLength = 24;
             preferSharedInternet = $true; routeMetric = 10; probeAddress = '1.1.1.1'; probePort = 443; allowWirelessFallback = $false
         }
     }
-    $usb = @{ mac = 'C094EB144DCA'; guid = '11111111-1111-1111-1111-111111111111'; index = 31; name = 'renumberable-usb4';
+    $usb = @{ mac = '00005E005346'; guid = '11111111-1111-1111-1111-111111111111'; index = 31; name = 'renumberable-usb4';
         description = 'USB4(TM) P2P Network Adapter'; up = $true; hardware = $false; wired = $false; wireless = $false;
         metric = 5; mtu = 62000; dhcp = 'Disabled'; weakHostSend = 'Disabled'; weakHostReceive = 'Disabled'; forwarding = 'Disabled';
         addresses = @(); dns = @('8.8.8.8'); dns6 = @('2001:4860:4860::8888'); dnsMode = 'Dhcp'
     }
-    $wiredAddress = @{ address = '192.168.50.42'; prefix = 24; index = 30; family = 'IPv4'; state = 'Preferred'; prefixOrigin = 'Manual'; suffixOrigin = 'Manual'; skipAsSource = $false }
-    $wired = @{ mac = '8CAE4CBCFE12'; guid = '22222222-2222-2222-2222-222222222222'; index = 30; name = 'approved-wired';
+    $wiredAddress = @{ address = '192.0.2.2'; prefix = 24; index = 30; family = 'IPv4'; state = 'Preferred'; prefixOrigin = 'Manual'; suffixOrigin = 'Manual'; skipAsSource = $false }
+    $wired = @{ mac = '00005E005302'; guid = '22222222-2222-2222-2222-222222222222'; index = 30; name = 'approved-wired';
         description = 'Realtek USB 2.5GbE'; up = $true; hardware = $true; wired = $true; wireless = $false;
         metric = 10; mtu = 1500; dhcp = 'Enabled'; weakHostSend = 'Disabled'; weakHostReceive = 'Disabled'; forwarding = 'Disabled';
-        addresses = @($wiredAddress); dns = @('192.168.50.1'); dns6 = @(); dnsMode = 'Dhcp'
+        addresses = @($wiredAddress); dns = @('192.0.2.1'); dns6 = @(); dnsMode = 'Dhcp'
     }
     $wslAddress = @{ address = '172.16.0.1'; prefix = 16; index = 89; family = 'IPv4'; state = 'Preferred'; prefixOrigin = 'Manual'; suffixOrigin = 'Manual'; skipAsSource = $false }
     $wsl = @{ mac = '00155D123456'; guid = '33333333-3333-3333-3333-333333333333'; index = 89; name = 'vEthernet WSL';
@@ -42,11 +42,11 @@ function Initialize-Fixture([string]$Mode = 'Peer') {
         addresses = @($wslAddress); dns = @(); dns6 = @(); dnsMode = 'Dhcp'
     }
     $script:model = @{ hostName = 'fixture-host'; adapters = @($usb, $wired, $wsl); addresses = @($wiredAddress, $wslAddress);
-        routes = @(@{ destination = '0.0.0.0/0'; nextHop = '192.168.50.1'; index = 30; metric = 10 }); sharing = @(); nat = @(@{ name = 'WSL'; prefix = '172.16.0.0/16' })
+        routes = @(@{ destination = '0.0.0.0/0'; nextHop = '192.0.2.1'; index = 30; metric = 10 }); sharing = @(); nat = @(@{ name = 'WSL'; prefix = '172.16.0.0/16' })
     }
     $script:calls = [Collections.Generic.List[hashtable]]::new()
     $script:peerHealthy = $true; $script:internetHealthy = $true; $script:dnsHealthy = $true; $script:transportHealthy = $true
-    $script:peerMac = '0893C17B3951'; $script:failOperation = ''; $script:failAfterMutation = $false; $script:failRollback = $false
+    $script:peerMac = '00005E005301'; $script:failOperation = ''; $script:failAfterMutation = $false; $script:failRollback = $false
     $script:corruptUnrelated = $false; $script:checkpointCalls = 0; $script:lastCheckpoint = @{}
     $script:noOpOperation = ''
     $script:timeline = [Collections.Generic.List[hashtable]]::new()
@@ -230,13 +230,13 @@ Assert-Check (@(Get-FixtureMutation).Count -eq 0) 'Self-gateway refusal changed 
 Write-Output 'PASS: ConsumerForeignSharingAndSelfGatewayRefused'
 
 Initialize-Fixture Provider
-Add-FixtureAddress @{ index = 31; address = '172.31.252.133'; prefix = 30 }
+Add-FixtureAddress @{ index = 31; address = '172.31.240.81'; prefix = 30 }
 $natBefore = $model.nat | ConvertTo-Json -Compress
 $unrelatedBefore = Get-Usb4UnrelatedNetworkFingerprint $model 31
 $r = Invoke-Fixture -Apply
 Assert-Check ($r.exitCode -eq 0 -and $r.networkReady -and $r.internetReady -and $model.sharing.Count -eq 2) 'Provider did not verify and enable its exact ICS pair.'
 Assert-Check (($model.nat | ConvertTo-Json -Compress) -ceq $natBefore -and (Get-Usb4UnrelatedNetworkFingerprint $model 31) -ceq $unrelatedBefore) 'Provider changed WSL/NAT or another interface.'
-Assert-Check (@($model.addresses | Where-Object address -EQ '172.31.252.133').Count -eq 1 -and @($r.state.ownedAddresses | Where-Object address -EQ '172.31.252.133').Count -eq 0) 'ICS reset lost or adopted the preexisting transport address.'
+Assert-Check (@($model.addresses | Where-Object address -EQ '172.31.240.81').Count -eq 1 -and @($r.state.ownedAddresses | Where-Object address -EQ '172.31.240.81').Count -eq 0) 'ICS reset lost or adopted the preexisting transport address.'
 $owned = $r.state; $script:calls.Clear(); $r = Invoke-Fixture $owned -Apply
 Assert-Check ($r.exitCode -eq 0 -and @(Get-FixtureMutation).Count -eq 0) 'Provider changed an already matching sharing pair.'
 Write-Output 'PASS: ProviderPreservesWslAndRestoresTransport'
@@ -295,7 +295,7 @@ Assert-Check ($r.exitCode -eq 2 -and @($model.routes | Where-Object { $_.index -
 Write-Output 'PASS: AdapterDownWithdrawsOwnedInternet'
 
 Initialize-Fixture Consumer
-$model.routes += @{ destination = '1.1.1.1/32'; nextHop = '192.168.50.1'; index = 30; metric = 1 }
+$model.routes += @{ destination = '1.1.1.1/32'; nextHop = '192.0.2.1'; index = 30; metric = 1 }
 $before = Get-Usb4NetworkFingerprint $model; $r = Invoke-Fixture -Apply
 Assert-Check ($r.exitCode -eq 1 -and (Get-Usb4NetworkFingerprint $model) -ceq $before -and $r.rollbackErrors.Count -eq 0) 'Foreign probe route was overwritten or failed rollback preservation.'
 Write-Output 'PASS: ForeignRouteCollisionAndRollback'
@@ -336,7 +336,7 @@ Write-Output 'PASS: UnrelatedNetworkDriftCannotPass'
 Assert-Check ($failureReports.Count -gt 0 -and @($failureReports | Where-Object { $_.exitCode -ne 1 -or $_.networkReady -or $_.internetReady -or $_.peerReady -or $_.ipv4Ready }).Count -eq 0) 'Late invariant failure published a ready report before rollback.'
 
 Initialize-Fixture
-$model.routes += @{ destination = "$($policy.peerUla)/128"; nextHop = 'fd00:7462:7032::bad'; index = 30; metric = 1 }
+$model.routes += @{ destination = "$($policy.peerUla)/128"; nextHop = 'fd00:db8:100::bad'; index = 30; metric = 1 }
 $r = Invoke-Fixture
 Assert-Check ($r.exitCode -eq 1 -and @(Get-FixtureMutation).Count -eq 0 -and $checkpointCalls -eq 0 -and $failureReports.Count -eq 0) 'An exceptional DryRun wrote state/report checkpoints or network state.'
 Write-Output 'PASS: ExceptionalDryRunRetainsNoWriteContract'
@@ -484,7 +484,7 @@ Write-Output 'PASS: ConfiguredUnknownAndForeignIpv6DnsRemainStrict'
 # route/interface data; breadcrumb: Get-Usb4DefaultRouteSelection and reconcile.
 Initialize-NatFixture Consumer
 $script:natInventory = $null; $model.nat = @()
-$model.routes += @{ destination = '9.9.9.9/32'; nextHop = '192.168.50.1'; index = 30; metric = 1 }
+$model.routes += @{ destination = '9.9.9.9/32'; nextHop = '192.0.2.1'; index = 30; metric = 1 }
 $foreignBefore = Get-Usb4UnrelatedNetworkFingerprint $model 31
 $r = Invoke-Fixture -Apply
 Assert-Check ($r.exitCode -eq 0 -and $r.internetReady -and $r.sharedPathInternetReady -and $r.desiredDefaultPreferenceMet -and $r.ipv4DefaultSelection.selectedInterfaceIndex -eq 31 -and $r.ipv4DefaultSelection.selectedEffectiveMetric -eq 15) 'Default preference ignored the effective interface-plus-route metric.'
@@ -520,7 +520,7 @@ Initialize-Fixture
 $empty = Get-FixtureSnapshot; $empty.routes = @()
 $v4 = Get-Usb4DefaultRouteSelection $empty IPv4 -ExpectedInterfaceIndex 31
 Assert-Check ($v4.state -eq 'Absent' -and -not $v4.desiredPreferenceMet -and $null -eq $v4.selectedInterfaceIndex) 'Absent default route acquired a fabricated choice.'
-$empty.routes = @(@{ destination = '0.0.0.0/0'; nextHop = '192.168.50.1'; index = 30; metric = 10 })
+$empty.routes = @(@{ destination = '0.0.0.0/0'; nextHop = '192.0.2.1'; index = 30; metric = 10 })
 $empty.routingInterfaces = @()
 Assert-Check ((Get-Usb4DefaultRouteSelection $empty IPv4).state -eq 'Unknown') 'Unobserved routing interface metric became a selected route.'
 $empty = Get-FixtureSnapshot; $empty.routes += @{ destination = '0.0.0.0/0'; nextHop = '192.168.50.2'; index = 30; metric = 10 }
@@ -531,7 +531,7 @@ Write-Output 'PASS: AbsentUnknownAndEqualCostGatewaySelection'
 # treating ULA/default presence as Internet verification. Needs fixtures;
 # breadcrumb: Invoke-Usb4NetworkReconcile IPv6 receipt.
 Initialize-Fixture
-$policy.localUla = 'fd00:7462:7032::7'; $policy.peerUla = 'fd00:7462:7032::9'
+$policy.localUla = 'fd00:db8:1::5'; $policy.peerUla = 'fd00:db8:1::4'
 $r = Invoke-Fixture -Apply
 Assert-Check ($r.ipv6.linkLocalPeerReady -and $r.ipv6.ulaConfigured -and $null -eq $r.ipv6.ulaPeerVerified -and -not $r.ipv6.defaultRoutePresent -and -not $r.ipv6.internetVerified -and $r.ipv6.internetState -eq 'NotVerified') 'IPv6 peer transport was confused with ULA packet proof or routed Internet.'
 $model.routes += @{ destination = '::/0'; nextHop = 'fe80::1'; index = 30; metric = 10 }

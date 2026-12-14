@@ -58,12 +58,12 @@ pub fn parse_ntlm_challenge_bytes(bytes: &[u8]) -> Option<NtlmTargetIdentity> {
     let target_info_len = u16::from_le_bytes([bytes[40], bytes[41]]) as usize;
     let target_info_offset = u32::from_le_bytes([bytes[44], bytes[45], bytes[46], bytes[47]]) as usize;
 
-    if target_info_len == 0 || target_info_offset + target_info_len > bytes.len() {
+    let end = target_info_offset.checked_add(target_info_len)?;
+    if target_info_len == 0 || end > bytes.len() {
         return None;
     }
 
     let mut pos = target_info_offset;
-    let end = target_info_offset + target_info_len;
     let mut identity = NtlmTargetIdentity {
         netbios_computer_name: None,
         dns_computer_name: None,
@@ -71,7 +71,7 @@ pub fn parse_ntlm_challenge_bytes(bytes: &[u8]) -> Option<NtlmTargetIdentity> {
         dns_domain_name: None,
     };
 
-    while pos + 4 <= end {
+    while pos.checked_add(4).is_some_and(|next| next <= end) {
         let av_id = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
         let av_len = u16::from_le_bytes([bytes[pos + 2], bytes[pos + 3]]) as usize;
         pos += 4;
@@ -79,11 +79,14 @@ pub fn parse_ntlm_challenge_bytes(bytes: &[u8]) -> Option<NtlmTargetIdentity> {
             // MsvAvEOL
             break;
         }
-        if pos + av_len > end {
+        let Some(next_pos) = pos.checked_add(av_len) else {
+            break;
+        };
+        if next_pos > end {
             break;
         }
         if av_len.is_multiple_of(2) {
-            let u16_slice: Vec<u16> = bytes[pos..pos + av_len]
+            let u16_slice: Vec<u16> = bytes[pos..next_pos]
                 .as_chunks::<2>()
                 .0
                 .iter()
@@ -98,7 +101,7 @@ pub fn parse_ntlm_challenge_bytes(bytes: &[u8]) -> Option<NtlmTargetIdentity> {
                 _ => {}
             }
         }
-        pos += av_len;
+        pos = next_pos;
     }
 
     if identity.netbios_computer_name.is_some() || identity.dns_computer_name.is_some() {
@@ -167,27 +170,56 @@ pub fn peer_ipv4_in_slash30(local_ip_str: &str) -> Option<String> {
     Some(Ipv4Addr::from(peer_raw).to_string())
 }
 
+const MAX_SSH_BANNER_BYTES: usize = 256;
+const MAX_WINRM_RESPONSE_BYTES: usize = 8192;
+
+fn remaining_until(deadline: Instant) -> Option<Duration> {
+    deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())
+}
+
 pub async fn probe_ssh_banner(addr_str: &str, port: u16, timeout_ms: u64) -> (bool, Option<String>, u64) {
     let start = Instant::now();
     let Some(sockaddr) = parse_sockaddr_with_scope(addr_str, port) else {
         return (false, None, 0);
     };
-    let dur = Duration::from_millis(timeout_ms);
-    let Ok(Ok(mut stream)) = timeout(dur, TcpStream::connect(sockaddr)).await else {
+    let deadline = start + Duration::from_millis(timeout_ms);
+    let Some(connect_rem) = remaining_until(deadline) else {
         return (false, None, start.elapsed().as_micros() as u64);
     };
-    let mut buf = [0u8; 128];
-    let banner = match timeout(Duration::from_millis(timeout_ms.min(250)), stream.read(&mut buf)).await {
-        Ok(Ok(n)) if n > 0 => {
-            let s = String::from_utf8_lossy(&buf[..n]);
-            let line = s.lines().next().unwrap_or("").trim().to_string();
-            if line.is_empty() {
-                None
-            } else {
-                Some(line)
+    let Ok(Ok(mut stream)) = timeout(connect_rem, TcpStream::connect(sockaddr)).await else {
+        return (false, None, start.elapsed().as_micros() as u64);
+    };
+
+    // Read until '\n' (RFC 4253 §4.2 banner line), EOF, cap, or shared deadline expiry.
+    let mut buf = Vec::with_capacity(MAX_SSH_BANNER_BYTES);
+    let mut chunk = [0u8; 128];
+    while buf.len() < MAX_SSH_BANNER_BYTES {
+        let Some(read_rem) = remaining_until(deadline) else {
+            break;
+        };
+        let max_read = (MAX_SSH_BANNER_BYTES - buf.len()).min(chunk.len());
+        match timeout(read_rem, stream.read(&mut chunk[..max_read])).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.contains(&b'\n') {
+                    break;
+                }
             }
+            Ok(Err(_)) | Err(_) => break,
         }
-        _ => None,
+    }
+
+    let banner = if buf.is_empty() {
+        None
+    } else {
+        let s = String::from_utf8_lossy(&buf);
+        let line = s.lines().next().unwrap_or("").trim().to_string();
+        if line.is_empty() {
+            None
+        } else {
+            Some(line)
+        }
     };
     (true, banner, start.elapsed().as_micros() as u64)
 }
@@ -201,8 +233,11 @@ pub async fn probe_winrm_ntlm_identity(
     let Some(sockaddr) = parse_sockaddr_with_scope(addr_str, port) else {
         return (false, None, 0);
     };
-    let dur = Duration::from_millis(timeout_ms);
-    let Ok(Ok(mut stream)) = timeout(dur, TcpStream::connect(sockaddr)).await else {
+    let deadline = start + Duration::from_millis(timeout_ms);
+    let Some(connect_rem) = remaining_until(deadline) else {
+        return (false, None, start.elapsed().as_micros() as u64);
+    };
+    let Ok(Ok(mut stream)) = timeout(connect_rem, TcpStream::connect(sockaddr)).await else {
         return (false, None, start.elapsed().as_micros() as u64);
     };
 
@@ -216,19 +251,37 @@ pub async fn probe_winrm_ntlm_identity(
         "POST /wsman HTTP/1.1\r\nHost: {host_hdr}\r\nAuthorization: Negotiate {NTLM_NEGOTIATE_TYPE1_B64}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
 
-    if timeout(dur, stream.write_all(req.as_bytes())).await.is_err() {
-        return (true, None, start.elapsed().as_micros() as u64);
-    }
-
-    let mut resp_buf = vec![0u8; 4096];
-    let Ok(Ok(n)) = timeout(dur, stream.read(&mut resp_buf)).await else {
+    let Some(write_rem) = remaining_until(deadline) else {
         return (true, None, start.elapsed().as_micros() as u64);
     };
-    if n == 0 {
+    let Ok(Ok(())) = timeout(write_rem, stream.write_all(req.as_bytes())).await else {
+        return (true, None, start.elapsed().as_micros() as u64);
+    };
+
+    // Loop reads until end of HTTP headers (\r\n\r\n), EOF, cap, or shared deadline expiry.
+    let mut resp_buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 1024];
+    while resp_buf.len() < MAX_WINRM_RESPONSE_BYTES {
+        let Some(read_rem) = remaining_until(deadline) else {
+            break;
+        };
+        let max_read = (MAX_WINRM_RESPONSE_BYTES - resp_buf.len()).min(chunk.len());
+        match timeout(read_rem, stream.read(&mut chunk[..max_read])).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                resp_buf.extend_from_slice(&chunk[..n]);
+                if resp_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Ok(Err(_)) | Err(_) => break,
+        }
+    }
+    if resp_buf.is_empty() {
         return (true, None, start.elapsed().as_micros() as u64);
     }
 
-    let resp_text = String::from_utf8_lossy(&resp_buf[..n]);
+    let resp_text = String::from_utf8_lossy(&resp_buf);
     for line in resp_text.lines() {
         let lower = line.to_ascii_lowercase();
         if lower.starts_with("www-authenticate:") {
@@ -497,10 +550,20 @@ pub(crate) async fn probe_work_batch(
                 probe_ssh_banner(&item.connect_target, item.ssh_port, timeout_ms),
                 probe_winrm_ntlm_identity(&item.connect_target, item.winrm_port, timeout_ms)
             );
-            let total_us = probe_start.elapsed().as_micros() as u64;
 
-            let (ssh_open, ssh_banner, _) = ssh_res;
+            let (mut ssh_open, mut ssh_banner, _) = ssh_res;
             let (winrm_open, ntlm_id, _) = winrm_res;
+
+            // RFC 1122 single-packet ARP hold-queue eviction race: on Windows with a cold
+            // neighbor, firing SSH and WinRM SYNs concurrently lets WinRM's SYN evict SSH's
+            // SYN. Once WinRM succeeds, the neighbor's ARP/NDP entry is warm; retry SSH once.
+            if winrm_open && !ssh_open {
+                let (retry_open, retry_banner, _) =
+                    probe_ssh_banner(&item.connect_target, item.ssh_port, timeout_ms).await;
+                ssh_open = retry_open;
+                ssh_banner = retry_banner;
+            }
+            let total_us = probe_start.elapsed().as_micros() as u64;
 
             let mut resolved_peer_name: Option<String> = None;
             let mut handshake_method = "None".to_string();
@@ -965,7 +1028,7 @@ mod tests {
 
         let slash30_candidate = CandidateWorkItem {
             interface_index: 167,
-            interface_alias: "usb4-milly".to_string(),
+            interface_alias: "usb4-peer-b".to_string(),
             interface_description: "Thunderbolt / USB4 P2P Network Adapter (thunderbolt-net)".to_string(),
             link_speed_gbps: 20.0,
             connect_target: "127.0.0.1".to_string(),
@@ -974,7 +1037,7 @@ mod tests {
             source: "ActiveSlash30Peer".to_string(),
             neighbor_state: "Slash30Peer".to_string(),
             mac: None,
-            expected_peer_hint: Some("millylaptop1".to_string()),
+            expected_peer_hint: Some("example-peer-b".to_string()),
             ssh_port,
             winrm_port: closed_port,
         };
@@ -983,7 +1046,195 @@ mod tests {
         let res = probe_work_batch(vec![slash30_candidate], known, "minisforum", 300, false, None).await;
         assert_eq!(res.len(), 1);
         assert!(res[0].verified_handshake);
-        assert_eq!(res[0].peer_name.as_deref(), Some("millylaptop1"));
+        assert_eq!(res[0].peer_name.as_deref(), Some("example-peer-b"));
         assert_eq!(res[0].handshake_method, "SSH-Banner+XDomainHardwarePeer");
+    }
+
+    // Protects: RFC 1122 single-packet ARP hold-queue eviction recovery on cold neighbors.
+    // Detects: missing warm-ARP SSH retry when concurrent WinRM succeeds while initial SSH SYN fails.
+    // Needs: live loopback TCP sockets. Breadcrumb: probe_work_batch.
+    #[tokio::test]
+    async fn test_probe_work_batch_retries_ssh_after_warm_arp_winrm_hit() {
+        // Reserve an ephemeral port for SSH and immediately drop the listener so the initial
+        // concurrent SSH probe fails (simulating its SYN being evicted by WinRM's SYN).
+        let reserved = TcpListener::bind("127.0.0.1:0").await.expect("reserve ssh port");
+        let ssh_port = reserved.local_addr().unwrap().port();
+        drop(reserved);
+
+        let winrm_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind winrm");
+        let winrm_port = winrm_listener.local_addr().unwrap().port();
+        let challenge_b64 = base64::engine::general_purpose::STANDARD.encode(build_ntlm_type2_challenge_bytes(
+            "DTM-WARM-ARP",
+            "dtm-warm-arp.example.invalid",
+        ));
+
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = winrm_listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = sock.read(&mut req_buf).await;
+                // Wait briefly so the initial SSH probe has already hit the closed port,
+                // then bring up the SSH listener before answering WinRM (neighbor now warm).
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let ssh_listener = TcpListener::bind(("127.0.0.1", ssh_port))
+                    .await
+                    .expect("rebind ssh port for warm-arp retry");
+                tokio::spawn(async move {
+                    if let Ok((mut ssh_sock, _)) = ssh_listener.accept().await {
+                        let _ = ssh_sock.write_all(b"SSH-2.0-OpenSSH_9.9 warm-arp-retry\r\n").await;
+                        let _ = ssh_sock.flush().await;
+                    }
+                });
+                let resp = format!(
+                    "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Negotiate {challenge_b64}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+
+        let candidate = CandidateWorkItem {
+            interface_index: 42,
+            interface_alias: "Ethernet TB".to_string(),
+            interface_description: "USB4(TM) P2P Network Adapter".to_string(),
+            link_speed_gbps: 20.0,
+            connect_target: "127.0.0.1".to_string(),
+            address_family: "IPv4".to_string(),
+            scope_type: "IPv4Slash30".to_string(),
+            source: "ActiveSlash30Peer".to_string(),
+            neighbor_state: "Slash30Peer".to_string(),
+            mac: None,
+            expected_peer_hint: Some("dtm-warm-arp".to_string()),
+            ssh_port,
+            winrm_port,
+        };
+
+        let known = Arc::new(Vec::new());
+        let res = probe_work_batch(vec![candidate], known, "dtm-local", 200, false, None).await;
+        assert_eq!(res.len(), 1);
+        assert!(res[0].win_rm_open, "WinRM probe should succeed");
+        assert!(
+            res[0].ssh_open,
+            "warm-ARP retry must recover SSH after concurrent WinRM warmed the neighbor"
+        );
+        assert_eq!(res[0].ssh_banner.as_deref(), Some("SSH-2.0-OpenSSH_9.9 warm-arp-retry"));
+        assert!(res[0].verified_handshake);
+    }
+
+    // Protects: SSH banner reads honor caller timeout_ms without a hardcoded 250ms cap
+    // and reassemble fragmented banner lines until '\n'.
+    // Detects: premature 250ms read truncation or single-read banner truncation.
+    // Needs: live loopback TCP socket. Breadcrumb: probe_ssh_banner.
+    #[tokio::test]
+    async fn test_probe_ssh_banner_honors_timeout_above_250ms_and_reads_fragmented_banner() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind delayed ssh");
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                let _ = sock.write_all(b"SSH-2.0-").await;
+                let _ = sock.flush().await;
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                let _ = sock.write_all(b"OpenSSH_9.9-delayed\r\n").await;
+                let _ = sock.flush().await;
+            }
+        });
+
+        let (open, banner, _) = probe_ssh_banner("127.0.0.1", port, 800).await;
+        assert!(open);
+        assert_eq!(
+            banner.as_deref(),
+            Some("SSH-2.0-OpenSSH_9.9-delayed"),
+            "SSH banner delayed by 350ms with timeout_ms=800 must be read in full"
+        );
+    }
+
+    // Protects: WinRM NTLM header parsing across fragmented TCP HTTP responses.
+    // Detects: single-read truncation when headers split before WWW-Authenticate.
+    // Needs: live loopback TCP socket. Breadcrumb: probe_winrm_ntlm_identity.
+    #[tokio::test]
+    async fn test_probe_winrm_ntlm_identity_reads_fragmented_http_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fragmented winrm");
+        let port = listener.local_addr().unwrap().port();
+        let challenge_b64 = base64::engine::general_purpose::STANDARD.encode(build_ntlm_type2_challenge_bytes(
+            "DTM-FRAG-WINRM",
+            "dtm-frag-winrm.example.invalid",
+        ));
+
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = sock.read(&mut req_buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\nServer: Microsoft-HTTPAPI/2.0\r\n")
+                    .await;
+                let _ = sock.flush().await;
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                let chunk2 =
+                    format!("WWW-Authenticate: NTLM {challenge_b64}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = sock.write_all(chunk2.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+
+        let (open, id_opt, _) = probe_winrm_ntlm_identity("127.0.0.1", port, 500).await;
+        assert!(open);
+        let id = id_opt.expect("fragmented WinRM HTTP response must yield NTLM Type-2 identity");
+        assert_eq!(id.netbios_computer_name.as_deref(), Some("DTM-FRAG-WINRM"));
+        assert_eq!(id.dns_computer_name.as_deref(), Some("dtm-frag-winrm.example.invalid"));
+    }
+
+    // Protects: single shared deadline across connect, write, and read loops in WinRM probing.
+    // Detects: per-operation timeout reuse that stretches a slow-drip or stalling server to multiples of timeout_ms.
+    // Needs: live loopback TCP socket. Breadcrumb: probe_winrm_ntlm_identity.
+    #[tokio::test]
+    async fn test_probe_winrm_ntlm_identity_enforces_single_shared_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind stalling winrm");
+        let port = listener.local_addr().unwrap().port();
+
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = sock.read(&mut req_buf).await;
+                // Drip partial headers every 80ms without ever terminating with \r\n\r\n.
+                // A per-read 200ms timeout would keep resetting for ~600ms; a single shared
+                // 200ms deadline must terminate near 200ms.
+                for idx in 0..6 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    let hdr = format!("X-Drip-{idx}: still-stalling\r\n");
+                    if sock.write_all(hdr.as_bytes()).await.is_err() {
+                        break;
+                    }
+                    let _ = sock.flush().await;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+
+        let t0 = Instant::now();
+        let (open, id_opt, _) = probe_winrm_ntlm_identity("127.0.0.1", port, 200).await;
+        let elapsed = t0.elapsed();
+        assert!(open);
+        assert!(id_opt.is_none());
+        assert!(
+            elapsed >= Duration::from_millis(160),
+            "slow-drip WinRM probe returned prematurely at {elapsed:?} instead of looping until shared 200ms deadline"
+        );
+        assert!(
+            elapsed < Duration::from_millis(360),
+            "stalling/slow-drip WinRM probe took {elapsed:?}, exceeding single shared 200ms deadline"
+        );
+    }
+
+    // Protects: NTLM Type-2 parser against integer overflow on crafted TargetInfo offset/len.
+    // Detects: unchecked addition of target_info_offset + target_info_len.
+    // Needs: in-memory byte slice only. Breadcrumb: parse_ntlm_challenge_bytes.
+    #[test]
+    fn test_parse_ntlm_challenge_rejects_overflowing_target_info_offset() {
+        let mut crafted = vec![0u8; 64];
+        crafted[0..8].copy_from_slice(b"NTLMSSP\0");
+        crafted[8..12].copy_from_slice(&2u32.to_le_bytes());
+        crafted[40..42].copy_from_slice(&16u16.to_le_bytes());
+        crafted[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_ntlm_challenge_bytes(&crafted).is_none());
     }
 }

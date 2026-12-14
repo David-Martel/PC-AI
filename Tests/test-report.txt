@@ -155,11 +155,11 @@ USB4(TM) Host Router (Microsoft)                                USB             
 
 Name                                        NetEnabled Status MACAddress               SpeedMbps
 ----                                        ---------- ------ ----------               ---------
-Bluetooth Device (Personal Area Network)         False        6C:2F:80:8E:80:9A             3.00
+Bluetooth Device (Personal Area Network)         False        00:00:5E:00:53:4A             3.00
 Hyper-V Virtual Ethernet Adapter #2               True        00:15:5D:15:20:07         10000.00
-Intel(R) Wi-Fi 7 BE200 320MHz                     True        D2:49:31:D6:87:1D          2882.00
-Realtek Gaming USB 2.5GbE Family Controller      False        F4:4D:AD:04:95:C9 9223372036855.00
-Realtek USB 5GbE Family Controller                True        84:BA:59:36:9E:6C          5000.00
+Intel(R) Wi-Fi 7 BE200 320MHz                     True        00:00:5E:00:53:4B          2882.00
+Realtek Gaming USB 2.5GbE Family Controller      False        00:00:5e:00:53:03 9223372036855.00
+Realtek USB 5GbE Family Controller                True        00:00:5e:00:53:04          5000.00
 
 == 6. How to Read This Report (Quick Hints) ==
 - Section 1: Any devices with non-zero ConfigManagerErrorCode may have driver/hardware issues.

@@ -39,8 +39,8 @@ Rebinding only 0000:22:00.0
 
 Recovery and topology
 lo               UNKNOWN        127.0.0.1/8 ::1/128
-enx002427892147  UP             192.168.50.43/24 fe80::1eb8:c702:f7ab:45b1/64
-wlp0s20f3        UP             35.3.41.148/16 fe80::ecdc:b151:3d35:bbad/64
+enx00005e005301  UP             192.0.2.5/24 fe80::5e:53:1/64
+wlp0s20f3        UP             198.51.100.148/24 fe80::5e:53:f/64
 Domain 0 Route 0: 0109:2205 Lenovo P16 GEN2
  1: Lane 0                        CLd
  2: Lane 1                        CLd

@@ -47,6 +47,8 @@ SUBCOMMANDS:
   ssh-known-hosts --seed: copy already-trusted host keys to canonical host names (--apply appends)
   inventory       validate | show | import | schema for the fleet host inventory (pcai.fleet-inventory/1;
                   pcai-tb inventory --help; docs/networking/fleet-inventory.md)
+  fabric          routes: rank direct and one-hop relay routes from the inventory and link observations
+                  (pcai-tb fabric --help; docs/networking/fabric-routes.md)
 
 COMMON OPTIONS:
   --computer <name>          Target computer name (defaults to local hostname)
@@ -58,7 +60,7 @@ COMMON OPTIONS:
   --input <path>             Explicit observation JSON for topology-plan (maximum 1 MiB)
   --previous <path>          Previous topology plan for withdrawn-edge data only
   --policy <path>            Route policy for route-plan (schema pcai.usb4-route-policy/v1; names transit hosts)
-  --timeout-ms <ms>          Per-socket handshake timeout in milliseconds (default: 220)
+  --timeout-ms <ms>          Per-socket handshake timeout in milliseconds (default: 500)
   --iterations <n>           Benchmark iteration count (default: 10)
   --mtu <bytes>              Target USB4 P2P MTU in bytes (default: 62000, range: 1280..=65535)
   --metric <n>               Target interface/route metric (default: 5, range: 1..=9999)
@@ -133,7 +135,7 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
         input: None,
         previous: None,
         policy: None,
-        timeout_ms: 220,
+        timeout_ms: 500,
         iterations: 10,
         mtu_bytes: 62000,
         metric: 5,
@@ -291,6 +293,14 @@ async fn main() -> Result<()> {
             // The inventory subcommands own their exit codes (0 ok, 1 invalid, 2 usage) and their help.
             let mut stdout = std::io::stdout().lock();
             let code = pcai_tb::inventory::cli::run(&args[1..], &mut stdout, &mut std::io::stderr().lock());
+            std::io::Write::flush(&mut stdout)?;
+            drop(stdout);
+            std::process::exit(code);
+        }
+        Some("fabric") => {
+            // `fabric routes` owns its exit codes (0 ok, 1 invalid input, 2 usage) and its help.
+            let mut stdout = std::io::stdout().lock();
+            let code = pcai_tb::fabric_routes::cli::run(&args[1..], &mut stdout, &mut std::io::stderr().lock());
             std::io::Write::flush(&mut stdout)?;
             drop(stdout);
             std::process::exit(code);
@@ -516,4 +526,22 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cli_args;
+
+    // Protects: default discover/probe timeout stays above Windows' 300ms InitialRTO.
+    // Detects: accidental regression to the legacy 220ms default that raced cold ARP resolution.
+    // Needs: CLI argument slice only. Breadcrumb: parse_cli_args.
+    #[test]
+    fn default_timeout_ms_is_500_above_windows_initial_rto() {
+        let parsed = parse_cli_args(&["discover".to_string()]).expect("parse default discover args");
+        assert_eq!(parsed.timeout_ms, 500);
+
+        let custom = parse_cli_args(&["discover".to_string(), "--timeout-ms".to_string(), "750".to_string()])
+            .expect("parse explicit timeout-ms");
+        assert_eq!(custom.timeout_ms, 750);
+    }
 }

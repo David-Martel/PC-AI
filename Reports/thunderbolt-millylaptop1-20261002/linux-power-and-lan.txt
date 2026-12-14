@@ -32,7 +32,7 @@ online=0
 /sys/class/power_supply/ucsi-source-psy-USBC000:003
 type=USB
 online=0
-Settings for enx002427892147:
+Settings for enx00005e005301:
 	Supported ports: [  ]
 	Supported link modes:   Not reported
 	Supported pause frame use: No
@@ -62,5 +62,5 @@ supports-test: no
 supports-eeprom-access: no
 supports-register-dump: no
 supports-priv-flags: no
-192.168.50.42 dev enx002427892147 src 192.168.50.43 uid 1002
+192.0.2.21 dev enx00005e005301 src 192.0.2.5 uid 1002
     cache

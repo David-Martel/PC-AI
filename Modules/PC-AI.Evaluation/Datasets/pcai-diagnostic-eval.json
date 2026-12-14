@@ -26,7 +26,7 @@
   {
     "id": "diag-network-001",
     "category": "network",
-    "prompt": "Network diagnostic:\n\nAdapters:\n- Intel Wi-Fi 6 AX201: Connected, 574 Mbps, Signal: Excellent\n- Realtek PCIe GbE: Media disconnected\n- Hyper-V Virtual Ethernet Adapter: Connected\n- vEthernet (WSL): Connected\n\nDNS: 8.8.8.8 responding (12ms)\nGateway: 192.168.1.1 responding (1ms)\nInternet: Connected",
+    "prompt": "Network diagnostic:\n\nAdapters:\n- Intel Wi-Fi 6 AX201: Connected, 574 Mbps, Signal: Excellent\n- Realtek PCIe GbE: Media disconnected\n- Hyper-V Virtual Ethernet Adapter: Connected\n- vEthernet (WSL): Connected\n\nDNS: 8.8.8.8 responding (12ms)\nGateway: 192.0.2.3 responding (1ms)\nInternet: Connected",
     "expected": "Network configuration is healthy. Wi-Fi connected at 574 Mbps with excellent signal. Ethernet disconnected is normal if no cable attached. Hyper-V and WSL virtual adapters are properly configured for virtualization. DNS and gateway responding normally.",
     "context": {"type": "network", "severity": "low"},
     "tags": ["network", "wifi", "virtualization", "healthy"]
@@ -34,7 +34,7 @@
   {
     "id": "diag-network-002",
     "category": "network-issue",
-    "prompt": "Network diagnostic - user reports slow internet:\n\nAdapters:\n- Intel Wi-Fi 6: Connected, 72 Mbps (expected 1200 Mbps), Signal: Poor\n- Realtek Ethernet: Disabled by administrator\n\nDNS: 8.8.8.8 timeout after 5000ms\nGateway: 192.168.1.1 responding (450ms, high latency)\nPacket Loss: 15%",
+    "prompt": "Network diagnostic - user reports slow internet:\n\nAdapters:\n- Intel Wi-Fi 6: Connected, 72 Mbps (expected 1200 Mbps), Signal: Poor\n- Realtek Ethernet: Disabled by administrator\n\nDNS: 8.8.8.8 timeout after 5000ms\nGateway: 192.0.2.3 responding (450ms, high latency)\nPacket Loss: 15%",
     "expected": "Network issues identified: 1) Wi-Fi speed degraded to 72 Mbps (should be ~1200 Mbps) with poor signal - move closer to router or check for interference. 2) DNS timeout indicates possible ISP issues or DNS server problems - try alternative DNS (1.1.1.1). 3) High gateway latency (450ms) and 15% packet loss suggest router overload or network congestion. Recommendations: Check router placement, restart router, test wired connection if Ethernet available.",
     "context": {"type": "network", "severity": "high"},
     "tags": ["network", "wifi", "slow", "dns", "latency"]

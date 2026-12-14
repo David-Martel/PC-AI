@@ -14,7 +14,7 @@ BeforeAll {
         PnPDeviceID = 'USB4\VEN_1D6B&DEV_00000004&PROT_USB4NET\1'
     }
     $script:address = [pscustomobject]@{
-        IPAddress = '172.31.255.21'
+        IPAddress = '172.31.240.69'
         InterfaceIndex = 28
         PrefixLength = 30
         PrefixOrigin = 'Manual'
@@ -23,7 +23,7 @@ BeforeAll {
     $script:route = [pscustomobject]@{
         InterfaceIndex = 28
         NextHop = '0.0.0.0'
-        DestinationPrefix = '172.31.255.20/30'
+        DestinationPrefix = '172.31.240.68/30'
     }
 }
 
@@ -32,10 +32,10 @@ Describe 'USB4 NetworkDirect preview preflight' -Tag 'Unit', 'Portable' {
     # Detects: choosing the wrong edge address on the second link of a chain.
     # Needs: Windows or Linux pwsh and the planner fixture. Breadcrumb: Get-PcaiUsb4RdmaReadiness.ps1::Get-PcaiUsb4RdmaDirectPair.
     It 'extracts the distinct source and destination of the direct /30 edge' {
-        $pair.SourceAddress | Should -Be '172.31.255.21'
-        $pair.PeerAddress | Should -Be '172.31.255.22'
+        $pair.SourceAddress | Should -Be '172.31.240.69'
+        $pair.PeerAddress | Should -Be '172.31.240.70'
         $pair.InterfaceIndex | Should -Be 28
-        $pair.Subnet | Should -Be '172.31.255.20/30'
+        $pair.Subnet | Should -Be '172.31.240.68/30'
     }
 
     # Protects: UTC custody survives JSON deserialization on non-UTC Windows hosts.
@@ -86,5 +86,62 @@ Describe 'USB4 NetworkDirect preview preflight' -Tag 'Unit', 'Portable' {
         @(Get-PcaiUsb4RdmaBlocker @ready -Build '29716.1100' -PublishedBuild '29716.1100').Count | Should -Be 0
         @(Get-PcaiUsb4RdmaBlocker @ready -Build '30000.1' -PublishedBuild '30000.1').Count | Should -Be 0
         Get-PcaiUsb4RdmaBlocker @ready -Build '29716.1100' -PublishedBuild '29716.1001' | Should -Contain 'BuildMismatch'
+    }
+
+    # Protects: host-only evidence for the actual Microsoft USB4 RDMA class.
+    # Detects: reporting provider readiness, leaking paths, or treating malformed
+    # and duplicate native entries as present. Needs: inert ConfigMgr replies.
+    # Breadcrumb: Get-PcaiUsb4RdmaReadiness.ps1::Get-PcaiUsb4RdmaDeviceInterfaces.
+    It 'counts present RDMA interface paths without disclosing them or promoting readiness' {
+        $list = "\\?\USB4#RDMA#1`0\\?\USB4#RDMA#2`0`0"
+        $ops = @{
+            Size = { param($guid) $guid | Should -Be ([guid]'f2e7ce00-5bd5-4e0c-b4a0-4a2d3fcce7a3'); @{ Result = [uint32]0; Length = [uint32]$list.Length } }.GetNewClosure()
+            Read = { param($guid, $length) $length | Should -Be $list.Length; @{ Result = [uint32]0; Buffer = $list.ToCharArray() } }.GetNewClosure()
+        }
+        $evidence = Get-PcaiUsb4RdmaDeviceInterfaces -Operations $ops
+        $evidence.state | Should -Be 'Present'
+        $evidence.scope | Should -Be 'Host'
+        $evidence.count | Should -Be 2
+        ($evidence | ConvertTo-Json -Compress) | Should -Not -Match 'RDMA#|Verified|Qualified'
+        foreach ($malformed in @("\\?\USB4#RDMA#1`0", "\\?\USB4#RDMA#1`0`0unexpected", "\\?\USB4#RDMA#1`0\\?\usb4#rdma#1`0`0")) {
+            $ops.Size = { @{ Result = [uint32]0; Length = [uint32]$malformed.Length } }.GetNewClosure()
+            $ops.Read = { @{ Result = [uint32]0; Buffer = $malformed.ToCharArray() } }.GetNewClosure()
+            $invalid = Get-PcaiUsb4RdmaDeviceInterfaces -Operations $ops
+            $invalid.state | Should -Be 'Unavailable'
+            $invalid.count | Should -BeNullOrEmpty
+        }
+    }
+
+    # Protects: a completed empty query is the only source of absence.
+    # Detects: failed calls or repeated buffer races treated as zero, excessive
+    # native allocation, and loss of a positive retry. Needs: inert ConfigMgr replies.
+    # Breadcrumb: Get-PcaiUsb4RdmaReadiness.ps1::Get-PcaiUsb4RdmaDeviceInterfaces.
+    It 'keeps ConfigMgr absence distinct from errors and caps buffer retries' {
+        $attempts = @{ Size = 0; Read = 0 }
+        $ops = @{
+            Size = { $attempts.Size++; @{ Result = [uint32]0; Length = [uint32]1 } }.GetNewClosure()
+            Read = {
+                $attempts.Read++
+                if ($attempts.Read -eq 1) { @{ Result = [uint32]26 } }
+                else { @{ Result = [uint32]0; Buffer = [char[]]@([char]0) } }
+            }.GetNewClosure()
+        }
+        $empty = Get-PcaiUsb4RdmaDeviceInterfaces -Operations $ops
+        $empty.state | Should -Be 'Absent'
+        $empty.count | Should -Be 0
+        $attempts.Size | Should -Be 2
+        $attempts.Read | Should -Be 2
+        $ops.Read = { $attempts.Read++; @{ Result = [uint32]26 } }.GetNewClosure()
+        $attempts.Read = 0
+        $resize = Get-PcaiUsb4RdmaDeviceInterfaces -Operations $ops
+        $resize.state | Should -Be 'Unavailable'
+        $resize.nativeResult | Should -Be 26
+        $attempts.Read | Should -Be 3
+        $ops.Size = { @{ Result = [uint32]0; Length = [uint32]65537 } }
+        $badSize = Get-PcaiUsb4RdmaDeviceInterfaces -Operations $ops
+        $badSize.state | Should -Be 'Unavailable'
+        $attempts.Read | Should -Be 3
+        $ops.Size = { throw 'native size query failed' }
+        (Get-PcaiUsb4RdmaDeviceInterfaces -Operations $ops).state | Should -Be 'Unavailable'
     }
 }

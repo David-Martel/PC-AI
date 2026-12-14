@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "360f8bb1c3cce02c5702494e28e2f43cc6d431ce",
+  "reviewedAtUtc": "2026-12-11T22:36:54Z",
+  "reviewer": "codex-p1gen9-pcai",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and exact Pester It AST extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Networking/Get-PcaiUsb4RdmaReadiness.ps1": "b3ab51dc4dd7b125d8f52def45a937b80b63642e2218cf8606aaa2154908eaa9",
+    "Tests/Unit/PcaiUsb4RdmaReadiness.Tests.ps1": "f92d7ab13b3b5c84b022e66be9ae5ba71963d1576ca3de3ba092f92fd011c06b",
+    "docs/usb4/rdma-preview.md": "e0497123dbc3c90719e4d579b9e340b4cccb8647172a44001809fbb06010c7c6"
+  },
+  "selectors": [
+    {
+      "selector": "counts present RDMA interface paths without disclosing them or promoting readiness",
+      "source": "Tests/Unit/PcaiUsb4RdmaReadiness.Tests.ps1",
+      "sha256": "0edc1c65e59dbe260d2323bd324feb329e33db6acd51bdf0dd01a2a999b43bb9",
+      "disposition": "keep",
+      "reviewScope": "The selector admits two unique entries for the official class as host-scoped presence and detects path disclosure, unsupported qualification, malformed termination, trailing data, and duplicate paths."
+    },
+    {
+      "selector": "keeps ConfigMgr absence distinct from errors and caps buffer retries",
+      "source": "Tests/Unit/PcaiUsb4RdmaReadiness.Tests.ps1",
+      "sha256": "a6269c7e59d22a3493c923ac974eced73918dfa0ffa837540006b082ec15ef68",
+      "disposition": "keep",
+      "reviewScope": "The selector detects loss of a successful empty query after a size change, classification of a failed query as absence, unbounded retries, and attempting a read above the allocation limit."
+    }
+  ],
+  "validation": {
+    "baseline": "The five existing selectors passed. Both new selectors failed because the ConfigMgr observation entry point was missing.",
+    "windows": "All seven selectors passed on Windows PowerShell 7 with Pester 5.7.1. On Gen9, the actual class query and PnPUtil both reported an empty present list. Both interop methods resolve through System32, and the observed module path was C:\\Windows\\System32\\cfgmgr32.dll.",
+    "ubuntuWsl": "All seven selectors passed with native Linux PowerShell using Pester 5.7.1. An invocation on Linux reported UnsupportedPlatform and a NotCollected device-interface observation.",
+    "qualification": "The live Windows query covered successful absence only. The positive and malformed controls use inert ConfigMgr responses. No provider was loaded, device path opened, or network transfer attempted."
+  }
+}

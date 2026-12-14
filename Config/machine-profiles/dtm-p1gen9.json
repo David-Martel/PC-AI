@@ -1,0 +1,17 @@
+{
+  "$schema": "./machine-profile.schema.json",
+  "schemaVersion": 1,
+  "hostName": "dtm-p1gen9",
+  "baseline": {
+    "manufacturer": "LENOVO",
+    "model": "21UE0010US",
+    "processor": "Intel(R) Core(TM) Ultra 9 386H",
+    "source": "Win32_ComputerSystem and Win32_Processor, 2026-12-11"
+  },
+  "expectedHardware": [],
+  "statedPowerPath": null,
+  "buildPolicy": {
+    "maxNativeBuildJobs": 2,
+    "source": "Gen9 had 2.7 GiB of physical RAM available during interactive use on 2026-12-11. Limit local native builds to two jobs and use fleet runners for long builds."
+  }
+}

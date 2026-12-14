@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "base_commit": "8f8aae318c9f20e4eb20a3214bfedd782f03cd71",
+  "hash_normalization": "SHA-256 of UTF-8 after CRLF conversion to LF. The selector extent runs from the indented test attribute to its closing brace.",
+  "source_files": {
+    "Native/pcai_core/pcai_tb_cli/src/route_plan.rs": "440b9e851e7c3c0776fe9ade3893e1691d09fdf122d336c7e1111256b2c7d65a",
+    "docs/usb4/multi-hop-routing.md": "bf17b67038d5830f1d7cabbbda9bce0d28b48b34e70ee28d40215ae76e80a4dd"
+  },
+  "independent_review": {
+    "reviewer": "codex-p1gen9-pcai",
+    "reviewer_type": "agent",
+    "reviewed_utc": "2026-12-11",
+    "scope": "The reviewed route selector follows retained transit commands in both directions. The publication review requested an explicit explanation of the whole-plan failure on shared-action inconsistency and confirmation of the existing ring and shared-prefix controls."
+  },
+  "reviews": [
+    {
+      "selector": "route_plan::tests::routed_hops_follow_the_retained_transit_routes",
+      "selector_sha256": "d14ed7d605c827b71a9785678fa88421649c1a7b8874d1ceaca7c641100693de",
+      "disposition": "keep",
+      "scope": "Checks the effective hop order in a mesh with two retained transit-route conflicts, unchanged direct hops, and bidirectional delivery for every admitted pair."
+    }
+  ],
+  "validation": {
+    "baseline_windows": "The unmodified native dry-run planner reported e-d-c-g-a-b, while walking its emitted next hops returned e-d-h-f-a-b. Both inputs and outputs were synthetic.",
+    "candidate_windows": "The extracted Rust walker replayed the emitted commands for all 76 mesh legs, including the expected forward and reverse paths. Removing ingress forwarding from one fixture leg was rejected. Hosted CI runs the complete crate."
+  }
+}

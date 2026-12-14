@@ -3417,14 +3417,14 @@ Persistent Routes:
 
         // IPv6 exact matching: ::9 must NOT match ::99
         let netsh_v6_sample = "\
-Address fd00:db8:101::99 Parameters
+Address fd00:db8:1::99 Parameters
 ---------------------------------------------------------
 Interface Luid     : Ethernet 2
 Scope Id           : 0.0
 DAD State          : Preferred
 ";
         let ip_9: Ipv6Addr = "fd00:db8:1::9".parse().unwrap();
-        let ip_99: Ipv6Addr = "fd00:db8:101::99".parse().unwrap();
+        let ip_99: Ipv6Addr = "fd00:db8:1::99".parse().unwrap();
         assert!(!windows_netsh_output_has_exact_ipv6(netsh_v6_sample, ip_9));
         assert!(windows_netsh_output_has_exact_ipv6(netsh_v6_sample, ip_99));
     }

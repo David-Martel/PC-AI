@@ -10,6 +10,7 @@ members = [
     "pcai_media_model",
     "pcai_media",
     "pcai_media_server",
+    "shared_mcp_header",
 ]
 
 [workspace.package]

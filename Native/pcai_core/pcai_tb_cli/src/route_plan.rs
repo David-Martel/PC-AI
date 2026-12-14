@@ -977,9 +977,11 @@ mod tests {
     }
 
     // Protects: deterministic addressing agrees with what `register` already applied on the
-    // NUC (its derived /30 address toward Gen9) and leaves that address unowned. Detects: a
-    // derivation change that would renumber live links, or a rollback that removes state
-    // this plan did not create. Needs: the recorded NUC address. Breadcrumb: EdgeAddress.
+    // NUC (its derived /30 address toward Gen9) and leaves that address unowned. Detects: the plan
+    // disagreeing with the derivation the fixture was built from, or a rollback that removes state
+    // this plan did not create. The derivation itself is pinned to frozen values by
+    // identity::tests::test_pairwise_ipv4_derivation_is_frozen_for_synthetic_hosts, so a change that
+    // renumbers live links fails there, not here. Needs: the derived NUC address. Breadcrumb: EdgeAddress.
     #[test]
     fn existing_registered_address_is_derived_and_not_owned() {
         let plan = build_route_plan(&observation(), &policy(&["dtm-super-nuc"]), &fleet(), now()).unwrap();

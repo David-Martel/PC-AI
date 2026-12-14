@@ -274,6 +274,35 @@ Describe 'documentation accuracy gate positive controls' -Tag 'Unit', 'Portable'
             $text | Should -Match 'pcai_two'
             $text | Should -Match '5 crates'
         }
+        # Why: shared_mcp_header is a workspace member without the pcai_ prefix. The tree check only recognised pcai_ names,
+        # so it reported the crate missing from a tree that listed it (PR 558, pester-lint). Members are matched by
+        # position under the root row, not by prefix.
+        It 'accepts a workspace member that has no pcai_ prefix when the trees list it (positive control)' {
+            $root = New-DocFixture 'rc-prefix-ok' {
+                param($r)
+                foreach ($f in 'Native/pcai_core/Cargo.toml', 'CLAUDE.md', 'README.md') { Edit-FixtureText $r $f 'pcai_two' 'shared_two' }
+            }
+            $r = Invoke-Gate -Root $root -Check 'rust-crates'
+            @(Get-Findings $r 'rust-crates' 'fail').Count | Should -Be 0
+            $r.Exit | Should -Be 0
+        }
+        It 'fails when a workspace member without the pcai_ prefix is missing from the trees' {
+            $root = New-DocFixture 'rc-prefix-missing' { param($r) Edit-FixtureText $r 'Native/pcai_core/Cargo.toml' '"pcai_two"' '"shared_two"' }
+            $r = Invoke-Gate -Root $root -Check 'rust-crates'
+            $r.Exit | Should -Be 1
+            (Get-Findings $r 'rust-crates' 'fail' | ForEach-Object { $_.actual }) -join ' ' | Should -Match 'shared_two'
+        }
+        It 'does not read the rows nested under a crate as workspace members' {
+            $root = New-DocFixture 'rc-nested' {
+                param($r)
+                foreach ($f in 'CLAUDE.md', 'README.md') {
+                    Edit-FixtureText $r $f '|   +-- pcai_one/        # first crate' "|   +-- pcai_one/        # first crate`n|   |   +-- src/         # a crate's own folder, not a member"
+                }
+            }
+            $r = Invoke-Gate -Root $root -Check 'rust-crates'
+            @(Get-Findings $r 'rust-crates' 'fail').Count | Should -Be 0
+            $r.Exit | Should -Be 0
+        }
     }
 
     Context 'workflows' {

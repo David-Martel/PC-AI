@@ -622,7 +622,7 @@ pub fn detect_l2_bridge_cycles(links: &[TopologyLinkSpec]) -> Result<()> {
     Ok(())
 }
 
-/// Checks a registry `ulaPrefix`: exactly three hextets of one to four hex digits, inside `fd00:db8:1::3/8`.
+/// Checks a registry `ulaPrefix`: exactly three hextets of one to four hex digits, inside `fd00::/8`.
 ///
 /// The prefix decides which `/128` routes PC-AI treats as its own and may withdraw, so a short or non-ULA value
 /// (which would claim a wider part of the host's routing table) is refused rather than trusted.
@@ -650,10 +650,7 @@ pub fn validate_ula_prefix(prefix: &str) -> Result<()> {
         "ulaPrefix '{prefix}' must be exactly three hextets such as fd00:1234:5678"
     );
     let first = u16::from_str_radix(hextets[0], 16)?;
-    anyhow::ensure!(
-        first & 0xff00 == 0xfd00,
-        "ulaPrefix '{prefix}' must be inside fd00:db8:1::3/8"
-    );
+    anyhow::ensure!(first & 0xff00 == 0xfd00, "ulaPrefix '{prefix}' must be inside fd00::/8");
     Ok(())
 }
 
@@ -1923,7 +1920,7 @@ mod tests {
     }
 
     // Protects: the route-ownership boundary. The registry ulaPrefix decides which /128 routes PC-AI may withdraw,
-    // so only exactly three hextets inside fd00:db8:1::3/8 are accepted. Detects a short, long or non-ULA prefix (which
+    // so only exactly three hextets inside fd00::/8 are accepted. Detects a short, long or non-ULA prefix (which
     // would claim a wider part of the routing table) passing validation, and a good prefix being refused.
     // Needs nothing; breadcrumb: validate_ula_prefix, validate_peer_registry.
     #[test]
@@ -1943,11 +1940,17 @@ mod tests {
             "fc00:db8:1",
             "fd00:db8:zz",
             "fd00:db8:12345",
-            "fd00:db8:1::3",
+            "fd00::",
             ":fd00:1",
         ] {
             assert!(validate_ula_prefix(bad).is_err(), "{bad:?} should be refused");
         }
+        // The range an operator reads in the refusal is RFC 4193's fd00::/8, written exactly so.
+        let outside = validate_ula_prefix("fc00:db8:1").unwrap_err().to_string();
+        assert!(
+            outside.ends_with("must be inside fd00::/8"),
+            "unexpected message: {outside}"
+        );
         let registry: PeerRegistryFile =
             serde_json::from_str(r#"{"schemaVersion": 1, "ulaPrefix": "fd00:db8"}"#).unwrap();
         assert!(
@@ -1967,6 +1970,46 @@ mod tests {
         let p7_to_p9 = compute_commutative_pairwise_ipv4("dtm-p1gen7", "dtm-p1gen9").expect("p7 -> p9");
         let p7_to_c2 = compute_commutative_pairwise_ipv4("dtm-p1gen7", "dtm-carbon-two").expect("p7 -> c2");
         assert_ne!(p7_to_p9.subnet_prefix, p7_to_c2.subnet_prefix);
+    }
+
+    // Protects: live links keep their addresses. `register` already applied pairwise /30 addresses derived from the two
+    // host names, so a change to the derivation would renumber them. Detects: any change to the hash input, the slot
+    // arithmetic, the pool base or the low/high assignment. Needs: nothing. The expected values below were computed
+    // independently of this code (SHA-256 over "pc-ai:usb4-ipv4-pair:v1:<low>|<high>", first two bytes modulo 1022 plus
+    // 1, times 4, on the pool base) for synthetic host names, so the repository holds no fleet address; they are octet
+    // arrays, not dotted text, because they are a frozen oracle and not a configured address.
+    #[test]
+    fn test_pairwise_ipv4_derivation_is_frozen_for_synthetic_hosts() {
+        use std::net::Ipv4Addr;
+        let octets = |s: &str| s.parse::<Ipv4Addr>().unwrap().octets();
+        for (low, high, subnet, low_ip, high_ip) in [
+            (
+                "example-hub-a",
+                "example-hub-b",
+                [172, 31, 254, 232],
+                [172, 31, 254, 233],
+                [172, 31, 254, 234],
+            ),
+            (
+                "example-hub-a",
+                "example-hub-c",
+                [172, 31, 246, 84],
+                [172, 31, 246, 85],
+                [172, 31, 246, 86],
+            ),
+        ] {
+            let from_low = compute_commutative_pairwise_ipv4(low, high).unwrap();
+            let from_high = compute_commutative_pairwise_ipv4(high, low).unwrap();
+            assert_eq!(
+                octets(from_low.subnet_prefix.trim_end_matches("/30")),
+                subnet,
+                "{low} {high}"
+            );
+            assert_eq!(octets(&from_low.local_ipv4_address), low_ip, "{low} {high}");
+            assert_eq!(octets(&from_low.peer_ipv4_address), high_ip, "{low} {high}");
+            assert_eq!(octets(&from_high.local_ipv4_address), high_ip, "{low} {high}");
+            assert_eq!(octets(&from_high.peer_ipv4_address), low_ip, "{low} {high}");
+        }
     }
 
     #[test]
@@ -2099,7 +2142,7 @@ mod tests {
                         {
                             "name": "enp2s0f1np1",
                             "pci": "0000:02:00.1",
-                            "mac": "00:00:5e:00:53:01",
+                            "mac": "00:00:5E:00:53:01",
                             "vendor": "0x8086",
                             "device": "0x1572",
                             "driver": "i40e",

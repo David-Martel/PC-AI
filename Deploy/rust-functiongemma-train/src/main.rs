@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tokenizers::Tokenizer;
 
-use rust_functiongemma_core::chat_template::{load_chat_template, render_chat_template};
+use rust_functiongemma_core::chat_template::{render_chat_template, resolve_chat_template};
 use rust_functiongemma_core::gpu::{
     configure_and_log_cuda_mem_pool, log_cuda_snapshot, query_nvidia_smi, CudaMemPoolConfig,
 };
@@ -563,7 +563,7 @@ fn main() -> Result<()> {
             let model_dir = PathBuf::from(&model_path);
             let config_raw = fs::read_to_string(model_dir.join("config.json"))?;
             let config: Config = serde_json::from_str(&config_raw)?;
-            let chat_template = load_chat_template(&model_dir).ok();
+            let chat_template = Some(resolve_chat_template(None, &model_dir)?);
 
             let model_files = require_model_safetensors(&model_dir)?;
             let st = open_mmaped_safetensors(&model_files)?;
@@ -789,7 +789,7 @@ fn main() -> Result<()> {
 
             let dataset = Dataset::load(&PathBuf::from(test_data))?;
             let tokenizer = Tokenizer::from_file(model_dir.join("tokenizer.json")).map_err(anyhow::Error::msg)?;
-            let chat_template = load_chat_template(&model_dir).ok();
+            let chat_template = Some(resolve_chat_template(None, &model_dir)?);
             let kv_quant = KvCacheQuant::from_str(
                 kv_cache_quant
                     .as_deref()
@@ -971,16 +971,11 @@ fn main() -> Result<()> {
             println!("Building token cache...");
             let tokenizer_path = PathBuf::from(&tokenizer);
             let tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(anyhow::Error::msg)?;
-            let template = chat_template
-                .as_deref()
-                .and_then(|path| fs::read_to_string(path).ok())
-                .or_else(|| {
-                    tokenizer_path
-                        .parent()
-                        .map(|dir| dir.join("chat_template.jinja"))
-                        .filter(|p| p.exists())
-                        .and_then(|p| fs::read_to_string(p).ok())
-                });
+            let tokenizer_dir = tokenizer_path.parent().unwrap_or_else(|| Path::new("."));
+            let template = Some(resolve_chat_template(
+                chat_template.as_deref().map(Path::new),
+                tokenizer_dir,
+            )?);
             let meta = Dataset::build_token_cache(
                 &PathBuf::from(&input),
                 &tokenizer,

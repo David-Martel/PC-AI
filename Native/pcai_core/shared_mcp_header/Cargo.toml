@@ -1,0 +1,22 @@
+[package]
+name = "shared_mcp_header"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Prints the Authorization header for a shared MCP service from its owner-only token file"
+
+# Runtime is std-only: the binary runs on every MCP client connect, under each client's 10 s helper limit,
+# so it must start fast and have nothing to resolve or load beyond itself.
+
+[[bin]]
+name = "shared-mcp-header"
+path = "src/main.rs"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

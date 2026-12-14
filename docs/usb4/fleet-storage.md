@@ -164,7 +164,7 @@ use the NUC scratch share for disposable transfers.
 | Mapping on dtm-p1gen9 | `net use N: \\dtm-super-nuc\fleet-bulk /persistent:yes`, using the stored `dtm-super-nuc` credential. The mapping was absent on 2026-12-11 (no drive and no persistent entry); see [fleet SMB shares](../networking/fleet-smb-shares.md) | `net use N: /delete` |
 | Route pinning on dtm-p1gen9 | `New-SmbMultichannelConstraint -ServerName dtm-super-nuc -InterfaceAlias <USB4 adapter>` | `Remove-SmbMultichannelConstraint -ServerName dtm-super-nuc` |
 | Address on dtm-p1gen9 | dtm-p1gen9's half of the /30, on the USB4 adapter | `Get-NetIPAddress -InterfaceAlias <USB4 adapter> -PrefixOrigin Manual -PrefixLength 30 \| Remove-NetIPAddress` |
-| Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `~/.machine/Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |
+| Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `~/.machine/Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min (source: `Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1`; see "Source and peer file" below) | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |
 | Hosts entry on dtm-p1gen9 | `dtm-super-nuc-tb` mapped to the NUC end of the /30, for ping, iperf3 and diagnostics. SMB under this name does not authenticate; use `\\dtm-super-nuc`. Backup at `hosts.bak-before-fleet-bulk` | delete the line |
 
 **Why the share is mapped under the bare name.** The mapping uses
@@ -191,6 +191,17 @@ and scripts.
   over the tailnet.
 
 It logs to `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
+
+**Source and peer file.** The script is tracked at
+[`Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1`](../../Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1)
+and tested by [`Tests/Unit/RepairNucUsb4Storage.Tests.ps1`](../../Tests/Unit/RepairNucUsb4Storage.Tests.ps1)
+(mocked adapters, addresses and constraints; nothing on the host is touched). It holds no address
+literal. The peer name, the two /30 addresses and the peer's USB4 MAC come from
+`%ProgramData%\pcai-usb4\nuc-storage-peer.json`, which is admin-writable; start from
+[`nuc-storage-peer.example.json`](../../Tools/SystemScripts/Machine/nuc-storage-peer.example.json).
+To move the host from the untracked `~/.machine` copy: create that file with the real values, run
+`Repair-NucUsb4Storage.ps1 -WhatIfOnly` once and compare its log lines with the current state, then
+copy the tracked script over the installed one (keep a backup) or repoint the task at the repo copy.
 
 **What was tested and what was not.**
 - One test pointed the constraint at an APIPA-only adapter (`Ethernet 20`) and

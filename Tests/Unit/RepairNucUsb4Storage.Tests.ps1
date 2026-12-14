@@ -1,0 +1,256 @@
+#Requires -Version 7.0
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+
+# Why this file exists: Repair-NucUsb4Storage.ps1 ran as a SYSTEM scheduled task (\PC-AI\Repair-NucUsb4Storage, every 10
+# minutes) from an untracked, untested copy under ~/.machine, and its source held a real MAC address and lab IPs. A wrong
+# decision here either blocks SMB to the storage peer (a constraint naming a missing interface) or hands the peer's
+# address to the wrong cable. These tests pin each decision with mocked NetTCPIP and SmbShare cmdlets, so no adapter,
+# address, constraint or log file on the host is touched, and pin that the public source carries no address literal.
+# Design: docs/usb4/fleet-storage.md.
+
+BeforeAll {
+    $script:Tool = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'Tools\SystemScripts\Machine\Repair-NucUsb4Storage.ps1'
+    $script:Example = Join-Path (Split-Path -Parent $script:Tool) 'nuc-storage-peer.example.json'
+    . $script:Tool
+
+    # Documentation values only (RFC 5737 address block, RFC 7042 documentation MAC).
+    $script:Config = [pscustomobject]@{
+        Server = 'storage-peer.example'; LocalIp = '192.0.2.1'; PeerIp = '192.0.2.2'
+        PeerMac = '00-00-5E-00-53-01'; PrefixLength = 30; SmbPort = 445
+    }
+
+    function New-FakeAdapter {
+        param([int]$Index, [string]$Name, [string]$Status = 'Up', [string]$Description = 'USB4(TM) P2P Network Adapter #2')
+        [pscustomobject]@{ ifIndex = $Index; Name = $Name; Status = $Status; InterfaceDescription = $Description; InterfaceAlias = $Name }
+    }
+
+    # Installs mocks for one scenario. $script:Calls records every state-changing call so tests assert on effects.
+    function Initialize-World {
+        param(
+            [object[]]$Adapters = @(),
+            [hashtable]$Neighbors = @{},
+            [object[]]$Constraints = @(),
+            [object[]]$Addresses = @(),
+            [bool]$Reachable = $true
+        )
+        $script:World = @{ Adapters = $Adapters; Neighbors = $Neighbors; Constraints = $Constraints; Addresses = $Addresses; Reachable = $Reachable }
+        $script:Calls = [System.Collections.Generic.List[string]]::new()
+        Mock Get-NetAdapter { $script:World.Adapters }
+        Mock Get-NetNeighbor {
+            foreach ($mac in @($script:World.Neighbors[[int]($InterfaceIndex | Select-Object -First 1)])) { if ($mac) { [pscustomobject]@{ LinkLayerAddress = $mac } } }
+        }
+        Mock Get-SmbMultichannelConstraint { $script:World.Constraints }
+        Mock Get-NetIPAddress {
+            $index = $InterfaceIndex | Select-Object -First 1
+            $address = $IPAddress | Select-Object -First 1
+            $script:World.Addresses | Where-Object { $_.InterfaceIndex -eq $index -and ((-not $address) -or $_.IPAddress -eq $address) }
+        } -ParameterFilter { $null -ne $InterfaceIndex }
+        Mock Get-NetIPAddress {
+            $address = $IPAddress | Select-Object -First 1
+            $script:World.Addresses | Where-Object { $_.IPAddress -eq $address }
+        } -ParameterFilter { $null -eq $InterfaceIndex }
+        Mock Remove-NetIPAddress { $script:Calls.Add('Remove-NetIPAddress') }
+        Mock New-NetIPAddress {
+            $script:Calls.Add("New-NetIPAddress $InterfaceIndex $IPAddress/$PrefixLength")
+            $script:World.Addresses = @($script:World.Addresses) + [pscustomobject]@{ InterfaceIndex = [int]$InterfaceIndex; IPAddress = $IPAddress; InterfaceAlias = 'new' }
+        }
+        Mock Remove-SmbMultichannelConstraint { $script:Calls.Add("Remove-SmbMultichannelConstraint $ServerName") }
+        Mock New-SmbMultichannelConstraint { $script:Calls.Add("New-SmbMultichannelConstraint $ServerName $InterfaceIndex") }
+        Mock Test-NucSmbReachable { $script:World.Reachable }
+        Mock Write-NucRepairLog { }
+    }
+}
+
+Describe 'Read-NucStorageConfig' {
+    BeforeEach {
+        $script:Path = Join-Path $TestDrive 'peer.json'
+        function Save-Config([hashtable]$Override = @{}, [string[]]$Drop = @()) {
+            $o = [ordered]@{ server = 'storage-peer.example'; localIp = '192.0.2.1'; peerIp = '192.0.2.2'; peerMac = '00-00-5e-00-53-01' }
+            foreach ($k in $Override.Keys) { $o[$k] = $Override[$k] }
+            foreach ($k in $Drop) { $o.Remove($k) }
+            $o | ConvertTo-Json | Set-Content -LiteralPath $script:Path -Encoding utf8
+        }
+    }
+
+    It 'reads the shipped example and applies the /30 and SMB port defaults' {
+        $c = Read-NucStorageConfig -Path $script:Example
+        $c.PrefixLength | Should -Be 30
+        $c.SmbPort | Should -Be 445
+        $c.PeerMac | Should -Be '00-00-5E-00-53-01'
+    }
+
+    It 'normalises the MAC to upper case with dashes' {
+        Save-Config @{ peerMac = '00:00:5e:00:53:01' }
+        (Read-NucStorageConfig -Path $script:Path).PeerMac | Should -Be '00-00-5E-00-53-01'
+    }
+
+    It 'rejects <Case>' -ForEach @(
+        @{ Case = 'a malformed MAC'; Override = @{ peerMac = '00-00-5E-00-53' }; Drop = @(); Match = 'peerMac' }
+        @{ Case = 'a missing MAC'; Override = @{}; Drop = @('peerMac'); Match = 'peerMac' }
+        @{ Case = 'a non-IPv4 local address'; Override = @{ localIp = 'not-an-ip' }; Drop = @(); Match = 'localIp' }
+        @{ Case = 'an IPv6 peer address'; Override = @{ peerIp = '2001:db8::2' }; Drop = @(); Match = 'peerIp' }
+        @{ Case = 'identical local and peer addresses'; Override = @{ peerIp = '192.0.2.1' }; Drop = @(); Match = 'differ' }
+        @{ Case = 'a peer outside the local /30'; Override = @{ peerIp = '192.0.2.9' }; Drop = @(); Match = 'share the /30' }
+        @{ Case = 'a bad server name'; Override = @{ server = '\\bad name' }; Drop = @(); Match = 'server' }
+        @{ Case = 'an out-of-range prefix'; Override = @{ prefixLength = 8 }; Drop = @(); Match = 'prefixLength' }
+    ) {
+        Save-Config $Override $Drop
+        { Read-NucStorageConfig -Path $script:Path } | Should -Throw -ExpectedMessage "*$Match*"
+    }
+
+    It 'names the example file when the peer description is missing' {
+        { Read-NucStorageConfig -Path (Join-Path $TestDrive 'absent.json') } | Should -Throw '*nuc-storage-peer.example.json*'
+    }
+}
+
+Describe 'Select-NucUsb4Adapter' {
+    It 'prefers the Up adapter that has the peer MAC in its neighbor cache' {
+        Initialize-World -Adapters @((New-FakeAdapter 11 'Ethernet 7'), (New-FakeAdapter 12 'Ethernet 8')) -Neighbors @{ 12 = @('00-00-5E-00-53-01') }
+        $r = Select-NucUsb4Adapter -PeerMac '00-00-5E-00-53-01'
+        $r.Adapter.Name | Should -Be 'Ethernet 8'
+        $r.UpCount | Should -Be 2
+    }
+
+    It 'takes the only Up adapter when no neighbor matches' {
+        Initialize-World -Adapters @((New-FakeAdapter 11 'Ethernet 7'))
+        (Select-NucUsb4Adapter -PeerMac '00-00-5E-00-53-01').Adapter.Name | Should -Be 'Ethernet 7'
+    }
+
+    It 'picks nothing when two adapters are Up and none has the peer MAC' {
+        Initialize-World -Adapters @((New-FakeAdapter 11 'Ethernet 7'), (New-FakeAdapter 12 'Ethernet 8'))
+        (Select-NucUsb4Adapter -PeerMac '00-00-5E-00-53-01').Adapter | Should -BeNullOrEmpty
+    }
+
+    It 'ignores adapters that are Down and adapters that are not USB4 P2P' {
+        Initialize-World -Adapters @((New-FakeAdapter 11 'Ethernet 7' 'Disconnected'), (New-FakeAdapter 13 'Ethernet 9' 'Up' 'Intel(R) Ethernet'))
+        $r = Select-NucUsb4Adapter -PeerMac '00-00-5E-00-53-01'
+        $r.Adapter | Should -BeNullOrEmpty
+        $r.UpCount | Should -Be 0
+    }
+}
+
+Describe 'Invoke-NucUsb4StorageRepair' {
+    Context 'no adapter qualifies' {
+        It 'removes an existing constraint so the mapped drive falls back to the tailnet' {
+            Initialize-World -Constraints @([pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 11; InterfaceAlias = 'Ethernet 7' })
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls | Should -Contain 'Remove-SmbMultichannelConstraint storage-peer.example'
+        }
+
+        It 'does nothing when there is no constraint to remove' {
+            Initialize-World
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls.Count | Should -Be 0
+        }
+
+        It 'leaves a constraint for a different server alone' {
+            Initialize-World -Constraints @([pscustomobject]@{ ServerName = 'other.example'; InterfaceIndex = 11; InterfaceAlias = 'Ethernet 7' })
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls.Count | Should -Be 0
+        }
+
+        It 'only logs under -WhatIfOnly' {
+            Initialize-World -Constraints @([pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 11; InterfaceAlias = 'Ethernet 7' })
+            Invoke-NucUsb4StorageRepair -Config $script:Config -WhatIfOnly | Out-Null
+            $script:Calls.Count | Should -Be 0
+            Should -Invoke Write-NucRepairLog -Times 1 -Exactly
+        }
+    }
+
+    Context 'an adapter qualifies' {
+        BeforeEach { $script:Adapter = New-FakeAdapter 21 'Ethernet 8' }
+
+        It 'adds the local /30 address, then points the constraint at the adapter' {
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') }
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'New-SmbMultichannelConstraint storage-peer.example 21')
+        }
+
+        It 'moves the address off a stale adapter instance before adding it' {
+            $stale = [pscustomobject]@{ InterfaceIndex = 7; IPAddress = '192.0.2.1'; InterfaceAlias = 'Ethernet 3' }
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Addresses @($stale)
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls[0] | Should -Be 'Remove-NetIPAddress'
+            $script:Calls[1] | Should -Be 'New-NetIPAddress 21 192.0.2.1/30'
+        }
+
+        It 'changes nothing when the address and constraint are already right (idempotent)' {
+            $has = [pscustomobject]@{ InterfaceIndex = 21; IPAddress = '192.0.2.1'; InterfaceAlias = 'Ethernet 8' }
+            $con = [pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 21; InterfaceAlias = 'Ethernet 8' }
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Addresses @($has) -Constraints @($con)
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls.Count | Should -Be 0
+        }
+
+        It 're-points a constraint that names a missing adapter instance' {
+            $has = [pscustomobject]@{ InterfaceIndex = 21; IPAddress = '192.0.2.1'; InterfaceAlias = 'Ethernet 8' }
+            $con = [pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 9; InterfaceAlias = 'Ethernet 3' }
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Addresses @($has) -Constraints @($con)
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls | Should -Be @('Remove-SmbMultichannelConstraint storage-peer.example', 'New-SmbMultichannelConstraint storage-peer.example 21')
+        }
+
+        It 'gates on SMB reachability from the local address and passes the configured peer and port' {
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') }
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            Should -Invoke Test-NucSmbReachable -Times 1 -Exactly -ParameterFilter { $LocalIp -eq '192.0.2.1' -and $PeerIp -eq '192.0.2.2' -and $Port -eq 445 }
+        }
+
+        It 'withdraws the address it added and the constraint when the peer is unreachable' {
+            $con = [pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 21; InterfaceAlias = 'Ethernet 8' }
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Constraints @($con) -Reachable $false
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls | Should -Contain 'New-NetIPAddress 21 192.0.2.1/30'
+            $script:Calls | Should -Contain 'Remove-SmbMultichannelConstraint storage-peer.example'
+            $script:Calls | Should -Not -Contain 'New-SmbMultichannelConstraint storage-peer.example 21'
+            # The address did not exist before this run (mock state is static), so the withdraw path must remove it.
+            $script:Calls | Should -Contain 'Remove-NetIPAddress'
+        }
+
+        It 'keeps an address it did not add when the peer is unreachable' {
+            $has = [pscustomobject]@{ InterfaceIndex = 21; IPAddress = '192.0.2.1'; InterfaceAlias = 'Ethernet 8' }
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Addresses @($has) -Reachable $false
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls | Should -Not -Contain 'Remove-NetIPAddress'
+            $script:Calls | Should -Not -Contain 'New-SmbMultichannelConstraint storage-peer.example 21'
+        }
+
+        It 'changes nothing under -WhatIfOnly, even when it would add and re-point' {
+            Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Reachable $false
+            Invoke-NucUsb4StorageRepair -Config $script:Config -WhatIfOnly | Out-Null
+            $script:Calls.Count | Should -Be 0
+            Should -Invoke Test-NucSmbReachable -Times 0 -Exactly
+        }
+    }
+}
+
+Describe 'script entry point and privacy' {
+    It 'does not run when dot-sourced (a missing peer file would throw if the entry point ran)' {
+        $out = & pwsh -NoProfile -Command ". '$script:Tool' -ConfigPath '$(Join-Path $TestDrive 'nope.json')'; 'loaded'" 2>&1 | Out-String
+        $out.Trim() | Should -Be 'loaded'
+    }
+
+    It 'fails with the example hint when run as a script without a peer description' {
+        $missing = Join-Path $TestDrive 'none.json'
+        $log = Join-Path $TestDrive 'run.log'
+        $out = & pwsh -NoProfile -File $script:Tool -ConfigPath $missing -LogPath $log -WhatIfOnly 2>&1 | Out-String
+        $LASTEXITCODE | Should -Not -Be 0
+        $out | Should -Match 'nuc-storage-peer\.example\.json'
+        Test-Path -LiteralPath $log | Should -BeFalse
+    }
+
+    It 'carries no IPv4 literal or MAC address in the script or the example other than documentation values' {
+        $docIp = '^192\.0\.2\.\d+$|^198\.51\.100\.\d+$|^203\.0\.113\.\d+$'
+        foreach ($file in $script:Tool, $script:Example) {
+            $text = Get-Content -LiteralPath $file -Raw
+            foreach ($m in [regex]::Matches($text, '\b\d{1,3}(?:\.\d{1,3}){3}\b')) { $m.Value | Should -Match $docIp -Because "$file holds a non-documentation address" }
+            foreach ($m in [regex]::Matches($text, '\b[0-9A-Fa-f]{2}(?:[-:][0-9A-Fa-f]{2}){5}\b')) { $m.Value.ToUpperInvariant().Replace(':', '-') | Should -Match '^00-00-5E-00-53-' -Because "$file holds a non-documentation MAC" }
+        }
+    }
+
+    It 'privacy check can fail: it flags a private address and a real-looking MAC' {
+        $docIp = '^192\.0\.2\.\d+$|^198\.51\.100\.\d+$|^203\.0\.113\.\d+$'
+        '10.99.99.1' | Should -Not -Match $docIp
+        'AA-BB-CC-DD-EE-FF' | Should -Not -Match '^00-00-5E-00-53-'
+    }
+}

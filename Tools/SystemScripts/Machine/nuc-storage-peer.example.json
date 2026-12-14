@@ -1,0 +1,8 @@
+{
+  "server": "storage-peer.example",
+  "localIp": "192.0.2.1",
+  "peerIp": "192.0.2.2",
+  "peerMac": "00-00-5E-00-53-01",
+  "prefixLength": 30,
+  "smbPort": 445
+}

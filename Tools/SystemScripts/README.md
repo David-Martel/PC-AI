@@ -65,6 +65,10 @@ profile or a scheduled-task environment, not in the repository.
 | `PCAI_REMOTE_SERVER` | `HomeRootArchive` remote-command scripts (`-Server`) | the remote server address |
 | `PCAI_ALLOWED_CLIENTS`, `PCAI_WINRM_CLIENTS` | `tcp-listener-server.ps1`, `setup-server-winrm.ps1` | comma-separated client addresses or ranges to allow |
 
+`Machine/Repair-NucUsb4Storage.ps1` runs as a SYSTEM task, where a per-user variable is not visible, so it reads the
+peer name, both /30 addresses and the peer's USB4 MAC from `%ProgramData%\pcai-usb4\nuc-storage-peer.json` (`-ConfigPath`).
+It stops with a message naming `Machine/nuc-storage-peer.example.json` when the file is missing.
+
 The peer registry has its own lookup order; see
 [the registry location](Networking/README.md) for `PCAI_TB_REGISTRY`.
 

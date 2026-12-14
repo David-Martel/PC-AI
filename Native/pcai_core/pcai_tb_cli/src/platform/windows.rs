@@ -10,8 +10,9 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ptr;
 use std::time::Instant;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT,
-    CR_SUCCESS,
+    CM_Get_Device_IDW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Get_Parent, CM_Locate_DevNodeW,
+    CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS,
+    MAX_DEVICE_ID_LEN,
 };
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -101,6 +102,47 @@ pub fn enumerate_usb4_pnp_devices() -> Result<Vec<Usb4DeviceInfo>> {
                 .collect())
         }
     })
+}
+
+/// Walk the present PnP parent chain natively via cfgmgr32 without loading the PnpDevice CDXML module.
+pub fn query_pnp_ancestry(instance_id: &str, max_depth: usize) -> Vec<String> {
+    let trimmed = instance_id.trim();
+    if trimmed.is_empty() || max_depth == 0 {
+        return Vec::new();
+    }
+    let mut ancestry = vec![trimmed.to_string()];
+    let mut wide_id: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut dev_inst: u32 = 0;
+    let locate_rc = unsafe { CM_Locate_DevNodeW(&mut dev_inst, wide_id.as_mut_ptr(), CM_LOCATE_DEVNODE_NORMAL) };
+    if locate_rc != CR_SUCCESS {
+        return ancestry;
+    }
+
+    let mut id_buf = vec![0u16; (MAX_DEVICE_ID_LEN as usize) + 1];
+    while ancestry.len() < max_depth {
+        let mut parent_inst: u32 = 0;
+        let parent_rc = unsafe { CM_Get_Parent(&mut parent_inst, dev_inst, 0) };
+        if parent_rc != CR_SUCCESS || parent_inst == 0 || parent_inst == dev_inst {
+            break;
+        }
+        id_buf.fill(0);
+        let id_rc = unsafe { CM_Get_Device_IDW(parent_inst, id_buf.as_mut_ptr(), id_buf.len() as u32, 0) };
+        if id_rc != CR_SUCCESS {
+            break;
+        }
+        let nul_pos = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
+        if nul_pos == 0 {
+            break;
+        }
+        let parent_id = String::from_utf16_lossy(&id_buf[..nul_pos]);
+        if ancestry.iter().any(|seen| seen.eq_ignore_ascii_case(&parent_id)) {
+            break;
+        }
+        ancestry.push(parent_id);
+        dev_inst = parent_inst;
+    }
+
+    ancestry
 }
 
 pub fn query_interface_mtu_and_metric_checked(if_index: u32, family: u16) -> Option<(u32, u32)> {
@@ -313,4 +355,35 @@ pub fn collect_windows_snapshot(include_disconnected: bool) -> Result<PlatformTh
         usb4_devices,
         adapters,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Protects native cfgmgr32 parent-chain resolution used by lifecycle power capabilities.
+    // Detects broken CM_Locate_DevNodeW/CM_Get_Parent bindings and unsafe handling of missing IDs.
+    // Needs only the local Windows PnP root node; breadcrumb: query_pnp_ancestry.
+    #[test]
+    fn query_pnp_ancestry_resolves_present_root_and_handles_missing_id() {
+        assert!(query_pnp_ancestry("", 10).is_empty());
+        assert!(query_pnp_ancestry("HTREE\\ROOT\\0", 0).is_empty());
+        assert_eq!(
+            query_pnp_ancestry("USB4\\NONEXISTENT_FIXTURE\\0", 10),
+            vec!["USB4\\NONEXISTENT_FIXTURE\\0".to_string()]
+        );
+        let root_chain = query_pnp_ancestry("HTREE\\ROOT\\0", 10);
+        assert_eq!(root_chain, vec!["HTREE\\ROOT\\0".to_string()]);
+        if let Ok(devices) = enumerate_usb4_pnp_devices() {
+            if let Some(first) = devices.first() {
+                let chain = query_pnp_ancestry(&first.instance_id, 10);
+                assert_eq!(chain.first().map(String::as_str), Some(first.instance_id.as_str()));
+                assert!(
+                    chain.len() >= 2,
+                    "expected present USB4 device '{}' to resolve at least one parent, got {chain:?}",
+                    first.instance_id
+                );
+            }
+        }
+    }
 }

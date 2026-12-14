@@ -349,13 +349,19 @@ function Test-RustCrates {
             if ($row.Text.Substring($rootCol) -cnotmatch '^(Native/)?pcai_core/') { continue }
             $docsSeen++
             $documented = [System.Collections.Generic.List[string]]::new()
+            # Workspace members are the direct children of the root row, whatever their prefix: shared_mcp_header has no
+            # pcai_ prefix, and a pcai_-only pattern reported it missing from a tree that lists it. Rows indented
+            # deeper than the first child are a crate's own files, not members.
+            $childCol = -1
             for ($j = $i + 1; $j -lt $all.Count; $j++) {
                 $child = $all[$j]
                 if ($child.IsFenceMarker -or -not $child.InFence) { break }
                 $c = [regex]::Match($child.Text, '[A-Za-z0-9_]')
                 if (-not $c.Success) { continue }
                 if ($c.Index -le $rootCol) { break }
-                $nm = [regex]::Match($child.Text.Substring($c.Index), '^(pcai_[A-Za-z0-9_]+)/')
+                if ($childCol -lt 0) { $childCol = $c.Index }
+                if ($c.Index -ne $childCol) { continue }
+                $nm = [regex]::Match($child.Text.Substring($c.Index), '^([A-Za-z][A-Za-z0-9_]*)/')
                 if ($nm.Success) { $documented.Add($nm.Groups[1].Value) }
             }
             $missing = @($members | Where-Object { $_ -notin $documented })

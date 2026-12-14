@@ -171,7 +171,9 @@ Exit codes: 0 when the severity is ok, 2 when there is something to report, 1 on
 The scheduled-task registrations (`LinkHealth`, `LinkHealthSystem`) pass `-ExitZeroOnWarning`, which maps warn to
 0: Task Scheduler and fleet sweeps show a nonzero last result as a failed run, and a link that is not in sync
 (for example an expired plan awaiting regeneration) would otherwise read as `0x2` on every run while the real
-signal is already in `status.json` and on agent-bus. An error still exits 1. The systemd units keep the default and
+signal is already in `status.json` and on agent-bus. An error still exits 1, and so does the one warn that has no
+such signal: an elevated Apply run that rejects its status root (`untrustedRoot` is true in `-PassThru` output)
+persists nothing, so it keeps exit 2 even under `-ExitZeroOnWarning`. The systemd units keep the default and
 declare `SuccessExitStatus=2` instead. Re-run `Install-PcaiLinkHealthTrigger.ps1` to move an existing registration
 to the new arguments.
 If Windows cannot complete the initial adapter or IPv4 route inventory, the run
@@ -207,7 +209,7 @@ Apply mode runs only in the SYSTEM task, and only when all of these hold:
   `link-health` that another account owns. Apply mode ignores a `config.json` that is not
   admin-owned. An elevated Apply run whose status root fails the check writes nothing there
   (no lock, status or review script, which a planted link could redirect), only prints, and
-  reports a warning (exit 2). A root that passes but holds an entry that does not (a file
+  reports a warning (exit 2, also under `-ExitZeroOnWarning`, because the exit code is then the only alert). A root that passes but holds an entry that does not (a file
   planted before it was protected) counts as failing; `-System` refuses to install over such
   an entry and names it. `-System` checks the ancestors above `pcai-usb4` before it creates or
   re-permissions any directory, so a junction there cannot redirect those ACL changes. It makes

@@ -594,6 +594,28 @@ Describe 'Invoke-PcaiLinkHealth side effects' -Tag 'Unit', 'Portable' {
         @($status.guidance) -join ' ' | Should -Match 'not admin-owned and protected'
         Should -Invoke Invoke-PcaiBoundedCommand -Times 0 -Exactly
     }
+    # Protects: the run itself reports the flag the exit code depends on, end to end through the mocked trust check.
+    # Detects: the status object not carrying untrustedRoot, so the final exit cannot tell the two warns apart.
+    # Needs: elevation and the trust check mocked (as the untrusted-root test above). Positive control: a normal
+    #        Observe run reports untrustedRoot false and writes status.json.
+    It 'reports untrustedRoot in the status and exits 2 under ExitZeroOnWarning only when the root was rejected' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive 'exit-untrusted'
+        $null = New-Item -ItemType Directory -Path $root
+        Mock Test-PcaiElevated { $true }
+        Mock Test-PcaiAdminOwnedPath { $false }
+        $out = @(Invoke-PcaiLinkHealth -RunMode Apply -RunTrigger Manual -Root $root -Plan $planFile -SkipBus)
+        $status = @($out | Where-Object { $_ -isnot [string] }) | Select-Object -Last 1
+        $status.untrustedRoot | Should -BeTrue
+        Get-PcaiLinkHealthExitCode -Severity $status.severity -ExitZeroOnWarning -UntrustedRoot:([bool]$status.untrustedRoot) | Should -Be 2
+        @(Get-ChildItem -LiteralPath $root -Force).Count | Should -Be 0
+
+        $trusted = Join-Path $TestDrive 'exit-trusted'
+        $out = @(Invoke-PcaiLinkHealth -RunMode Observe -RunTrigger Manual -Root $trusted -Plan $planFile -SkipBus)
+        $ok = @($out | Where-Object { $_ -isnot [string] }) | Select-Object -Last 1
+        $ok.untrustedRoot | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $trusted 'status.json') | Should -BeTrue
+        Get-PcaiLinkHealthExitCode -Severity 'warn' -ExitZeroOnWarning -UntrustedRoot:([bool]$ok.untrustedRoot) | Should -Be 0
+    }
     # Protects: a hardened root's existing contents are checked too. Detects: SYSTEM reading
     # last-run.txt or appending to history.jsonl that a user planted before the root was protected
     # (codex review of #344 at c463db6d). Needs: the trust check mocked per path.
@@ -1037,12 +1059,35 @@ Describe 'Process exit code' -Tag 'Unit', 'Portable' {
             ([xml]($spec[0].Xml -replace 'encoding="UTF-16"', '')).Task.Actions.Exec.Arguments | Should -Match '-ExitZeroOnWarning'
         }
     }
-    # Protects: the script's final exit goes through the helper.
-    # Detects: the helper being right while the script's final `exit` goes back to an inline severity test.
-    # Needs: the script text only (a source pin; the helper itself is covered above).
-    It 'maps the final exit through the helper' {
-        $text = Get-Content -LiteralPath (Join-Path $repoRoot 'Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1') -Raw
-        $text | Should -Match 'exit \(Get-PcaiLinkHealthExitCode -Severity \$statusObject\.severity -ExitZeroOnWarning:\$ExitZeroOnWarning\)'
+    # Protects: the script's final `exit` expression, which no other test runs (the script body is skipped when
+    #           the file is dot-sourced). A syntax slip there, such as an unparenthesized cast in a switch
+    #           argument, fails only in the scheduled task.
+    # Detects: the final exit not mapping an untrusted-root warn to 2 under -ExitZeroOnWarning, or a warn to 0.
+    # Needs: the script's AST; the exit expression is evaluated with a stand-in status object.
+    #        Positive control: the same expression returns 0 for a persisted warn and for ok.
+    It 'evaluates the final exit expression to the contract in every case' -ForEach @(
+        @{ Severity = 'warn'; Untrusted = $true; Zero = $true; Code = 2 }
+        @{ Severity = 'warn'; Untrusted = $false; Zero = $true; Code = 0 }
+        @{ Severity = 'warn'; Untrusted = $false; Zero = $false; Code = 2 }
+        @{ Severity = 'ok'; Untrusted = $false; Zero = $true; Code = 0 }
+    ) {
+        $path = Join-Path $repoRoot 'Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+        $exits = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] -and $n.Pipeline -and $n.Pipeline.Extent.Text -match 'Get-PcaiLinkHealthExitCode' }, $true))
+        $exits.Count | Should -Be 1
+        $statusObject = [pscustomobject]@{ severity = $Severity; untrustedRoot = $Untrusted }
+        $ExitZeroOnWarning = [switch]$Zero
+        & ([scriptblock]::Create($exits[0].Pipeline.Extent.Text)) | Should -Be $Code
+    }
+    # Protects: the owner requirement that a failure never becomes silent. An untrusted status root makes the
+    #           elevated Apply run write no status.json, history or bus post, so the nonzero task result is the
+    #           only alert left; -ExitZeroOnWarning must not turn it into 0x0 (gemini review of #581 at 7cb18be3).
+    # Detects: the switch downgrading every warn, including the one raised because nothing could be persisted.
+    # Needs: PowerShell only. Positive control: the same warn without the flag still maps to 0 under the switch.
+    It 'keeps a nonzero exit for an untrusted status root even with ExitZeroOnWarning' {
+        Get-PcaiLinkHealthExitCode -Severity 'warn' -ExitZeroOnWarning -UntrustedRoot | Should -Be 2
+        Get-PcaiLinkHealthExitCode -Severity 'warn' -UntrustedRoot | Should -Be 2
+        Get-PcaiLinkHealthExitCode -Severity 'warn' -ExitZeroOnWarning | Should -Be 0
     }
 }
 

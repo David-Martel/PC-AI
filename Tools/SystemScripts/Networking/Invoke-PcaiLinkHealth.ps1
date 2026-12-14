@@ -46,7 +46,9 @@ Collect and print the status only. Writes no file, posts nothing, restarts nothi
 Exit 0 when the severity is warn. The default exit code 2 ("the check ran and found something to
 report") suits a command line, but Task Scheduler and fleet sweeps show 0x2 as a failed run on
 every run while the link is not in sync, and the real signal is already in status.json and on
-agent-bus. The scheduled-task registrations pass this switch. An error still exits 1.
+agent-bus. The scheduled-task registrations pass this switch. An error still exits 1. The switch never
+hides a warn that means nothing could be persisted: an elevated Apply run that rejects its status root
+writes no status.json and posts nothing, so its exit 2 is the only alert and is kept.
 .EXAMPLE
 pwsh -NoProfile -File Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1 -DryRun
 .EXAMPLE
@@ -702,9 +704,13 @@ function Get-PcaiLinkHealthExitCode {
     <#
     .SYNOPSIS
     Process exit code for a finished run: 0 ok, 2 warn (0 with -ExitZeroOnWarning). Errors throw and exit 1.
+    -UntrustedRoot marks a run that rejected its status root and so persisted nothing (no status.json, no
+    history, no bus post, and a hidden task discards stdout): the exit code is then the only alert, so it
+    stays 2 even with -ExitZeroOnWarning. A failure must never become silent.
     #>
     [CmdletBinding()]
-    param([string]$Severity, [switch]$ExitZeroOnWarning)
+    param([string]$Severity, [switch]$ExitZeroOnWarning, [switch]$UntrustedRoot)
+    if ($UntrustedRoot) { return 2 }
     if ($Severity -eq 'ok' -or $ExitZeroOnWarning) { return 0 }
     return 2
 }
@@ -1569,6 +1575,9 @@ function Invoke-PcaiLinkHealth {
             trigger      = $RunTrigger
             mode         = $RunMode
             dryRun       = [bool]$IsDryRun
+            # True when an elevated Apply run rejected its status root and wrote nothing; the exit code
+            # stays nonzero then even under -ExitZeroOnWarning (Get-PcaiLinkHealthExitCode).
+            untrustedRoot = [bool]$untrustedRoot
             state        = $comparison.State
             # A plan expires minutes after it is made (300 s cap), so an Expired window alone must not
             # warn on an InSync link: expiry only blocks a new apply script and auto-apply
@@ -1627,5 +1636,5 @@ if ($MyInvocation.InvocationName -ne '.') {
     @($result | Where-Object { $_ -is [string] }) | ForEach-Object { Write-Host $_ }
     if ($PassThru -and $statusObject) { $statusObject }
     if (-not $statusObject) { exit 0 }
-    exit (Get-PcaiLinkHealthExitCode -Severity $statusObject.severity -ExitZeroOnWarning:$ExitZeroOnWarning)
+    exit (Get-PcaiLinkHealthExitCode -Severity $statusObject.severity -ExitZeroOnWarning:$ExitZeroOnWarning -UntrustedRoot:([bool]$statusObject.untrustedRoot))
 }

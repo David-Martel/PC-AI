@@ -27,8 +27,11 @@ Last reconciled: 2026-04-30.
 
 ### FunctionGemma Runtime And Training Parity
 
-- [ ] Match FunctionGemma runtime chat-template behavior to the training and
-  evaluation assumptions.
+- [x] Match FunctionGemma runtime chat-template behavior to the training and
+  evaluation assumptions. (2026-12-14: `train`, `eval` and `prepare-cache` now require the
+  model's `chat_template.jinja`, as the runtime does, through `resolve_chat_template`; a missing or
+  misspelt template is an error instead of a silent fallback to the hand-built prompt.
+  Pinned by `rust-functiongemma-train/tests/prepare_cache_template.rs`.)
 - [ ] Port Python dataset/schema unit tests into Rust so training data and tool
   schema handling are covered without relying on the Python prototype path.
 - [ ] Keep deterministic routing settings covered by regression tests when

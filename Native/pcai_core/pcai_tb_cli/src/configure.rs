@@ -476,13 +476,41 @@ fn rollback_interface_metric<R: CommandRunner>(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Ipv6HostRouteRollback {
+    /// Delete the exact /128 route entry created by this invocation:
+    /// - Windows: on-link `::` nexthop (`netsh interface ipv6 delete route <prefix> <idx> ::`)
+    /// - Linux: exact `(prefix, dev, metric)` entry (`ip -6 route del <prefix> dev <alias> metric <m>`)
+    DeleteCreated { prefix: String, metric: u32 },
+    /// Restore the prior metric of a pre-existing Windows on-link `::` route updated via `set route`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    RestoreWindowsOnLinkMetric { prefix: String, previous_metric: u32 },
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn linux_metric_slot_known_absent(
+    installed_routes: Option<&std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>>>,
+    ip: Option<std::net::Ipv6Addr>,
+    target_metric: u32,
+) -> bool {
+    let Some(installed) = installed_routes else {
+        return false;
+    };
+    let Some(addr) = ip else {
+        return false;
+    };
+    installed
+        .get(&addr)
+        .is_none_or(|routes| !routes.iter().any(|r| r.metric == Some(target_metric)))
+}
+
 #[cfg_attr(windows, allow(dead_code))]
 fn ensure_linux_ipv6_host_route<R: CommandRunner>(
     runner: &R,
     if_alias: &str,
     ula_addr: &str,
     metric: u32,
-    route_known_absent: bool,
+    metric_slot_known_absent: bool,
 ) -> (bool, bool, String) {
     let prefix = format!("{ula_addr}/128");
     let metric_str = metric.to_string();
@@ -499,7 +527,21 @@ fn ensure_linux_ipv6_host_route<R: CommandRunner>(
             &metric_str,
         ],
     );
-    (ok, ok && route_known_absent, msg)
+    (ok, ok && metric_slot_known_absent, msg)
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn remove_linux_created_ipv6_host_route<R: CommandRunner>(
+    runner: &R,
+    if_alias: &str,
+    prefix: &str,
+    metric: u32,
+) -> (bool, String) {
+    let metric_str = metric.to_string();
+    runner.run(
+        "ip",
+        &["-6", "route", "del", prefix, "dev", if_alias, "metric", &metric_str],
+    )
 }
 
 fn ensure_ipv6_host_route<R: CommandRunner>(
@@ -508,14 +550,55 @@ fn ensure_ipv6_host_route<R: CommandRunner>(
     if_alias: &str,
     ula_addr: &str,
     metric: u32,
-    route_known_absent: bool,
+    existing_on_link: bool,
+    linux_slot_known_absent: bool,
 ) -> (bool, bool, String) {
     #[cfg(target_os = "windows")]
     {
-        let _ = (if_alias, route_known_absent);
+        let _ = (if_alias, linux_slot_known_absent);
         let idx_str = if_index.to_string();
         let prefix = format!("{ula_addr}/128");
         let metric_arg = format!("metric={metric}");
+        if existing_on_link {
+            let (ok_set, msg_set) = runner.run(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "set",
+                    "route",
+                    &prefix,
+                    &idx_str,
+                    "::",
+                    &metric_arg,
+                ],
+            );
+            if ok_set {
+                return (true, false, msg_set);
+            }
+            let (ok_add, msg_add) = runner.run(
+                "netsh",
+                &[
+                    "interface",
+                    "ipv6",
+                    "add",
+                    "route",
+                    &prefix,
+                    &idx_str,
+                    "::",
+                    &metric_arg,
+                ],
+            );
+            if ok_add {
+                return (true, true, msg_add);
+            }
+            return (
+                false,
+                false,
+                format!("set route failed ({msg_set}); add route failed ({msg_add})"),
+            );
+        }
+
         let (ok_add, msg_add) = runner.run(
             "netsh",
             &[
@@ -558,9 +641,47 @@ fn ensure_ipv6_host_route<R: CommandRunner>(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = if_index;
-        ensure_linux_ipv6_host_route(runner, if_alias, ula_addr, metric, route_known_absent)
+        let _ = (if_index, existing_on_link);
+        ensure_linux_ipv6_host_route(runner, if_alias, ula_addr, metric, linux_slot_known_absent)
     }
+}
+
+fn remove_created_ipv6_host_route<R: CommandRunner>(
+    runner: &R,
+    if_index: u32,
+    if_alias: &str,
+    prefix: &str,
+    metric: u32,
+) -> (bool, String) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (if_alias, metric);
+        let idx_str = if_index.to_string();
+        runner.run(
+            "netsh",
+            &["interface", "ipv6", "delete", "route", prefix, &idx_str, "::"],
+        )
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = if_index;
+        remove_linux_created_ipv6_host_route(runner, if_alias, prefix, metric)
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn restore_windows_ipv6_on_link_route_metric<R: CommandRunner>(
+    runner: &R,
+    if_index: u32,
+    prefix: &str,
+    previous_metric: u32,
+) -> (bool, String) {
+    let idx_str = if_index.to_string();
+    let metric_arg = format!("metric={previous_metric}");
+    runner.run(
+        "netsh",
+        &["interface", "ipv6", "set", "route", prefix, &idx_str, "::", &metric_arg],
+    )
 }
 
 fn remove_ipv6_host_route<R: CommandRunner>(runner: &R, if_index: u32, if_alias: &str, prefix: &str) -> (bool, String) {
@@ -586,7 +707,7 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
     actions: &[PlannedAction],
     previous_mtu: &InterfaceMtuRollback,
     previous_metric: &InterfaceMetricRollback,
-    created_ipv6_host_routes: &std::collections::BTreeSet<String>,
+    ipv6_route_rollbacks: &std::collections::BTreeMap<String, Ipv6HostRouteRollback>,
 ) -> Vec<String> {
     let mut rollback_log = Vec::new();
     let if_idx = adapter.interface_index;
@@ -606,11 +727,24 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
             }
             "PeerIPv6ULARoute128" => {
                 let prefix = act.target.split(" ->").next().unwrap_or(&act.target);
-                if created_ipv6_host_routes.contains(prefix) {
-                    let (ok, msg) = remove_ipv6_host_route(runner, if_idx, alias, prefix);
-                    rollback_log.push(format!(
-                        "Rollback PeerIPv6ULARoute128 ({prefix}) on {alias} (ifIndex {if_idx}): ok={ok} ({msg})"
-                    ));
+                match ipv6_route_rollbacks.get(prefix) {
+                    Some(Ipv6HostRouteRollback::DeleteCreated { prefix, metric }) => {
+                        let (ok, msg) = remove_created_ipv6_host_route(runner, if_idx, alias, prefix, *metric);
+                        rollback_log.push(format!(
+                            "Rollback PeerIPv6ULARoute128 delete created ({prefix}, metric={metric}) on {alias} (ifIndex {if_idx}): ok={ok} ({msg})"
+                        ));
+                    }
+                    Some(Ipv6HostRouteRollback::RestoreWindowsOnLinkMetric {
+                        prefix,
+                        previous_metric,
+                    }) => {
+                        let (ok, msg) =
+                            restore_windows_ipv6_on_link_route_metric(runner, if_idx, prefix, *previous_metric);
+                        rollback_log.push(format!(
+                            "Rollback PeerIPv6ULARoute128 restore metric ({prefix}, metric={previous_metric}) on {alias} (ifIndex {if_idx}): ok={ok} ({msg})"
+                        ));
+                    }
+                    None => {}
                 }
             }
             "PairwiseIPv4Subnet30" => {
@@ -798,7 +932,8 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
     }
 
     // 4. Per-Port On-Link /128 ULA Routes & Optional Pairwise /30 IPv4 for Authenticated Fleet Peer
-    let mut created_ipv6_host_routes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut ipv6_route_rollbacks: std::collections::BTreeMap<String, Ipv6HostRouteRollback> =
+        std::collections::BTreeMap::new();
     if let Some(peer_name) = peer_name_opt {
         match resolve_peer_identity(Some(peer_name), Some(&local_id.computer_name), registry_path) {
             Ok(peer_id) if peer_id.is_known_fleet_peer => {
@@ -811,7 +946,10 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
                         .and_then(|(installed, ip)| installed.get(&ip).map(Vec::as_slice));
                     let route_in_desired_state = existing_routes
                         .is_some_and(|routes| ipv6_host_routes_in_desired_state(routes, interface_metric));
-                    let route_known_absent = installed_routes.is_some() && existing_routes.is_none_or(<[_]>::is_empty);
+                    let existing_on_link_route =
+                        existing_routes.and_then(|routes| routes.iter().find(|r| r.on_link).copied());
+                    let linux_slot_absent =
+                        linux_metric_slot_known_absent(installed_routes.as_ref(), parsed_ip, interface_metric);
                     let mut r_act = PlannedAction {
                         interface_index: if_idx,
                         interface_alias: alias.clone(),
@@ -831,13 +969,35 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
                             alias,
                             peer_ula,
                             interface_metric,
-                            route_known_absent,
+                            existing_on_link_route.is_some(),
+                            linux_slot_absent,
                         );
                         r_act.applied = ok;
-                        if ok && created && existing_routes.is_none_or(<[_]>::is_empty) {
-                            created_ipv6_host_routes.insert(format!("{peer_ula}/128"));
-                        }
-                        if !ok {
+                        if ok {
+                            let prefix = format!("{peer_ula}/128");
+                            if created {
+                                ipv6_route_rollbacks.insert(
+                                    prefix.clone(),
+                                    Ipv6HostRouteRollback::DeleteCreated {
+                                        prefix,
+                                        metric: interface_metric,
+                                    },
+                                );
+                            } else if let Some(prev_metric) = existing_on_link_route.and_then(|r| r.metric) {
+                                #[cfg(target_os = "windows")]
+                                if prev_metric != interface_metric {
+                                    ipv6_route_rollbacks.insert(
+                                        prefix.clone(),
+                                        Ipv6HostRouteRollback::RestoreWindowsOnLinkMetric {
+                                            prefix,
+                                            previous_metric: prev_metric,
+                                        },
+                                    );
+                                }
+                                #[cfg(not(target_os = "windows"))]
+                                let _ = prev_metric;
+                            }
+                        } else {
                             r_act.error = Some(msg);
                         }
                     }
@@ -919,7 +1079,7 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
             &actions,
             &previous_mtu,
             &previous_metric,
-            &created_ipv6_host_routes,
+            &ipv6_route_rollbacks,
         )
     } else {
         Vec::new()
@@ -3124,12 +3284,14 @@ mod tests {
         );
     }
 
-    // Protects metric and on-link gateway enforcement on pre-existing /128 peer routes.
-    // Detects falsely marking a stale-metric or non-on-link pre-existing route as already_in_desired_state,
-    // and detects rollback deleting a pre-existing route after updating it.
-    // Needs example registry and RecordingRunner; breadcrumb: installed_ipv6_host_route_entries.
+    // Protects exact-identity creation and rollback on pre-existing /128 peer routes with wrong metric or gateway.
+    // Detects (1) skipping stale-metric or non-on-link routes, (2) Windows failing to restore a modified on-link
+    // route's previous metric or failing to delete a newly added on-link `::` route alongside a pre-existing gateway
+    // route, and (3) Linux failing to delete a newly created metric-5 route alongside a stale metric-256 route or
+    // erroneously deleting a pre-existing metric-5 gateway route.
+    // Needs example registry and RecordingRunner; breadcrumb: installed_ipv6_host_route_entries, Ipv6HostRouteRollback.
     #[test]
-    fn preexisting_peer_ipv6_host_route_with_wrong_metric_or_gateway_is_updated_not_deleted_on_rollback() {
+    fn preexisting_peer_ipv6_host_route_with_wrong_metric_or_gateway_is_restored_by_exact_identity_on_rollback() {
         let reg = example_registry_path();
         let nuc = resolve_peer_identity(Some("dtm-super-nuc"), Some("dtm-p1gen9"), Some(&reg)).unwrap();
         let gen9 = resolve_peer_identity(Some("dtm-p1gen9"), Some("dtm-super-nuc"), Some(&reg)).unwrap();
@@ -3151,16 +3313,13 @@ mod tests {
             &[],
         );
 
-        for (label, listing) in [
-            (
-                "stale metric",
-                route_table_with_metric(19, 256, None, std::slice::from_ref(stale_ula)),
-            ),
-            (
-                "non-on-link gateway",
-                route_table_with_metric(19, 5, Some("fe80::1"), std::slice::from_ref(stale_ula)),
-            ),
-        ] {
+        let is_delete_for = |cmd: &str, ula: &str| {
+            cmd.contains(&format!("{ula}/128")) && (cmd.contains("delete route") || cmd.contains("route del"))
+        };
+
+        // Case 1: Pre-existing on-link route at stale metric 256.
+        {
+            let listing = route_table_with_metric(19, 256, None, std::slice::from_ref(stale_ula));
             let runner = RecordingRunner::new(Some(&pair.local_ipv4_address), &[listing]);
             let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
                 &runner,
@@ -3174,34 +3333,118 @@ mod tests {
                 true,
                 Some(&reg),
             );
-            assert!(check_applied_actions(&actions).is_err(), "{label}");
-            let route_actions: Vec<&PlannedAction> =
-                actions.iter().filter(|a| a.category == "PeerIPv6ULARoute128").collect();
-            let stale_action = route_actions
+            assert!(check_applied_actions(&actions).is_err(), "stale metric");
+            let stale_action = actions
                 .iter()
-                .find(|a| a.target.starts_with(&format!("{stale_ula}/128")))
+                .find(|a| a.category == "PeerIPv6ULARoute128" && a.target.starts_with(&format!("{stale_ula}/128")))
                 .expect("stale route action");
-            assert!(
-                !stale_action.already_in_desired_state && stale_action.applied,
-                "{label}: pre-existing route with wrong metric/gateway must be updated, not skipped: {stale_action:?}"
-            );
+            assert!(!stale_action.already_in_desired_state && stale_action.applied);
 
             let commands = runner.invocations.into_inner().unwrap();
-            let is_delete_for = |cmd: &str, ula: &str| {
-                cmd.contains(&format!("{ula}/128")) && (cmd.contains("delete route") || cmd.contains("route del"))
-            };
-            assert!(
-                !commands.iter().any(|cmd| is_delete_for(cmd, stale_ula)),
-                "{label}: rollback must NEVER delete a pre-existing route after updating it: {commands:?}"
-            );
             assert!(
                 commands.iter().any(|cmd| is_delete_for(cmd, missing_ula)),
-                "{label}: rollback must still delete the genuinely new route: {commands:?}"
+                "stale metric: rollback must delete genuinely new route: {commands:?}"
             );
+            #[cfg(target_os = "windows")]
+            {
+                assert!(
+                    !commands.iter().any(|cmd| is_delete_for(cmd, stale_ula)),
+                    "Windows rollback must NOT delete pre-existing on-link route: {commands:?}"
+                );
+                assert!(
+                    commands.iter().any(|cmd| {
+                        cmd.contains("set route")
+                            && cmd.contains(&format!("{stale_ula}/128"))
+                            && cmd.contains("metric=256")
+                    }),
+                    "Windows rollback must restore pre-existing on-link route metric=256: {commands:?}"
+                );
+                assert!(
+                    rollback_log
+                        .iter()
+                        .any(|entry| entry.contains(stale_ula) && entry.contains("metric=256")),
+                    "Windows rollback log must record metric=256 restoration: {rollback_log:?}"
+                );
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                assert!(
+                    commands.iter().any(|cmd| {
+                        cmd.contains("route del")
+                            && cmd.contains(&format!("{stale_ula}/128"))
+                            && cmd.contains("metric 5")
+                    }),
+                    "Linux rollback must delete ONLY the newly created metric-5 route: {commands:?}"
+                );
+                assert!(
+                    !commands.iter().any(|cmd| cmd.contains("metric 256")),
+                    "Linux rollback must leave the pre-existing metric-256 route intact: {commands:?}"
+                );
+                assert!(
+                    rollback_log
+                        .iter()
+                        .any(|entry| entry.contains(stale_ula) && entry.contains("metric=5")),
+                    "Linux rollback log must record deleting the created metric=5 route: {rollback_log:?}"
+                );
+            }
+        }
+
+        // Case 2: Pre-existing non-on-link gateway route via fe80::1 at metric 5.
+        {
+            let listing = route_table_with_metric(19, 5, Some("fe80::1"), std::slice::from_ref(stale_ula));
+            let runner = RecordingRunner::new(Some(&pair.local_ipv4_address), &[listing]);
+            let (actions, rollback_log) = plan_and_apply_adapter_actions_with_rollback(
+                &runner,
+                &adapter,
+                &nuc,
+                Some("dtm-p1gen9"),
+                true,
+                false,
+                62000,
+                5,
+                true,
+                Some(&reg),
+            );
+            assert!(check_applied_actions(&actions).is_err(), "non-on-link gateway");
+            let stale_action = actions
+                .iter()
+                .find(|a| a.category == "PeerIPv6ULARoute128" && a.target.starts_with(&format!("{stale_ula}/128")))
+                .expect("gateway route action");
+            assert!(!stale_action.already_in_desired_state && stale_action.applied);
+
+            let commands = runner.invocations.into_inner().unwrap();
             assert!(
-                !rollback_log.iter().any(|entry| entry.contains(stale_ula)),
-                "{label}: rollback log must not record deleting pre-existing route: {rollback_log:?}"
+                commands.iter().any(|cmd| is_delete_for(cmd, missing_ula)),
+                "gateway: rollback must delete genuinely new route: {commands:?}"
             );
+            #[cfg(target_os = "windows")]
+            {
+                assert!(
+                    commands.iter().any(|cmd| {
+                        cmd.contains("delete route")
+                            && cmd.contains(&format!("{stale_ula}/128"))
+                            && cmd.ends_with(" ::")
+                    }),
+                    "Windows rollback must delete ONLY the newly added on-link :: route alongside pre-existing gateway route: {commands:?}"
+                );
+                assert!(
+                    rollback_log
+                        .iter()
+                        .any(|entry| entry.contains(stale_ula) && entry.contains("delete created")),
+                    "Windows rollback log must record deleting created on-link route: {rollback_log:?}"
+                );
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                assert!(
+                    !commands.iter().any(|cmd| is_delete_for(cmd, stale_ula)),
+                    "Linux rollback must NOT delete a pre-existing route occupying target metric 5: {commands:?}"
+                );
+                assert!(
+                    !rollback_log.iter().any(|entry| entry.contains(stale_ula)),
+                    "Linux rollback log must not record deleting pre-existing metric-5 route: {rollback_log:?}"
+                );
+            }
         }
     }
 
@@ -3352,6 +3595,28 @@ fe80::/64 proto kernel metric 256 pref medium";
         assert!(ok_unknown && !created_unknown);
         let (ok_absent, created_absent, _) = ensure_linux_ipv6_host_route(&runner, "eth0", "fd00:db8:1::10", 5, true);
         assert!(ok_absent && created_absent);
+
+        // Linux metric-slot classification: stale metric-100 route leaves metric-5 slot absent (created=true),
+        // while existing metric-5 route (on-link or via gateway) occupies metric-5 slot (created=false), and
+        // unreadable table (None) is never treated as absent.
+        let p9 = "fd00:db8:1::9".parse().unwrap();
+        let p10 = "fd00:db8:1::10".parse().unwrap();
+        let p11 = "fd00:db8:1::11".parse().unwrap();
+        let p99 = "fd00:db8:1::99".parse().unwrap();
+        assert!(!linux_metric_slot_known_absent(None, Some(p99), 5));
+        assert!(linux_metric_slot_known_absent(Some(&linux), Some(p99), 5));
+        assert!(linux_metric_slot_known_absent(Some(&linux), Some(p10), 5));
+        assert!(!linux_metric_slot_known_absent(Some(&linux), Some(p9), 5));
+        assert!(!linux_metric_slot_known_absent(Some(&linux), Some(p11), 5));
+
+        let (del_ok, _) = remove_linux_created_ipv6_host_route(&runner, "eth0", "fd00:db8:1::10/128", 5);
+        assert!(del_ok);
+        let cmds = runner.invocations.into_inner().unwrap();
+        assert!(
+            cmds.iter()
+                .any(|c| c == "ip -6 route del fd00:db8:1::10/128 dev eth0 metric 5"),
+            "Linux rollback helper must target exact metric: {cmds:?}"
+        );
     }
 
     // Protects multi-route /128 evaluation on Windows and Linux when multiple entries share one prefix.

@@ -1448,10 +1448,16 @@ $shareTbSvc = Get-ObservedServiceStatus 'ShareTBService'
 $saSvc = Get-ObservedServiceStatus 'SharedAccess'
 $dockRouters = @(Get-CimInstance -Namespace 'root/cimv2' -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'USB4\\VID_%'" -ErrorAction Stop | ForEach-Object { [string]$_.PNPDeviceID } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 $adapterFilter = "InterfaceDescription LIKE '%USB4%' OR InterfaceDescription LIKE '%Thunderbolt%' OR InterfaceDescription LIKE '%P2P%' OR Name LIKE '%Thunderbolt%' OR Name LIKE '%USB4%' OR Name = 'Ethernet 4' OR Name = 'Ethernet 5'"
+$adapters = @(Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapter' -Filter $adapterFilter -ErrorAction Stop)
+$pmByName = @{}
+if ($adapters.Count -gt 0) {
+    foreach ($record in @(Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterPowerManagementSettingData' -ErrorAction Stop)) {
+        if ($record -and $record.Name) { $pmByName[[string]$record.Name] = $record }
+    }
+}
 $pms = @()
-foreach ($n in @(Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapter' -Filter $adapterFilter -ErrorAction Stop)) {
-    $escapedName = ([string]$n.Name).Replace("'", "''")
-    $pm = Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterPowerManagementSettingData' -Filter "Name = '$escapedName'" -ErrorAction Stop | Select-Object -First 1
+foreach ($n in $adapters) {
+    $pm = $pmByName[[string]$n.Name]
     if (-not $pm) { throw 'Power management record unavailable for observed adapter.' }
     $pms += [pscustomobject]@{
         InterfaceAlias = [string]$n.Name
@@ -2337,8 +2343,11 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
     [CmdletBinding()]param($Namespace,$ClassName,$Filter)
     switch ($ClassName) {
         'Win32_PnPEntity' { [pscustomobject]@{PNPDeviceID='USB4\VID_8087&PID_5786\FIXTURE'} }
-        'MSFT_NetAdapter' { [pscustomobject]@{Name='Ethernet 5';InterfaceDescription='USB4(TM) P2P Network Adapter #2';PnPDeviceID='USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\FIXTURE'} }
-        'MSFT_NetAdapterPowerManagementSettingData' { [pscustomobject]@{SelectiveSuspend=2;WakeOnMagicPacket=0;WakeOnPattern=1;ArpOffload=0;NSOffload=0;DeviceSleepOnDisconnect=3} }
+        'MSFT_NetAdapter' { [pscustomobject]@{Name="User's\USB4";InterfaceDescription='USB4(TM) P2P Network Adapter #2';PnPDeviceID='USB4\VEN_045E&DEV_0000083F&PROT_USB4NET\FIXTURE'} }
+        'MSFT_NetAdapterPowerManagementSettingData' {
+            if ($Filter) { throw "unexpected WQL filter for power management query: $Filter" }
+            [pscustomobject]@{Name="User's\USB4";SelectiveSuspend=2;WakeOnMagicPacket=0;WakeOnPattern=1;ArpOffload=0;NSOffload=0;DeviceSleepOnDisconnect=3}
+        }
         default { @() }
     }
 }
@@ -2353,6 +2362,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert_eq!(parsed.shared_access_status.as_deref(), Some("Running"));
         assert_eq!(parsed.dock_routers, vec!["USB4\\VID_8087&PID_5786\\FIXTURE"]);
         assert_eq!(parsed.adapters.len(), 1);
+        assert_eq!(parsed.adapters[0].interface_alias, "User's\\USB4");
         assert_eq!(parsed.adapters[0].selective_suspend.as_deref(), Some("Enabled"));
         assert_eq!(parsed.adapters[0].wake_on_magic_packet.as_deref(), Some("Unsupported"));
         assert_eq!(parsed.adapters[0].wake_on_pattern.as_deref(), Some("Disabled"));

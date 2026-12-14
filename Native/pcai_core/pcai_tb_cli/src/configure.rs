@@ -805,13 +805,13 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
                 let installed_routes = installed_ipv6_host_route_entries(runner, if_idx, alias);
                 for peer_ula in &peer_id.all_ula_addresses {
                     let parsed_ip = peer_ula.parse::<std::net::Ipv6Addr>().ok();
-                    let existing_route = installed_routes
+                    let existing_routes = installed_routes
                         .as_ref()
                         .zip(parsed_ip)
-                        .and_then(|(installed, ip)| installed.get(&ip).copied());
-                    let route_in_desired_state =
-                        existing_route.is_some_and(|route| route.matches_desired(interface_metric));
-                    let route_known_absent = installed_routes.is_some() && existing_route.is_none();
+                        .and_then(|(installed, ip)| installed.get(&ip).map(Vec::as_slice));
+                    let route_in_desired_state = existing_routes
+                        .is_some_and(|routes| ipv6_host_routes_in_desired_state(routes, interface_metric));
+                    let route_known_absent = installed_routes.is_some() && existing_routes.is_none_or(<[_]>::is_empty);
                     let mut r_act = PlannedAction {
                         interface_index: if_idx,
                         interface_alias: alias.clone(),
@@ -834,7 +834,7 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
                             route_known_absent,
                         );
                         r_act.applied = ok;
-                        if ok && created && existing_route.is_none() {
+                        if ok && created && existing_routes.is_none_or(<[_]>::is_empty) {
                             created_ipv6_host_routes.insert(format!("{peer_ula}/128"));
                         }
                         if !ok {
@@ -1243,6 +1243,23 @@ impl InstalledIpv6HostRoute {
     fn matches_desired(self, desired_metric: u32) -> bool {
         self.on_link && self.metric == Some(desired_metric)
     }
+
+    fn competes_with_desired(self, desired_metric: u32) -> bool {
+        if self.matches_desired(desired_metric) {
+            return false;
+        }
+        match self.metric {
+            None => true,
+            Some(metric) if metric < desired_metric => true,
+            Some(metric) if metric == desired_metric && !self.on_link => true,
+            Some(_) => false,
+        }
+    }
+}
+
+fn ipv6_host_routes_in_desired_state(routes: &[InstalledIpv6HostRoute], desired_metric: u32) -> bool {
+    routes.iter().any(|route| route.matches_desired(desired_metric))
+        && !routes.iter().any(|route| route.competes_with_desired(desired_metric))
 }
 
 fn parse_ipv6_host_prefix(token: &str) -> Option<std::net::Ipv6Addr> {
@@ -1256,63 +1273,72 @@ fn parse_ipv6_host_prefix(token: &str) -> Option<std::net::Ipv6Addr> {
 fn parse_windows_ipv6_host_routes(
     listing: &str,
     if_index: u32,
-) -> std::collections::BTreeMap<std::net::Ipv6Addr, InstalledIpv6HostRoute> {
+) -> std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>> {
     let index = if_index.to_string();
+    let mut routes: std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>> =
+        std::collections::BTreeMap::new();
     // netsh columns: Publish Type Met Prefix Idx Gateway/Interface; Met precedes Prefix, Idx follows Prefix.
-    listing
-        .lines()
-        .filter_map(|line| {
-            let tokens: Vec<&str> = line.split_whitespace().collect();
-            let at = tokens.iter().position(|t| t.contains('/') && t.contains(':'))?;
-            if tokens.get(at + 1) != Some(&index.as_str()) {
-                return None;
+    for line in listing.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let Some(at) = tokens.iter().position(|t| t.contains('/') && t.contains(':')) else {
+            continue;
+        };
+        if tokens.get(at + 1) != Some(&index.as_str()) {
+            continue;
+        }
+        let Some(ip) = parse_ipv6_host_prefix(tokens[at]) else {
+            continue;
+        };
+        let metric = at
+            .checked_sub(1)
+            .and_then(|i| tokens.get(i))
+            .and_then(|t| t.parse::<u32>().ok());
+        let on_link = tokens.get(at + 2).is_some_and(|gw| {
+            let bare = gw.split('%').next().unwrap_or(gw);
+            match bare.parse::<std::net::Ipv6Addr>() {
+                Ok(addr) => addr.is_unspecified(),
+                Err(_) => true,
             }
-            let ip = parse_ipv6_host_prefix(tokens[at])?;
-            let metric = at
-                .checked_sub(1)
-                .and_then(|i| tokens.get(i))
-                .and_then(|t| t.parse::<u32>().ok());
-            let on_link = tokens.get(at + 2).is_some_and(|gw| {
-                let bare = gw.split('%').next().unwrap_or(gw);
-                match bare.parse::<std::net::Ipv6Addr>() {
-                    Ok(addr) => addr.is_unspecified(),
-                    Err(_) => true,
-                }
-            });
-            Some((ip, InstalledIpv6HostRoute { metric, on_link }))
-        })
-        .collect()
+        });
+        routes
+            .entry(ip)
+            .or_default()
+            .push(InstalledIpv6HostRoute { metric, on_link });
+    }
+    routes
 }
 
 #[cfg_attr(windows, allow(dead_code))]
 fn parse_linux_ipv6_host_routes(
     listing: &str,
-) -> std::collections::BTreeMap<std::net::Ipv6Addr, InstalledIpv6HostRoute> {
+) -> std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>> {
+    let mut routes: std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>> =
+        std::collections::BTreeMap::new();
     // iproute2 prints host routes without "/128": "fd00:7462:7032::9 [via <gw>] metric 5 pref medium".
-    listing
-        .lines()
-        .filter_map(|line| {
-            let tokens: Vec<&str> = line.split_whitespace().collect();
-            let ip = parse_ipv6_host_prefix(tokens.first()?)?;
-            let metric = tokens
-                .windows(2)
-                .find_map(|pair| (pair[0] == "metric").then(|| pair[1].parse::<u32>().ok()).flatten());
-            let has_gateway = tokens.iter().enumerate().any(|(i, &tok)| {
-                tok == "via"
-                    && tokens
-                        .get(i + 1)
-                        .and_then(|gw| gw.split('%').next().unwrap_or(gw).parse::<std::net::Ipv6Addr>().ok())
-                        .is_none_or(|addr| !addr.is_unspecified())
-            });
-            Some((
-                ip,
-                InstalledIpv6HostRoute {
-                    metric,
-                    on_link: !has_gateway,
-                },
-            ))
-        })
-        .collect()
+    for line in listing.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let Some(first) = tokens.first() else {
+            continue;
+        };
+        let Some(ip) = parse_ipv6_host_prefix(first) else {
+            continue;
+        };
+        let metric = tokens
+            .windows(2)
+            .find_map(|pair| (pair[0] == "metric").then(|| pair[1].parse::<u32>().ok()).flatten());
+        let has_gateway = tokens.iter().enumerate().any(|(i, &tok)| {
+            tok == "via"
+                && tokens
+                    .get(i + 1)
+                    .and_then(|gw| gw.split('%').next().unwrap_or(gw).parse::<std::net::Ipv6Addr>().ok())
+                    .is_none_or(|addr| !addr.is_unspecified())
+        });
+        routes.entry(ip).or_default().push(InstalledIpv6HostRoute {
+            metric,
+            on_link: !has_gateway,
+        });
+    }
+    routes
 }
 
 /// Reads the /128 IPv6 host routes (with metric and on-link status) installed on one interface.
@@ -1321,7 +1347,7 @@ fn installed_ipv6_host_route_entries<R: CommandRunner>(
     runner: &R,
     if_index: u32,
     if_alias: &str,
-) -> Option<std::collections::BTreeMap<std::net::Ipv6Addr, InstalledIpv6HostRoute>> {
+) -> Option<std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>>> {
     #[cfg(target_os = "windows")]
     {
         let _ = if_alias;
@@ -3257,25 +3283,31 @@ No       Manual    5    fd00:db8:1::12/128         20  Ethernet 20
 No       Manual    5    fd00:db8:1::/64            19  Ethernet 19";
         let win = parse_windows_ipv6_host_routes(win_listing, 19);
         assert_eq!(
-            win.get(&"fd00:db8:1::9".parse().unwrap()),
-            Some(&InstalledIpv6HostRoute {
-                metric: Some(5),
-                on_link: true
-            })
+            win.get(&"fd00:db8:1::9".parse().unwrap()).map(Vec::as_slice),
+            Some(
+                &[InstalledIpv6HostRoute {
+                    metric: Some(5),
+                    on_link: true
+                }][..]
+            )
         );
         assert_eq!(
-            win.get(&"fd00:db8:1::10".parse().unwrap()),
-            Some(&InstalledIpv6HostRoute {
-                metric: Some(256),
-                on_link: true
-            })
+            win.get(&"fd00:db8:1::10".parse().unwrap()).map(Vec::as_slice),
+            Some(
+                &[InstalledIpv6HostRoute {
+                    metric: Some(256),
+                    on_link: true
+                }][..]
+            )
         );
         assert_eq!(
-            win.get(&"fd00:db8:1::11".parse().unwrap()),
-            Some(&InstalledIpv6HostRoute {
-                metric: Some(5),
-                on_link: false
-            })
+            win.get(&"fd00:db8:1::11".parse().unwrap()).map(Vec::as_slice),
+            Some(
+                &[InstalledIpv6HostRoute {
+                    metric: Some(5),
+                    on_link: false
+                }][..]
+            )
         );
         assert!(!win.contains_key(&"fd00:db8:1::12".parse().unwrap()));
         assert!(!win.contains_key(&"fd00:db8:1::".parse().unwrap()));
@@ -3287,25 +3319,31 @@ fd00:db8:1::11 via fe80::1 metric 5 pref medium
 fe80::/64 proto kernel metric 256 pref medium";
         let linux = parse_linux_ipv6_host_routes(linux_listing);
         assert_eq!(
-            linux.get(&"fd00:db8:1::9".parse().unwrap()),
-            Some(&InstalledIpv6HostRoute {
-                metric: Some(5),
-                on_link: true
-            })
+            linux.get(&"fd00:db8:1::9".parse().unwrap()).map(Vec::as_slice),
+            Some(
+                &[InstalledIpv6HostRoute {
+                    metric: Some(5),
+                    on_link: true
+                }][..]
+            )
         );
         assert_eq!(
-            linux.get(&"fd00:db8:1::10".parse().unwrap()),
-            Some(&InstalledIpv6HostRoute {
-                metric: Some(100),
-                on_link: true
-            })
+            linux.get(&"fd00:db8:1::10".parse().unwrap()).map(Vec::as_slice),
+            Some(
+                &[InstalledIpv6HostRoute {
+                    metric: Some(100),
+                    on_link: true
+                }][..]
+            )
         );
         assert_eq!(
-            linux.get(&"fd00:db8:1::11".parse().unwrap()),
-            Some(&InstalledIpv6HostRoute {
-                metric: Some(5),
-                on_link: false
-            })
+            linux.get(&"fd00:db8:1::11".parse().unwrap()).map(Vec::as_slice),
+            Some(
+                &[InstalledIpv6HostRoute {
+                    metric: Some(5),
+                    on_link: false
+                }][..]
+            )
         );
         assert!(!linux.contains_key(&"fe80::".parse().unwrap()));
 
@@ -3314,6 +3352,73 @@ fe80::/64 proto kernel metric 256 pref medium";
         assert!(ok_unknown && !created_unknown);
         let (ok_absent, created_absent, _) = ensure_linux_ipv6_host_route(&runner, "eth0", "fd00:db8:1::10", 5, true);
         assert!(ok_absent && created_absent);
+    }
+
+    // Protects multi-route /128 evaluation on Windows and Linux when multiple entries share one prefix.
+    // Detects last-line-wins overwrites where (1) Linux ascending-metric listings (5 then 256) falsely
+    // appear stale after ip -6 route replace, or (2) a lower-metric or equal-metric competing gateway
+    // route is masked by a trailing on-link entry and fails open as already_in_desired_state=true.
+    // Needs no OS state; breadcrumb: parse_windows_ipv6_host_routes, parse_linux_ipv6_host_routes, ipv6_host_routes_in_desired_state.
+    #[test]
+    fn multi_route_ipv6_host_entries_prevent_overwrite_and_detect_competing_routes() {
+        let linux_multi = "\
+fd00:db8:1::20 metric 5 pref medium
+fd00:db8:1::20 metric 256 pref medium
+fd00:db8:1::21 via fe80::1 metric 1 pref medium
+fd00:db8:1::21 metric 5 pref medium
+fd00:db8:1::22 via fe80::1 metric 5 pref medium
+fd00:db8:1::22 metric 5 pref medium
+fd00:db8:1::23 metric 1 pref medium
+fd00:db8:1::23 metric 5 pref medium
+fd00:db8:1::24 via fe80::1 pref medium
+fd00:db8:1::24 metric 5 pref medium";
+        let linux = parse_linux_ipv6_host_routes(linux_multi);
+        let p20 = "fd00:db8:1::20".parse().unwrap();
+        let p21 = "fd00:db8:1::21".parse().unwrap();
+        let p22 = "fd00:db8:1::22".parse().unwrap();
+        let p23 = "fd00:db8:1::23".parse().unwrap();
+        let p24 = "fd00:db8:1::24".parse().unwrap();
+
+        assert_eq!(linux[&p20].len(), 2);
+        assert!(
+            ipv6_host_routes_in_desired_state(&linux[&p20], 5),
+            "desired metric-5 on-link route ahead of stale metric-256 route must converge"
+        );
+        assert!(
+            !ipv6_host_routes_in_desired_state(&linux[&p21], 5),
+            "lower-metric competing gateway route must not be shadowed by trailing desired route"
+        );
+        assert!(
+            !ipv6_host_routes_in_desired_state(&linux[&p22], 5),
+            "equal-metric competing gateway route must not fail open"
+        );
+        assert!(
+            !ipv6_host_routes_in_desired_state(&linux[&p23], 5),
+            "lower-metric on-link route at wrong metric must not fail open"
+        );
+        assert!(
+            !ipv6_host_routes_in_desired_state(&linux[&p24], 5),
+            "competing route with unknown metric must fail safe"
+        );
+
+        let win_multi = "\
+Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
+-------  --------  ---  ------------------------  ---  ------------------------
+No       Manual    1    fd00:db8:1::30/128         19  fe80::1%19
+No       Manual    5    fd00:db8:1::30/128         19  Ethernet 19
+No       Manual    5    fd00:db8:1::31/128         19  Ethernet 19
+No       Manual    5    fd00:db8:1::31/128         19  fe80::1%19
+No       Manual    5    fd00:db8:1::32/128         19  Ethernet 19
+No       Manual    256  fd00:db8:1::32/128         19  ::";
+        let win = parse_windows_ipv6_host_routes(win_multi, 19);
+        let w30 = "fd00:db8:1::30".parse().unwrap();
+        let w31 = "fd00:db8:1::31".parse().unwrap();
+        let w32 = "fd00:db8:1::32".parse().unwrap();
+
+        assert_eq!(win[&w30].len(), 2);
+        assert!(!ipv6_host_routes_in_desired_state(&win[&w30], 5));
+        assert!(!ipv6_host_routes_in_desired_state(&win[&w31], 5));
+        assert!(ipv6_host_routes_in_desired_state(&win[&w32], 5));
     }
 
     // Protects IPv4 prefix-length to dotted-decimal netmask conversion for Windows netsh.

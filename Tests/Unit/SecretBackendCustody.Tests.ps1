@@ -520,7 +520,7 @@ try{
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
         @($manifest.PSObject.Properties.Name | Sort-Object) -join ',' | Should -BeExactly 'files,version'
         $manifest.version | Should -Be 1
-        @($manifest.files) -join ',' | Should -BeExactly 'SecretBackendUtilities.ps1,SecretsTier.psm1,Unlock-BwVault.ps1,MachineCredentials.psm1,MachineCredentials.Profile.ps1,RdpReadinessProbe.ps1,rdp-credentials.example.json'
+        @($manifest.files) -join ',' | Should -BeExactly 'SecretBackendUtilities.ps1,SecretsTier.psm1,Unlock-BwVault.ps1,MachineCredentials.psm1,MachineCredentials.Profile.ps1,RdpReadinessProbe.ps1,RdpNlaProbe.cs,rdp-credentials.example.json'
         $manifest.files | Should -Not -Contain 'rdp-credentials.json'
         foreach ($name in $manifest.files) { Test-Path -LiteralPath (Join-Path (Split-Path -Parent $helperPath) $name) -PathType Leaf | Should -BeTrue }
     }

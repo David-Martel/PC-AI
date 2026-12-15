@@ -9,8 +9,8 @@ dtm-work retired its `fleet-rdp` account on 2026-12-15 in favour of `david` plus
 Credential Provider for Windows (GCPW) sign-in; see [Account policy](#account-policy).
 
 The [MachineCredentials module](../Tools/SystemScripts/Machine/MachineCredentials.psm1)
-diagnoses those paths over SSH: host readiness, the cached MSA verifier, Restricted Admin
-on the host, and classified logon traces. It does not store `TERMSRV/*` credentials, write
+diagnoses those paths over SSH: host readiness, the cached MSA verifier, NLA acceptance
+without a session, Restricted Admin on the host, and classified logon traces. It does not store `TERMSRV/*` credentials, write
 `.rdp` files or launch mstsc; see [Credentials and .rdp files](#credentials-and-rdp-files).
 
 ```powershell
@@ -20,6 +20,7 @@ on the host, and classified logon traces. It does not store `TERMSRV/*` credenti
 Invoke-Pester -Path Tests/Unit/MachineRdpTooling.Tests.ps1
 # run
 Test-FleetRdpReadiness dtm-work-ts
+Test-FleetRdpNla dtm-work-msa        # PowerShell 7; NLA only, no session
 Get-MachineRdpLogonTrace -SshAlias dtm-work-ts -Since (Get-Date).AddHours(-2)
 ```
 
@@ -39,6 +40,7 @@ was removed.
 | [MachineCredentials.psm1](../Tools/SystemScripts/Machine/MachineCredentials.psm1) | Bitwarden credential helpers and the RDP diagnostics below |
 | [MachineCredentials.Profile.ps1](../Tools/SystemScripts/Machine/MachineCredentials.Profile.ps1) | Profile wrappers (`Test-FleetRdpReadiness`, `Test-FleetMsaVerifier`, ...) that import the module only when called |
 | [RdpReadinessProbe.ps1](../Tools/SystemScripts/Machine/RdpReadinessProbe.ps1) | Read-only probe that runs on the host and prints one JSON object |
+| [RdpNlaProbe.cs](../Tools/SystemScripts/Machine/RdpNlaProbe.cs) | Client-side RDP negotiation, TLS and CredSSP up to NLA acceptance; `Test-MachineRdpNla` loads it with `Add-Type` |
 | [rdp-credentials.example.json](../Tools/SystemScripts/Machine/rdp-credentials.example.json) | Manifest example with placeholder IDs and `<msa-email>` |
 | [Unlock-BwVault.ps1](../Tools/SystemScripts/Machine/Unlock-BwVault.ps1) | Vault unlock that `Invoke-MachineBwCommand` dot-sources |
 | [MachineRdpTooling.Tests.ps1](../Tests/Unit/MachineRdpTooling.Tests.ps1) | Unit tests; vault, SSH and network logons are mocked |
@@ -48,6 +50,7 @@ was removed.
 | `Get-MachineRdpCredential -Profile` | nothing | Manifest reference, or `-AsCredential` from Bitwarden |
 | `Test-MachineRdpReadiness -SshAlias` | nothing | Pass/warn/fail verdicts for one host |
 | `Test-MachineMsaCachedVerifier -Profile [-ComputerName]` | nothing on the host | Detects a cached MSA verifier by an NTLM network logon with a negative control |
+| `Test-MachineRdpNla -Profile [-ComputerName] [-Mode] [-CertSha256]` | nothing on the host | Proves RDP NLA accepts the vault password, plain and with Restricted Admin, with a negative control and no session ([NLA probe](#nla-probe-without-a-session)) |
 | `Set-MachineRdpRestrictedAdmin -SshAlias -Enable \| -Disable` | host LSA key | Sets or removes `DisableRestrictedAdmin` |
 | `Get-MachineRdpLogonTrace -SshAlias -Since` | nothing | Classified logon attempts from the host's event logs |
 
@@ -77,7 +80,7 @@ foreach ($name in 'MachineCredentials.psm1', 'MachineCredentials.Profile.ps1') {
     $installed = Join-Path $target $name
     if (Test-Path -LiteralPath $installed) { Copy-Item -LiteralPath $installed -Destination $backup }
 }
-foreach ($name in 'MachineCredentials.psm1', 'MachineCredentials.Profile.ps1', 'RdpReadinessProbe.ps1', 'rdp-credentials.example.json') {
+foreach ($name in 'MachineCredentials.psm1', 'MachineCredentials.Profile.ps1', 'RdpReadinessProbe.ps1', 'RdpNlaProbe.cs', 'rdp-credentials.example.json') {
     Copy-Item -LiteralPath (Join-Path $source $name) -Destination $target
 }
 ```
@@ -198,6 +201,53 @@ per host and never in a loop.
 A host without a verifier fails NLA (`NlaFailed`). Use Parsec or AMT KVM to reach its
 console. The account policy above rules out the alternatives.
 
+## NLA probe without a session
+
+`Test-MachineRdpNla` checks the Remote Desktop path itself, not only the network logon. For
+each mode, plain and Restricted Admin, it runs, from this machine:
+
+1. the RDP negotiation request, with `RESTRICTED_ADMIN_MODE_REQUIRED` in Restricted Admin mode;
+2. TLS;
+3. CredSSP with NTLM, using the Bitwarden password;
+4. a check of the server's public-key binding;
+5. a disconnect.
+
+It never sends the credentials themselves (TSCredentials). The host therefore performs only
+a network logon. It logs no RCM 1149 and creates no session, so an existing session of the
+same user is left alone. The code is [RdpNlaProbe.cs](../Tools/SystemScripts/Machine/RdpNlaProbe.cs),
+which needs PowerShell 7 for .NET `NegotiateAuthentication`.
+
+- **Negative control.** A wrong-password control runs first and must be rejected. If it is
+  not, the result is `Inconclusive` and the vault password is not sent. The vault password is
+  also withheld when the rejection is `STATUS_ACCOUNT_LOCKED_OUT` or `STATUS_ACCOUNT_DISABLED`,
+  because those reject every password. Each run adds one failed logon to the host's Security
+  log; see the lockout note above.
+- **What counts as a rejection.** The errorCode the server sends counts as a rejection. A
+  CredSSP v3 or later server always sends one (MS-CSSP 3.1.5), and Windows 11 sends
+  `STATUS_LOGON_FAILURE`. A clean close counts as a rejection only from a CredSSP v2 server. A
+  read timeout, a reset or a truncated answer is `Error`, so the verdict is `Inconclusive` and
+  the vault password is not sent.
+- **Certificate pin.** The real attempts go only to the certificate the control reached,
+  unless `-CertSha256` (64 hex digits, or 32 colon-separated pairs) pins one. With no
+  certificate to pin, the vault password is not sent. A mismatch stops before any credential
+  is sent. The server's key-binding answer must also be encrypted, not only signed.
+- **Refused.** A host that will not start NLA, or that does not advertise Restricted Admin
+  when it is required, is reported `Refused` at negotiation. No credential is sent.
+- **What it proves.** A plain `Accepted` proves NLA only. A passwordless MSA still fails at
+  Winlogon (result 1326) without Restricted Admin. Take the Restricted Admin setting from
+  `Test-MachineRdpReadiness`.
+
+FreeRDP `+auth-only` is not a substitute. At 3.33.1, `freerdp_connect` checks auth-only only
+after `rdp_client_connect` returns, and `rdp_client_connect` waits for activation. The
+interactive logon therefore runs, and it can take over the signed-in user's session.
+
+**dtm-work, 2026-12-15.** Plain and Restricted Admin both returned `Accepted` after the
+wrong-password control returned `Rejected` (`STATUS_LOGON_FAILURE`). The owner's RDP session
+kept its ID, state and logon time. `Get-MachineRdpLogonTrace` showed the control as
+`NlaFailed` (Security 4625, logon type 3) and each accepted run as `ConnectionProbe` (RCM 261
+only). The same day, the review fixes for timeouts and resets produced the same result: the
+control came back as an errorCode, not a close.
+
 ## Manifest (`rdp-credentials.json`)
 
 Entries are keyed by profile name. See the [example](../Tools/SystemScripts/Machine/rdp-credentials.example.json).
@@ -223,7 +273,9 @@ An entry with no `host`, such as the GNOME RDP entry for `minisforum-ms01`, stil
    no one signed in at the console. A console user is a warning: ask before connecting,
    because the new session can lock or disconnect theirs.
 2. **Verifier.** Run `Test-MachineMsaCachedVerifier -Profile <msa-profile>` once (see the
-   lockout note above).
+   lockout note above). With PowerShell 7, `Test-MachineRdpNla -Profile <msa-profile>` then
+   proves that RDP NLA itself accepts the password, plain and with Restricted Admin, without a
+   session.
 3. **Restricted Admin, with owner approval.** Run
    `Set-MachineRdpRestrictedAdmin -SshAlias <alias> -Enable -WhatIf`, then run it without
    `-WhatIf`. Keep the output: it records the previous value. `-Disable` removes the value
@@ -248,7 +300,7 @@ RCM 1149 logs.
 | No RCM 1149, Security 4625 | `NlaFailed` | Wrong password, or no cached verifier on this host. Run `Test-MachineMsaCachedVerifier`. Where the verifier is absent, use Parsec or AMT KVM, or the host's break-glass account. |
 | Winlogon 2 result 0, LSM 21/22 | `Success` | Signed in. |
 | LSM 40 with reason 5 and no logon | `SessionDisconnected` | Another connection replaced the session. Windows client editions allow one remote session. |
-| RCM 261 alone | `ConnectionProbe` | The client's first, credential-less connection (capability and certificate negotiation) or a port check. mstsc makes one before each real attempt. |
+| RCM 261 alone | `ConnectionProbe` | The client's first, credential-less connection (capability and certificate negotiation), a port check, or an accepted `Test-MachineRdpNla` attempt, which stops before RCM 1149. mstsc makes one before each real attempt. |
 | LiveId 6113 `WLIDAcquireTokensWithNGC` 0x8004882E inside a Restricted Admin session | (in-session) | Expected: no credentials are delegated, so MSA token acquisition fails. |
 | Security 4625 logon type 2, sub-status 0xc000006a inside a Restricted Admin session | (in-session) | Expected: an in-session "enter your Windows password" prompt, such as a browser password manager, cannot validate. Use the host's break-glass account, Parsec or the console for that task. |
 

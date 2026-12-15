@@ -89,21 +89,21 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
 
   Installers and Windows updates can add `%SystemRoot%`-style entries again, so a single repair is not enough: the audit has
   to run again later. [Invoke-PcaiToolingHealth.ps1](../Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1)
-  repeats the audit on every full pass (`-Quick` skips it). `Get-PcaiMachinePathAudit` exports the three audit files as
-  committed at the PC-AI checkout's fetched default-branch ref with `git archive`, runs
-  `Test-MachinePath.ps1 -Format Json -NoHash` from a temporary directory and removes it. The ref, not the working tree,
-  is used because on 2026-12-15 the checkout the run finds was dirty or stashed and 9-31 commits behind on all four
-  Windows hosts, and none of those working trees had the `PATH-SHRINK` check. The check only reports: an Error finding
-  such as `PATH-SHRINK` raises the run to `warn` and names the code in the bus summary, a skipped audit is named in the
-  summary, and warnings are counted in `status.json` without changing the severity. The repair stays a manual
-  `Repair-MachinePath.ps1 -IncludeMachine`.
+  repeats the audit on every full pass; `-Quick` and `-DryRun` skip it. `Get-PcaiMachinePathAudit` runs
+  `Test-MachinePath.ps1 -Format Json -NoHash` from the directory of the running script. The task runs a copy that
+  [Install-PcaiLinkHealthTrigger.ps1](../Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1) placed in
+  `%LOCALAPPDATA%\PC-AI\health-bin\<hash>`, and on Windows that payload also carries `Test-MachinePath.ps1`,
+  `MachinePath.psm1` and `machine-path.policy.json`. So the audit is covered by the same SHA-256 manifest as the
+  script, and the scheduled run executes nothing from a repository checkout. (On 2026-12-15 the PC-AI checkout on all
+  four Windows hosts was dirty or stashed and 9-31 commits behind; a checkout copy would have lacked `PATH-SHRINK`.)
+  The check only reports: an Error finding such as `PATH-SHRINK` raises the run to `warn` and names the code in the bus
+  summary, a skipped or failed audit is named in the summary, and warnings are counted in `status.json` without
+  changing the severity. The repair stays a manual `Repair-MachinePath.ps1 -IncludeMachine`.
 
   The `\PC-AI\ToolingHealth` task is registered on dtm-p1gen9, dtm-p1gen7, dtm-work and dtm-super-nuc (checked
-  2026-12-15), but it runs a copy of the script that
-  [Install-PcaiLinkHealthTrigger.ps1](../Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1) placed in
-  `%LOCALAPPDATA%\PC-AI\health-bin\<hash>`. A host repeats the audit only after the installer has been run again from a
-  checkout that contains this check. Before this, no scheduled task on those hosts ran the audit, directly or through
-  `\Fleet\FleetHygiene` (gen9 only).
+  2026-12-15). A host repeats the audit only after the installer has been run again from a source that contains this
+  check; until then its summary says the audit is not installed. Before this, no scheduled task on those hosts ran the
+  audit, directly or through `\Fleet\FleetHygiene` (gen9 only).
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

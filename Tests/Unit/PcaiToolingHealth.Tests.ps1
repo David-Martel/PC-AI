@@ -1467,9 +1467,8 @@ Describe 'The machine PATH audit is repeated by the scheduled run and only repor
     # makes Win32-OpenSSH 10.4p1 drop the whole user PATH from ssh sessions (PATH-SHRINK, docs/MACHINE_PATH_POLICY.md).
     # Before this check nothing re-ran the audit on any host, so a regression would only show up as missing tools.
     BeforeAll {
-        $script:fakeScript = Join-Path $TestDrive 'export/Tools/SystemScripts/Machine/Test-MachinePath.ps1'
+        $script:fakeScript = Join-Path $TestDrive 'bin/Test-MachinePath.ps1'
         $null = New-Item -ItemType File -Force -Path $script:fakeScript
-        $script:fakeRepoRoot = Join-Path $TestDrive 'PC-AI'
         function New-AuditJson {
             param([int]$Errors = 0, [int]$Warnings = 0)
             $findings = @(@(1..$Errors | Where-Object { $Errors }) | ForEach-Object { [pscustomobject]@{ Severity = 'Error'; Code = 'PATH-SHRINK'; Scope = 'Machine'; Subject = ''; Message = 'm' } }) +
@@ -1479,105 +1478,68 @@ Describe 'The machine PATH audit is repeated by the scheduled run and only repor
         function New-Audit {
             param([int]$Errors = 0, [int]$Warn = 0, [bool]$Checked = $true, [string]$Reason = $null)
             [pscustomobject]@{
-                Checked = $Checked; Reason = $Reason; Ref = 'refs/remotes/origin/main'; ExitCode = 0; Error = $Errors; Warn = $Warn
+                Checked = $Checked; Reason = $Reason; ExitCode = 0; Error = $Errors; Warn = $Warn
                 Errors = @(@(1..$Errors | Where-Object { $Errors }) | ForEach-Object { [pscustomobject]@{ Code = 'PATH-SHRINK'; Scope = 'Machine'; Subject = '' } })
             }
         }
     }
 
     Context 'Get-PcaiMachinePathAudit' {
-        BeforeEach { Mock Export-PcaiMachinePathAudit { $script:fakeScript } }
-        It 'runs the exported script and returns the error codes from the audit JSON' {
+        It 'runs the given audit script and returns the error codes from its JSON' {
             Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 2; Stdout = (New-AuditJson -Errors 1 -Warnings 3); Stderr = ''; TimedOut = $false; Seconds = 3 } }
-            $a = Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -Ref 'refs/remotes/origin/main' -OnWindows $true
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
             $a.Checked | Should -BeTrue
             $a.Error | Should -Be 1
             $a.Warn | Should -Be 3
             @($a.Errors).Code | Should -Be @('PATH-SHRINK')
-            Should -Invoke Export-PcaiMachinePathAudit -Times 1 -Exactly -ParameterFilter { $Ref -eq 'refs/remotes/origin/main' -and $RepoPath -eq $script:fakeRepoRoot }
             Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter {
                 $ArgumentList -contains $script:fakeScript -and $ArgumentList -contains 'Json' -and $ArgumentList -contains '-NoHash'
             }
         }
+        It 'defaults to the Test-MachinePath.ps1 beside this script, never a discovered repository' {
+            # In health-bin the installer puts the audit beside Invoke-PcaiToolingHealth.ps1; in the repository it is
+            # the sibling in Tools/SystemScripts/Machine. Either way it is the directory of the running script.
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 0; Stdout = (New-AuditJson); Stderr = ''; TimedOut = $false; Seconds = 1 } }
+            Mock Find-PcaiToolingRepo { throw 'the audit must not discover repositories' }
+            $expected = Join-Path $repoRoot 'Tools/SystemScripts/Machine/Test-MachinePath.ps1'
+            (Get-PcaiMachinePathAudit -OnWindows $true).Checked | Should -BeTrue
+            Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains $expected }
+            Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $FilePath -eq 'git' }
+        }
         It 'counts warnings without listing them as errors' {
             Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 1; Stdout = (New-AuditJson -Warnings 9); Stderr = ''; TimedOut = $false; Seconds = 3 } }
-            $a = Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -OnWindows $true
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
             $a.Checked | Should -BeTrue
             $a.Error | Should -Be 0
             @($a.Errors) | Should -BeNullOrEmpty
         }
-        It 'skips with a reason, without running anything, off Windows, without a checkout or without the audit at the ref' {
+        It 'skips with a reason, without running anything, off Windows or when the audit is not installed' {
             Mock Invoke-PcaiToolingCommand { throw 'the audit must not run' }
-            (Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -OnWindows $false).Reason | Should -Match 'Windows only'
-            (Get-PcaiMachinePathAudit -RepoPath $null -OnWindows $true).Reason | Should -Match 'checkout not found'
-            Mock Export-PcaiMachinePathAudit { $null }
-            (Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -Ref 'refs/remotes/origin/main' -OnWindows $true).Reason | Should -Be 'skipped: Test-MachinePath.ps1 not found at refs/remotes/origin/main'
+            (Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $false).Reason | Should -Match 'Windows only'
+            (Get-PcaiMachinePathAudit -AuditScript (Join-Path $TestDrive 'none/Test-MachinePath.ps1') -OnWindows $true).Reason |
+                Should -Match 'not installed beside this script; re-run Install-PcaiLinkHealthTrigger.ps1'
         }
         It 'skips unreadable output and a timeout instead of failing the run' {
             Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 1; Stdout = 'not json'; Stderr = 'boom'; TimedOut = $false; Seconds = 1 } }
-            $a = Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -OnWindows $true
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
             $a.Checked | Should -BeFalse
             $a.Reason | Should -Match 'unreadable'
             Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = $null; Stdout = ''; Stderr = ''; TimedOut = $true; Seconds = 60 } }
-            (Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -OnWindows $true).Reason | Should -Match 'timed out'
+            (Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true).Reason | Should -Match 'timed out'
         }
-        It 'removes its temporary directory' {
-            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 0; Stdout = (New-AuditJson); Stderr = ''; TimedOut = $false; Seconds = 1 } }
-            $before = @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'pcai-path-audit-*' -ErrorAction SilentlyContinue).Count
-            $null = Get-PcaiMachinePathAudit -RepoPath $script:fakeRepoRoot -OnWindows $true
-            @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'pcai-path-audit-*' -ErrorAction SilentlyContinue).Count | Should -Be $before
-        }
-    }
-
-    Context 'Export-PcaiMachinePathAudit reads the ref, not the working tree' -Skip:(-not [bool](Get-Command git -ErrorAction SilentlyContinue)) {
-        # Why: on 2026-12-15 the PC-AI checkout this run finds was dirty or stashed and 9-31 commits behind on all four
-        # Windows hosts; its working-tree audit had no PATH-SHRINK check and would have reported a clean PATH.
-        BeforeAll {
-            $script:savedGit = @{ G = $env:GIT_CONFIG_GLOBAL; S = $env:GIT_CONFIG_NOSYSTEM; AN = $env:GIT_AUTHOR_NAME; AE = $env:GIT_AUTHOR_EMAIL; CN = $env:GIT_COMMITTER_NAME; CE = $env:GIT_COMMITTER_EMAIL }
-            $emptyConfig = Join-Path $TestDrive 'audit-empty.gitconfig'
-            [IO.File]::WriteAllText($emptyConfig, '')
-            $env:GIT_CONFIG_GLOBAL = $emptyConfig
-            $env:GIT_CONFIG_NOSYSTEM = '1'
-            $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'fixture'
-            $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'fixture@example.invalid'
-            function Invoke-AuditGit { param([string[]]$GitArgs) $out = & git @GitArgs 2>&1; if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $out" }; $out }
-            $script:auditRepo = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'audit-repo')).FullName
-            $null = Invoke-AuditGit @('-C', $script:auditRepo, 'init', '--quiet', '-b', 'main')
-            $dir = (New-Item -ItemType Directory -Force -Path (Join-Path $script:auditRepo 'Tools/SystemScripts/Machine')).FullName
-            [IO.File]::WriteAllText((Join-Path $dir 'Test-MachinePath.ps1'), "# committed audit with PATH-SHRINK`n")
-            [IO.File]::WriteAllText((Join-Path $dir 'MachinePath.psm1'), "# committed module`n")
-            [IO.File]::WriteAllText((Join-Path $dir 'machine-path.policy.json'), "{}`n")
-            $null = Invoke-AuditGit @('-C', $script:auditRepo, 'add', '--', 'Tools')
-            $null = Invoke-AuditGit @('-C', $script:auditRepo, 'commit', '--quiet', '-m', 'audit')
-            $head = (Invoke-AuditGit @('-C', $script:auditRepo, 'rev-parse', 'HEAD')) | Select-Object -First 1
-            $null = Invoke-AuditGit @('-C', $script:auditRepo, 'update-ref', 'refs/remotes/origin/main', $head)
-            # The working tree drifts from the ref, as on the hosts.
-            [IO.File]::WriteAllText((Join-Path $dir 'Test-MachinePath.ps1'), "# stale working-tree audit`n")
-        }
-        AfterAll {
-            $env:GIT_CONFIG_GLOBAL = $script:savedGit.G; $env:GIT_CONFIG_NOSYSTEM = $script:savedGit.S
-            $env:GIT_AUTHOR_NAME = $script:savedGit.AN; $env:GIT_AUTHOR_EMAIL = $script:savedGit.AE
-            $env:GIT_COMMITTER_NAME = $script:savedGit.CN; $env:GIT_COMMITTER_EMAIL = $script:savedGit.CE
-        }
-        It 'exports the committed script, not the edited working-tree copy' {
-            $dest = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'audit-out')).FullName
-            $script = Export-PcaiMachinePathAudit -RepoPath $script:auditRepo -Ref 'refs/remotes/origin/main' -Destination $dest
-            $script | Should -Not -BeNullOrEmpty
-            Get-Content -LiteralPath $script -Raw | Should -Match 'committed audit with PATH-SHRINK'
-            Test-Path -LiteralPath (Join-Path (Split-Path $script) 'MachinePath.psm1') | Should -BeTrue
-            Test-Path -LiteralPath (Join-Path (Split-Path $script) 'machine-path.policy.json') | Should -BeTrue
-            # The checkout itself is untouched.
-            Get-Content -LiteralPath (Join-Path $script:auditRepo 'Tools/SystemScripts/Machine/Test-MachinePath.ps1') -Raw | Should -Match 'stale working-tree audit'
-        }
-        It 'returns nothing for a ref that does not exist' {
-            $dest = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'audit-missing')).FullName
-            Export-PcaiMachinePathAudit -RepoPath $script:auditRepo -Ref 'refs/remotes/origin/no-such-branch' -Destination $dest | Should -BeNullOrEmpty
+        It 'returns a skip instead of throwing when running the audit fails under ErrorActionPreference Stop' {
+            # Why: the script runs with ErrorActionPreference = 'Stop'; an uncaught failure here ended the whole run.
+            Mock Invoke-PcaiToolingCommand { throw 'process start failed' }
+            $ErrorActionPreference = 'Stop'
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
+            $a.Checked | Should -BeFalse
+            $a.Reason | Should -Be 'skipped: audit failed: process start failed'
         }
     }
 
     Context 'Invoke-PcaiToolingHealth' {
         BeforeEach {
-            Mock Find-PcaiToolingRepo { , @([pscustomobject]@{ Path = $script:fakeRepoRoot; Slug = 'David-Martel/PC-AI'; Name = 'PC-AI' }) }
+            Mock Find-PcaiToolingRepo { , @([pscustomobject]@{ Path = (Join-Path $TestDrive 'PC-AI'); Slug = 'David-Martel/PC-AI'; Name = 'PC-AI' }) }
             Mock Invoke-PcaiParallel { , @() }
             Mock Get-PcaiProfileChain { , @() }
             Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.5; ExitCode = 0; TimedOut = $false; FirstError = $null } }
@@ -1589,33 +1551,52 @@ Describe 'The machine PATH audit is repeated by the scheduled run and only repor
         }
         It 'raises severity to warn and names the code when the audit reports an error' {
             Mock Get-PcaiMachinePathAudit { New-Audit -Errors 1 -Warn 4 }
-            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-error') -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-error') -SkipBus) | Where-Object { $_ -isnot [string] }
             $status.severity | Should -Be 'warn'
             $status.machinePath.Error | Should -Be 1
             $status.summary | Should -Match 'machine PATH audit errors \[PATH-SHRINK\]'
-            Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly -ParameterFilter { $RepoPath -eq $script:fakeRepoRoot -and $Ref -eq 'refs/remotes/origin/main' }
+            Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly
         }
         It 'stays ok on audit warnings alone (positive control for the error case)' {
             Mock Get-PcaiMachinePathAudit { New-Audit -Warn 9 }
-            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-warn') -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-warn') -SkipBus) | Where-Object { $_ -isnot [string] }
             $status.severity | Should -Be 'ok'
             $status.summary | Should -Not -Match 'machine PATH'
         }
         It 'keeps the fingerprint when only the warning count changes, and changes it when an error appears' {
             Mock Get-PcaiMachinePathAudit { New-Audit -Warn 3 }
-            $a = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-a') -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $a = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-a') -SkipBus) | Where-Object { $_ -isnot [string] }
             Mock Get-PcaiMachinePathAudit { New-Audit -Warn 11 }
-            $b = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-b') -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $b = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-b') -SkipBus) | Where-Object { $_ -isnot [string] }
             Mock Get-PcaiMachinePathAudit { New-Audit -Errors 1 -Warn 11 }
-            $c = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-c') -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $c = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-c') -SkipBus) | Where-Object { $_ -isnot [string] }
             $b.fingerprint | Should -Be $a.fingerprint
             $c.fingerprint | Should -Not -Be $b.fingerprint
         }
         It 'names a skipped audit in the summary on a full pass without raising severity' {
-            Mock Get-PcaiMachinePathAudit { New-Audit -Checked $false -Reason 'skipped: Test-MachinePath.ps1 not found at refs/remotes/origin/main' }
-            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-skip') -IsDryRun) | Where-Object { $_ -isnot [string] }
+            Mock Get-PcaiMachinePathAudit { New-Audit -Checked $false -Reason 'skipped: Test-MachinePath.ps1 is not installed beside this script; re-run Install-PcaiLinkHealthTrigger.ps1' }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-skip') -SkipBus) | Where-Object { $_ -isnot [string] }
             $status.severity | Should -Be 'ok'
-            $status.summary | Should -Match 'machine PATH audit skipped: Test-MachinePath.ps1 not found'
+            $status.summary | Should -Match 'machine PATH audit skipped: Test-MachinePath.ps1 is not installed'
+        }
+        It 'finishes the run when the audit fails, with ErrorActionPreference Stop' {
+            # The real Get-PcaiMachinePathAudit with a failing process boundary for the audit call only.
+            Mock Invoke-PcaiToolingCommand { throw 'process start failed' } -ParameterFilter { $ArgumentList -contains '-NoHash' }
+            $ErrorActionPreference = 'Stop'
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-throw') -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.machinePath.Checked | Should -BeFalse
+            $status.machinePath.Reason | Should -Match 'audit failed: process start failed'
+            $status.severity | Should -Be 'ok'
+        }
+        It 'neither runs nor writes anything for the audit under -DryRun' {
+            # Why: a dry run executes and writes nothing (the side-effects test above); the audit runs a child script.
+            Mock Get-PcaiMachinePathAudit { throw 'dry run must not run the audit' }
+            $root = Join-Path $TestDrive 'mp-dry'
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $root -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $status.machinePath.Reason | Should -Be 'skipped: dry run'
+            $status.summary | Should -Not -Match 'machine PATH'
+            Should -Invoke Get-PcaiMachinePathAudit -Times 0 -Exactly
+            Test-Path -LiteralPath $root | Should -BeFalse
         }
         It 'does not run the audit under -Quick' {
             Mock Get-PcaiMachinePathAudit { throw 'quick must not run the audit' }

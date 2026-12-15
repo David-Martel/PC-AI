@@ -1616,3 +1616,35 @@ Describe 'Route withdrawal revalidates the recorded adapter before deleting' -Ta
         (Get-Content -LiteralPath $journal[0].FullName | ConvertFrom-Json).skipped | Should -Be $Reason
     }
 }
+
+Describe 'The ToolingHealth payload carries the machine PATH audit it runs' -Tag 'Unit', 'Portable' {
+    # Why: ToolingHealth repeats Test-MachinePath.ps1 on every full Windows pass. It must run a copy inside the
+    # content-addressed health-bin payload, never a file from a repository it discovers (PC-AI #620 review: running
+    # scripts extracted from a fetched ref bypassed the installer's SHA-256 custody boundary).
+    BeforeAll { $script:auditNames = @('Test-MachinePath.ps1', 'MachinePath.psm1', 'machine-path.policy.json') }
+    It 'includes the audit files on Windows and leaves them out elsewhere' {
+        $files = @(Get-PcaiHealthFile -Root $repoRoot -Components @('ToolingHealth'))
+        $names = @($files | ForEach-Object Name)
+        $names | Should -Contain 'Invoke-PcaiToolingHealth.ps1'
+        if ($IsWindows) {
+            foreach ($n in $script:auditNames) { $names | Should -Contain $n }
+            # Every source exists, so the installer's Test-Path filter cannot silently drop one.
+            @($files | Where-Object { -not (Test-Path -LiteralPath $_.Source -PathType Leaf) }) | Should -BeNullOrEmpty
+        } else {
+            foreach ($n in $script:auditNames) { $names | Should -Not -Contain $n }
+        }
+        # Positive control: the LinkHealth component never carries them.
+        @(Get-PcaiHealthFile -Root $repoRoot -Components @('LinkHealth') | ForEach-Object Name) | Should -Not -Contain 'Test-MachinePath.ps1'
+    }
+    It 'runs the audit from the published payload with no repository beside it' -Skip:(-not $IsWindows) {
+        $files = @(Get-PcaiHealthFile -Root $repoRoot -Components @('ToolingHealth') | Where-Object { Test-Path -LiteralPath $_.Source })
+        $payload = Get-PcaiHealthPayload -File $files
+        $bin = Join-Path (Join-Path $TestDrive 'tooling-payload') $payload.Version
+        Publish-PcaiHealthPayload -Root $repoRoot -Directory $bin -Payload $payload
+        foreach ($n in $script:auditNames) { Test-Path -LiteralPath (Join-Path $bin $n) -PathType Leaf | Should -BeTrue }
+        $json = & (Join-Path $PSHOME 'pwsh') -NoLogo -NoProfile -NonInteractive -File (Join-Path $bin 'Test-MachinePath.ps1') -Format Json -NoHash 2>$null
+        $result = ($json -join "`n") | ConvertFrom-Json
+        $result.PSObject.Properties.Name | Should -Contain 'Counts'
+        $result.Counts.PSObject.Properties.Name | Should -Contain 'Error'
+    }
+}

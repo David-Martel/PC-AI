@@ -629,8 +629,13 @@ mod tests {
             route_metric: 5,
         }
     }
+    /// The fixture holds a placeholder for the NUC's derived gen9 address (scrubbed in #561);
+    /// it is filled from the same derivation the planner uses.
     fn plan_from(text: &str) -> RoutePlan {
-        let observation: FabricObservation = serde_json::from_str(text).unwrap();
+        let nuc = crate::identity::compute_commutative_pairwise_ipv4("dtm-p1gen9", "dtm-super-nuc")
+            .unwrap()
+            .peer_ipv4_address;
+        let observation: FabricObservation = serde_json::from_str(&text.replace("@NUC_POOL_ADDRESS@", &nuc)).unwrap();
         build_route_plan(&observation, &policy(), &fleet(), t0()).unwrap()
     }
     /// The same recorded chain after Windows moved gen9's adapter: `moved` rewrites its tuple.

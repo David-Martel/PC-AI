@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/address-planes/claims.v1.schema.json",
+  "title": "Address-plane claims (draft v1)",
+  "description": "Advisory, deny-only declaration of the address space one tool owns or observes on a host. One file per tool, written only by that tool. A reader must always check the live routing table as well, ignore a file it cannot trust, and never treat a claim as permission. Draft: see docs/design/address-planes.md section 8.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "tool", "generation", "generatedAt", "planes"],
+  "properties": {
+    "schema": { "const": "address-planes.claims/v1" },
+    "tool": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$",
+      "description": "Stable tool id, equal to the file name stem, for example pc-ai."
+    },
+    "toolVersion": { "type": "string", "maxLength": 64 },
+    "generation": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Increases on every rewrite; a reader keeps the highest it has seen and ignores a lower one."
+    },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "After this instant a reader ignores the file with a warning."
+    },
+    "planes": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/plane" }
+    }
+  },
+  "$defs": {
+    "cidr": {
+      "type": "string",
+      "maxLength": 49,
+      "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$",
+      "description": "Canonical CIDR; the host bits must be zero (checked by the reader, not expressible here)."
+    },
+    "plane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role", "family", "prefix", "scope"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "role": {
+          "enum": ["owner", "observer"],
+          "description": "owner: this tool configures the prefix. observer: this tool only reads it and asks others to avoid it."
+        },
+        "family": { "enum": ["ipv4", "ipv6"] },
+        "prefix": { "$ref": "#/$defs/cidr" },
+        "scope": { "enum": ["link", "node", "fabric", "site", "tailnet"] },
+        "interface": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional adapter alias or name; interface names are presentation, not identity."
+        },
+        "metric": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "advertises": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/cidr" },
+          "description": "Prefixes this tool exports to other hosts. PC-AI exports none."
+        },
+        "note": { "type": "string", "maxLength": 200 }
+      }
+    }
+  }
+}

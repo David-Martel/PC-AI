@@ -507,7 +507,7 @@ mod tests {
         let gen7 = other_key(7);
         let text = format!(
             "{FIXTURE_HASHED} ssh-ed25519 {FIXTURE_KEY}\n\
-             100.64.0.9 ssh-rsa {gen9}\n\
+             198.51.100.2 ssh-rsa {gen9}\n\
              dtm-p1gen9-usb4-pinned ssh-ed25519 {FIXTURE_KEY}\n\
              192.0.2.50 ssh-ed25519 {gen7}\n\
              dtm-p1gen7-ts ssh-ed25519 {gen7}\n"
@@ -518,7 +518,7 @@ mod tests {
                 host: "dtm-p1gen9".to_string(),
                 names: vec![
                     "dtm-p1gen9".into(),
-                    "100.64.0.9".into(),
+                    "198.51.100.2".into(),
                     "dtm-p1gen9-usb4-pinned".into(),
                 ],
             },

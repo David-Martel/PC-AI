@@ -476,7 +476,7 @@ fn cli_vnv_subcommand_emits_vigil_hil_device_evidence() {
         {
             "subnet": "10.254.253.0/30",
             "gatewayHost": "dtm-p1gen9",
-            "gatewayIpv4": "192.168.50.90",
+            "gatewayIpv4": "192.0.2.6",
             "role": "local-gw-fixture"
         }
     ]);
@@ -743,7 +743,14 @@ fn cli_lifecycle_empty_topology_is_valid_without_route_actions() {
 fn route_plan_inputs(name: &str, transit: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
     let dir = temp_dir(name);
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/usb4-hub-chain-observation.json");
-    let mut observation: serde_json::Value = serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+    // The recorded NUC pool address is derived from host names, so the fixture holds a token and the test computes it.
+    let nuc_address = pcai_tb::identity::compute_commutative_pairwise_ipv4("dtm-p1gen9", "dtm-super-nuc")
+        .unwrap()
+        .peer_ipv4_address;
+    let fixture_text = fs::read_to_string(fixture)
+        .unwrap()
+        .replace("@NUC_POOL_ADDRESS@", &nuc_address);
+    let mut observation: serde_json::Value = serde_json::from_str(&fixture_text).unwrap();
     let fresh = chrono::Utc::now().to_rfc3339();
     for host in observation["hosts"].as_array_mut().unwrap() {
         host["observed_at_utc"] = serde_json::Value::String(fresh.clone());

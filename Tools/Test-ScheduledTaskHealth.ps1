@@ -12,7 +12,9 @@ twenty thousand missed runs, both undetected.
 This script classifies every non-Microsoft task on three independent axes:
 
   Result    the action's last exit code, split into success, the documented
-            SCHED_S_* informational codes, and everything else (a failure).
+            SCHED_S_* informational codes (plus 0x800710E0 when the task's
+            MultipleInstances policy is IgnoreNew, matching Task Scheduler's
+            expected Event 322 overlap skip), and everything else (a failure).
   Staleness whether the task has actually run when its own triggers say it
             should have. A boot- or logon-triggered task that has not run since
             the last boot is stalled even if its last recorded result was 0 --
@@ -297,7 +299,8 @@ function Get-LauncherInfo {
         if ($null -eq $action) { continue }
         $names = $action.PSObject.Properties.Name
         if ($names -notcontains 'Execute' -or [string]::IsNullOrWhiteSpace($action.Execute)) { continue }
-        $leaf = [IO.Path]::GetFileName(([string]$action.Execute).Trim('"'))
+        # Split on both '/' and '\' so Windows task action paths resolve portably when fixtures run on Linux.
+        $leaf = (([string]$action.Execute).Trim('"') -split '[/\\]')[-1]
         $argText = if ($names -contains 'Arguments' -and $action.Arguments) { [string]$action.Arguments } else { '' }
         if ($leaf -ieq 'dtm-task-run.exe') {
             $head = ($argText -split '\s--(?:\s|$)', 2)[0]
@@ -447,6 +450,12 @@ $results = foreach ($task in $tasks) {
         $reasons.Add($inspectionReason)
     }
 
+    $multipleInstances = $null
+    if ($task.PSObject.Properties['Settings'] -and $null -ne $task.Settings -and
+        $task.Settings.PSObject.Properties['MultipleInstances']) {
+        $multipleInstances = [string]$task.Settings.MultipleInstances
+    }
+
     # --- Axis 1: the last result code -------------------------------------
     $resultText = 'No result recorded'
     if ($null -ne $lastResult) {
@@ -464,6 +473,15 @@ $results = foreach ($task in $tasks) {
         }
         elseif ($InformationalCodes.ContainsKey($hex)) {
             $resultText = "$hex $($InformationalCodes[$hex])"
+        }
+        elseif ($hex -eq '0x800710E0' -and $multipleInstances -eq 'IgnoreNew') {
+            # Windows Task Scheduler logs Event 322 and records 0x800710E0
+            # (ERROR_REQUEST_REFUSED / "Operator or administrator refused the
+            # request") whenever a trigger fires while an instance is already
+            # running and MultipleInstancesPolicy is IgnoreNew. That overlap
+            # skip is informational on Axis 1; Axes 2 (staleness) and 3
+            # (launcher) still run and fail or stall the task independently.
+            $resultText = "$hex $($KnownFailureCodes[$hex]) (expected IgnoreNew overlap)"
         }
         else {
             $named = if ($KnownFailureCodes.ContainsKey($hex)) { $KnownFailureCodes[$hex] } else { 'Action returned a nonzero exit code' }

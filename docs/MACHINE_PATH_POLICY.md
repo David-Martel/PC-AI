@@ -64,8 +64,16 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
 * **Per-host overrides** live in `hostOverrides` in the policy. The audit, repair and
   [environment sync](../Tools/SystemScripts/Machine/Sync-MachineEnvironment.ps1) use the Windows machine name for
   policy selection, build limits and report labels. dtm-work uses `keepOrder` and a machine-PATH addition because
-  its services and sshd sessions never see the user PATH (it keeps `~/bin` and `~/.local/bin` in the machine PATH on purpose) and
-  its `python.cmd` and `npm.cmd` wrappers are deliberate. A directory present in both scopes is informational, not a defect.
+  its services never see the user PATH (it keeps `~/bin` and `~/.local/bin` in the machine PATH on purpose) and
+  its `python.cmd` and `npm.cmd` wrappers are deliberate. (Its sshd sessions do get its 927-character user PATH, measured
+  2026-12-15.) dtm-super-nuc adds the cargo bin to the machine PATH; see the next rule. A directory present in both scopes is
+  informational, not a defect.
+* **The user PATH stays at or under `userLengthError` (2047) characters.** Over it, sshd and service sessions get none of
+  its entries while every other user variable arrives. Measured 2026-12-15 on OpenSSH 10.4p1: dtm-super-nuc (2434
+  characters) and dtm-p1gen9 (2063) lost it, so ssh builds on dtm-super-nuc found no sccache and no `bw`; dtm-p1gen7 (1145)
+  and dtm-work (927) got every entry. The audit reports `PATH-LEN-USER` as an Error (exit 2). The fix is to shorten the user PATH, or put what those
+  sessions need on the machine PATH through `hostOverrides.machineAdditions`. The machine PATH keeps the `PATH-LEN` warning
+  at `lengthWarn`.
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

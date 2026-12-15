@@ -48,6 +48,14 @@ Describe 'Resolve-MachinePathEntry' {
         $pol.ForbiddenEntries | Should -Not -Contain "$cargo\bin"
         Resolve-MachinePathEntry -Entry "$cargo\bin" -Context $ctx | Should -Be "$cargo\bin"
     }
+    It 'adds the cargo bin to the machine PATH on dtm-super-nuc, whose sshd sessions lost the user PATH' {
+        $pol = Read-MachinePathPolicy -Path (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json') -Context $script:Ctx -HostName 'dtm-super-nuc'
+        $pol.MachineAdditions | Should -Be @('T:\Cargo\bin')
+        $pol.HostOverrideReason | Should -Match 'sshd'
+        $pol.UserPathHead | Should -Not -BeNullOrEmpty -Because 'no keepOrder: the normal head block still applies'
+        # Positive control: a host without an override gets no machine additions.
+        (Read-MachinePathPolicy -Path (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json') -Context $script:Ctx -HostName 'some-other-host').MachineAdditions | Should -BeNullOrEmpty
+    }
     It 'strips quotes and a trailing backslash but keeps a drive root' {
         Resolve-MachinePathEntry -Entry '"C:\Tools\"' -Context $script:Ctx | Should -Be 'C:\Tools'
         Resolve-MachinePathEntry -Entry 'C:\' -Context $script:Ctx | Should -Be 'C:\'
@@ -75,6 +83,30 @@ Describe 'Test-MachinePathEntries' {
     It 'reports required entries that are missing' {
         $f = Test-MachinePathEntries -UserEntries @('C:\Tools') -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
         ($f | Where-Object Code -eq 'PATH-MISSING').Subject | Should -Contain 'T:\Cargo\bin'
+    }
+    It 'reports an error when the user PATH is longer than userLengthError' {
+        # Why: on dtm-super-nuc (2026-12-15) a 2434-character user PATH reached sshd sessions as nothing at all, so
+        # RUSTC_WRAPPER=sccache found no sccache; a warning about "older tools" understated it.
+        $script:Policy.UserLengthError | Should -Be 2047 -Because 'the threshold comes from the shipped policy'
+        $long = @($script:Policy.RequiredUserEntries) + @(1..60 | ForEach-Object { "C:\Tools\some-longer-directory-name-$_" })
+        ($long -join ';').Length | Should -BeGreaterThan 2047
+        $f = Test-MachinePathEntries -UserEntries $long -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        ($f | Where-Object Code -eq 'PATH-LEN-USER').Severity | Should -Be 'Error'
+        @($f | Where-Object Code -eq 'PATH-LEN') | Should -BeNullOrEmpty -Because 'one finding per scope'
+    }
+    It 'accepts a user PATH of exactly userLengthError characters (boundary)' {
+        $head = @($script:Policy.RequiredUserEntries) -join ';'
+        $pad = 'C:\' + ('p' * (2047 - $head.Length - 1 - 3))
+        $entries = @($script:Policy.RequiredUserEntries) + @($pad)
+        ($entries -join ';').Length | Should -Be 2047
+        $f = Test-MachinePathEntries -UserEntries $entries -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        @($f | Where-Object Code -in 'PATH-LEN-USER', 'PATH-LEN') | Should -BeNullOrEmpty
+    }
+    It 'keeps a long machine PATH a warning, not the user-scope error' {
+        $long = @(1..60 | ForEach-Object { "C:\Tools\some-longer-directory-name-$_" })
+        $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries $long -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        ($f | Where-Object Code -eq 'PATH-LEN').Scope | Should -Be 'Machine'
+        @($f | Where-Object Code -eq 'PATH-LEN-USER') | Should -BeNullOrEmpty
     }
     It 'is quiet for a clean PATH (positive control for the checks above)' {
         $clean = @($script:Policy.RequiredUserEntries) + @('C:\Tools')

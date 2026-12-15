@@ -695,9 +695,9 @@ pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
         }
     }
 
-    if let Some(prefix) = reg.ula_prefix.as_deref() {
-        validate_ula_prefix(prefix)?;
-    }
+    // Validate the prefix every derivation will use (top-level, else legacy `ipam.ulaPrefix`, else the default), not
+    // only the top-level key: a bad legacy value would otherwise load and produce non-ULA addresses.
+    validate_ula_prefix(&registry_ula_prefix(Some(reg)))?;
     registry_pairwise_pool(Some(reg))?;
 
     // Validate Linux /30 profile dictionary if present as an object
@@ -2134,6 +2134,18 @@ mod tests {
             registry.normalize_and_validate().is_err(),
             "a registry with a short ulaPrefix must not load"
         );
+        // The resolved prefix is what is validated, so the legacy key cannot smuggle a bad value past the check, and a
+        // blank top-level key falls back to a valid legacy one instead of being refused. Positive control: a valid
+        // legacy value loads.
+        let load = |json: &str| {
+            serde_json::from_str::<PeerRegistryFile>(json)
+                .unwrap()
+                .normalize_and_validate()
+        };
+        assert!(load(r#"{"schemaVersion": 1, "ipam": {"ulaPrefix": "2001:db8:1"}}"#).is_err());
+        assert!(load(r#"{"schemaVersion": 1, "ipam": {"ulaPrefix": "fd00:db8"}}"#).is_err());
+        assert!(load(r#"{"schemaVersion": 1, "ipam": {"ulaPrefix": "fd3c:9a1e:77b4"}}"#).is_ok());
+        assert!(load(r#"{"schemaVersion": 1, "ulaPrefix": " ", "ipam": {"ulaPrefix": "fd3c:9a1e:77b4"}}"#).is_ok());
     }
 
     #[test]

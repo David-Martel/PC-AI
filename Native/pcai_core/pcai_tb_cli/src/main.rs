@@ -285,7 +285,7 @@ fn read_topology_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) ->
 /// Read-only: it prints a `pcai.usb4-route-rekey/v1` report, with the re-keyed plan when every
 /// local endpoint resolves. Exit code 3 when an endpoint cannot be re-keyed.
 async fn run_route_rekey(parsed: &ParsedCliArgs) -> Result<()> {
-    use pcai_tb::rekey::{live_adapters_from_report, rekey_plan, PeerNames};
+    use pcai_tb::rekey::{ensure_report_host, live_adapters_from_report, rekey_plan, PeerNames};
     if parsed.apply || parsed.policy.is_some() || parsed.peer.is_some() || parsed.adapter.is_some() {
         anyhow::bail!(
             "route-rekey is read-only; only --previous, --input, --computer, --registry and --compact are accepted"
@@ -328,6 +328,10 @@ async fn run_route_rekey(parsed: &ParsedCliArgs) -> Result<()> {
         .computer
         .clone()
         .unwrap_or_else(pcai_tb::identity::local_hostname);
+    // The live adapters must be this host's: a saved report from another host that faces the
+    // same peer, or `--computer` naming a host other than the one discovery just ran on, would
+    // re-key this host's block onto another machine's adapter.
+    ensure_report_host(&report.computer_name, &host, &names)?;
     let now = chrono::Utc::now();
     let result = rekey_plan(
         &previous,

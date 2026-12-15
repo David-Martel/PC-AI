@@ -1263,6 +1263,42 @@ fn cli_route_rekey_refuses_a_different_peer_and_exits_3() {
     assert!(report["plan"].is_null());
 }
 
+// Protects: a saved register report re-keys only the host that wrote it. gen7 and gen9 both
+// face the NUC, so gen7's report would otherwise re-key gen9's block onto gen7's adapter and
+// exit 0 with a plan whose guard passes on the wrong host. Detects: dropping the report-host
+// check. Positive control: the unmodified gen9 report re-keys (the test above).
+#[test]
+fn cli_route_rekey_refuses_a_report_from_another_host() {
+    let (dir, input, policy) = route_plan_inputs("route-rekey-wrong-host", &["dtm-super-nuc"]);
+    let previous = recorded_chain_plan(&dir, &input, &policy);
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/route-rekey-register-report.json");
+    let mut live: serde_json::Value = serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+    assert_eq!(
+        live["ComputerName"], "dtm-p1gen9",
+        "premise: the fixture is gen9's report"
+    );
+    live["ComputerName"] = "dtm-p1gen7".into();
+    let live_path = dir.join("live.json");
+    fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
+    let output = run_route_rekey(&dir, &previous, &live_path);
+    let _ = fs::remove_dir_all(&dir);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "a gen7 report re-keyed gen9: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "printed a report: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        stderr.contains("dtm-p1gen7") && stderr.contains("dtm-p1gen9"),
+        "{stderr}"
+    );
+}
+
 // Protects: route-rekey stays read-only and needs a recorded plan. Detects: accepting --apply
 // or running without --previous.
 #[test]

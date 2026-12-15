@@ -164,7 +164,20 @@ rollback commands, so a malformed value (not a GUID, not a unicast MAC, empty or
 that names the ifIndex and prints no plan. When adapters exchange or chain identities, every
 identity and ifIndex is rewritten in one pass, and a forwarding action's target follows its ifIndex.
 The journal id is found through the canonical host name, so a plan recorded under a registry alias
-still gets a fresh id.
+still gets a fresh id. The new id also hashes a re-key tag, the recorded plan's time and every move,
+so an ifIndex-only move on a host that sits on every edge, re-keyed at the recorded instant, still
+gets an id of its own; a re-keyed plan whose id would equal the recorded one is an error.
+
+Three inputs are refused with an error and no report, because each would re-key from state that
+was never observed for this host:
+
+- a register report whose `ComputerName` is not this host (canonical names, so a registry alias
+  of the host is accepted). Two hosts facing the same peer both verify it, so another host's report
+  would move this host's block onto that host's adapter. Without `--input`, the same check catches
+  `--computer` naming a host other than the one discovery ran on;
+- a plan that was itself re-keyed for another host. It keeps both endpoints of its edges but only
+  its own host's block, so the peer's address guard and actions are not in it;
+- a plan that names this host on an edge but carries no host block for it.
 
 The report carries a plan only when every local endpoint is `unchanged` or `rekeyed` and at least
 one moved; otherwise the exit code is 3. The plan holds this host's block, the edges and paths it

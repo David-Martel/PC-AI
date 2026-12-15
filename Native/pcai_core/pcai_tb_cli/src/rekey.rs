@@ -9,7 +9,7 @@
 //! by a MAC) is the only candidate. A peer that changed behind the same adapter, an unverified
 //! peer and an ambiguous hub are reported and never re-keyed. See `docs/usb4/link-health.md`.
 
-use crate::route_plan::{PlannedEdgeEnd, RouteActionKind, RoutePlan, ROUTE_PLAN_SCHEMA};
+use crate::route_plan::{HostRoutePlan, PlannedEdgeEnd, RouteActionKind, RoutePlan, ROUTE_PLAN_SCHEMA};
 use anyhow::{ensure, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -216,14 +216,7 @@ fn validated_tuple(live: &LiveAdapter) -> Result<AdapterTuple> {
 
 /// The derived address the recorded plan relied on but did not own (its address action was
 /// `already_present`), when the live adapter does not hold it as the planned /30.
-fn missing_planned_address(
-    previous: &RoutePlan,
-    host: &str,
-    local: &PlannedEdgeEnd,
-    live: &LiveAdapter,
-    names: &PeerNames,
-) -> Option<String> {
-    let block = previous.hosts.iter().find(|h| names.canonical(&h.host) == host)?;
+fn missing_planned_address(block: &HostRoutePlan, local: &PlannedEdgeEnd, live: &LiveAdapter) -> Option<String> {
     let relied_on = block.actions.iter().any(|a| {
         a.kind == RouteActionKind::EdgeAddress
             && a.interface_index == local.interface_index
@@ -248,8 +241,9 @@ fn missing_planned_address(
 ///
 /// # Errors
 ///
-/// Fails when the previous plan has an unsupported schema or an endpoint's adapter tuple would
-/// collide with another local endpoint after the move.
+/// Fails when the previous plan has an unsupported schema, was itself re-keyed for another host,
+/// names this host on an edge without carrying its host block, or an endpoint's adapter tuple
+/// would collide with another local endpoint after the move.
 pub fn rekey_plan(
     previous: &RoutePlan,
     host: &str,
@@ -261,6 +255,25 @@ pub fn rekey_plan(
     ensure!(previous.schema == ROUTE_PLAN_SCHEMA, "Unsupported route plan schema");
     ensure!(expires_at > now, "The re-keyed plan must expire after it is evaluated");
     let host = names.canonical(host);
+    // A re-keyed plan keeps both endpoints of its edges but only its own host's block, so the
+    // peer's address guard and actions are not in it. Re-keying it for the peer would skip the
+    // /30 check and emit a plan with no host block.
+    if let Some(scope) = &previous.rekey {
+        let scoped = names.canonical(&scope.host);
+        ensure!(
+            scoped == host,
+            "The recorded plan was re-keyed for {scoped} only and carries no block for {host}; re-key the plan recorded for every host"
+        );
+    }
+    let on_an_edge = previous
+        .edges
+        .iter()
+        .any(|e| e.endpoints.iter().any(|p| names.canonical(&p.host) == host));
+    let block = previous.hosts.iter().find(|h| names.canonical(&h.host) == host);
+    ensure!(
+        !on_an_edge || block.is_some(),
+        "The recorded plan names {host} on an edge but carries no host block for it, so its guard and actions are unknown; re-key the plan recorded for every host"
+    );
     let mut report = RekeyReport {
         schema: REKEY_SCHEMA.into(),
         host: host.clone(),
@@ -292,7 +305,8 @@ pub fn rekey_plan(
             EndpointOutcome::Unchanged
         } else if candidates.len() == 1 {
             let to = validated_tuple(candidates[0])?;
-            if let Some(address) = missing_planned_address(previous, &host, local, candidates[0], names) {
+            let address = block.and_then(|b| missing_planned_address(b, local, candidates[0]));
+            if let Some(address) = address {
                 EndpointOutcome::AddressMissing { address }
             } else {
                 moves.push(RekeyMove {
@@ -347,7 +361,7 @@ pub fn rekey_plan(
         finals.len() == report.endpoints.len(),
         "Two local endpoints would share one ifIndex after the move"
     );
-    report.plan = Some(apply_moves(previous, &host, &moves, names, now, expires_at));
+    report.plan = Some(apply_moves(previous, &host, &moves, names, now, expires_at)?);
     Ok(report)
 }
 
@@ -404,7 +418,7 @@ fn apply_moves(
     names: &PeerNames,
     now: DateTime<Utc>,
     expires_at: DateTime<Utc>,
-) -> RoutePlan {
+) -> Result<RoutePlan> {
     use sha2::{Digest, Sha256};
     let mut plan = previous.clone();
     plan.edges
@@ -438,14 +452,37 @@ fn apply_moves(
         }
     }
     let old_ids = journal_ids(previous, host, names);
+    // The recorded id hashed only its evaluation time and edge ids. An index-only move keeps
+    // every edge id, so a host on every edge re-keyed at that instant would get the old id back.
+    // The re-key id is domain-separated and also hashes the recorded plan's time and each move.
     let new_id = {
         let mut hasher = Sha256::new();
-        hasher.update(now.to_rfc3339().as_bytes());
+        let (recorded_at, rekeyed_at) = (previous.evaluated_at_utc.to_rfc3339(), now.to_rfc3339());
+        for part in [REKEY_SCHEMA, host, recorded_at.as_str(), rekeyed_at.as_str()] {
+            hasher.update(part.as_bytes());
+            hasher.update(b"\n");
+        }
+        for m in moves {
+            for tuple in [&m.from, &m.to] {
+                hasher.update(
+                    format!(
+                        "{}|{}|{}|{}\n",
+                        tuple.interface_index, tuple.interface_guid, tuple.mac, tuple.interface_alias
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
         for edge in &plan.edges {
             hasher.update(edge.edge_id.as_bytes());
+            hasher.update(b"\n");
         }
         hex::encode(hasher.finalize())[..16].to_string()
     };
+    ensure!(
+        !old_ids.contains(&new_id),
+        "The re-keyed plan id {new_id} equals the recorded plan's; refusing to share its journal"
+    );
     let old_clock = crate::route_plan::apply_clock_guard(previous.evaluated_at_utc, previous.expires_at_utc);
     let new_clock = crate::route_plan::apply_clock_guard(now, expires_at);
     let identity_pairs: Vec<(String, String)> = moves
@@ -495,7 +532,22 @@ fn apply_moves(
         previous_evaluated_at_utc: previous.evaluated_at_utc,
         moves: moves.to_vec(),
     });
-    plan
+    Ok(plan)
+}
+
+/// Refuses a `register` report written on another host. Two hosts that face the same peer both
+/// verify it, so another host's report would re-key this host's block onto that host's adapter.
+///
+/// # Errors
+///
+/// Fails when the report's computer name is not `host` under canonical names.
+pub fn ensure_report_host(report_host: &str, host: &str, names: &PeerNames) -> Result<()> {
+    let (from, to) = (names.canonical(report_host), names.canonical(host));
+    ensure!(
+        !from.is_empty() && from == to,
+        "The register report was written on '{from}', but route-rekey is re-keying '{to}'; use that host's own report"
+    );
+    Ok(())
 }
 
 impl PeerNames {
@@ -1092,6 +1144,169 @@ mod tests {
             }
         );
     }
+
+    /// gen9's block of the recorded chain re-keyed onto a new adapter instance at ifIndex 41.
+    fn gen9_scoped_plan() -> RoutePlan {
+        let before = plan_from(HUB_CHAIN);
+        let live = [adapter(
+            41,
+            "a0000000-0000-4000-8000-000000000999",
+            "02-00-00-09-00-99",
+            "Ethernet 22",
+            Some("dtm-super-nuc"),
+        )];
+        let report = rekey_plan(&before, "dtm-p1gen9", &live, &names(), t0(), expires()).unwrap();
+        report.plan.expect("a gen9-scoped plan")
+    }
+
+    /// The NUC's adapters as `plan` names them, each holding its /30; `shift` moves every ifIndex.
+    fn nuc_live_from(plan: &RoutePlan, shift: u32) -> Vec<LiveAdapter> {
+        nuc_ends(plan)
+            .iter()
+            .map(|(peer, end)| {
+                let live = adapter(
+                    end.interface_index + shift,
+                    &end.interface_guid,
+                    &end.mac,
+                    &end.interface_alias,
+                    Some(peer),
+                );
+                holding(live, end, 30)
+            })
+            .collect()
+    }
+
+    // Protects: a host-scoped plan only re-keys the host it was scoped to. Its edges still name
+    // the peer's endpoint, but its hosts hold no block for the peer, so the peer's address guard
+    // and actions are unknown. Detects: the 2026-12-15 review case, where gen9's scoped plan fed
+    // to the NUC exited 0 as unchanged or returned a plan with no host block. Positive control:
+    // the same scoped plan still re-keys again for gen9, and the full plan still re-keys the NUC.
+    #[test]
+    fn a_host_scoped_plan_is_refused_for_another_host() {
+        let scoped = gen9_scoped_plan();
+        assert_eq!(scoped.hosts.len(), 1, "premise: only gen9's block is carried");
+        assert!(
+            !nuc_ends(&scoped).is_empty(),
+            "premise: the scoped edges still name the NUC"
+        );
+        for shift in [0, 100] {
+            let error = rekey_plan(
+                &scoped,
+                "dtm-super-nuc",
+                &nuc_live_from(&scoped, shift),
+                &names(),
+                t0(),
+                expires(),
+            )
+            .expect_err("a gen9-scoped plan must not re-key the NUC");
+            assert!(error.to_string().contains("dtm-p1gen9"), "shift {shift}: {error}");
+        }
+        let again = [adapter(
+            42,
+            "a0000000-0000-4000-8000-000000000999",
+            "02-00-00-09-00-99",
+            "Ethernet 22",
+            Some("dtm-super-nuc"),
+        )];
+        let report = rekey_plan(&scoped, "dtm-p1gen9", &again, &names(), t0(), expires()).unwrap();
+        assert!(report.plan.is_some(), "a scoped plan re-keys again for its own host");
+        let full = plan_from(HUB_CHAIN);
+        let report = rekey_plan(
+            &full,
+            "dtm-super-nuc",
+            &nuc_live(&full, Some(30)),
+            &names(),
+            t0(),
+            expires(),
+        )
+        .unwrap();
+        assert_eq!(report.plan.expect("the full plan re-keys the NUC").hosts.len(), 1);
+    }
+
+    // Protects: a plan whose edges name this host but that carries no block for it is refused,
+    // because the block holds the address guard and the actions a re-key rewrites. Detects: the
+    // fail-open lookup that skipped the /30 check and emitted a plan with no host block.
+    // Positive control: the same plan with the block present re-keys.
+    #[test]
+    fn a_plan_without_this_hosts_block_is_refused() {
+        let full = plan_from(HUB_CHAIN);
+        let mut stripped = full.clone();
+        stripped.hosts.retain(|h| h.host != "dtm-super-nuc");
+        for shift in [0, 100] {
+            let error = rekey_plan(
+                &stripped,
+                "dtm-super-nuc",
+                &nuc_live_from(&full, shift),
+                &names(),
+                t0(),
+                expires(),
+            )
+            .expect_err("no block for the NUC");
+            assert!(error.to_string().contains("dtm-super-nuc"), "shift {shift}: {error}");
+        }
+        let report = rekey_plan(
+            &full,
+            "dtm-super-nuc",
+            &nuc_live_from(&full, 100),
+            &names(),
+            t0(),
+            expires(),
+        )
+        .unwrap();
+        assert!(report.plan.is_some());
+    }
+
+    // Protects: a re-keyed plan never journals under the recorded plan's id. The id used to hash
+    // only the run time and the edge ids, and an index-only move keeps every edge id, so a host on
+    // every edge (the NUC) re-keyed at the recorded instant got the old id back and would have
+    // shared its journal. `comparable` masks ids, so the differential tests could not see this.
+    // Positive control: the recorded plan's own block does journal under an id.
+    #[test]
+    fn a_rekey_at_the_recorded_instant_still_gets_a_new_journal_id() {
+        let before = plan_from(HUB_CHAIN);
+        let old = journal_ids(&before, "dtm-super-nuc", &names());
+        assert!(!old.is_empty(), "premise: the NUC's block journals its changes");
+        assert_eq!(
+            before.evaluated_at_utc,
+            t0(),
+            "premise: re-keyed at the recorded instant"
+        );
+        let report = rekey_plan(
+            &before,
+            "dtm-super-nuc",
+            &nuc_live(&before, Some(30)),
+            &names(),
+            t0(),
+            expires(),
+        )
+        .unwrap();
+        let plan = report.plan.expect("a re-keyed plan");
+        assert_eq!(
+            plan.edges.len(),
+            before.edges.len(),
+            "premise: the NUC is on every edge"
+        );
+        let new = journal_ids(&plan, "dtm-super-nuc", &names());
+        assert!(!new.is_empty());
+        assert!(new.is_disjoint(&old), "re-keyed commands still use {old:?}: {new:?}");
+    }
+
+    // Protects: a register report re-keys only the host that wrote it, compared by canonical
+    // name. Detects: accepting another host's report or an empty computer name. Positive control:
+    // the host's own report, in another case or under a registry alias, is accepted.
+    #[test]
+    fn a_report_from_another_host_is_refused() {
+        let mut names = names();
+        names.insert("dtm-p1gen9", &["gen9-alias".to_string()]);
+        for own in ["dtm-p1gen9", "DTM-P1GEN9", "gen9-alias"] {
+            ensure_report_host(own, "dtm-p1gen9", &names).unwrap();
+        }
+        for other in ["dtm-p1gen7", "", "  "] {
+            let error = ensure_report_host(other, "dtm-p1gen9", &names).unwrap_err();
+            assert!(error.to_string().contains("dtm-p1gen9"), "{other:?}: {error}");
+        }
+    }
+
     #[test]
     fn schema_constants_are_stable() {
         assert_eq!(REKEY_SCHEMA, "pcai.usb4-route-rekey/v1");

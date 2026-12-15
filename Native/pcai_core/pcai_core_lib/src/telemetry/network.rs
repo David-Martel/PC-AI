@@ -18,6 +18,8 @@ pub struct NetworkInterfaceDetail {
 pub fn collect_network_diagnostics() -> Vec<NetworkInterfaceDetail> {
     let mut interfaces = Vec::new();
 
+    // SAFETY: The first `GetIfTable` queries the required byte size; the second fills `buffer` of that size.
+    // On `NO_ERROR`, `p_table` holds `dwNumEntries` contiguous `MIB_IFROW` entries inside `buffer`.
     unsafe {
         let mut size = 0;
         if GetIfTable(null_mut(), &mut size, 0) == ERROR_INSUFFICIENT_BUFFER {

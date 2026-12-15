@@ -96,6 +96,7 @@ pub extern "C" fn pcai_search_version() -> *const c_char {
 #[no_mangle]
 pub extern "C" fn pcai_free_string(buffer: *mut c_char) {
     if !buffer.is_null() {
+        // SAFETY: `buffer` is non-null and must have been allocated via `CString::into_raw` by this library.
         unsafe {
             let _ = CString::from_raw(buffer);
         }
@@ -109,6 +110,7 @@ pub extern "C" fn pcai_string_copy(input: *const c_char) -> *mut c_char {
     if input.is_null() {
         return std::ptr::null_mut();
     }
+    // SAFETY: `input` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let c_str = unsafe { CStr::from_ptr(input) };
     match c_str.to_str() {
         Ok(s) => rust_str_to_c(s),
@@ -175,6 +177,7 @@ pub extern "C" fn pcai_cpu_count() -> u32 {
 /// FFI export.
 #[no_mangle]
 pub extern "C" fn pcai_estimate_tokens(text: *const c_char) -> usize {
+    // SAFETY: `text` is checked non-null before `CStr::from_ptr`; FFI caller guarantees a valid NUL-terminated C string.
     let text = unsafe {
         if text.is_null() {
             return 0;
@@ -235,8 +238,10 @@ pub unsafe extern "C" fn pcai_get_process_lasso_snapshot_json(
     log_path: *const c_char,
     lookback_minutes: u32,
 ) -> *mut c_char {
+    // SAFETY: FFI caller guarantees `config_path` is null or a valid NUL-terminated C string for this call.
     let config_path =
         unsafe { string::c_str_to_rust(config_path) }.unwrap_or("C:\\ProgramData\\ProcessLasso\\config\\prolasso.ini");
+    // SAFETY: FFI caller guarantees `log_path` is null or a valid NUL-terminated C string for this call.
     let log_path =
         unsafe { string::c_str_to_rust(log_path) }.unwrap_or("C:\\ProgramData\\ProcessLasso\\logs\\processlasso.log");
 
@@ -308,6 +313,7 @@ pub unsafe extern "C" fn pcai_get_pnp_devices_json(class_filter: *const c_char) 
         let filter = if class_filter.is_null() {
             None
         } else {
+            // SAFETY: `class_filter` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
             unsafe { CStr::from_ptr(class_filter).to_str().ok() }
         };
 
@@ -524,6 +530,7 @@ pub extern "C" fn pcai_gpu_preflight_json(
     let result = if model_path.is_null() {
         preflight::check_vram_state(required_mb)
     } else {
+        // SAFETY: `model_path` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
         match unsafe { CStr::from_ptr(model_path) }.to_str() {
             Ok(path_str) => preflight::check_readiness(path_str, context_length),
             Err(_) => Ok(preflight::PreflightResult {

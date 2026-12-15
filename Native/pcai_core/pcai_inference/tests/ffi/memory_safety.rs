@@ -17,6 +17,7 @@ use pcai_inference_lib::ffi::{pcai_free_string, pcai_init, pcai_last_error, pcai
 #[test]
 fn test_free_string_null_safety() {
     // Should not panic or crash
+    // SAFETY: `pcai_free_string` explicitly treats null as a no-op.
     unsafe { pcai_free_string(ptr::null_mut()) };
 }
 
@@ -27,6 +28,7 @@ fn test_error_string_access() {
 
     // Cause an error
     let invalid = CString::new("invalid_backend").expect("CString should accept valid test input");
+    // SAFETY: `invalid` is a live NUL-terminated `CString` for the duration of this call.
     let _ = unsafe { pcai_init(invalid.as_ptr()) };
 
     // Read error
@@ -34,6 +36,7 @@ fn test_error_string_access() {
     assert!(!err_ptr.is_null());
 
     // Access should not crash
+    // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
     let err_str = unsafe { CStr::from_ptr(err_ptr) };
     let _text = err_str.to_str().expect("Error should be valid UTF-8");
 
@@ -70,6 +73,7 @@ fn test_init_empty_string() {
     pcai_shutdown();
 
     let empty = CString::new("").expect("CString should accept valid test input");
+    // SAFETY: `empty` is a live NUL-terminated `CString` for the duration of this call.
     let result = unsafe { pcai_init(empty.as_ptr()) };
 
     // Should fail gracefully, not crash
@@ -88,6 +92,7 @@ fn test_init_long_string() {
 
     let long_string: String = "a".repeat(10000);
     let long = CString::new(long_string).expect("CString should accept valid test input");
+    // SAFETY: `long` is a live NUL-terminated `CString` for the duration of this call.
     let result = unsafe { pcai_init(long.as_ptr()) };
 
     // Should fail gracefully
@@ -103,6 +108,7 @@ fn test_utf8_error_handling() {
 
     // Try to init with unicode string
     let unicode = CString::new("backend_日本語").expect("CString should accept valid test input");
+    // SAFETY: `unicode` is a live NUL-terminated `CString` for the duration of this call.
     let result = unsafe { pcai_init(unicode.as_ptr()) };
 
     assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
@@ -110,6 +116,7 @@ fn test_utf8_error_handling() {
     // Error message should be valid UTF-8
     let err_ptr = pcai_last_error();
     if !err_ptr.is_null() {
+        // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { CStr::from_ptr(err_ptr) };
         assert!(err_str.to_str().is_ok(), "Error should be valid UTF-8");
     }

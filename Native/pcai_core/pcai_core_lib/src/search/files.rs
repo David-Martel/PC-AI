@@ -155,6 +155,7 @@ pub struct DirectoryManifestResult {
 }
 
 fn append_pod<T: Copy>(target: &mut Vec<u8>, value: &T) {
+    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD header types (`FileSearchCompactHeader`).
     let bytes = unsafe { std::slice::from_raw_parts((value as *const T) as *const u8, std::mem::size_of::<T>()) };
     target.extend_from_slice(bytes);
 }
@@ -164,6 +165,7 @@ fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
         return;
     }
 
+    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD entry slices (`FileSearchCompactEntry`).
     let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) };
     target.extend_from_slice(bytes);
 }
@@ -259,6 +261,7 @@ impl FileSearchConfig {
             return Err(PcaiStatus::NullPointer);
         }
 
+        // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
         let c_str = unsafe { CStr::from_ptr(pattern) };
         let pattern_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
 

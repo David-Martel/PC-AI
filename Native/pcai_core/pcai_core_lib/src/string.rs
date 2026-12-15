@@ -98,6 +98,7 @@ pub extern "C" fn pcai_create_string_buffer(input: *const c_char) -> PcaiStringB
     if input.is_null() {
         return PcaiStringBuffer::null();
     }
+    // SAFETY: `input` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let c_str = unsafe { CStr::from_ptr(input) };
     match c_str.to_str() {
         Ok(s) => PcaiStringBuffer::from_string(s),
@@ -108,8 +109,10 @@ pub extern "C" fn pcai_create_string_buffer(input: *const c_char) -> PcaiStringB
 #[no_mangle]
 pub extern "C" fn pcai_free_string_buffer(buffer: *mut PcaiStringBuffer) {
     if !buffer.is_null() {
+        // SAFETY: `buffer` was checked non-null; FFI caller guarantees exclusive access to a valid `PcaiStringBuffer`.
         let buf = unsafe { &mut *buffer };
         if !buf.data.is_null() {
+            // SAFETY: `buf.data` was allocated via `CString::into_raw` by this library and is freed once, then nulled.
             unsafe {
                 let _ = CString::from_raw(buf.data);
             }
@@ -122,6 +125,7 @@ pub extern "C" fn pcai_free_string_buffer(buffer: *mut PcaiStringBuffer) {
 #[no_mangle]
 pub extern "C" fn pcai_free_byte_buffer(buffer: *mut PcaiByteBuffer) {
     if !buffer.is_null() {
+        // SAFETY: `buffer` was checked non-null; FFI caller guarantees exclusive access to a valid `PcaiByteBuffer`.
         let buf = unsafe { &mut *buffer };
         if !buf.data.is_null() {
             let bytes = std::ptr::slice_from_raw_parts_mut(buf.data, buf.length);
@@ -150,7 +154,8 @@ pub unsafe fn c_str_to_rust<'a>(ptr: *const c_char) -> Option<&'a str> {
     if ptr.is_null() {
         return None;
     }
-    CStr::from_ptr(ptr).to_str().ok()
+    // SAFETY: `ptr` was checked non-null; caller guarantees it is a valid NUL-terminated C string living at least `'a`.
+    unsafe { CStr::from_ptr(ptr) }.to_str().ok()
 }
 
 pub fn json_to_buffer<T: serde::Serialize>(value: &T) -> PcaiStringBuffer {

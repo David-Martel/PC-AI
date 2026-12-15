@@ -127,7 +127,7 @@ debug = "line-tables-only"
 # Enforced: verified clean at -D warnings on 2026-09-07.
 ambiguous_negative_literals = "warn"
 redundant_lifetimes = "warn"
-unsafe_op_in_unsafe_fn = "allow"   # 25 sites (edition-2024 E0133)
+unsafe_op_in_unsafe_fn = "warn"
 unused_lifetimes = "warn"
 # Deferred backlog -- see TODO.md 1b. Measured counts, not guesses.
 missing_debug_implementations = "allow"  # 32 sites
@@ -149,7 +149,7 @@ allow_attributes_without_reason = "allow"  # 6 sites
 clone_on_ref_ptr = "allow"                 # 21 sites
 empty_drop = "warn"
 map_err_ignore = "allow"                   # 17 sites
-undocumented_unsafe_blocks = "allow"       # 59 sites
+undocumented_unsafe_blocks = "warn"
 unused_result_ok = "allow"                 # 1 site
 
 [patch.crates-io]

@@ -256,7 +256,8 @@ unsafe fn c_str_from_ptr<'a>(ptr: *const c_char) -> Result<&'a str, Error> {
     if ptr.is_null() {
         return Err(Error::InvalidInput("Null pointer".to_string()));
     }
-    CStr::from_ptr(ptr)
+    // SAFETY: `ptr` was checked non-null; caller guarantees a valid NUL-terminated C string living at least `'a`.
+    unsafe { CStr::from_ptr(ptr) }
         .to_str()
         .map_err(|e| Error::InvalidInput(format!("Invalid UTF-8: {}", e)))
 }
@@ -328,6 +329,7 @@ pub unsafe extern "C" fn pcai_init(backend_name: *const c_char) -> i32 {
     clear_last_error();
 
     // Parse backend name
+    // SAFETY: FFI caller guarantees `backend_name` is null or a valid NUL-terminated C string for this call.
     let backend_str = match unsafe { c_str_from_ptr(backend_name) } {
         Ok(s) => s,
         Err(e) => {
@@ -411,6 +413,7 @@ pub unsafe extern "C" fn pcai_load_model(model_path: *const c_char, gpu_layers: 
     clear_last_error();
 
     // Parse model path
+    // SAFETY: FFI caller guarantees `model_path` is null or a valid NUL-terminated C string for this call.
     let path_str = match unsafe { c_str_from_ptr(model_path) } {
         Ok(s) => s.to_string(),
         Err(e) => {
@@ -538,6 +541,7 @@ pub unsafe extern "C" fn pcai_generate(prompt: *const c_char, max_tokens: u32, t
     clear_last_error();
 
     // Parse prompt
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_from_ptr(prompt) } {
         Ok(s) => s,
         Err(e) => {
@@ -676,6 +680,7 @@ pub unsafe extern "C" fn pcai_generate_streaming(
     clear_last_error();
 
     // Parse prompt
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_from_ptr(prompt) } {
         Ok(s) => s,
         Err(e) => {
@@ -966,6 +971,7 @@ pub extern "C" fn pcai_version() -> *const c_char {
 pub unsafe extern "C" fn pcai_generate_async(prompt: *const c_char, max_tokens: u32, temperature: f32) -> i64 {
     clear_last_error();
 
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_from_ptr(prompt) } {
         Ok(s) => s.to_string(),
         Err(_) => {
@@ -1111,6 +1117,7 @@ mod tests {
         let version_ptr = pcai_version();
         assert!(!version_ptr.is_null());
 
+        // SAFETY: `version_ptr` was asserted non-null and points to a `'static` NUL-terminated string.
         let version_str = unsafe { CStr::from_ptr(version_ptr) };
         let version = version_str
             .to_str()
@@ -1131,6 +1138,7 @@ mod tests {
         let err_ptr = pcai_last_error();
         assert!(!err_ptr.is_null());
 
+        // SAFETY: `err_ptr` was asserted non-null and points into thread-local `LAST_ERROR_CSTRING` until next FFI call.
         let err_str = unsafe { CStr::from_ptr(err_ptr) };
         assert_eq!(err_str.to_str().unwrap(), "test error");
         assert_eq!(pcai_last_error_code(), PcaiErrorCode::Unknown as i32);
@@ -1156,6 +1164,7 @@ mod tests {
 
     #[test]
     fn test_init_null_backend() {
+        // SAFETY: `pcai_init` explicitly accepts null and returns `InvalidInput`.
         let result = unsafe { pcai_init(std::ptr::null()) };
         assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
         assert!(!pcai_last_error().is_null());
@@ -1168,6 +1177,7 @@ mod tests {
         pcai_shutdown();
 
         let prompt = CString::new("test").expect("test: CString::new must not fail for a simple ASCII prompt");
+        // SAFETY: `prompt` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_generate(prompt.as_ptr(), 10, 0.7) };
         assert!(result.is_null());
         assert!(!pcai_last_error().is_null());
@@ -1183,12 +1193,14 @@ mod tests {
         let prompt_cstr =
             CString::new(large_prompt).expect("test: CString::new must not fail for a repeated-ASCII oversized prompt");
 
+        // SAFETY: `prompt_cstr` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_generate(prompt_cstr.as_ptr(), 10, 0.7) };
         assert!(result.is_null());
 
         let err_ptr = pcai_last_error();
         assert!(!err_ptr.is_null());
 
+        // SAFETY: `err_ptr` was asserted non-null and points into thread-local `LAST_ERROR_CSTRING` until next FFI call.
         let err_str = unsafe { CStr::from_ptr(err_ptr) };
         let err_text = err_str
             .to_str()
@@ -1213,6 +1225,7 @@ mod tests {
         pcai_shutdown();
 
         let prompt = CString::new("hello").expect("test: CString::new must not fail for a simple ASCII prompt");
+        // SAFETY: `prompt` is a live NUL-terminated `CString` for the duration of this call.
         let id = unsafe { pcai_generate_async(prompt.as_ptr(), 10, 0.7) };
         assert_eq!(id, -1, "Should fail when no backend is initialised");
         assert_eq!(pcai_last_error_code(), PcaiErrorCode::NotInitialized as i32);
@@ -1220,6 +1233,7 @@ mod tests {
 
     #[test]
     fn test_async_generate_null_prompt() {
+        // SAFETY: `pcai_generate_async` explicitly accepts null and returns `-1` with `InvalidInput`.
         let id = unsafe { pcai_generate_async(std::ptr::null(), 10, 0.7) };
         assert_eq!(id, -1, "Should fail on null prompt");
         assert_eq!(pcai_last_error_code(), PcaiErrorCode::InvalidInput as i32);
@@ -1229,6 +1243,7 @@ mod tests {
     fn test_async_generate_prompt_too_large() {
         let large = "x".repeat(101 * 1024);
         let cstr = CString::new(large).expect("test: CString::new must not fail for a repeated-ASCII oversized prompt");
+        // SAFETY: `cstr` is a live NUL-terminated `CString` for the duration of this call.
         let id = unsafe { pcai_generate_async(cstr.as_ptr(), 10, 0.7) };
         assert_eq!(id, -1, "Should fail on oversized prompt");
         assert_eq!(pcai_last_error_code(), PcaiErrorCode::InvalidInput as i32);
@@ -1289,6 +1304,7 @@ mod tests {
     fn test_version_returns_valid_string() {
         let ptr = pcai_version();
         assert!(!ptr.is_null());
+        // SAFETY: `ptr` was asserted non-null and points to a `'static` NUL-terminated version string.
         let cstr = unsafe { CStr::from_ptr(ptr) };
         let version = cstr.to_str().expect("version should be valid UTF-8");
         assert!(!version.is_empty());
@@ -1299,6 +1315,7 @@ mod tests {
     #[test]
     fn test_free_string_null_safe() {
         // Calling pcai_free_string with null should not crash
+        // SAFETY: `pcai_free_string` explicitly treats null as a no-op.
         unsafe { pcai_free_string(std::ptr::null_mut()) };
     }
 
@@ -1341,6 +1358,7 @@ mod tests {
             return None;
         }
         Some(
+            // SAFETY: `ptr` was checked non-null and points into thread-local `LAST_ERROR_CSTRING` until next FFI call.
             unsafe { CStr::from_ptr(ptr) }
                 .to_str()
                 .expect("test: stored error must be valid UTF-8")
@@ -1354,6 +1372,7 @@ mod tests {
 
     #[test]
     fn test_c_str_from_ptr_rejects_null() {
+        // SAFETY: `c_str_from_ptr` explicitly accepts null and returns `Err(InvalidInput)`.
         let result = unsafe { c_str_from_ptr(std::ptr::null()) };
         assert!(result.is_err(), "a null pointer must not be treated as a string");
     }
@@ -1361,6 +1380,7 @@ mod tests {
     #[test]
     fn test_c_str_from_ptr_accepts_valid_string() {
         let owned = c("hello ffi");
+        // SAFETY: `owned` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { c_str_from_ptr(owned.as_ptr()) };
         assert_eq!(result.expect("test: valid C string must parse"), "hello ffi");
     }
@@ -1369,6 +1389,7 @@ mod tests {
     fn test_c_str_from_ptr_rejects_invalid_utf8() {
         // 0xFF is not valid UTF-8; the trailing 0 terminates the C string.
         let raw: [c_char; 3] = [-1i8 as c_char, 0x41 as c_char, 0];
+        // SAFETY: `raw` is a valid NUL-terminated byte array on the stack for the duration of this call.
         let result = unsafe { c_str_from_ptr(raw.as_ptr()) };
         assert!(
             result.is_err(),
@@ -1462,6 +1483,7 @@ mod tests {
 
     #[test]
     fn test_init_rejects_null_backend_name() {
+        // SAFETY: `pcai_init` explicitly accepts null and returns `InvalidInput`.
         let code = unsafe { pcai_init(std::ptr::null()) };
         assert_eq!(code, PcaiErrorCode::InvalidInput as i32);
         assert!(last_error_text().is_some(), "a rejected init must record why");
@@ -1479,6 +1501,7 @@ mod tests {
     #[test]
     fn test_init_without_backend_feature_reports_invalid_input() {
         let name = c("llamacpp");
+        // SAFETY: `name` is a live NUL-terminated `CString` for the duration of this call.
         let code = unsafe { pcai_init(name.as_ptr()) };
         assert_eq!(code, PcaiErrorCode::InvalidInput as i32);
         let err = last_error_text().expect("test: failed init must record an error");
@@ -1488,6 +1511,7 @@ mod tests {
     #[test]
     fn test_init_rejects_unknown_backend_name() {
         let name = c("definitely-not-a-backend");
+        // SAFETY: `name` is a live NUL-terminated `CString` for the duration of this call.
         assert_eq!(unsafe { pcai_init(name.as_ptr()) }, PcaiErrorCode::InvalidInput as i32);
     }
 
@@ -1497,6 +1521,7 @@ mod tests {
 
     #[test]
     fn test_load_model_rejects_null_path() {
+        // SAFETY: `pcai_load_model` explicitly accepts null and returns `InvalidInput`.
         let code = unsafe { pcai_load_model(std::ptr::null(), 0) };
         assert!(code < 0, "null model path must be an error, got {code}");
     }
@@ -1504,6 +1529,7 @@ mod tests {
     #[test]
     fn test_load_model_without_init_is_error() {
         let path = c("C:/models/does-not-exist.gguf");
+        // SAFETY: `path` is a live NUL-terminated `CString` for the duration of this call.
         let code = unsafe { pcai_load_model(path.as_ptr(), 0) };
         assert!(code < 0, "loading without an initialised backend must fail, got {code}");
     }
@@ -1514,6 +1540,7 @@ mod tests {
 
     #[test]
     fn test_generate_rejects_null_prompt() {
+        // SAFETY: `pcai_generate` explicitly accepts null and returns null with `InvalidInput`.
         let out = unsafe { pcai_generate(std::ptr::null(), 16, 0.7) };
         assert!(out.is_null());
         assert!(last_error_text().is_some());
@@ -1522,6 +1549,7 @@ mod tests {
     #[test]
     fn test_generate_without_init_returns_null() {
         let prompt = c("hello");
+        // SAFETY: `prompt` is a live NUL-terminated `CString` for the duration of this call.
         let out = unsafe { pcai_generate(prompt.as_ptr(), 16, 0.7) };
         assert!(out.is_null(), "generation without a backend must not return a string");
     }
@@ -1529,6 +1557,7 @@ mod tests {
     #[test]
     fn test_generate_rejects_oversized_prompt() {
         let huge = c(&"x".repeat(100 * 1024 + 1));
+        // SAFETY: `huge` is a live NUL-terminated `CString` for the duration of this call.
         let out = unsafe { pcai_generate(huge.as_ptr(), 16, 0.7) };
         assert!(out.is_null());
         let err = last_error_text().expect("test: oversized prompt must record an error");
@@ -1544,18 +1573,21 @@ mod tests {
 
     #[test]
     fn test_generate_async_rejects_null_prompt() {
+        // SAFETY: `pcai_generate_async` explicitly accepts null and returns `-1`.
         assert_eq!(unsafe { pcai_generate_async(std::ptr::null(), 16, 0.7) }, -1);
     }
 
     #[test]
     fn test_generate_async_rejects_oversized_prompt() {
         let huge = c(&"y".repeat(100 * 1024 + 1));
+        // SAFETY: `huge` is a live NUL-terminated `CString` for the duration of this call.
         assert_eq!(unsafe { pcai_generate_async(huge.as_ptr(), 16, 0.7) }, -1);
     }
 
     #[test]
     fn test_generate_async_without_init_is_error() {
         let prompt = c("hello");
+        // SAFETY: `prompt` is a live NUL-terminated `CString` for the duration of this call.
         let id = unsafe { pcai_generate_async(prompt.as_ptr(), 16, 0.7) };
         assert!(id < 0, "async generation without a backend must fail, got {id}");
     }
@@ -1579,12 +1611,14 @@ mod tests {
     #[test]
     fn test_free_string_null_is_noop() {
         // Must not panic; freeing a null pointer is a documented no-op.
+        // SAFETY: `pcai_free_string` explicitly treats null as a no-op.
         unsafe { pcai_free_string(std::ptr::null_mut()) };
     }
 
     #[test]
     fn test_free_string_releases_owned_allocation() {
         let owned = c("to be freed").into_raw();
+        // SAFETY: `owned` was produced by `CString::into_raw` and is freed exactly once here.
         unsafe { pcai_free_string(owned) };
         // Reaching here without a crash under the test allocator is the assertion.
     }

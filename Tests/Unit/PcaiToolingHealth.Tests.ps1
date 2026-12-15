@@ -1202,3 +1202,262 @@ Describe 'Process exit code' -Tag 'Unit', 'Portable' {
         & ([scriptblock]::Create($exits[0].Pipeline.Extent.Text)) | Should -Be $Code
     }
 }
+
+# Home-folder hygiene (owner direction 2026-12-14). On that day about 600 one-off scripts, logs,
+# bundles and archives were found at the top level of the home folder across five hosts. These
+# controls pin what the report counts, what it ignores, and that it only ever reads.
+
+Describe 'Home top-level loose files are counted by name and never touched' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        function New-HomeFile {
+            param([string]$Dir, [string]$Name, [double]$AgeHours = 72, [string]$Content = 'x')
+            $path = Join-Path $Dir $Name
+            [IO.File]::WriteAllText($path, $Content)
+            [IO.File]::SetLastWriteTimeUtc($path, [DateTime]::UtcNow.AddHours(-$AgeHours))
+            $path
+        }
+        # Directory timestamps are lazily updated by NTFS and move on their own; compare files by size and time, directories by name.
+        function Get-Listing { param([string]$Dir) (@(Get-ChildItem -LiteralPath $Dir -Recurse -Force | ForEach-Object { if ($_.PSIsContainer) { '{0}|dir' -f $_.FullName.Substring($Dir.Length) } else { '{0}|{1}|{2}' -f $_.FullName.Substring($Dir.Length), $_.Length, $_.LastWriteTimeUtc.Ticks } }) | Sort-Object) -join "`n" }
+        $script:fakeHome = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'home')).FullName
+        $null = New-HomeFile $script:fakeHome 'old.ps1' -Content 'SECRET-CONTENT-MARKER'
+        $null = New-HomeFile $script:fakeHome 'old.log'
+        $null = New-HomeFile $script:fakeHome 'fresh.sh' -AgeHours 1          # inside the 24 h grace period
+        $null = New-HomeFile $script:fakeHome '.hidden.sh'                    # dotfile
+        $null = New-HomeFile $script:fakeHome 'AGENTS.md'                     # built-in allowlist
+        $null = New-HomeFile $script:fakeHome 'profile.ps1'                   # built-in allowlist despite a script extension
+        $null = New-HomeFile $script:fakeHome 'kept.ps1'                      # allowlisted by configuration in the tests below
+        $null = New-HomeFile $script:fakeHome 'x'                             # one-character mis-redirected output
+        $null = New-HomeFile $script:fakeHome 'long-name-no-extension'        # not a short junk name
+        $null = New-HomeFile $script:fakeHome 'NTUSER.DAT.LOG'                # Windows profile file
+        $null = New-HomeFile $script:fakeHome 'notes.txt'                     # extension outside the list
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:fakeHome 'scratch.ps1')   # a directory is not a file
+        $null = New-HomeFile (Join-Path $script:fakeHome 'scratch.ps1') 'inner.ps1'             # only the top level is listed
+        $script:before = Get-Listing $script:fakeHome
+    }
+
+    # Protects: the check reports what an agent left behind and nothing legitimate.
+    # Detects: counting a fresh file, a dotfile, an allowlisted name, a directory, a nested file or a
+    #          profile file, or missing the extension and short-name rules.
+    # Needs: a fake home with one file per rule. Breadcrumb: Get-PcaiHomeLooseFile.
+    It 'counts an old script, an old log and a one-character name, and nothing else' {
+        $r = Get-PcaiHomeLooseFile -HomePath $script:fakeHome -Allow @('kept.ps1')
+        $r.Checked | Should -BeTrue
+        $r.Count | Should -Be 3
+        $r.Samples | Should -Be @('old.log', 'old.ps1', 'x')
+        $r.NewestAgeHours | Should -BeGreaterThan 71
+    }
+    It 'counts an allowlisted name again once it leaves the configured allowlist' {
+        # Positive control for the allowlist: the same home must differ by exactly the configured name.
+        (Get-PcaiHomeLooseFile -HomePath $script:fakeHome).Count | Should -Be 4
+    }
+    It 'counts a file that is inside the grace period only when the grace period is zero' {
+        (Get-PcaiHomeLooseFile -HomePath $script:fakeHome -Allow @('kept.ps1') -GraceHours 0).Samples | Should -Contain 'fresh.sh'
+        (Get-PcaiHomeLooseFile -HomePath $script:fakeHome -Allow @('kept.ps1') -GraceHours 24).Samples | Should -Not -Contain 'fresh.sh'
+    }
+    It 'lists at most 20 sample names but counts every file' {
+        $big = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'bighome')).FullName
+        1..25 | ForEach-Object { $null = New-HomeFile $big ('junk{0:d2}.log' -f $_) }
+        $r = Get-PcaiHomeLooseFile -HomePath $big
+        $r.Count | Should -Be 25
+        $r.Samples.Count | Should -Be 20
+    }
+    It 'reports an unreadable home as unchecked instead of failing' {
+        $r = Get-PcaiHomeLooseFile -HomePath (Join-Path $TestDrive 'no-such-home')
+        $r.Checked | Should -BeFalse
+        $r.Count | Should -Be 0
+        $r.Error | Should -Not -BeNullOrEmpty
+    }
+
+    # Protects: report-only. Detects: any delete, move, rewrite or touch of the home folder.
+    # Needs: the listing taken before any run above. Breadcrumb: Get-PcaiHomeLooseFile.
+    It 'leaves every file and directory exactly as it was (positive control: the listing is not empty)' {
+        ($script:before -split "`n").Count | Should -BeGreaterThan 10
+        # The comparison itself must be able to fail: removing one file from a scratch copy changes the listing.
+        $probe = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'probe')).FullName
+        $null = New-HomeFile $probe 'a.log'
+        $listed = Get-Listing $probe
+        Remove-Item -LiteralPath (Join-Path $probe 'a.log')
+        Get-Listing $probe | Should -Not -Be $listed
+        Get-Listing $script:fakeHome | Should -Be $script:before
+    }
+
+    Context 'through the full report' {
+        BeforeEach {
+            Mock Find-PcaiToolingRepo { , @() }
+            Mock Invoke-PcaiParallel { , @() }
+            Mock Get-PcaiProfileChain { , @() }
+            Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.5; ExitCode = 0; TimedOut = $false; FirstError = $null } }
+            Mock Test-PcaiToolShim { , @([pscustomobject]@{ Name = 'git'; Path = 'git'; Length = 1; Ok = $true; Help = 'usage'; Shadowed = @() }) }
+            Mock Get-PcaiOpenPullRequest { , @() }
+            function Write-Policy {
+                param([string]$Name, [int]$Threshold)
+                $root = (New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive $Name)).FullName
+                @{ homeRoot = $script:fakeHome; homeLooseAllow = @('kept.ps1'); homeLooseThreshold = $Threshold; agentsDocsDir = (Join-Path $TestDrive 'no-agents'); busEnabled = $false } |
+                    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'config.json')
+                $root
+            }
+        }
+        # Protects: the severity rule and summary wording. Detects: a count above the threshold that
+        # stays ok, a count within it that raises severity, and file contents reaching the output.
+        # Needs: mocked repository, profile and tool boundaries. Breadcrumb: Invoke-PcaiToolingHealth.
+        It 'raises severity to warn, never fail, above the threshold, and names the guidance' -ForEach @(
+            @{ Mode = 'full'; Quick = $false; Dry = $false }, @{ Mode = 'quick'; Quick = $true; Dry = $false }, @{ Mode = 'dry run'; Quick = $false; Dry = $true }
+        ) {
+            $root = Write-Policy -Name "over-$Mode" -Threshold 2
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $root -SkipBus -IsQuick:$Quick -IsDryRun:$Dry) | Where-Object { $_ -isnot [string] }
+            $status.homeLoose.Count | Should -Be 3
+            $status.homeLoose.Threshold | Should -Be 2
+            $status.severity | Should -Be 'warn'
+            $status.summary | Should -Match 'home loose files 3 \(> 2\)'
+            $status.summary | Should -Match 'session scratch directory'
+            ($status | ConvertTo-Json -Depth 8) + $status.summary | Should -Not -Match 'SECRET-CONTENT-MARKER'
+        }
+        It 'reports the count but stays ok when it is within the threshold' {
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Write-Policy -Name 'within' -Threshold 10) -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.severity | Should -Be 'ok'
+            $status.summary | Should -Match 'home loose files 3 \(> 10\)'
+            $status.summary | Should -Not -Match 'session scratch directory'
+        }
+        It 'omits the clause entirely when nothing is loose' {
+            $empty = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'empty-home')).FullName
+            $root = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'nothing')).FullName
+            @{ homeRoot = $empty; agentsDocsDir = (Join-Path $TestDrive 'no-agents'); busEnabled = $false } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'config.json')
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $root -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.homeLoose.Count | Should -Be 0
+            $status.summary | Should -Not -Match 'home loose files'
+            $status.severity | Should -Be 'ok'
+        }
+        It 'leaves the home folder unchanged after a full run' {
+            $null = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Write-Policy -Name 'readonly' -Threshold 1) -SkipBus)
+            Get-Listing $script:fakeHome | Should -Be $script:before
+        }
+    }
+}
+
+Describe '~/.agents documents are compared with the published copies and never copied' -Tag 'Unit', 'Portable' -Skip:(-not [bool](Get-Command git -ErrorAction SilentlyContinue)) {
+    BeforeAll {
+        # A hermetic git: no user or system configuration (a signing or hook setting must not reach the fixture).
+        $script:savedGit = @{ G = $env:GIT_CONFIG_GLOBAL; S = $env:GIT_CONFIG_NOSYSTEM }
+        $emptyConfig = Join-Path $TestDrive 'empty.gitconfig'
+        [IO.File]::WriteAllText($emptyConfig, '')
+        $env:GIT_CONFIG_GLOBAL = $emptyConfig
+        $env:GIT_CONFIG_NOSYSTEM = '1'
+        function Invoke-FixtureGit { param([string[]]$GitArgs) $out = & git @GitArgs 2>&1; if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $out" }; $out }
+        function Write-Utf8 { param([string]$Path, [string]$Text) [IO.File]::WriteAllBytes($Path, [Text.UTF8Encoding]::new($false).GetBytes($Text)) }
+        function Get-AgentsHashes { param([string]$Dir) @(Get-ChildItem -LiteralPath $Dir -Force | Get-FileHash -Algorithm SHA256 | ForEach-Object { '{0}|{1}' -f (Split-Path $_.Path -Leaf), $_.Hash }) | Sort-Object }
+
+        # The published side: a repository whose origin/main ref carries docs/reference/*.md.
+        $script:repo = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'dtm-claude')).FullName
+        $null = Invoke-FixtureGit @('-C', $script:repo, 'init', '--quiet', '-b', 'main')
+        $published = [ordered]@{
+            'SAMEDOC.md'   = "# Policy`n- rule with non-ASCII: caf$([char]0xE9) $([char]0x2014) done`n"
+            'CHANGED.md'   = "alpha`n"
+            'LINKED.md'    = "source text`n"
+            'ONLYREPO.md'  = "no local copy`n"
+        }
+        foreach ($name in $published.Keys) {
+            $dir = New-Item -ItemType Directory -Force -Path (Join-Path $script:repo 'docs/reference')
+            Write-Utf8 (Join-Path $dir.FullName $name) $published[$name]
+            $null = Invoke-FixtureGit @('-C', $script:repo, 'add', '--', "docs/reference/$name")
+        }
+        $tree = (Invoke-FixtureGit @('-C', $script:repo, 'write-tree')) | Select-Object -First 1
+        $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'fixture'
+        $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'fixture@example.invalid'
+        $commit = (Invoke-FixtureGit @('-C', $script:repo, 'commit-tree', $tree, '-m', 'published docs')) | Select-Object -First 1
+        $null = Invoke-FixtureGit @('-C', $script:repo, 'update-ref', 'refs/heads/main', $commit)
+        $null = Invoke-FixtureGit @('-C', $script:repo, 'update-ref', 'refs/remotes/origin/main', $commit)
+
+        # The copies under test: identical (CRLF), edited, local only, and a link whose target differs.
+        $script:agents = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'agents')).FullName
+        Write-Utf8 (Join-Path $script:agents 'SAMEDOC.md') ($published['SAMEDOC.md'] -replace "`n", "`r`n")
+        Write-Utf8 (Join-Path $script:agents 'CHANGED.md') "alpha edited`n"
+        Write-Utf8 (Join-Path $script:agents 'LOCALONLY.md') "never published`n"
+        $script:linkMade = $false
+        try {
+            $target = Join-Path $TestDrive 'elsewhere.md'
+            Write-Utf8 $target "different from the source`n"
+            $null = New-Item -ItemType SymbolicLink -Path (Join-Path $script:agents 'LINKED.md') -Target $target -ErrorAction Stop
+            $script:linkMade = $true
+        } catch { Write-Verbose "symbolic links unavailable: $($_.Exception.GetType().Name)" }
+        $script:agentsBefore = Get-AgentsHashes $script:agents
+    }
+    AfterAll {
+        $env:GIT_CONFIG_GLOBAL = $script:savedGit.G
+        $env:GIT_CONFIG_NOSYSTEM = $script:savedGit.S
+        $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = $null
+    }
+
+    # Protects: drift between ~/.agents copies and the published docs is visible per file.
+    # Detects: a CRLF-only difference reported as drift, a changed copy reported as SAME, a non-ASCII
+    #          document corrupted by text decoding before hashing, and files compared that have no
+    #          published counterpart. Needs: a temp repository with a real origin/main ref.
+    # Breadcrumb: Get-PcaiAgentsDocDrift.
+    It 'reports SAME for an identical copy (CRLF and non-ASCII) and DIFF for an edited one' {
+        $r = Get-PcaiAgentsDocDrift -AgentsDir $script:agents -RepoPath $script:repo
+        $r.Checked | Should -BeTrue
+        ($r.Files | Where-Object Name -eq 'SAMEDOC.md').State | Should -Be 'SAME'
+        ($r.Files | Where-Object Name -eq 'CHANGED.md').State | Should -Be 'DIFF'
+        $r.DiffCount | Should -Be 1
+    }
+    It 'compares only documents that have a published counterpart' {
+        $names = @((Get-PcaiAgentsDocDrift -AgentsDir $script:agents -RepoPath $script:repo).Files.Name)
+        $names | Should -Not -Contain 'LOCALONLY.md'
+        $names | Should -Not -Contain 'ONLYREPO.md'
+    }
+    It 'skips a symbolic link even when its target differs from the published copy' {
+        if (-not $script:linkMade) { Set-ItResult -Skipped -Because 'this account cannot create symbolic links'; return }
+        @((Get-PcaiAgentsDocDrift -AgentsDir $script:agents -RepoPath $script:repo).Files.Name) | Should -Not -Contain 'LINKED.md'
+    }
+    It 'skips with a reason, and does not fail, when the checkout, the ref or the directory is missing' {
+        $none = Get-PcaiAgentsDocDrift -AgentsDir $script:agents -RepoPath $null
+        $none.Checked | Should -BeFalse
+        $none.Reason | Should -Be 'skipped: dtm-claude checkout not found'
+        $none.DiffCount | Should -Be 0
+        (Get-PcaiAgentsDocDrift -AgentsDir $script:agents -RepoPath $script:repo -Ref 'refs/remotes/origin/nonesuch').Reason | Should -Match '^skipped: .* not found'
+        (Get-PcaiAgentsDocDrift -AgentsDir (Join-Path $TestDrive 'no-agents') -RepoPath $script:repo).Reason | Should -Be 'skipped: agents directory not found'
+    }
+    It 'does not change a single byte of the local copies' {
+        $null = Get-PcaiAgentsDocDrift -AgentsDir $script:agents -RepoPath $script:repo
+        $script:agentsBefore.Count | Should -BeGreaterThan 2
+        Get-AgentsHashes $script:agents | Should -Be $script:agentsBefore
+    }
+
+    Context 'through the full report' {
+        BeforeEach {
+            Mock Find-PcaiToolingRepo { , @([pscustomobject]@{ Path = $script:repo; Slug = 'David-Martel/dtm-claude'; Name = 'dtm-claude' }) }
+            Mock Invoke-PcaiParallel { , @() }
+            Mock Get-PcaiProfileChain { , @() }
+            Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.5; ExitCode = 0; TimedOut = $false; FirstError = $null } }
+            Mock Test-PcaiToolShim { , @([pscustomobject]@{ Name = 'git'; Path = 'git'; Length = 1; Ok = $true; Help = 'usage'; Shadowed = @() }) }
+            Mock Get-PcaiOpenPullRequest { , @() }
+            $script:cleanHome = (New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'clean-home')).FullName
+            $script:root = (New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive "root-$([guid]::NewGuid().ToString('N'))")).FullName
+            @{ homeRoot = $script:cleanHome; agentsDocsDir = $script:agents; busEnabled = $false } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:root 'config.json')
+        }
+        # Protects: a drifted document raises severity to warn and is named; a repaired one does not.
+        # Detects: DIFF that leaves severity ok, SAME that raises it. Needs: the fixture above.
+        # Breadcrumb: Invoke-PcaiToolingHealth.
+        It 'raises severity to warn and names the drifted document, then returns to ok once it matches' {
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $script:root -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.agentsDocs.DiffCount | Should -Be 1
+            $status.severity | Should -Be 'warn'
+            $status.summary | Should -Match '\.agents doc drift \[CHANGED\.md\]'
+
+            $fixed = Join-Path $script:agents 'CHANGED.md'
+            $edited = [IO.File]::ReadAllBytes($fixed)
+            try {
+                Write-Utf8 $fixed "alpha`n"
+                $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $script:root -SkipBus -IsQuick) | Where-Object { $_ -isnot [string] }
+                $status.agentsDocs.DiffCount | Should -Be 0
+                $status.severity | Should -Be 'ok'
+                $status.summary | Should -Not -Match 'doc drift'
+            } finally { [IO.File]::WriteAllBytes($fixed, $edited) }
+        }
+        It 'reports skipped and stays ok when no dtm-claude checkout is found' {
+            Mock Find-PcaiToolingRepo { , @() }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $script:root -SkipBus -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $status.agentsDocs.Reason | Should -Be 'skipped: dtm-claude checkout not found'
+            $status.severity | Should -Be 'ok'
+        }
+    }
+}

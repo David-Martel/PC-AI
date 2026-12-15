@@ -595,11 +595,17 @@ the policy now means what it says and the backlog is visible instead of silent.
 - [ ] `clippy::pedantic` -- ~800 sites. Dominated by missing doc backticks
   (152), `must_use` candidates (105), and cast-precision warnings (~105).
   Re-enable in tranches, not all at once.
-- [ ] `undocumented_unsafe_blocks` -- 59 sites needing `// SAFETY:` comments.
-  Highest safety value in this backlog; do this one first.
+- [x] `undocumented_unsafe_blocks` -- flipped to `"warn"` in
+  `Native/pcai_core/Cargo.toml`; resolved all 67 default-workspace `--tests`
+  sites (plus 64 `pcai-inference --features ffi,server --tests` sites and
+  additional Unix/feature-gated sites) with concrete `// SAFETY:` comments,
+  verified at 0 warnings under `cargo clippy --workspace --tests -- -D warnings`.
 - [ ] `missing_debug_implementations` -- 32 public types.
-- [ ] `unsafe_op_in_unsafe_fn` -- 25 sites. These are edition-2024 E0133 hard
-  errors, so clearing this one changes code, not just annotations.
+- [x] `unsafe_op_in_unsafe_fn` -- flipped to `"warn"` in
+  `Native/pcai_core/Cargo.toml`; resolved all 34 default-workspace `--tests`
+  sites (plus 1 `pcai-inference --features ffi,server` site) by wrapping
+  minimal unsafe operations in explicit documented `unsafe { ... }` blocks,
+  verified at 0 warnings under `cargo clippy --workspace --tests -- -D warnings`.
 - [ ] `clippy::cargo` -- 25 sites, all missing publish metadata
   (description/readme/keywords/categories). Low value while these crates stay
   unpublished; either add the metadata or close as won't-fix.

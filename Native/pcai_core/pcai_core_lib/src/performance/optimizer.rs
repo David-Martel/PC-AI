@@ -203,6 +203,7 @@ fn collect_windows_metrics(sys: &System) -> WindowsMetrics {
         ullAvailExtendedVirtual: 0,
     };
 
+    // SAFETY: `mem_status` is a valid `MEMORYSTATUSEX` with `dwLength` set to its exact byte size.
     let committed_pct = unsafe {
         if GlobalMemoryStatusEx(&mut mem_status) != 0 {
             let committed = mem_status.ullTotalPageFile.saturating_sub(mem_status.ullAvailPageFile);
@@ -408,6 +409,8 @@ fn get_handle_count(pid: u32) -> u64 {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{GetProcessHandleCount, OpenProcess, PROCESS_QUERY_INFORMATION};
 
+    // SAFETY: `OpenProcess` returns null or a valid process handle; `GetProcessHandleCount` writes into
+    // `count`, and `CloseHandle` closes the handle before returning.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
         if handle.is_null() {

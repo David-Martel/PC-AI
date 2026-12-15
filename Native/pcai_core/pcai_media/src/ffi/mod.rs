@@ -210,8 +210,8 @@ unsafe fn c_str_to_str<'a>(ptr: *const c_char) -> Result<&'a str, PcaiMediaError
         set_error("Null pointer received", PcaiMediaErrorCode::InvalidInput);
         return Err(PcaiMediaErrorCode::InvalidInput);
     }
-    // SAFETY: caller guarantees ptr is a valid null-terminated C string.
-    CStr::from_ptr(ptr).to_str().map_err(|e| {
+    // SAFETY: `ptr` was checked non-null; caller guarantees it is a valid NUL-terminated C string living at least `'a`.
+    unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|e| {
         set_error(
             format!("Invalid UTF-8 in C string: {e}"),
             PcaiMediaErrorCode::InvalidInput,
@@ -459,6 +459,7 @@ pub extern "C" fn pcai_media_init(device: *const c_char) -> i32 {
     let device_str: String = if device.is_null() {
         "cuda:0".to_string()
     } else {
+        // SAFETY: `device` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
         match unsafe { c_str_to_str(device) } {
             Ok(s) => s.to_string(),
             Err(code) => return code as i32,
@@ -511,6 +512,7 @@ pub extern "C" fn pcai_media_init(device: *const c_char) -> i32 {
 pub extern "C" fn pcai_media_load_model(model_path: *const c_char, gpu_layers: i32) -> i32 {
     clear_error();
 
+    // SAFETY: FFI caller guarantees `model_path` is null or a valid NUL-terminated C string for this call.
     let path_str = match unsafe { c_str_to_str(model_path) } {
         Ok(s) => s.to_string(),
         Err(code) => return code as i32,
@@ -610,10 +612,12 @@ pub extern "C" fn pcai_media_generate_image(
 ) -> i32 {
     clear_error();
 
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_to_str(prompt) } {
         Ok(s) => s.to_string(),
         Err(code) => return code as i32,
     };
+    // SAFETY: FFI caller guarantees `output_path` is null or a valid NUL-terminated C string for this call.
     let out_str = match unsafe { c_str_to_str(output_path) } {
         Ok(s) => s.to_string(),
         Err(code) => return code as i32,
@@ -707,10 +711,12 @@ pub extern "C" fn pcai_media_understand_image(
 ) -> *mut c_char {
     clear_error();
 
+    // SAFETY: FFI caller guarantees `image_path` is null or a valid NUL-terminated C string for this call.
     let path_str = match unsafe { c_str_to_str(image_path) } {
         Ok(s) => s.to_string(),
         Err(_) => return std::ptr::null_mut(),
     };
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_to_str(prompt) } {
         Ok(s) => s.to_string(),
         Err(_) => return std::ptr::null_mut(),
@@ -808,6 +814,7 @@ pub extern "C" fn pcai_media_generate_image_bytes(
         return PcaiMediaErrorCode::InvalidInput as i32;
     }
 
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_to_str(prompt) } {
         Ok(s) => s.to_string(),
         Err(code) => return code as i32,
@@ -2273,10 +2280,12 @@ pub extern "C" fn pcai_media_generate_image_async(
 ) -> i64 {
     clear_error();
 
+    // SAFETY: FFI caller guarantees `prompt` is null or a valid NUL-terminated C string for this call.
     let prompt_str = match unsafe { c_str_to_str(prompt) } {
         Ok(s) => s.to_string(),
         Err(_) => return -1,
     };
+    // SAFETY: FFI caller guarantees `output_path` is null or a valid NUL-terminated C string for this call.
     let out_str = match unsafe { c_str_to_str(output_path) } {
         Ok(s) => s.to_string(),
         Err(_) => return -1,
@@ -2472,14 +2481,17 @@ pub extern "C" fn pcai_media_upscale_image(
 ) -> i32 {
     clear_error();
 
+    // SAFETY: FFI caller guarantees `model_path` is null or a valid NUL-terminated C string for this call.
     let model = match unsafe { c_str_to_str(model_path) } {
         Ok(s) => s,
         Err(code) => return code as i32,
     };
+    // SAFETY: FFI caller guarantees `input_path` is null or a valid NUL-terminated C string for this call.
     let input = match unsafe { c_str_to_str(input_path) } {
         Ok(s) => s,
         Err(code) => return code as i32,
     };
+    // SAFETY: FFI caller guarantees `output_path` is null or a valid NUL-terminated C string for this call.
     let output = match unsafe { c_str_to_str(output_path) } {
         Ok(s) => s,
         Err(code) => return code as i32,
@@ -2766,6 +2778,7 @@ mod tests {
         let ptr = pcai_media_last_error();
         assert!(!ptr.is_null(), "last_error should be non-null after set_error");
 
+        // SAFETY: `ptr` was asserted non-null and points into the thread-local error `CString` live until the next FFI call.
         let retrieved = unsafe { CStr::from_ptr(ptr).to_str().expect("valid UTF-8") };
         assert_eq!(retrieved, "test error message");
 
@@ -2796,6 +2809,7 @@ mod tests {
 
     #[test]
     fn test_c_str_to_str_null_pointer() {
+        // SAFETY: `c_str_to_str` explicitly accepts null pointers and returns `Err(InvalidInput)`.
         let result = unsafe { c_str_to_str(std::ptr::null()) };
         assert!(result.is_err(), "c_str_to_str should return Err for a null pointer");
         assert_eq!(result.unwrap_err(), PcaiMediaErrorCode::InvalidInput);
@@ -2804,6 +2818,7 @@ mod tests {
     #[test]
     fn test_c_str_to_str_valid_string() {
         let cstring = CString::new("hello pcai_media").expect("valid C string");
+        // SAFETY: `cstring` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { c_str_to_str(cstring.as_ptr()) };
         assert!(result.is_ok(), "c_str_to_str should succeed for valid UTF-8");
         assert_eq!(result.unwrap(), "hello pcai_media");
@@ -2812,6 +2827,7 @@ mod tests {
     #[test]
     fn test_c_str_to_str_empty_string() {
         let cstring = CString::new("").expect("empty C string");
+        // SAFETY: `cstring` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { c_str_to_str(cstring.as_ptr()) };
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), "");
@@ -3367,6 +3383,7 @@ mod tests {
         let text = if result.text.is_null() {
             None
         } else {
+            // SAFETY: `result.text` was checked non-null and points to a NUL-terminated `CString` owned until freed below.
             Some(unsafe { CStr::from_ptr(result.text) }.to_string_lossy().into_owned())
         };
         pcai_media_free_string(result.text);
@@ -4409,11 +4426,12 @@ mod tests {
     /// any group when running as root; `None` when there is none to use.
     #[cfg(unix)]
     fn other_group() -> Option<u32> {
-        // SAFETY: getegid and geteuid cannot fail; getgroups writes at most
-        // `groups.len()` entries into the buffer it is given.
+        // SAFETY: `getegid` and `geteuid` are always-safe POSIX queries with no pointer arguments.
         let (egid, root) = unsafe { (libc::getegid(), libc::geteuid() == 0) };
+        // SAFETY: Passing `size = 0` and a null pointer to `getgroups` queries only the supplementary group count.
         let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
         let mut groups = vec![0 as libc::gid_t; usize::try_from(count).unwrap_or(0)];
+        // SAFETY: `groups` has writable capacity for `groups.len()` `gid_t` entries matching the passed length.
         let count = unsafe { libc::getgroups(i32::try_from(groups.len()).unwrap_or(0), groups.as_mut_ptr()) };
         groups.truncate(usize::try_from(count).unwrap_or(0));
         groups.into_iter().find(|group| *group != egid).or(root.then_some(4242))

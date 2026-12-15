@@ -18,6 +18,8 @@ pub struct EventLogEntry {
 pub fn sample_hardware_events(_days: u32, max_events: u32) -> Vec<EventLogEntry> {
     let mut entries = Vec::new();
 
+    // SAFETY: `query_u16` is NUL-terminated UTF-16, `h_events` holds 100 entries (`count_to_fetch <= 100`),
+    // `events_returned` is a valid out-pointer, and all returned event handles plus `h_query` are closed.
     unsafe {
         let query = "Event/System[Provider[@Name='disk' or @Name='storahci' or @Name='nvme' or @Name='usbhub' or @Name='USB' or @Name='nvstor' or @Name='iaStor' or @Name='stornvme' or @Name='partmgr' or @Name='ntfs' or @Name='volmgr'] and (Level=1 or Level=2 or Level=3)]";
         let query_u16: Vec<u16> = OsString::from(query).encode_wide().chain(Some(0)).collect();

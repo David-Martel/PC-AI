@@ -17,7 +17,7 @@ GitHub-enforced **required signed commits** and a **PR-only** merge flow.
 |---|---|---|
 | `Set-RepoRuleset.ps1` | Idempotently apply the ruleset to `-Repos <names>` or `-All` eligible repos; per-repo JSONL log under `Reports/gitops/`; `-DryRun` to preview | GitHub (rulesets) |
 | `Test-GitSigning.ps1` | Read-only doctor/preflight: effective signing config, ssh-agent, allowed_signers, throwaway SSH-signed-commit smoke test (`%G?`==G), gh auth, OneDrive-KFM guard. Non-zero exit on FAIL. Wire into commit-cluster / context-save pre-flight | no |
-| [`Invoke-PcaiToolingHealth.ps1`](../SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1) | Shared checkout preflight and clean fast-forward, plus worktree and PR reporting | `-DryRun` reports cached state |
+| [`Invoke-PcaiToolingHealth.ps1`](../SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1) | Shared checkout preflight and clean fast-forward, plus worktree and PR reporting, and report-only home-folder hygiene (loose top-level files, `~/.agents` document drift; see the [profile README](../../Config/PowerShell/Profile/README.md#tooling-health-on-logon-and-network-change)) | `-DryRun` reports cached state |
 
 ## Quick start
 ```powershell

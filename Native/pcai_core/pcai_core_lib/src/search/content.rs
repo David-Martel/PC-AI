@@ -113,6 +113,8 @@ pub struct ContentSearchResult {
 }
 
 fn append_pod<T: Copy>(target: &mut Vec<u8>, value: &T) {
+    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD header types
+    // (`ContentSearchCompactHeader`), so all `size_of::<T>()` bytes of `*value` are initialized.
     let bytes = unsafe { std::slice::from_raw_parts((value as *const T) as *const u8, std::mem::size_of::<T>()) };
     target.extend_from_slice(bytes);
 }
@@ -122,6 +124,8 @@ fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
         return;
     }
 
+    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD entry slices
+    // (`ContentSearchCompactEntry`), so all `size_of_val(values)` contiguous bytes are initialized.
     let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) };
     target.extend_from_slice(bytes);
 }
@@ -210,6 +214,7 @@ impl ContentSearchConfig {
             return Err(PcaiStatus::NullPointer);
         }
 
+        // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
         let c_str = unsafe { CStr::from_ptr(pattern) };
         let pattern_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
 
@@ -222,6 +227,7 @@ impl ContentSearchConfig {
 
         // Parse file pattern (optional)
         let (file_matcher, file_pattern_str) = if !file_pattern.is_null() {
+            // SAFETY: `file_pattern` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
             let c_str = unsafe { CStr::from_ptr(file_pattern) };
             let pattern = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
             if !pattern.is_empty() {

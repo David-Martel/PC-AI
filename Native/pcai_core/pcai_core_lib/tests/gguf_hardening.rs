@@ -51,18 +51,22 @@ fn note(size: usize) {
 unsafe impl GlobalAlloc for TrackingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         note(layout.size());
-        System.alloc(layout)
+        // SAFETY: Forwards the caller's `GlobalAlloc::alloc` preconditions directly to `System`.
+        unsafe { System.alloc(layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         note(layout.size());
-        System.alloc_zeroed(layout)
+        // SAFETY: Forwards the caller's `GlobalAlloc::alloc_zeroed` preconditions directly to `System`.
+        unsafe { System.alloc_zeroed(layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         note(new_size);
-        System.realloc(ptr, layout, new_size)
+        // SAFETY: Forwards the caller's `GlobalAlloc::realloc` preconditions directly to `System`.
+        unsafe { System.realloc(ptr, layout, new_size) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        System.dealloc(ptr, layout);
+        // SAFETY: Forwards the caller's `GlobalAlloc::dealloc` preconditions directly to `System`.
+        unsafe { System.dealloc(ptr, layout) }
     }
 }
 

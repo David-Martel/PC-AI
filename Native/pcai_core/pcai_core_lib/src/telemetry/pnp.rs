@@ -24,6 +24,8 @@ pub struct PnpDeviceDetail {
 pub fn collect_pnp_devices(class_filter: Option<&str>) -> Vec<PnpDeviceDetail> {
     let mut devices = Vec::new();
 
+    // SAFETY: `SetupDiGetClassDevsW` returns `INVALID_HANDLE_VALUE` or a valid `HDEVINFO`; `dev_info_data`
+    // has `cbSize` set, `device_id_buf` has 512 writable `u16` elements, and `SetupDiDestroyDeviceInfoList` frees `h_dev_info`.
     unsafe {
         // Use DIGCF_ALLCLASSES to see all devices, then filter as needed.
         let h_dev_info = SetupDiGetClassDevsW(null_mut(), null_mut(), null_mut(), DIGCF_PRESENT | DIGCF_ALLCLASSES);
@@ -140,7 +142,8 @@ pub fn collect_pnp_devices(class_filter: Option<&str>) -> Vec<PnpDeviceDetail> {
 /// caller always gets a valid (possibly empty) triple.
 unsafe fn get_driver_metadata(h_dev_info: HDEVINFO, dev_info_data: *mut SP_DEVINFO_DATA) -> (String, String, String) {
     // SPDRP_DRIVER returns a path fragment like "{4d36e972-e325-11ce-bfc1-08002be10318}\0001"
-    let driver_key_relative = get_device_property(h_dev_info, dev_info_data, SPDRP_DRIVER);
+    // SAFETY: Caller guarantees `h_dev_info` and `dev_info_data` are valid handles from `SetupDiEnumDeviceInfo`.
+    let driver_key_relative = unsafe { get_device_property(h_dev_info, dev_info_data, SPDRP_DRIVER) };
     if driver_key_relative == "Unknown" || driver_key_relative.is_empty() {
         return (String::new(), String::new(), String::new());
     }
@@ -153,17 +156,22 @@ unsafe fn get_driver_metadata(h_dev_info: HDEVINFO, dev_info_data: *mut SP_DEVIN
     let full_path_w: Vec<u16> = full_path.encode_utf16().chain(std::iter::once(0)).collect();
 
     let mut hkey: HKEY = std::ptr::null_mut();
-    let result = RegOpenKeyExW(HKEY_LOCAL_MACHINE, full_path_w.as_ptr(), 0, KEY_READ, &mut hkey);
+    // SAFETY: `full_path_w` is NUL-terminated UTF-16 and `hkey` is a valid out-pointer for `RegOpenKeyExW`.
+    let result = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, full_path_w.as_ptr(), 0, KEY_READ, &mut hkey) };
 
     if result != ERROR_SUCCESS {
         return (String::new(), String::new(), String::new());
     }
 
-    let driver_version = read_reg_sz(hkey, "DriverVersion");
-    let driver_date = read_reg_sz(hkey, "DriverDate");
-    let driver_provider = read_reg_sz(hkey, "ProviderName");
+    // SAFETY: `hkey` was opened successfully by `RegOpenKeyExW` above and remains open until `RegCloseKey`.
+    let driver_version = unsafe { read_reg_sz(hkey, "DriverVersion") };
+    // SAFETY: `hkey` was opened successfully by `RegOpenKeyExW` above and remains open until `RegCloseKey`.
+    let driver_date = unsafe { read_reg_sz(hkey, "DriverDate") };
+    // SAFETY: `hkey` was opened successfully by `RegOpenKeyExW` above and remains open until `RegCloseKey`.
+    let driver_provider = unsafe { read_reg_sz(hkey, "ProviderName") };
 
-    RegCloseKey(hkey);
+    // SAFETY: `hkey` is a valid open registry handle owned exclusively by this function and closed once.
+    unsafe { RegCloseKey(hkey) };
 
     (driver_version, driver_date, driver_provider)
 }
@@ -176,14 +184,18 @@ unsafe fn read_reg_sz(hkey: HKEY, value_name: &str) -> String {
     // First call: determine the required buffer size.
     let mut data_type: u32 = 0;
     let mut byte_len: u32 = 0;
-    let result = RegQueryValueExW(
-        hkey,
-        name_w.as_ptr(),
-        null_mut(),
-        &mut data_type,
-        null_mut(),
-        &mut byte_len,
-    );
+    // SAFETY: Caller guarantees `hkey` is a valid open registry key; `name_w` is NUL-terminated UTF-16,
+    // and null `lpData` queries the required byte length into `byte_len`.
+    let result = unsafe {
+        RegQueryValueExW(
+            hkey,
+            name_w.as_ptr(),
+            null_mut(),
+            &mut data_type,
+            null_mut(),
+            &mut byte_len,
+        )
+    };
 
     if result != ERROR_SUCCESS || byte_len == 0 {
         return String::new();
@@ -194,14 +206,18 @@ unsafe fn read_reg_sz(hkey: HKEY, value_name: &str) -> String {
     let mut buf: Vec<u16> = vec![0u16; char_count];
 
     let mut byte_len2 = byte_len;
-    let result = RegQueryValueExW(
-        hkey,
-        name_w.as_ptr(),
-        null_mut(),
-        &mut data_type,
-        buf.as_mut_ptr() as *mut u8,
-        &mut byte_len2,
-    );
+    // SAFETY: `hkey` is valid, `name_w` is NUL-terminated UTF-16, and `buf` has at least `byte_len2`
+    // writable bytes (`char_count * 2 >= byte_len`).
+    let result = unsafe {
+        RegQueryValueExW(
+            hkey,
+            name_w.as_ptr(),
+            null_mut(),
+            &mut data_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut byte_len2,
+        )
+    };
 
     if result != ERROR_SUCCESS {
         return String::new();
@@ -215,16 +231,20 @@ unsafe fn read_reg_sz(hkey: HKEY, value_name: &str) -> String {
 unsafe fn get_device_property(h_dev_info: HDEVINFO, dev_info_data: *mut SP_DEVINFO_DATA, property: u32) -> String {
     let mut buffer = [0u16; 512];
     let mut required_size = 0;
-    if SetupDiGetDeviceRegistryPropertyW(
-        h_dev_info,
-        dev_info_data,
-        property,
-        null_mut(),
-        buffer.as_mut_ptr() as *mut u8,
-        (buffer.len() * 2) as u32,
-        &mut required_size,
-    ) != 0
-    {
+    // SAFETY: Caller guarantees `h_dev_info` and `dev_info_data` are valid; `buffer` has `buffer.len() * 2`
+    // writable bytes and `required_size` is a valid out-pointer.
+    let ok = unsafe {
+        SetupDiGetDeviceRegistryPropertyW(
+            h_dev_info,
+            dev_info_data,
+            property,
+            null_mut(),
+            buffer.as_mut_ptr() as *mut u8,
+            (buffer.len() * 2) as u32,
+            &mut required_size,
+        )
+    };
+    if ok != 0 {
         let len = (0..buffer.len()).find(|&i| buffer[i] == 0).unwrap_or(buffer.len());
         String::from_utf16_lossy(&buffer[..len])
     } else {

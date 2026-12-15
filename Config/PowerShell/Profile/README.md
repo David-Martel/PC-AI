@@ -127,6 +127,33 @@ pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -
   (never `merged`, `upstream gone` or `detached`), is not counted as needing action, and its
   branch is not listed as stale; one whose status cannot be read is listed as `status unavailable`.
   Nothing is deleted.
+- **Home top level (report only).** On 2026-12-14 a cleanup found about 600 one-off scripts, logs,
+  bundles and tarballs left by agents directly in the home folder across five fleet hosts
+  (dtm-work about 250, minisforum-ms01 about 200); they were archived to the git-guard preserve
+  directory. This check keeps that from recurring silently. It lists the files (not directories)
+  directly in `$HOME` and counts one as *loose* when its extension is `.ps1 .psm1 .sh .py .bat .cmd
+  .js .log .out .err .tmp .jsonl .patch .bundle .tar .tgz .gz .zst .zip`, or it has no extension
+  and a name of at most three characters (mis-redirected shell output such as `2`, `x` or `nul`),
+  and it was last written more than `homeLooseGraceHours` (default 24) ago, so active work is not
+  flagged. Dotfiles and `NTUSER*` profile files are skipped, as are the built-in allowlist
+  (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `CODEX.md`, `RTK.md`, `rustfmt.toml`, `lefthook.yml`,
+  `package.json`, `package-lock.json`, `FlexASIO.toml`, `profile.ps1`) and any name in
+  `homeLooseAllow`. The status gains `homeLoose` (`Count`, `Threshold`, `GraceHours`, up to 20
+  `Samples`, `NewestAgeHours`); the summary appends `home loose files N (> threshold)` when N is
+  above zero. More than `homeLooseThreshold` (default 10) raises the severity to `warn`, never
+  `fail`. Only names are reported, never contents, and nothing is moved or deleted. It costs one
+  directory listing, so it also runs under `-Quick` and `-DryRun`. Scratch scripts belong in a
+  session scratch directory (`%TEMP%\claude\...` or the agent scratchpad), not the home top
+  level; a reusable one is harvested into shared tooling (see the fleet tools index,
+  `docs/reference/FLEET_TOOLS.md` in dtm-claude).
+- **`~/.agents` documents (report only).** Each `~/.agents/*.md` that is not a symbolic link
+  (`QA_TOOLING.md` and `GIT_COMMIT_SAFETY.md` point into git-guard) and has a same-named file in
+  `docs/reference` of the dtm-claude checkout's `origin/main` is hashed with SHA-256 after CRLF is
+  folded to LF on both sides, and reported `SAME` or `DIFF` in `agentsDocs.Files`. Any `DIFF`
+  raises the severity to `warn` and the summary names the files (`.agents doc drift [...]`). The
+  ref is read as the last fetch left it; this check fetches nothing of its own and copies nothing.
+  Without a dtm-claude checkout, `~/.agents` or the ref, `agentsDocs.Reason` says `skipped: ...`
+  and the severity is unaffected.
 
 `-Quick` checks only the profile chain and the shims and does not run `--help`; it took about
 1 s inside the script on dtm-p1gen9, where `gh`, `rclone` and `pwsh` each need 1.5-2 s just to
@@ -142,5 +169,6 @@ It writes `status.json` under `%LOCALAPPDATA%\PC-AI\tooling-health` (or
 `~/.local/state/pcai/tooling-health`) and posts a one-line summary to agent-bus (thread
 `machine-hygiene`, sender `pcai-tooling-health-<host>`) when the result changes or a checkout
 was fast-forwarded. An optional `config.json` there overrides `repoNames`, `repoRoots`,
-`repoPaths`, `tools`, `profileLoadBudgetSec`, `busEnabled` and `busThread`; unknown keys are
-refused. Exit codes: 0 ok, 2 something to report, 1 a parse error or missing git or pwsh.
+`repoPaths`, `tools`, `profileLoadBudgetSec`, `busEnabled`, `busThread`, `homeRoot` (default
+`$HOME`), `homeLooseAllow`, `homeLooseThreshold`, `homeLooseGraceHours`, `agentsDocsDir` (default
+`~/.agents`) and `agentsDocsRepo` (default `dtm-claude`); unknown keys are refused. Exit codes: 0 ok, 2 something to report, 1 a parse error or missing git or pwsh.

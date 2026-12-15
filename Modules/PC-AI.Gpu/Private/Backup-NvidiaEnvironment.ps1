@@ -300,7 +300,7 @@ function Backup-NvidiaEnvironment {
     $backupFilePath = Join-Path $BackupRoot $backupFileName
 
     if ($PSCmdlet.ShouldProcess($backupFilePath, 'Write NVIDIA environment backup')) {
-        [System.IO.File]::WriteAllText($backupFilePath, $backupJson, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($backupFilePath, $backupJson, [System.Text.UTF8Encoding]::new($false))  # no BOM: strict JSON parsers reject it
         Write-Verbose "NVIDIA environment backup written to: $backupFilePath"
     }
 

@@ -481,6 +481,15 @@ Still open:
   fleet infrastructure and was deliberately NOT edited from this repo — but any
   future JSON with non-ASCII text will hit it, and the real fix is
   `encoding="utf-8"` in that one call. — done: git-guard 34bf03df (#47) parses JSON from source bytes; installed v0.2.24 `qa_gate.sh:1248` reads the file in binary mode (verified 2026-12-14)
+- [x] The `[System.Text.Encoding]::UTF8` writers under `Modules\` that feed
+  machine-read files are fixed (2026-12-14): `Update-DriverRegistry` (registry
+  JSON), `Backup-NvidiaEnvironment` (backup JSON), `New-DiagnosticReport
+  -Format json` and `Optimize-WSLConfig` (`.wslconfig`) now write through
+  `[System.Text.UTF8Encoding]::new($false)`. `Tests/Unit/Utf8NoBomWriters.Tests.ps1`
+  reads the raw bytes (5 of 7 tests fail on the old code, 7 of 7 pass) and its
+  static guard fails on any new BOM writer in `Modules\`. Left alone on purpose:
+  the human-readable `.txt` report in `New-DiagnosticReport` and the raw
+  env-var value backup in `Cleanup-Helpers.ps1`.
 - [ ] Remaining `[System.Text.Encoding]::UTF8` writers are in
   `Tools\SystemScripts\Machine\*` (log append) and the gitignored `Release\`
   packaging copy. Lower impact -- `AppendAllText` only writes the preamble when

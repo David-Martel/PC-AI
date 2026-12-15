@@ -200,7 +200,7 @@ function Update-DriverRegistry {
         # --- Write back ---
         if ($PSCmdlet.ShouldProcess($RegistryPath, "Update registry entry '$DeviceId'")) {
             $json = $registry | ConvertTo-Json -Depth 10
-            [System.IO.File]::WriteAllText($RegistryPath, $json, [System.Text.Encoding]::UTF8)
+            [System.IO.File]::WriteAllText($RegistryPath, $json, [System.Text.UTF8Encoding]::new($false))  # no BOM: strict JSON parsers reject it
             Write-Verbose "Update-DriverRegistry: wrote '$DeviceId' to $RegistryPath (lastUpdated=$nowUtc)"
         }
 

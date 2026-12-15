@@ -526,7 +526,7 @@ async fn no_token_configured_means_no_authentication() {
 // allowing a non-loopback bind without a token, or treating a blank token as set.
 #[test]
 fn non_loopback_bind_without_a_token_is_refused() {
-    for host in ["0.0.0.0", "::", "192.168.1.20", "[2001:db8::1]", "fe80::1%3"] {
+    for host in ["0.0.0.0", "::", "192.0.2.1", "[2001:db8::1]", "fe80::1%3"] {
         for token in [None, Some(String::new()), Some("   ".to_string())] {
             let outcome = build_router(
                 state(),

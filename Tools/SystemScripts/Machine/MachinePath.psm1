@@ -197,7 +197,7 @@ function Test-MachinePathEntries {
             # once those entries were literal; dtm-p1gen7 and dtm-work, with literal machine PATHs, never lost theirs.
             $expanded = [Environment]::ExpandEnvironmentVariables($raw)
             if ($expanded.Length -lt $raw.Length) {
-                $findings.Add((New-MachinePathFinding Error 'PATH-SHRINK' $s.Name '' "Machine PATH expands from $($raw.Length) to $($expanded.Length) characters. Win32-OpenSSH up to 10.4.0.0p1 then drops the whole user PATH from every ssh session (PowerShell/Win32-OpenSSH#2474). Repair-MachinePath.ps1 -IncludeMachine writes system variables that expand shorter as literal paths; fix any other variable by hand."))
+                $findings.Add((New-MachinePathFinding Error 'PATH-SHRINK' $s.Name '' "Machine PATH expands from $($raw.Length) to $($expanded.Length) characters. Win32-OpenSSH up to 10.4.0.0p1 then drops the whole user PATH from every ssh session (PowerShell/Win32-OpenSSH#2474, fixed in PowerShell/openssh-portable#888 and #890). Repair-MachinePath.ps1 -IncludeMachine writes system variables that expand shorter as literal paths; fix any other variable by hand. The literal paths can stay after a fixed sshd ships: they cost nothing."))
             }
         }
         $hasVar = $false

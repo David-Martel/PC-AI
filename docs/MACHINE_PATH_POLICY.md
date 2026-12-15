@@ -86,6 +86,12 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
   PC-AI #611 misread this as a 2047-character user PATH limit; its `PATH-LEN-USER` error and dtm-super-nuc's cargo-bin
   machine addition are gone. Both scopes keep the `PATH-LEN` warning at `lengthWarn`. Once a Win32-OpenSSH release that
   contains #888 is installed, the literal entries remain harmless.
+
+  Installers and Windows updates can add `%SystemRoot%`-style entries again, so a single repair is not enough: the audit has
+  to run again later. **Nothing runs it on a schedule today.** On 2026-12-15 no scheduled task on dtm-p1gen9, dtm-p1gen7,
+  dtm-work or dtm-super-nuc ran `Test-MachinePath.ps1` or `Sync-MachineEnvironment.ps1` (which runs the audit), directly or
+  through `\Fleet\FleetHygiene` or `\PC-AI\ToolingHealth`. Until an existing scheduled health run calls it, run the audit
+  after installing software or a Windows feature update.
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

@@ -17,7 +17,7 @@
     Profiling mode: Flamegraph, Bench, Memory, or Summary.
 
 .PARAMETER Crate
-    Target crate package name (e.g. 'pcai-inference', 'pcai-media').
+    Target Cargo package name (e.g. 'pcai-inference', 'pcai_core_lib'); an unknown name exits 2.
     Omit to target the full workspace.
 
 .PARAMETER OutputDir
@@ -39,7 +39,7 @@
     .\Tools\Invoke-RustProfile.ps1 -Profile Flamegraph -Crate pcai-inference -Open
 
 .EXAMPLE
-    .\Tools\Invoke-RustProfile.ps1 -Profile Bench -Crate pcai-core-lib
+    .\Tools\Invoke-RustProfile.ps1 -Profile Bench -Crate pcai_core_lib
 
 .EXAMPLE
     .\Tools\Invoke-RustProfile.ps1 -Profile Memory -Crate pcai-media -Features cuda
@@ -67,18 +67,30 @@ Set-StrictMode -Version Latest
 
 $RepoRoot  = Split-Path -Parent $PSScriptRoot
 $Workspace = Join-Path $RepoRoot 'Native\pcai_core'
-$AbsOutput = Join-Path $RepoRoot $OutputDir
+# An absolute -OutputDir is used as given; Join-Path would nest it under the repo root.
+$AbsOutput = if ([System.IO.Path]::IsPathRooted($OutputDir)) { $OutputDir } else { Join-Path $RepoRoot $OutputDir }
 
-# Workspace package names derived from Cargo.toml members (underscore -> hyphen)
-$WorkspaceCrates = @(
-    'pcai-core-lib',
-    'pcai-perf-cli',
-    'pcai-ollama-rs',
-    'pcai-inference',
-    'pcai-media-model',
-    'pcai-media',
-    'pcai-media-server'
-)
+# Cargo package name -> member directory under Native\pcai_core. The package name is the
+# `name =` in the member's Cargo.toml (what `cargo -p` takes); it is not always the directory
+# name with underscores swapped for hyphens (pcai-perf lives in pcai_perf_cli). The
+# Tests/Unit/Invoke-RustProfile.Tests.ps1 contract test compares this map to the manifests.
+$WorkspaceCrates = @{
+    'pcai_core_lib'     = 'pcai_core_lib'
+    'pcai-perf'         = 'pcai_perf_cli'
+    'pcai-tb'           = 'pcai_tb_cli'
+    'pcai-ollama-rs'    = 'pcai_ollama_rs'
+    'pcai-inference'    = 'pcai_inference'
+    'pcai_http_guard'   = 'pcai_http_guard'
+    'pcai-media-model'  = 'pcai_media_model'
+    'pcai-media'        = 'pcai_media'
+    'pcai-media-server' = 'pcai_media_server'
+    'shared_mcp_header' = 'shared_mcp_header'
+}
+$WorkspaceCrateNames = @($WorkspaceCrates.Keys | Sort-Object)
+
+# Exit code of this script. Functions set it; the dispatch block exits with it after the
+# RUSTC_WRAPPER restore in its finally block has run.
+$script:ExitCode = 0
 
 function Get-Timestamp { [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss') }
 
@@ -133,13 +145,15 @@ function Invoke-Flamegraph {
             Write-Warning "cargo-flamegraph not found."
             Write-Host "Install with: cargo install flamegraph" -ForegroundColor Yellow
             Write-Host "Note: requires administrator on Windows for hardware perf counters."
+            $script:ExitCode = 1
             return
         }
     }
 
     if (-not $Crate) {
         Write-Warning "Flamegraph requires a specific -Crate target (not workspace-wide)."
-        Write-Host "Available crates: $($WorkspaceCrates -join ', ')" -ForegroundColor Yellow
+        Write-Host "Available crates: $($WorkspaceCrateNames -join ', ')" -ForegroundColor Yellow
+        $script:ExitCode = 2
         return
     }
 
@@ -160,19 +174,19 @@ function Invoke-Flamegraph {
     Write-Host "Output:  $svgPath"
     Write-Host "Note: run from an elevated terminal for full perf-counter access." -ForegroundColor Yellow
 
-    # Disable sccache to prevent port conflicts during perf instrumentation
+    # Disable sccache to prevent port conflicts during perf instrumentation (restored by the dispatch block)
     $env:RUSTC_WRAPPER = ''
 
     Push-Location $Workspace
     try {
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) {
-            Write-Error "cargo flamegraph exited with code $LASTEXITCODE"
+            Write-Error "cargo flamegraph exited with code $LASTEXITCODE" -ErrorAction Continue
+            $script:ExitCode = $LASTEXITCODE
             return
         }
     } finally {
         Pop-Location
-        Remove-Item env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
     }
 
     Write-Host "Flamegraph written: $svgPath" -ForegroundColor Green
@@ -192,13 +206,12 @@ function Invoke-Bench {
 
     # Detect whether criterion benches exist
     $benchPattern = if ($Crate) {
-        $memberDir = $Crate -replace '-', '_'
-        Join-Path $Workspace "$memberDir\benches\*.rs"
+        Join-Path $Workspace "$($WorkspaceCrates[$Crate])\benches\*.rs"
     } else {
         Join-Path $Workspace '*\benches\*.rs'
     }
 
-    $benchFiles = Get-ChildItem $benchPattern -ErrorAction SilentlyContinue
+    $benchFiles = @(Get-ChildItem $benchPattern -ErrorAction SilentlyContinue)
     $hasCriterion = $benchFiles.Count -gt 0
 
     New-OutputDir
@@ -220,11 +233,11 @@ function Invoke-Bench {
             $exitCode  = $LASTEXITCODE
         } finally {
             Pop-Location
-            Remove-Item env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
         }
 
         if ($exitCode -ne 0) {
-            Write-Error "cargo bench exited with code $exitCode"
+            Write-Error "cargo bench exited with code $exitCode" -ErrorAction Continue
+            $script:ExitCode = $exitCode
             return
         }
 
@@ -257,11 +270,13 @@ function Invoke-Bench {
             $exitCode = $LASTEXITCODE
         } finally {
             Pop-Location
-            Remove-Item env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
         }
 
         if ($exitCode -ne 0) {
-            Write-Warning "cargo test returned exit code $exitCode — results may be incomplete."
+            # A wall-time figure for a failed test run is not benchmark evidence; write no report.
+            Write-Error "cargo test returned exit code $exitCode; no timing report written." -ErrorAction Continue
+            $script:ExitCode = $exitCode
+            return
         }
 
         $benchmarks = @(@{
@@ -297,6 +312,7 @@ function Invoke-Memory {
 
     if (-not $Crate) {
         Write-Warning "-Crate is required for Memory profiling to identify the target process."
+        $script:ExitCode = 2
         return
     }
 
@@ -322,11 +338,11 @@ function Invoke-Memory {
         $exitCode    = $LASTEXITCODE
     } finally {
         Pop-Location
-        Remove-Item env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
     }
 
     if ($exitCode -ne 0) {
-        Write-Error "Build failed (exit $exitCode). Cannot measure memory."
+        Write-Error "Build failed (exit $exitCode). Cannot measure memory." -ErrorAction Continue
+        $script:ExitCode = $exitCode
         return
     }
 
@@ -379,7 +395,6 @@ function Invoke-Memory {
             $exitedCode = $proc.ExitCode
         } finally {
             Pop-Location
-            Remove-Item env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
             if (-not $proc.HasExited) { $proc.Kill() }
         }
     }
@@ -403,6 +418,13 @@ function Invoke-Memory {
     Write-Host "Memory report written: $jsonPath" -ForegroundColor Green
     Write-Host ("  Peak working set : {0,8} MB" -f $result.peak_ws_mb)
     Write-Host ("  Delta vs baseline: {0,8} MB" -f $result.delta_mb)
+
+    # The report above records binary_exit_code; also fail the run so a crashed or failing
+    # test binary is not mistaken for a clean memory measurement.
+    if ($exitedCode -ne 0) {
+        Write-Error "Profiled test binary exited with code $exitedCode." -ErrorAction Continue
+        $script:ExitCode = $exitedCode
+    }
 }
 
 function Invoke-Summary {
@@ -437,11 +459,11 @@ function Invoke-Summary {
 
     Write-Host ""
     Write-Host "Workspace Crates:" -ForegroundColor Yellow
-    foreach ($crate in $WorkspaceCrates) {
-        $memberDir   = $crate -replace '-', '_'
+    foreach ($crate in $WorkspaceCrateNames) {
+        $memberDir   = $WorkspaceCrates[$crate]
         $benchDir    = Join-Path $Workspace "$memberDir\benches"
         $benchCount  = if (Test-Path $benchDir) {
-            (Get-ChildItem "$benchDir\*.rs" -ErrorAction SilentlyContinue).Count
+            @(Get-ChildItem "$benchDir\*.rs" -ErrorAction SilentlyContinue).Count
         } else { 0 }
 
         $benchLabel = if ($benchCount -gt 0) { "$benchCount bench file(s)" } else { 'no benches' }
@@ -451,16 +473,34 @@ function Invoke-Summary {
     Write-Host ""
     Write-Host "Output directory: $AbsOutput"
     if (Test-Path $AbsOutput) {
-        $existing = Get-ChildItem $AbsOutput -File -ErrorAction SilentlyContinue
+        $existing = @(Get-ChildItem $AbsOutput -File -ErrorAction SilentlyContinue)
         Write-Host "  $($existing.Count) existing report file(s)"
     }
 }
 
 # --- Dispatch ---
 
-switch ($Profile) {
-    'Flamegraph' { Invoke-Flamegraph }
-    'Bench'      { Invoke-Bench }
-    'Memory'     { Invoke-Memory }
-    'Summary'    { Invoke-Summary }
+if ($Crate -and -not $WorkspaceCrates.ContainsKey($Crate)) {
+    Write-Error "Unknown crate '$Crate'. Use a Cargo package name: $($WorkspaceCrateNames -join ', ')" -ErrorAction Continue
+    exit 2
 }
+
+# Save RUSTC_WRAPPER (including "was unset") so a caller's sccache setting survives the
+# profiling modes, which blank it while cargo runs.
+$OriginalRustcWrapper = [System.Environment]::GetEnvironmentVariable('RUSTC_WRAPPER', 'Process')
+try {
+    switch ($Profile) {
+        'Flamegraph' { Invoke-Flamegraph }
+        'Bench'      { Invoke-Bench }
+        'Memory'     { Invoke-Memory }
+        'Summary'    { Invoke-Summary }
+    }
+} finally {
+    if ($null -eq $OriginalRustcWrapper) {
+        Remove-Item env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
+    } else {
+        $env:RUSTC_WRAPPER = $OriginalRustcWrapper
+    }
+}
+
+exit $script:ExitCode

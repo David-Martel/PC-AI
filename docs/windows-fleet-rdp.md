@@ -133,6 +133,13 @@ audit of its profile that day found nothing that exists only there:
 The planned removal unregisters both sync roots before the profile is deleted, so that
 no delete can reach either cloud.
 
+The OneDrive root is a Cloud Files API (cfapi) sync root, so the Microsoft unregister call
+applies to it. The Dropbox root did not: dtm-work's Dropbox used the older Dropbox Smart Sync
+format, served by Dropbox's own `dbx` file-system filter, so its placeholders are not cfapi
+placeholders and the unregister call refused that root. Retiring an account whose Dropbox
+uses that format needs the device unlinked on dropbox.com first, without deleting files,
+before its profile is deleted.
+
 Without `fleet-rdp`, break-glass Remote Desktop into dtm-work is:
 
 1. `david` with `mstsc /restrictedAdmin`, while dtm-work keeps its cached MSA verifier

@@ -154,6 +154,15 @@ pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -
   ref is read as the last fetch left it; this check fetches nothing of its own and copies nothing.
   Without a dtm-claude checkout, `~/.agents` or the ref, `agentsDocs.Reason` says `skipped: ...`
   and the severity is unaffected.
+- **Machine PATH (report only, Windows).** A full pass runs
+  [Test-MachinePath.ps1](../../../Tools/SystemScripts/Machine/Test-MachinePath.ps1) `-Format Json -NoHash`
+  from the PC-AI checkout in a child `pwsh` (about 3 s on dtm-p1gen9) and stores `machinePath`
+  (`Checked`, `Error`, `Warn`, the Error findings' `Code`, `Scope` and `Subject`). Any Error finding,
+  such as `PATH-SHRINK` (a machine PATH entry that expands shorter, which makes sshd drop the user
+  PATH), raises the severity to `warn` and the summary names the codes; warnings are only counted.
+  It repairs nothing: see [MACHINE_PATH_POLICY.md](../../../docs/MACHINE_PATH_POLICY.md). `-Quick`,
+  a non-Windows host, a missing checkout, a timeout or unreadable output set
+  `machinePath.Reason` to `skipped: ...` and leave the severity alone.
 
 `-Quick` checks only the profile chain and the shims and does not run `--help`; it took about
 1 s inside the script on dtm-p1gen9, where `gh`, `rclone` and `pwsh` each need 1.5-2 s just to

@@ -88,10 +88,13 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
   contains #888 is installed, the literal entries remain harmless.
 
   Installers and Windows updates can add `%SystemRoot%`-style entries again, so a single repair is not enough: the audit has
-  to run again later. **Nothing runs it on a schedule today.** On 2026-12-15 no scheduled task on dtm-p1gen9, dtm-p1gen7,
-  dtm-work or dtm-super-nuc ran `Test-MachinePath.ps1` or `Sync-MachineEnvironment.ps1` (which runs the audit), directly or
-  through `\Fleet\FleetHygiene` or `\PC-AI\ToolingHealth`. Until an existing scheduled health run calls it, run the audit
-  after installing software or a Windows feature update.
+  to run again later. The scheduled `\PC-AI\ToolingHealth` run, registered on dtm-p1gen9, dtm-p1gen7, dtm-work and
+  dtm-super-nuc (checked 2026-12-15), runs `Test-MachinePath.ps1 -Format Json -NoHash` from the PC-AI checkout on every
+  full pass (`-Quick` skips it); see `Get-PcaiMachinePathAudit` in
+  [Invoke-PcaiToolingHealth.ps1](../Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1). It only reports: an Error
+  finding such as `PATH-SHRINK` raises the run to `warn` and names the code in the bus summary, and warnings are counted
+  in `status.json` without changing the severity. The repair stays a manual `Repair-MachinePath.ps1 -IncludeMachine`.
+  Before this, no scheduled task on those hosts ran the audit, directly or through `\Fleet\FleetHygiene` (gen9 only).
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

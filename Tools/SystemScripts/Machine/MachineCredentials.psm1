@@ -443,6 +443,124 @@ function Test-MachineMsaCachedVerifier {
     } finally { $credential = $null; $control = $null; $wrong.Dispose() }
 }
 
+function Invoke-MachineRdpNlaProbe {
+    <#
+    The only CredSSP call site; tests mock it. Loads RdpNlaProbe.cs once (PowerShell 7: .NET NegotiateAuthentication)
+    and runs RDP negotiation, TLS and CredSSP up to the server's answer to NTLM AUTHENTICATE, then disconnects without
+    sending TSCredentials, so no session is created. Returns Accepted, Rejected, Refused, Unreachable or Error; never
+    throws for network or protocol failures.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ComputerName,
+        [Parameter(Mandatory)][pscredential]$Credential,
+        [switch]$RestrictedAdmin,
+        [int]$Port = 3389,
+        [int]$TimeoutSeconds = 15,
+        [string]$CertSha256
+    )
+    if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Test-MachineRdpNla needs PowerShell 7 (.NET NegotiateAuthentication).' }
+    if (-not ('PcaiMachine.RdpNla' -as [type])) {
+        Add-Type -Path (Join-Path $script:MachineToolRoot 'RdpNlaProbe.cs') -ErrorAction Stop
+    }
+    $domain = ''
+    $user = $Credential.UserName
+    if ($user -match '^(?<domain>[^\\]+)\\(?<user>.+)$') { $domain = $Matches.domain; $user = $Matches.user }
+    $r = [PcaiMachine.RdpNla]::Probe($ComputerName, $Port, $user, $domain, $Credential.Password, [bool]$RestrictedAdmin,
+        $TimeoutSeconds * 1000, $CertSha256)
+    [pscustomobject]@{
+        Outcome                  = $r.Outcome
+        Stage                    = $r.Stage
+        RestrictedAdminSupported = $r.RestrictedAdminSupported
+        CertSha256               = $r.CertSha256
+        ServerStatus             = if ($null -ne $r.ServerErrorCode) { [PcaiMachine.RdpNla]::StatusName($r.ServerErrorCode) } else { $null }
+        Detail                   = ConvertTo-MachineRdpSanitizedText $r.Detail
+    }
+}
+
+function Get-MachineRdpNlaVerdict {
+    # Pure: combines the wrong-password control and the real attempt into one verdict.
+    param([Parameter(Mandatory)]$Control, $Attempt)
+    if ($Control.Outcome -eq 'Unreachable' -or ($Attempt -and $Attempt.Outcome -eq 'Unreachable')) { return 'Unreachable' }
+    if ($Control.Outcome -eq 'Refused' -or ($Attempt -and $Attempt.Outcome -eq 'Refused')) { return 'Refused' }
+    if ($Control.Outcome -ne 'Rejected' -or -not $Attempt) { return 'Inconclusive' }
+    switch ($Attempt.Outcome) {
+        'Accepted' { return 'Accepted' }
+        'Rejected' { return 'Rejected' }
+        default { return 'Inconclusive' }
+    }
+}
+
+function Test-MachineRdpNla {
+    <#
+    .SYNOPSIS
+    Tests that a host's Remote Desktop NLA accepts a profile's credential, plain and with Restricted Admin, without
+    creating a session.
+    .DESCRIPTION
+    For each host it runs RDP negotiation, TLS and CredSSP (RdpNlaProbe.cs) once with a deliberately wrong password,
+    which must be rejected, then once per mode with the Bitwarden password. Each run stops after the server proves the
+    TLS key binding and never sends the credentials themselves, so the host logs only a network logon (no RCM 1149, no
+    session) and an existing session of the same user is left alone. FreeRDP +auth-only is not used: at 3.33.1 it runs
+    the connection sequence up to activation, which signs in and can take over that session.
+    The real attempts are pinned to the certificate the control saw unless -CertSha256 is given. Verdicts: Accepted,
+    Rejected, Refused (the host would not start NLA, or does not advertise Restricted Admin; no credential was sent),
+    Inconclusive (the control was not rejected or the attempt errored) and Unreachable. Each run adds one failed logon
+    (the control) to the host's Security log; see the lockout note in docs/windows-fleet-rdp.md. Needs PowerShell 7.
+    Plain acceptance proves NLA only: a passwordless MSA still fails Winlogon without Restricted Admin (result 1326).
+    .EXAMPLE
+    Test-MachineRdpNla -Profile dtm-work-msa
+    .EXAMPLE
+    Test-MachineRdpNla -Profile dtm-work-msa -Mode RestrictedAdmin -CertSha256 BFDC...
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory, Position = 0)][Alias('Machine')][string]$Profile,
+        # Hosts to test with this profile's account; defaults to the profile's host.
+        [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*$')][string[]]$ComputerName,
+        [ValidateSet('Plain', 'RestrictedAdmin')][string[]]$Mode = @('Plain', 'RestrictedAdmin'),
+        [ValidatePattern('^[0-9A-Fa-f:]{64,95}$')][string]$CertSha256,
+        [ValidateRange(1, 65535)][int]$Port = 3389,
+        [ValidateRange(1, 120)][int]$TimeoutSeconds = 15
+    )
+    $resolved = Resolve-MachineRdpProfile -Name $Profile
+    if (-not $ComputerName) {
+        if (-not $resolved.Host) { throw "Profile '$Profile' has no host; pass -ComputerName." }
+        $ComputerName = @($resolved.Host)
+    }
+    $Mode = @($Mode | Select-Object -Unique)
+    $credential = Get-MachineRdpCredential -Profile $Profile -AsCredential
+    $wrong = $credential.Password.Copy()
+    $wrong.AppendChar('x')
+    $wrong.MakeReadOnly()
+    $control = [pscredential]::new($credential.UserName, $wrong)
+    try {
+        foreach ($computer in $ComputerName) {
+            $common = @{ ComputerName = $computer; Port = $Port; TimeoutSeconds = $TimeoutSeconds }
+            $controlMode = if ($Mode -contains 'Plain') { 'Plain' } else { 'RestrictedAdmin' }
+            $controlResult = Invoke-MachineRdpNlaProbe @common -Credential $control -RestrictedAdmin:($controlMode -eq 'RestrictedAdmin') -CertSha256 $CertSha256
+            $pin = if ($CertSha256) { $CertSha256 } else { $controlResult.CertSha256 }
+            foreach ($m in $Mode) {
+                $attempt = $null
+                if ($controlResult.Outcome -eq 'Rejected') {
+                    $attempt = Invoke-MachineRdpNlaProbe @common -Credential $credential -RestrictedAdmin:($m -eq 'RestrictedAdmin') -CertSha256 $pin
+                }
+                $shown = if ($attempt) { $attempt } else { $controlResult }
+                [pscustomobject]@{
+                    ComputerName             = $computer
+                    Profile                  = $Profile
+                    Mode                     = $m
+                    Verdict                  = Get-MachineRdpNlaVerdict -Control $controlResult -Attempt $attempt
+                    NegativeControl          = $controlResult.Outcome
+                    Attempt                  = if ($attempt) { $attempt.Outcome } else { 'NotRun' }
+                    RestrictedAdminSupported = $shown.RestrictedAdminSupported
+                    CertSha256               = $shown.CertSha256
+                    ServerStatus             = $shown.ServerStatus
+                    Detail                   = $shown.Detail
+                }
+            }
+        }
+    } finally { $credential = $null; $control = $null; $wrong.Dispose() }
+}
+
 function Set-MachineRdpRestrictedAdmin {
     <#
     .SYNOPSIS
@@ -687,4 +805,4 @@ if (`$rec) { [void]`$records.Add(`$rec) } } }
 #endregion
 
 Export-ModuleMember -Function Get-MachineFirmwareCredential, Get-MachineOsCredential, Get-MachineRdpCredential,
-Test-MachineRdpReadiness, Test-MachineMsaCachedVerifier, Set-MachineRdpRestrictedAdmin, Get-MachineRdpLogonTrace, Sync-MachineBwVault
+Test-MachineRdpReadiness, Test-MachineMsaCachedVerifier, Test-MachineRdpNla, Set-MachineRdpRestrictedAdmin, Get-MachineRdpLogonTrace, Sync-MachineBwVault

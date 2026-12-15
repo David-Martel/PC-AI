@@ -965,9 +965,12 @@ Describe 'Tailnet egress gate' -Tag 'Unit' {
             param([string]$Name, $Status, [string]$TailnetSource)
             $log = Join-Path $TestDrive "gate-$Name"
             $null = New-Item -ItemType Directory -Path $log
+            # Wave A probes the gateway unbound and bound to each interface in parallel, so two threads can mark the
+            # same address-port at once. New-Item -Force opens the file exclusively and the loser threw IOException
+            # (hosted run 49480060864). A shared open-or-create leaves the same file and cannot collide.
             $connector = [scriptblock]::Create(@"
 param(`$Address, `$Port, `$SourceAddress)
-`$null = New-Item -ItemType File -Force -Path (Join-Path '$log' "`$Address-`$Port")
+[IO.File]::Open((Join-Path '$log' "`$Address-`$Port"), 'OpenOrCreate', 'Write', 'ReadWrite').Dispose()
 [pscustomobject]@{ Task = [Threading.Tasks.Task]::CompletedTask; Client = `$null }
 "@)
             $script:GateStatus = $Status

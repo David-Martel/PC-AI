@@ -156,6 +156,10 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = 'nmcli connection modify usb4 ipv4.routes="0.0.0.0/0 192.0.2.1"' }
         @{ Command = 'route add 0.0.0.0 mask 128.0.0.0 192.0.2.1' }
         @{ Command = 'route add 128.0.0.0 mask 128.0.0.0 192.0.2.1' }
+        # Verbs the route branch does not cover, so the program itself must be recognised; a value glued to a brace.
+        @{ Command = 'sudo ip route replace default dev usb4' }
+        @{ Command = '& netsh interface ipv6 set route ::/0 7' }
+        @{ Command = 'if ($x) {New-NetRoute -DestinationPrefix 0.0.0.0/0}' }
     ) {
         Get-PcaiForbiddenFabricCommand -Text $Command | Should -Be 'DefaultRoute'
     }
@@ -173,6 +177,7 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = "[Network]`nIPv6AcceptRA=no`nIPv6SendRA=no`nDHCP=no" }
         # Controls for the wrapped and re-spelled forms above: the same programs reading, or adding a non-default route.
         @{ Command = 'sudo ip -6 route show table all' }
+        @{ Command = '{ Get-NetRoute -DestinationPrefix 0.0.0.0/0 } else { New-NetRoute -DestinationPrefix 192.0.2.5/32 }' }
         @{ Command = 'sh -c "ip route show"' }
         @{ Command = 'route add 192.0.2.0 mask 255.255.255.0 192.0.2.1' }
         @{ Command = 'New-NetRoute -Dest:fd00:db8:1:d700::5/128 -InterfaceIndex 7' }

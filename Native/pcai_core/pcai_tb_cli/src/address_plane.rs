@@ -1145,7 +1145,8 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
 /// ```
 #[must_use]
 pub fn forbidden_fabric_command(text: &str) -> Option<Forbidden> {
-    text.split([';', '|', '\n', '\r'])
+    // Braces end a statement too: `if ($x) {New-NetRoute -DestinationPrefix 0.0.0.0/0}` must not glue `}` to a value.
+    text.split([';', '|', '\n', '\r', '{', '}'])
         .flat_map(|part| part.split("&&"))
         .find_map(statement_violation)
 }

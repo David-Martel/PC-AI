@@ -33,8 +33,9 @@ pcai-tb route-plan --input obs.json --policy policy.json --registry ~/.machine/t
 
 Both tools read the keys the same way: the top-level `ulaPrefix` first, then the legacy `ipam.ulaPrefix`, then the
 default, with a blank value counting as unset (`registry_ula_prefix` in Rust, `Get-PcaiOwnedUlaPrefix` in PowerShell).
-A prefix that is not three hextets inside `fd00::/8` is an error in both, and the address-plane check also refuses it
-(`invalid-ula-prefix`) rather than skipping the ULA checks. Host-name derivation is unchanged: `slot = hash16 % (2^(30-len) - 2) + 1`, and the
+A prefix that is not three hextets inside `fd00::/8` is an error in both (the command stops and names the key). The
+address-plane check itself also refuses one handed to it directly (`invalid-ula-prefix`) rather than skipping the ULA
+checks. Host-name derivation is unchanged: `slot = hash16 % (2^(30-len) - 2) + 1`, and the
 subnet is the pool base plus `slot * 4`. For the built-in `/20` that is `% 1022 + 1`, so existing links keep their
 addresses. A pool the code cannot use (for example a `/29`, or one with host bits) is an error, not a silent fallback to
 the built-in pool: a fallback on one host would renumber that host and not its peer. A pool outside the built-in range

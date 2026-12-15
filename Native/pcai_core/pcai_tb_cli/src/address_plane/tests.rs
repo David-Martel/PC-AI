@@ -692,6 +692,12 @@ fn wrapped_quoted_and_joined_spellings_are_refused_and_empty_arguments_survive()
         format!("nmcli connection modify usb4 ipv4.routes=\"{default_v4} 192.0.2.1\""),
         format!("route add 0.0.0.0 mask {half_mask} 192.0.2.1"),
         format!("route add {half_mask} mask {half_mask} 192.0.2.1"),
+        // Verbs the `route` branch does not cover, so the program must be recognised on its own: `ip ... replace` and
+        // `netsh ... set route` (the word `route` is also a program name, which alone would not catch these).
+        "sudo ip route replace default dev usb4".to_string(),
+        "& netsh interface ipv6 set route ::/0 7".to_string(),
+        // A value glued to a brace.
+        format!("if ($x) {{New-NetRoute -DestinationPrefix {default_v4}}}"),
     ] {
         assert_eq!(
             forbidden_fabric_command(&command),
@@ -745,6 +751,8 @@ fn wrapped_quoted_and_joined_spellings_are_refused_and_empty_arguments_survive()
     );
     for allowed in [
         "sudo ip -6 route show table all",
+        // Read-only on the default prefix beside a plain host route in the same script.
+        "{ Get-NetRoute -DestinationPrefix 0.0.0.0/0 } else { New-NetRoute -DestinationPrefix 192.0.2.5/32 }",
         "sh -c \"ip route show\"",
         "route add 192.0.2.0 mask 255.255.255.0 192.0.2.1",
         "New-NetRoute -Dest:fd00:db8:1:d700::5/128 -InterfaceIndex 7",

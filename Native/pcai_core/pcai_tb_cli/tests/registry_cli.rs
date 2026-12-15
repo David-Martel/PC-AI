@@ -851,6 +851,16 @@ fn cli_route_plan_refuses_overlap_and_reads_the_registry_planes() {
     assert_eq!(plan["address_plane"]["refused"], true);
     assert_eq!(plan["address_plane"]["findings"][0]["kind"], "tailscale-ula-overlap");
 
+    // A prefix outside fd00::/8 stops the command with an error that names the key; it is not planned around and no
+    // plan is printed (the overlap case above is the one that prints a plan with `refused: true`).
+    let invalid = run(&[("ulaPrefix", "2001:db8:1")]);
+    assert!(!invalid.status.success(), "an invalid ulaPrefix must exit nonzero");
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("ulaPrefix"),
+        "the error names the key: {}",
+        String::from_utf8_lossy(&invalid.stderr)
+    );
+
     let pooled = run(&[("ulaPrefix", "fd00:db8:1"), ("pairwiseIpv4Pool", "198.51.100.0/24")]);
     assert!(pooled.status.success(), "{}", String::from_utf8_lossy(&pooled.stderr));
     let plan: serde_json::Value = serde_json::from_slice(&pooled.stdout).unwrap();

@@ -852,9 +852,7 @@ pub fn is_protected_default_or_non_owned_route_in_pool(prefix: &str, ula_prefix:
             return false;
         }
     }
-    if norm.starts_with("10.254.253.") || norm.starts_with("192.168.") {
-        return true;
-    }
+    // Anything that is not an owned pool route above and not an IPv6 /128 is protected: the `let ... else` returns true.
     let Some(address) = norm.strip_suffix("/128").and_then(|address| address.parse().ok()) else {
         return true;
     };

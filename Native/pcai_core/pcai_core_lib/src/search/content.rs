@@ -466,6 +466,8 @@ fn execute_content_search(config: &ContentSearchConfig, collect_matches: bool) -
     let mut builder = WalkBuilder::new(&config.root_path);
     builder
         .hidden(false)
+        // Per-user `.ignore` files must not hide matches, like the git ignore sources below.
+        .ignore(false)
         .git_ignore(false)
         .git_global(false)
         .git_exclude(false);
@@ -811,5 +813,31 @@ mod tests {
         assert!(stats.status.is_success());
         assert_eq!(stats.total_matches, 3);
         assert_eq!(stats.files_matched, 2);
+    }
+
+    // Why: a per-user `.ignore` above the searched folder hid matching files from native content search.
+    #[test]
+    fn test_search_content_ignores_user_dot_ignore_files() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        fs::write(dir.path().join(".ignore"), "*.log\n").expect("failed to write parent .ignore");
+        let logs = dir.path().join("logs");
+        fs::create_dir_all(&logs).expect("failed to create logs dir");
+        fs::write(logs.join(".ignore"), "*.log\n").expect("failed to write local .ignore");
+        fs::write(logs.join("app.log"), "needle behind an ignore file").expect("failed to write app.log");
+
+        let config = ContentSearchConfig {
+            root_path: logs.clone(),
+            regex: Regex::new("needle").expect("valid regex"),
+            bytes_regex: BytesRegex::new("needle").expect("valid bytes regex"),
+            pattern_str: "needle".to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 0,
+            context_lines: 0,
+        };
+
+        let result = search_content_impl(&config);
+        assert_eq!(result.status, "Success");
+        assert_eq!(result.files_matched, 1);
     }
 }

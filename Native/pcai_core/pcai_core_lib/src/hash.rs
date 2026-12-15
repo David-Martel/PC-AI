@@ -63,7 +63,13 @@ pub fn find_duplicates(
     let mut size_map: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     let mut scanned = 0;
 
-    let walker = WalkBuilder::new(root).hidden(false).git_ignore(true).build();
+    // The repository's .gitignore applies; per-user `.ignore` files and git's global excludes file do not.
+    let walker = WalkBuilder::new(root)
+        .hidden(false)
+        .ignore(false)
+        .git_ignore(true)
+        .git_global(false)
+        .build();
 
     for entry in walker {
         scanned += 1;

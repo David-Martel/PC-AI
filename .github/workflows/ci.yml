@@ -289,10 +289,11 @@ jobs:
         run: Install-Module Pester -MinimumVersion 5.6.1 -MaximumVersion 5.99.99 -Force -Scope CurrentUser
       # Tests/Unit/PcaiAccelerationSearchContracts.Tests.ps1 runs Search-ContentFast and Search-LogsFast against
       # a real ripgrep. windows-latest ships none, so the whole file failed in BeforeAll (22 tests, run 49470631873).
+      # Pinned so a new ripgrep release cannot change search results unseen; 16.0.0 passed the contracts in run 49482663221.
       - name: Install ripgrep
         shell: pwsh
         run: |
-          choco install ripgrep -y --no-progress
+          choco install ripgrep --version 16.0.0 -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw "choco install ripgrep failed with exit code $LASTEXITCODE" }
           $rg = Get-Command rg -CommandType Application -ErrorAction Stop
           & $rg.Source --version

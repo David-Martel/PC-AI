@@ -211,7 +211,11 @@ function Search-WithRipgrep {
 
     # --no-config: ripgrep reads RIPGREP_CONFIG_PATH before these arguments, so a user's defaults (--smart-case,
     # --max-columns, --max-count) would change what this function returns. Its parameters alone decide the search.
-    $args = @('--no-config')
+    # Per-user ignore files must not hide results either. --no-ignore-dot drops ripgrep's .ignore/.rgignore files, wherever
+    # they sit (a ~/.rgignore with *.log hid every log under the user profile), and --no-ignore-global drops git's
+    # core.excludesFile. The repository's .gitignore files still apply, including one above Path when Path is inside the
+    # repository, so a search matches what git tracks.
+    $args = @('--no-config', '--no-ignore-dot', '--no-ignore-global')
 
     # Build glob patterns
     foreach ($inc in $Include) {

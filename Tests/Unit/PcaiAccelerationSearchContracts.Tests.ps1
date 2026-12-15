@@ -71,6 +71,31 @@ Describe 'Acceleration content and log search contracts' -Tag 'Unit', 'Accelerat
         @($content | Where-Object Line -ceq 'alpha a.b') | Should -HaveCount 1
         $logs | Should -HaveCount 4
     }
+    It 'is not blinded by per-user ripgrep ignore files, but keeps the repository''s .gitignore' {
+        # Why: ripgrep walks up from the search path and applies every .ignore/.rgignore/.gitignore it finds. A
+        # ~/.rgignore with *.log made Search-ContentFast and Search-LogsFast return nothing for every log under the
+        # user profile, on the owner's own host. Results must depend only on the searched tree and the parameters.
+        # Control: a repository's .gitignore still hides a file unless -NoIgnore is given, also when the search starts
+        # in a subdirectory below that .gitignore, so the flags did not simply switch all ignore handling off.
+        $outer = Join-Path $script:SearchFixture 'profile'
+        $logs = Join-Path $outer 'logs'
+        $null = New-Item -ItemType Directory -Path $logs
+        foreach ($name in '.rgignore', '.ignore') { [IO.File]::WriteAllText((Join-Path $outer $name), "*.log`n") }
+        [IO.File]::WriteAllText((Join-Path $logs '.rgignore'), "*.log`n")
+        [IO.File]::WriteAllText((Join-Path $logs 'app.log'), "needle-behind-ignore`n")
+        @(Search-ContentFast -Path $logs -LiteralPattern 'needle-behind-ignore') | Should -HaveCount 1
+        @(Search-LogsFast -Path $logs -Pattern 'needle-behind-ignore' -Include @()) | Should -HaveCount 1
+        $repo = Join-Path $script:SearchFixture 'repo'
+        $null = New-Item -ItemType Directory -Path (Join-Path $repo '.git')
+        [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "secret.log`n")
+        $sub = Join-Path $repo 'sub'
+        $null = New-Item -ItemType Directory -Path $sub
+        [IO.File]::WriteAllText((Join-Path $sub 'secret.log'), "needle-in-gitignored`n")
+        @(Search-ContentFast -Path $repo -LiteralPattern 'needle-in-gitignored') | Should -HaveCount 0
+        @(Search-ContentFast -Path $sub -LiteralPattern 'needle-in-gitignored') | Should -HaveCount 0
+        @(Search-LogsFast -Path $sub -Pattern 'needle-in-gitignored' -Include @()) | Should -HaveCount 0
+        @(Search-ContentFast -Path $sub -LiteralPattern 'needle-in-gitignored' -NoIgnore) | Should -HaveCount 1
+    }
     It 'treats an empty successful search as no matches' {
         @(Search-ContentFast -Path $script:SearchFixture -Pattern missing) | Should -HaveCount 0
     }

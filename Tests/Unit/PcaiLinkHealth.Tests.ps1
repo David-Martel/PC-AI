@@ -1050,13 +1050,16 @@ Describe 'Process exit code' -Tag 'Unit', 'Portable' {
         Get-PcaiLinkHealthExitCode -Severity $Severity -ExitZeroOnWarning:$Zero | Should -Be $Code
     }
     # Protects: the registrations actually pass the switch, so the contract above reaches Task Scheduler.
-    # Detects: an installer edit that drops the switch from either task, or adds it to the Apply-less user task only.
+    # Detects: an installer edit that drops the switch from any of LinkHealth, LinkHealthSystem, or ToolingHealth.
     # Needs: synthetic task XML. Breadcrumb: Install-PcaiLinkHealthTrigger.ps1::Get-PcaiTaskSpec.
-    It 'passes -ExitZeroOnWarning in the user and SYSTEM task arguments' {
-        $user = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth')
+    It 'passes -ExitZeroOnWarning in the LinkHealth, LinkHealthSystem and ToolingHealth task arguments' {
+        $user = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth', 'ToolingHealth')
         $system = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('LinkHealth') -SystemTask
-        foreach ($spec in $user, $system) {
-            ([xml]($spec[0].Xml -replace 'encoding="UTF-16"', '')).Task.Actions.Exec.Arguments | Should -Match '-ExitZeroOnWarning'
+        $fallback = Get-PcaiTaskSpec -BinDir $TestDrive -Pwsh 'C:\pwsh.exe' -UserId 'HOST\user' -Components @('ToolingHealth') -LogonType InteractiveToken
+        $allSpecs = @($user) + @($system) + @($fallback)
+        $allSpecs.Count | Should -Be 4
+        foreach ($spec in $allSpecs) {
+            ([xml]($spec.Xml -replace 'encoding="UTF-16"', '')).Task.Actions.Exec.Arguments | Should -Match '-ExitZeroOnWarning' -Because "$($spec.Name) must pass -ExitZeroOnWarning"
         }
     }
     # Protects: the script's final `exit` expression, which no other test runs (the script body is skipped when

@@ -103,7 +103,12 @@ The Windows event sources were checked against real USB4NET plug history on dtm-
 `Tcpip` 4201/4202 never appeared for these adapters and are not used. Event XPath cannot filter
 on a substring of the device instance ID, so PnP events for other devices also start the task.
 Three layers keep that cheap: a 15 s trigger delay, `IgnoreNew` for overlapping starts, and a
-20 s minimum interval inside the check (`-MinIntervalSeconds`). The interval is a trailing-edge
+20 s minimum interval inside the check (`-MinIntervalSeconds`). Because `IgnoreNew` skips an
+overlapping trigger with Task Scheduler Event 322 (`0x800710E0`, "Operator or administrator
+refused the request"), [`Test-ScheduledTaskHealth.ps1`](../../Tools/Test-ScheduledTaskHealth.ps1)
+treats `0x800710E0` as informational on Axis 1 only when the task's `MultipleInstances` policy
+is `IgnoreNew` (other policies and missing settings still fail, and Axis 2 staleness and Axis 3
+launcher checks still fail or stall the task independently). The interval is a trailing-edge
 debounce: a run that starts inside it waits out the rest and then observes, so a reconnect
 seconds after a disconnect is still checked rather than dropped. A boot trigger needs
 elevation, so the per-user task relies on logon; the owner's SYSTEM task adds boot.
@@ -167,11 +172,12 @@ the units as enabled.
    of the facts changes, posts one line to agent-bus (topic `status`, thread `machine-hygiene`,
    tags `repo:PC-AI` and `host:<name>`, sender `pcai-link-health-<host>`).
 
-Exit codes: 0 when the severity is ok, 2 when there is something to report, 1 on an error.
-The scheduled-task registrations (`LinkHealth`, `LinkHealthSystem`) pass `-ExitZeroOnWarning`, which maps warn to
+Exit codes: 0 when the severity is ok, 2 when there is something to report, 1 on an error
+(or `fail` severity in `Invoke-PcaiToolingHealth.ps1`).
+The scheduled-task registrations (`LinkHealth`, `LinkHealthSystem`, `ToolingHealth`) pass `-ExitZeroOnWarning`, which maps warn to
 0: Task Scheduler and fleet sweeps show a nonzero last result as a failed run, and a link that is not in sync
-(for example an expired plan awaiting regeneration) would otherwise read as `0x2` on every run while the real
-signal is already in `status.json` and on agent-bus. An error still exits 1, and so does the one warn that has no
+(for example an expired plan awaiting regeneration) or a persistent tooling/repository warning would otherwise read as `0x2` on every run while the real
+signal is already in `status.json` and on agent-bus. An error (or `fail` severity in `Invoke-PcaiToolingHealth.ps1`) still exits 1, and so does the one `LinkHealthSystem` warn that has no
 such signal: an elevated Apply run that rejects its status root (`untrustedRoot` is true in `-PassThru` output)
 persists nothing, so it keeps exit 2 even under `-ExitZeroOnWarning`. The systemd units keep the default and
 declare `SuccessExitStatus=2` instead. Re-run `Install-PcaiLinkHealthTrigger.ps1` to move an existing registration

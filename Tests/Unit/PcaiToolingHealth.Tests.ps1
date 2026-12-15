@@ -5,6 +5,7 @@
 BeforeAll {
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
     . (Join-Path $repoRoot 'Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1')
+    $script:RealToolingCommand = (Get-Item Function:\Invoke-PcaiToolingCommand).ScriptBlock
     function New-RepoState {
         param([string]$Branch = 'main', [int]$Tracked = 0, [int]$Ahead = 0, [int]$Behind = 0, [bool]$Busy = $false, [bool]$FetchOk = $true)
         [pscustomobject]@{
@@ -657,6 +658,7 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
         @{ Probe = '-v'; Case = 'failed-hidden-index' }
     ) {
         $c = New-BehindCheckout $Case
+        Mock Invoke-PcaiToolingCommand { & $script:RealToolingCommand @PesterBoundParameters }
         Mock Invoke-PcaiToolingCommand {
             [pscustomobject]@{ ExitCode = 128; Stdout = ''; Stderr = 'synthetic failure'; TimedOut = $false }
         } -ParameterFilter { $ArgumentList -contains $Probe }
@@ -672,6 +674,7 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
     It 'counts ahead and behind against the literal sampled commit pair' {
         $c = New-BehindCheckout 'sampled-revs'
         $pair = "$($c.State.Head)...$($c.State.Target)"
+        Mock Invoke-PcaiToolingCommand { & $script:RealToolingCommand @PesterBoundParameters }
         Mock Invoke-PcaiToolingCommand {
             [pscustomobject]@{ ExitCode = 0; Stdout = "0`t1"; Stderr = ''; TimedOut = $false }
         } -ParameterFilter { $ArgumentList -contains 'rev-list' }
@@ -711,6 +714,7 @@ Describe 'Fast-forward cannot advance a branch other than the sampled one' -Tag 
     It 'does not fetch when an enrolled path is inside another checkout' {
         $c = New-BehindCheckout 'wrong-root'
         $nested = (New-Item -ItemType Directory -Path (Join-Path $c.Work 'nested')).FullName
+        Mock Invoke-PcaiToolingCommand { & $script:RealToolingCommand @PesterBoundParameters }
         Mock Invoke-PcaiToolingCommand { throw 'fetch entered for an unverified checkout path' } -ParameterFilter { $ArgumentList -contains 'fetch' }
         $sample = Get-PcaiRepoState -Repo ([pscustomobject]@{ Path = $nested; Slug = 'x/y'; Name = 'y' })
         $sample.InspectOk | Should -BeFalse
@@ -1155,5 +1159,46 @@ Describe 'A checkout reached through a junction or symlink is one checkout' -Tag
         $found = Find-PcaiToolingRepo -Config (New-FindConfig -Roots @($root))
         $found.Count | Should -Be 1
         $found[0].Path | Should -Be (Join-Path $elsewhere 'checkout')
+    }
+}
+
+Describe 'Process exit code' -Tag 'Unit', 'Portable' {
+    # Protects: the exit-code contract. The command line keeps 0 ok / 2 warn / 1 fail; a scheduled task
+    #           passes -ExitZeroOnWarning so a repository, shim or profile warning does not report 0x2 as
+    #           a failed task run while the real signal is already in status.json and on agent-bus.
+    # Detects: a scheduled task reporting 0x2 on every run, a switch hiding ok/warn on the command line,
+    #          or -ExitZeroOnWarning hiding a genuine fail or unknown severity.
+    # Needs: PowerShell only. Breadcrumb: Invoke-PcaiToolingHealth.ps1::Get-PcaiToolingHealthExitCode.
+    It 'returns <Code> for severity <Severity> with ExitZeroOnWarning=<Zero>' -ForEach @(
+        @{ Severity = 'ok'; Zero = $false; Code = 0 }
+        @{ Severity = 'warn'; Zero = $false; Code = 2 }
+        @{ Severity = 'fail'; Zero = $false; Code = 1 }
+        @{ Severity = 'unknown'; Zero = $false; Code = 1 }
+        @{ Severity = 'ok'; Zero = $true; Code = 0 }
+        @{ Severity = 'warn'; Zero = $true; Code = 0 }
+        @{ Severity = 'fail'; Zero = $true; Code = 1 }
+        @{ Severity = 'unknown'; Zero = $true; Code = 1 }
+    ) {
+        Get-PcaiToolingHealthExitCode -Severity $Severity -ExitZeroOnWarning:$Zero | Should -Be $Code
+    }
+
+    # Protects: the script's final `exit` expression, which no other test runs (the script body is skipped
+    #           when the file is dot-sourced).
+    # Detects: the script bypassing Get-PcaiToolingHealthExitCode or miswiring -ExitZeroOnWarning.
+    # Needs: the script's AST; the exit expression is evaluated with a stand-in status object.
+    It 'evaluates the final exit expression to the contract for <Severity> with ExitZeroOnWarning=<Zero>' -ForEach @(
+        @{ Severity = 'ok'; Zero = $false; Code = 0 }
+        @{ Severity = 'warn'; Zero = $false; Code = 2 }
+        @{ Severity = 'warn'; Zero = $true; Code = 0 }
+        @{ Severity = 'fail'; Zero = $true; Code = 1 }
+        @{ Severity = 'other'; Zero = $true; Code = 1 }
+    ) {
+        $path = Join-Path $repoRoot 'Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+        $exits = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] -and $n.Pipeline -and $n.Pipeline.Extent.Text -match 'Get-PcaiToolingHealthExitCode' }, $true))
+        $exits.Count | Should -Be 1
+        $statusObject = [pscustomobject]@{ severity = $Severity }
+        $ExitZeroOnWarning = [switch]$Zero
+        & ([scriptblock]::Create($exits[0].Pipeline.Extent.Text)) | Should -Be $Code
     }
 }

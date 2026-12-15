@@ -20,7 +20,12 @@ param(
     [string]$ReportPath,
     [int]$EnableFailOnIssue,
     [int]$EnableDryRun,
-    [int]$ExpectedDormant
+    [int]$ExpectedDormant,
+    [string]$MultipleInstances,
+    [string]$LauncherStatusDir,
+    [string]$LauncherTaskId,
+    [int]$LastRunMinutesAgo = 1,
+    [string]$TriggerInterval
 )
 function Get-CimInstance {
     [CmdletBinding()]
@@ -33,16 +38,36 @@ function Get-ScheduledTask {
     param()
     if ($Mode -eq 'Empty') { return }
     if ($Mode -eq 'EnumerationThrow') { throw 'Fixture enumeration denied' }
-    [pscustomobject]@{
+    $action = if ($LauncherTaskId) {
+        [pscustomobject]@{
+            Execute = 'C:\Users\fixture\bin\dtm-task-run.exe'
+            Arguments = "--name $LauncherTaskId -- pwsh.exe -File C:\codedev\fixture\healthcheck.ps1"
+        }
+    }
+    else {
+        [pscustomobject]@{
+            Execute = 'pwsh.exe'
+            Arguments = '-File C:\codedev\fixture\healthcheck.ps1'
+        }
+    }
+    $triggers = if ($TriggerInterval) {
+        @([pscustomobject]@{
+            CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskTimeTrigger' }
+            Repetition = [pscustomobject]@{ Interval = $TriggerInterval }
+        })
+    }
+    else { @() }
+    $task = [ordered]@{
         TaskName = 'FixtureTask'
         TaskPath = '\'
         State = $TaskState
-        Actions = @([pscustomobject]@{
-            Execute = 'pwsh.exe'
-            Arguments = '-File C:\codedev\fixture\healthcheck.ps1'
-        })
-        Triggers = @()
+        Actions = @($action)
+        Triggers = $triggers
     }
+    if ($MultipleInstances) {
+        $task.Settings = [pscustomobject]@{ MultipleInstances = $MultipleInstances }
+    }
+    [pscustomobject]$task
 }
 function Get-ScheduledTaskInfo {
     [CmdletBinding()]
@@ -53,7 +78,7 @@ function Get-ScheduledTaskInfo {
         if ($Mode -eq 'Null') { return }
         [pscustomobject]@{
             NextRunTime = [datetime]::MinValue
-            LastRunTime = (Get-Date).AddMinutes(-1)
+            LastRunTime = (Get-Date).AddMinutes(-$LastRunMinutesAgo)
             LastTaskResult = $ResultCode
             NumberOfMissedRuns = 0
         }
@@ -65,6 +90,7 @@ $parameters = @{
     DryRun = [bool]$EnableDryRun
 }
 if ($ExpectedDormant) { $parameters.Expected = @('FixtureTask') }
+if ($LauncherStatusDir) { $parameters.StatusDir = @($LauncherStatusDir) }
 & $ToolPath @parameters
 exit $LASTEXITCODE
 '@ | Set-Content -LiteralPath $script:FixturePath -Encoding utf8
@@ -76,7 +102,12 @@ exit $LASTEXITCODE
                 [uint32]$ResultCode = 0,
                 [int]$EnableFailOnIssue = 1,
                 [switch]$DryRun,
-                [switch]$ExpectedDormant
+                [switch]$ExpectedDormant,
+                [string]$MultipleInstances = '',
+                [string]$LauncherStatusDir = '',
+                [string]$LauncherTaskId = '',
+                [int]$LastRunMinutesAgo = 1,
+                [string]$TriggerInterval = ''
             )
             $reportPath = Join-Path $TestDrive "$([guid]::NewGuid())/report.json"
             $startInfo = [Diagnostics.ProcessStartInfo]::new()
@@ -85,13 +116,20 @@ exit $LASTEXITCODE
             $startInfo.CreateNoWindow = $true
             $startInfo.RedirectStandardOutput = $true
             $startInfo.RedirectStandardError = $true
-            foreach ($argument in @(
-                    '-NoLogo', '-NoProfile', '-File', $script:FixturePath,
-                    '-ToolPath', $script:ToolPath, '-Mode', $Mode,
-                    '-TaskState', $TaskState, '-ResultCode', [string]$ResultCode,
-                    '-ReportPath', $reportPath, '-EnableFailOnIssue', [string]$EnableFailOnIssue,
-                    '-EnableDryRun', [string][int]$DryRun.IsPresent,
-                    '-ExpectedDormant', [string][int]$ExpectedDormant.IsPresent)) {
+            $fixtureArgs = @(
+                '-NoLogo', '-NoProfile', '-File', $script:FixturePath,
+                '-ToolPath', $script:ToolPath, '-Mode', $Mode,
+                '-TaskState', $TaskState, '-ResultCode', [string]$ResultCode,
+                '-ReportPath', $reportPath, '-EnableFailOnIssue', [string]$EnableFailOnIssue,
+                '-EnableDryRun', [string][int]$DryRun.IsPresent,
+                '-ExpectedDormant', [string][int]$ExpectedDormant.IsPresent
+            )
+            if ($MultipleInstances) { $fixtureArgs += @('-MultipleInstances', $MultipleInstances) }
+            if ($LauncherStatusDir) { $fixtureArgs += @('-LauncherStatusDir', $LauncherStatusDir) }
+            if ($LauncherTaskId) { $fixtureArgs += @('-LauncherTaskId', $LauncherTaskId) }
+            if ($LastRunMinutesAgo -ne 1) { $fixtureArgs += @('-LastRunMinutesAgo', [string]$LastRunMinutesAgo) }
+            if ($TriggerInterval) { $fixtureArgs += @('-TriggerInterval', $TriggerInterval) }
+            foreach ($argument in $fixtureArgs) {
                 $startInfo.ArgumentList.Add($argument)
             }
             $child = [Diagnostics.Process]::new()
@@ -221,6 +259,80 @@ exit $LASTEXITCODE
         $result.ReportExists | Should -BeFalse
         $result.ReportDirectoryExists | Should -BeFalse
         if ($ExpectedExit -eq 1) { $result.Output | Should -Match 'inspection unavailable' }
+    }
+
+    It 'treats 0x800710E0 as informational on Axis 1 when MultipleInstances is IgnoreNew' {
+        $result = Invoke-TaskHealthFixture -ResultCode 2147946720 -MultipleInstances 'IgnoreNew'
+        $result.ExitCode | Should -Be 0
+        $result.Report.Healthy | Should -Be 1
+        $result.Report.Failed | Should -Be 0
+        $row = @($result.Report.Tasks)[0]
+        $row.Status | Should -Be 'Healthy'
+        $row.LastResult | Should -Be 2147946720
+        $row.ResultText | Should -Match '0x800710E0'
+        $row.ResultText | Should -Match 'IgnoreNew'
+        $row.Reasons | Should -BeNullOrEmpty
+    }
+
+    It 'reports 0x800710E0 as Failed when MultipleInstances is <Label>' -ForEach @(
+        @{ Policy = 'Parallel'; Label = 'Parallel' }
+        @{ Policy = 'Queue'; Label = 'Queue' }
+        @{ Policy = 'StopExisting'; Label = 'StopExisting' }
+        @{ Policy = ''; Label = 'missing' }
+    ) {
+        $result = Invoke-TaskHealthFixture -ResultCode 2147946720 -MultipleInstances $Policy
+        $result.ExitCode | Should -Be 1
+        $result.Report.Failed | Should -Be 1
+        $row = @($result.Report.Tasks)[0]
+        $row.Status | Should -Be 'Failed'
+        $row.LastResult | Should -Be 2147946720
+        $row.ResultText | Should -Match '0x800710E0'
+        ($row.Reasons -join ' ') | Should -Match 'Last run 0x800710E0'
+    }
+
+    It 'still fails an IgnoreNew task when Axis 1 records a genuine nonzero exit code' {
+        $result = Invoke-TaskHealthFixture -ResultCode 1 -MultipleInstances 'IgnoreNew'
+        $result.ExitCode | Should -Be 1
+        $result.Report.Failed | Should -Be 1
+        $row = @($result.Report.Tasks)[0]
+        $row.Status | Should -Be 'Failed'
+        ($row.Reasons -join ' ') | Should -Match 'Last run 0x1'
+    }
+
+    It 'still fails an IgnoreNew 0x800710E0 task when Axis 3 launcher reports an error' {
+        $statusDir = Join-Path $TestDrive "launcher-status-$([guid]::NewGuid())"
+        $null = New-Item -ItemType Directory -Path $statusDir
+        $nowUtc = [DateTime]::UtcNow
+        @{
+            state       = 'completed'
+            startUtc    = $nowUtc.AddMinutes(-2).ToString('o')
+            endUtc      = $nowUtc.AddMinutes(-1).ToString('o')
+            exitCode    = 1
+            exitCodeHex = '0x1'
+            timedOut    = $false
+            logPath     = 'C:\temp\fixture-keepalive.log'
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $statusDir 'fixture-keepalive.json') -Encoding utf8
+
+        $result = Invoke-TaskHealthFixture -ResultCode 2147946720 -MultipleInstances 'IgnoreNew' `
+            -LauncherStatusDir $statusDir -LauncherTaskId 'fixture-keepalive'
+        $result.ExitCode | Should -Be 1
+        $result.Report.Failed | Should -Be 1
+        $row = @($result.Report.Tasks)[0]
+        $row.Status | Should -Be 'Failed'
+        $row.LauncherExit | Should -Be '0x1'
+        ($row.Reasons -join ' ') | Should -Match 'Launcher recorded exit 0x1'
+        ($row.Reasons -join ' ') | Should -Not -Match 'Last run 0x800710E0'
+    }
+
+    It 'still stalls an IgnoreNew 0x800710E0 task when Axis 2 staleness threshold is exceeded' {
+        $result = Invoke-TaskHealthFixture -ResultCode 2147946720 -MultipleInstances 'IgnoreNew' `
+            -TriggerInterval 'PT1H' -LastRunMinutesAgo 240
+        $result.ExitCode | Should -Be 1
+        $result.Report.Stalled | Should -Be 1
+        $row = @($result.Report.Tasks)[0]
+        $row.Status | Should -Be 'Stalled'
+        ($row.Reasons -join ' ') | Should -Match 'cadence'
+        ($row.Reasons -join ' ') | Should -Not -Match 'Last run 0x800710E0'
     }
 }
 

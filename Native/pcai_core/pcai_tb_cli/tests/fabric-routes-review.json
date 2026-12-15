@@ -15,11 +15,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -34,11 +34,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -53,11 +53,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -72,11 +72,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -91,11 +91,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -110,11 +110,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -129,11 +129,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -148,11 +148,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -167,11 +167,11 @@
       "source_files": [
         {
           "path": "src/fabric_routes/tests.rs",
-          "sha256": "131ac19720fdfbb55156c31fb82c9ddba1faaa47e17508001efc1f1527436dc0"
+          "sha256": "3e01f107e828530cc921de8e403101e5103e2426d3718c9c7d82116e55a4075d"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         }
       ]
     },
@@ -186,15 +186,15 @@
       "source_files": [
         {
           "path": "tests/fabric_routes_cli.rs",
-          "sha256": "f405a6b025f8ed2c53ec1f67177f90e8bb6c30d1d6fbbfadc3fb9b1d59ac7432"
+          "sha256": "64532e1c3a32f6806e50a5957426b05988db154e144d880c202e9dda4e6fe821"
         },
         {
           "path": "src/fabric_routes/cli.rs",
-          "sha256": "d2688fafbc249ae50ad095dd5d3d35a953d9fb37c4199fd39150e90142ae6d06"
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
@@ -213,19 +213,459 @@
       "source_files": [
         {
           "path": "tests/fabric_routes_cli.rs",
-          "sha256": "f405a6b025f8ed2c53ec1f67177f90e8bb6c30d1d6fbbfadc3fb9b1d59ac7432"
+          "sha256": "64532e1c3a32f6806e50a5957426b05988db154e144d880c202e9dda4e6fe821"
         },
         {
           "path": "src/fabric_routes/cli.rs",
-          "sha256": "d2688fafbc249ae50ad095dd5d3d35a953d9fb37c4199fd39150e90142ae6d06"
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
         },
         {
           "path": "src/fabric_routes/mod.rs",
-          "sha256": "76e68efddd3366c95532d80123dacef9305fd7d61a730f783322008f8b9fddb2"
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
         },
         {
           "path": "../../../Config/fleet-inventory.example.json",
           "sha256": "87d0b65800c627740bf1ee86f930ea0b7bf1356cc4109121b65e5097a936869b"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::discovery_on_each_host_finds_the_relay_over_an_undeclared_cable",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_cable_presenting_another_key_is_a_mismatch_and_is_not_selected",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::the_probe_plan_follows_location_cables_and_target",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_silent_host_is_down_within_the_timeout",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_declared_link_without_its_cable_is_down_without_a_dial",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::unmeasured_usb4_records_nothing_and_only_peer_links_declare_a_cable",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::each_lan_address_is_judged_on_its_own",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_route_ssh_override_sets_its_port_and_kinds",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::the_inventory_pinned_key_is_found_whatever_type_known_hosts_holds",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes_cli::discover_reads_host_keys_over_tcp_and_writes_a_file_routes_accepts",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/fabric_routes_cli.rs",
+          "sha256": "64532e1c3a32f6806e50a5957426b05988db154e144d880c202e9dda4e6fe821"
+        },
+        {
+          "path": "src/fabric_routes/cli.rs",
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "ebb65e1f3bfbe67bebf852a1033293bb6df4eb5b7923b8f41aac10aa5b2d91dd"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes_cli::discover_exit_codes_follow_the_contract",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "5a48d1c3fa0fa311302aa74ca4a3ffefc80a1c82",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/fabric_routes_cli.rs",
+          "sha256": "64532e1c3a32f6806e50a5957426b05988db154e144d880c202e9dda4e6fe821"
+        },
+        {
+          "path": "src/fabric_routes/cli.rs",
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/main.rs",
+          "sha256": "ebb65e1f3bfbe67bebf852a1033293bb6df4eb5b7923b8f41aac10aa5b2d91dd"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_pinned_p384_or_p521_key_is_offered_and_found",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::every_address_of_a_name_is_raced_and_the_pinned_key_wins",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_late_start_cannot_outlast_a_short_probe_budget",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::a_usb4_end_the_os_routes_elsewhere_is_down_without_a_dial",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a715e763a44e04c746459279c78168cc384e7f2",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::routes_to_one_address_on_different_ports_are_judged_on_their_own",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "b261597e14c8cc7b333a2ead7042af17758fac9e",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "de384d85cecefaee2a75f91e4ad4a3f4880ef58d5154565a5bdf1ad4776bab32"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::an_empty_but_read_usb4_list_records_declared_links_down",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "b261597e14c8cc7b333a2ead7042af17758fac9e",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "bce07b93f61c24b365f69b31ced2f353bcc2398b1d8d8f0d7e0b930f68664e9a"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "8c2760c9eedf1c807b02b89a224417cad6b8891207a0fe4fc2de1d5a6acf2ec0"
+        },
+        {
+          "path": "src/fabric_routes/cli.rs",
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::tests::an_observation_address_matches_whatever_its_spelling",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "fc0fafd28be3c9bf669ad1368374769ba5025372",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/tests.rs",
+          "sha256": "afab49aae3c8d4cf7de7dc5986135a29d94b5c18dbeb57ff77020148fd7c7076"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "78d10f9efcd1d33c0f0889f7552252b5a7568f13591183a960c57b15c04997b2"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::inventory_fingerprints_choose_the_offered_key_types_not_known_hosts",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "fc0fafd28be3c9bf669ad1368374769ba5025372",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "4662b27bbde2645599425be4542fc9e87ef7524beb28587748fba91757b5a2d6"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "958b91d8eb886aadb3d7934c4bc6e808dc671d6592fd90e23ecd961449ff39e8"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes_cli::discover_no_usb4_writes_no_usb4_entry_for_a_declared_link",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "fc0fafd28be3c9bf669ad1368374769ba5025372",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/fabric_routes_cli.rs",
+          "sha256": "445349916e01333fb0efc7c1ac4a8debf56f805ad673bc7045f03f1bfa7b105e"
+        },
+        {
+          "path": "src/fabric_routes/cli.rs",
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
         }
       ]
     }

@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use globset::{Glob, GlobMatcher};
+use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkState};
 use serde::{Deserialize, Serialize};
 
-use crate::search::walker::{run_walker, WalkerConfig};
+use crate::search::walker::{build_walker, WalkerConfig};
 
 use crate::path::parse_path_ffi;
 use crate::string::{bytes_to_buffer, json_to_buffer, PcaiByteBuffer, PcaiStringBuffer};
@@ -276,15 +277,161 @@ impl FileSearchConfig {
     }
 }
 
-/// Searches for files matching the pattern.
-fn find_files_impl(config: &FileSearchConfig) -> FileSearchResult {
-    let start = Instant::now();
+/// Atomically reserves a single result slot up to `max_results`.
+///
+/// Returns `true` when `max_results == 0` (unlimited) or when a slot was successfully
+/// claimed, and `false` once `max_results` slots have already been reserved.
+fn reserve_result_slot(reserved: &AtomicU64, max_results: u64) -> bool {
+    if max_results == 0 {
+        return true;
+    }
 
-    // Wrap shared state in Arc for thread-safe cloning
-    let files_matched = Arc::new(AtomicU64::new(0));
-    let total_size = Arc::new(AtomicU64::new(0));
-    let found_files = Arc::new(Mutex::new(Vec::new()));
-    let truncated = Arc::new(AtomicBool::new(false));
+    loop {
+        let current = reserved.load(Ordering::Relaxed);
+        if current >= max_results {
+            return false;
+        }
+
+        if reserved
+            .compare_exchange_weak(current, current + 1, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
+            return true;
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FileSearchWorkerConfig {
+    matcher: GlobMatcher,
+    max_results: u64,
+    collect_files: bool,
+}
+
+#[derive(Default)]
+struct FileSearchShared {
+    files_scanned: AtomicU64,
+    files_matched: AtomicU64,
+    total_size: AtomicU64,
+    reserved_slots: AtomicU64,
+    files: Mutex<Vec<FoundFile>>,
+    truncated: AtomicBool,
+}
+
+struct FileSearchVisitorBuilder {
+    shared: Arc<FileSearchShared>,
+    config: FileSearchWorkerConfig,
+}
+
+impl<'s> ParallelVisitorBuilder<'s> for FileSearchVisitorBuilder {
+    fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
+        Box::new(FileSearchVisitor {
+            shared: self.shared.clone(),
+            config: self.config.clone(),
+            local_files_scanned: 0,
+            local_files_matched: 0,
+            local_total_size: 0,
+            local_files: Vec::new(),
+        })
+    }
+}
+
+struct FileSearchVisitor {
+    shared: Arc<FileSearchShared>,
+    config: FileSearchWorkerConfig,
+    local_files_scanned: u64,
+    local_files_matched: u64,
+    local_total_size: u64,
+    local_files: Vec<FoundFile>,
+}
+
+impl Drop for FileSearchVisitor {
+    fn drop(&mut self) {
+        self.shared
+            .files_scanned
+            .fetch_add(self.local_files_scanned, Ordering::Relaxed);
+        self.shared
+            .files_matched
+            .fetch_add(self.local_files_matched, Ordering::Relaxed);
+        self.shared
+            .total_size
+            .fetch_add(self.local_total_size, Ordering::Relaxed);
+        if !self.local_files.is_empty() {
+            let mut shared_files = self.shared.files.lock().unwrap_or_else(|e| e.into_inner());
+            shared_files.append(&mut self.local_files);
+        }
+    }
+}
+
+impl ParallelVisitor for FileSearchVisitor {
+    fn visit(&mut self, result: Result<DirEntry, ignore::Error>) -> WalkState {
+        if self.config.collect_files && self.shared.truncated.load(Ordering::Relaxed) {
+            return WalkState::Quit;
+        }
+
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(_) => return WalkState::Continue,
+        };
+
+        self.local_files_scanned += 1;
+
+        let path = entry.path();
+        if !(self.config.matcher.is_match(path) || self.config.matcher.is_match(path.file_name().unwrap_or_default())) {
+            return WalkState::Continue;
+        }
+
+        if entry.file_type().is_some_and(|ft| !ft.is_file()) {
+            return WalkState::Continue;
+        }
+
+        let metadata = match entry.metadata() {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => return WalkState::Continue,
+        };
+
+        if self.config.collect_files && !reserve_result_slot(&self.shared.reserved_slots, self.config.max_results) {
+            self.shared.truncated.store(true, Ordering::Relaxed);
+            return WalkState::Quit;
+        }
+
+        let size = metadata.len();
+        self.local_files_matched += 1;
+        self.local_total_size += size;
+
+        if self.config.collect_files {
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let readonly = metadata.permissions().readonly();
+
+            self.local_files.push(FoundFile {
+                path: path.to_string_lossy().into_owned(),
+                size,
+                modified,
+                readonly,
+            });
+        }
+
+        WalkState::Continue
+    }
+}
+
+struct FileSearchExecution {
+    files_scanned: u64,
+    files_matched: u64,
+    total_size: u64,
+    files: Vec<FoundFile>,
+    truncated: bool,
+    elapsed_ms: u64,
+}
+
+fn execute_file_search(config: &FileSearchConfig, collect_files: bool) -> FileSearchExecution {
+    let start = Instant::now();
+    let shared = Arc::new(FileSearchShared::default());
 
     let walker_config = WalkerConfig {
         root_path: &config.root_path,
@@ -292,186 +439,184 @@ fn find_files_impl(config: &FileSearchConfig) -> FileSearchResult {
         exclude_patterns: vec![],
         git_ignore: false,
         hidden: false,
+        max_depth: None,
     };
 
-    // Clone Arcs for closure
-    let files_matched_clone = files_matched.clone();
-    let total_size_clone = total_size.clone();
-    let found_files_clone = found_files.clone();
-    let truncated_clone = truncated.clone();
+    let mut visitor_builder = FileSearchVisitorBuilder {
+        shared: shared.clone(),
+        config: FileSearchWorkerConfig {
+            matcher: config.matcher.clone(),
+            max_results: config.max_results,
+            collect_files,
+        },
+    };
+    build_walker(&walker_config)
+        .build_parallel()
+        .visit(&mut visitor_builder);
 
-    // Clone config fields for closure (must be 'static / owned)
-    let matcher = config.matcher.clone();
-    let max_results = config.max_results;
+    let mut files = std::mem::take(&mut *shared.files.lock().unwrap_or_else(|e| e.into_inner()));
+    if collect_files {
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
 
-    let stats = run_walker(walker_config, move |entry: &ignore::DirEntry| {
-        let path = entry.path();
-        if !(matcher.is_match(path) || matcher.is_match(path.file_name().unwrap_or_default())) {
-            return ignore::WalkState::Continue;
-        }
+    FileSearchExecution {
+        files_scanned: shared.files_scanned.load(Ordering::Relaxed),
+        files_matched: shared.files_matched.load(Ordering::Relaxed),
+        total_size: shared.total_size.load(Ordering::Relaxed),
+        files,
+        truncated: shared.truncated.load(Ordering::Relaxed),
+        elapsed_ms: start.elapsed().as_millis() as u64,
+    }
+}
 
-        if let Ok(metadata) = entry.metadata() {
-            if metadata.is_file() {
-                let current = files_matched_clone.fetch_add(1, Ordering::Relaxed);
-                if max_results > 0 && current >= max_results {
-                    truncated_clone.store(true, Ordering::Relaxed);
-                    return ignore::WalkState::Quit;
-                }
-
-                let size = metadata.len();
-                total_size_clone.fetch_add(size, Ordering::Relaxed);
-
-                let modified = metadata
-                    .modified()
-                    .ok()
-                    .and_then(|t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d: std::time::Duration| d.as_secs())
-                    .unwrap_or(0);
-                let readonly = metadata.permissions().readonly();
-
-                let file_info = FoundFile {
-                    path: path.to_string_lossy().into_owned(),
-                    size,
-                    modified,
-                    readonly,
-                };
-                found_files_clone
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(file_info);
-            }
-        }
-        ignore::WalkState::Continue
-    });
-
-    let elapsed = start.elapsed();
-    let mut files = std::mem::take(&mut *found_files.lock().unwrap_or_else(|e| e.into_inner()));
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+/// Searches for files matching the pattern.
+fn find_files_impl(config: &FileSearchConfig) -> FileSearchResult {
+    let execution = execute_file_search(config, true);
 
     FileSearchResult {
         status: "Success".to_string(),
         pattern: config.pattern.clone(),
-        files_scanned: stats.files_scanned.load(Ordering::Relaxed),
-        files_matched: files_matched.load(Ordering::Relaxed),
-        total_size: total_size.load(Ordering::Relaxed),
-        elapsed_ms: elapsed.as_millis() as u64,
-        files,
-        truncated: truncated.load(Ordering::Relaxed),
+        files_scanned: execution.files_scanned,
+        files_matched: execution.files_matched,
+        total_size: execution.total_size,
+        elapsed_ms: execution.elapsed_ms,
+        files: execution.files,
+        truncated: execution.truncated,
     }
 }
 
 /// Returns only statistics without the file list.
 fn find_files_stats_impl(config: &FileSearchConfig) -> FileSearchStats {
-    let start = Instant::now();
-
-    // Wrap shared state in Arc
-    let files_matched = Arc::new(AtomicU64::new(0));
-    let total_size = Arc::new(AtomicU64::new(0));
-
-    let walker_config = WalkerConfig {
-        root_path: &config.root_path,
-        include_patterns: vec![],
-        exclude_patterns: vec![],
-        git_ignore: false,
-        hidden: false,
-    };
-
-    // Clone Arcs for closure
-    let files_matched_clone = files_matched.clone();
-    let total_size_clone = total_size.clone();
-
-    // Clone config fields
-    let matcher = config.matcher.clone();
-
-    let stats = run_walker(walker_config, move |entry: &ignore::DirEntry| {
-        let path = entry.path();
-        if !(matcher.is_match(path) || matcher.is_match(path.file_name().unwrap_or_default())) {
-            return ignore::WalkState::Continue;
-        }
-
-        if let Ok(metadata) = entry.metadata() {
-            if metadata.is_file() {
-                files_matched_clone.fetch_add(1, Ordering::Relaxed);
-                total_size_clone.fetch_add(metadata.len(), Ordering::Relaxed);
-            }
-        }
-        ignore::WalkState::Continue
-    });
-
-    let elapsed = start.elapsed();
+    let execution = execute_file_search(config, false);
 
     FileSearchStats {
         status: PcaiStatus::Success,
-        files_scanned: stats.files_scanned.load(Ordering::Relaxed),
-        files_matched: files_matched.load(Ordering::Relaxed),
-        total_size: total_size.load(Ordering::Relaxed),
-        elapsed_ms: elapsed.as_millis() as u64,
+        files_scanned: execution.files_scanned,
+        files_matched: execution.files_matched,
+        total_size: execution.total_size,
+        elapsed_ms: execution.elapsed_ms,
     }
 }
 
-fn collect_directory_manifest_impl(config: &DirectoryManifestConfig) -> DirectoryManifestResult {
-    let start = Instant::now();
+#[derive(Clone)]
+struct DirectoryManifestWorkerConfig {
+    root_path: PathBuf,
+    max_depth: u32,
+    max_results: u64,
+    collect_entries: bool,
+}
 
-    let file_count = Arc::new(AtomicU64::new(0));
-    let directory_count = Arc::new(AtomicU64::new(0));
-    let total_size = Arc::new(AtomicU64::new(0));
-    let truncated = Arc::new(AtomicBool::new(false));
-    let entries = Arc::new(Mutex::new(Vec::new()));
+#[derive(Default)]
+struct DirectoryManifestShared {
+    entries_returned: AtomicU64,
+    file_count: AtomicU64,
+    directory_count: AtomicU64,
+    total_size: AtomicU64,
+    reserved_slots: AtomicU64,
+    entries: Mutex<Vec<DirectoryManifestEntry>>,
+    truncated: AtomicBool,
+}
 
-    let walker_config = WalkerConfig {
-        root_path: &config.root_path,
-        include_patterns: vec![],
-        exclude_patterns: vec![],
-        git_ignore: false,
-        hidden: false,
-    };
+struct DirectoryManifestVisitorBuilder {
+    shared: Arc<DirectoryManifestShared>,
+    config: DirectoryManifestWorkerConfig,
+}
 
-    let root_path = config.root_path.clone();
-    let max_depth = config.max_depth;
-    let max_results = config.max_results;
-    let file_count_clone = file_count.clone();
-    let directory_count_clone = directory_count.clone();
-    let total_size_clone = total_size.clone();
-    let truncated_clone = truncated.clone();
-    let entries_clone = entries.clone();
+impl<'s> ParallelVisitorBuilder<'s> for DirectoryManifestVisitorBuilder {
+    fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
+        Box::new(DirectoryManifestVisitor {
+            shared: self.shared.clone(),
+            config: self.config.clone(),
+            local_entries_returned: 0,
+            local_file_count: 0,
+            local_directory_count: 0,
+            local_total_size: 0,
+            local_entries: Vec::new(),
+        })
+    }
+}
 
-    run_walker(walker_config, move |entry: &ignore::DirEntry| {
+struct DirectoryManifestVisitor {
+    shared: Arc<DirectoryManifestShared>,
+    config: DirectoryManifestWorkerConfig,
+    local_entries_returned: u64,
+    local_file_count: u64,
+    local_directory_count: u64,
+    local_total_size: u64,
+    local_entries: Vec<DirectoryManifestEntry>,
+}
+
+impl Drop for DirectoryManifestVisitor {
+    fn drop(&mut self) {
+        self.shared
+            .entries_returned
+            .fetch_add(self.local_entries_returned, Ordering::Relaxed);
+        self.shared
+            .file_count
+            .fetch_add(self.local_file_count, Ordering::Relaxed);
+        self.shared
+            .directory_count
+            .fetch_add(self.local_directory_count, Ordering::Relaxed);
+        self.shared
+            .total_size
+            .fetch_add(self.local_total_size, Ordering::Relaxed);
+        if !self.local_entries.is_empty() {
+            let mut shared_entries = self.shared.entries.lock().unwrap_or_else(|e| e.into_inner());
+            shared_entries.append(&mut self.local_entries);
+        }
+    }
+}
+
+impl ParallelVisitor for DirectoryManifestVisitor {
+    fn visit(&mut self, result: Result<DirEntry, ignore::Error>) -> WalkState {
+        if self.shared.truncated.load(Ordering::Relaxed) {
+            return WalkState::Quit;
+        }
+
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(_) => return WalkState::Continue,
+        };
+
         let depth = entry.depth() as u32;
         if depth == 0 {
-            return ignore::WalkState::Continue;
+            return WalkState::Continue;
         }
-        if max_depth > 0 && depth > max_depth {
-            return ignore::WalkState::Continue;
+        if self.config.max_depth > 0 && depth > self.config.max_depth {
+            return WalkState::Continue;
         }
 
-        if let Ok(metadata) = entry.metadata() {
-            let is_dir = metadata.is_dir();
-            let current = {
-                let guard = entries_clone.lock().unwrap_or_else(|e| e.into_inner());
-                guard.len() as u64
-            };
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(_) => return WalkState::Continue,
+        };
 
-            if max_results > 0 && current >= max_results {
-                truncated_clone.store(true, Ordering::Relaxed);
-                return ignore::WalkState::Quit;
-            }
+        if !reserve_result_slot(&self.shared.reserved_slots, self.config.max_results) {
+            self.shared.truncated.store(true, Ordering::Relaxed);
+            return WalkState::Quit;
+        }
 
-            if is_dir {
-                directory_count_clone.fetch_add(1, Ordering::Relaxed);
-            } else if metadata.is_file() {
-                file_count_clone.fetch_add(1, Ordering::Relaxed);
-                total_size_clone.fetch_add(metadata.len(), Ordering::Relaxed);
-            }
+        let is_dir = metadata.is_dir();
+        let is_file = metadata.is_file();
+        let file_size = if is_file { metadata.len() } else { 0 };
 
-            let relative_path = entry
-                .path()
-                .strip_prefix(&root_path)
+        self.local_entries_returned += 1;
+        if is_dir {
+            self.local_directory_count += 1;
+        } else if is_file {
+            self.local_file_count += 1;
+            self.local_total_size += file_size;
+        }
+
+        if self.config.collect_entries {
+            let path = entry.path();
+            let relative_path = path
+                .strip_prefix(&self.config.root_path)
                 .ok()
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|| entry.path().to_string_lossy().replace('\\', "/"));
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"));
 
-            let extension = entry
-                .path()
+            let extension = path
                 .extension()
                 .and_then(|value| value.to_str())
                 .unwrap_or_default()
@@ -484,8 +629,8 @@ fn collect_directory_manifest_impl(config: &DirectoryManifestConfig) -> Director
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
 
-            let manifest_entry = DirectoryManifestEntry {
-                path: entry.path().to_string_lossy().into_owned(),
+            self.local_entries.push(DirectoryManifestEntry {
+                path: path.to_string_lossy().into_owned(),
                 relative_path,
                 entry_type: if is_dir {
                     "directory".to_string()
@@ -494,44 +639,29 @@ fn collect_directory_manifest_impl(config: &DirectoryManifestConfig) -> Director
                 },
                 extension,
                 depth,
-                size: if metadata.is_file() { metadata.len() } else { 0 },
+                size: file_size,
                 modified,
                 readonly: metadata.permissions().readonly(),
-            };
-
-            entries_clone
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(manifest_entry);
+            });
         }
 
-        ignore::WalkState::Continue
-    });
-
-    let elapsed = start.elapsed();
-    let mut manifest_entries = std::mem::take(&mut *entries.lock().unwrap_or_else(|e| e.into_inner()));
-    manifest_entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-
-    DirectoryManifestResult {
-        status: "Success".to_string(),
-        root_path: config.root_path.to_string_lossy().into_owned(),
-        max_depth: config.max_depth,
-        entries_returned: manifest_entries.len() as u64,
-        file_count: file_count.load(Ordering::Relaxed),
-        directory_count: directory_count.load(Ordering::Relaxed),
-        total_size: total_size.load(Ordering::Relaxed),
-        elapsed_ms: elapsed.as_millis() as u64,
-        entries: manifest_entries,
-        truncated: truncated.load(Ordering::Relaxed),
+        WalkState::Continue
     }
 }
 
-fn collect_directory_manifest_stats_impl(config: &DirectoryManifestConfig) -> DirectoryManifestStats {
+struct DirectoryManifestExecution {
+    entries_returned: u64,
+    file_count: u64,
+    directory_count: u64,
+    total_size: u64,
+    entries: Vec<DirectoryManifestEntry>,
+    truncated: bool,
+    elapsed_ms: u64,
+}
+
+fn execute_directory_manifest(config: &DirectoryManifestConfig, collect_entries: bool) -> DirectoryManifestExecution {
     let start = Instant::now();
-    let file_count = Arc::new(AtomicU64::new(0));
-    let directory_count = Arc::new(AtomicU64::new(0));
-    let total_size = Arc::new(AtomicU64::new(0));
-    let entries_returned = Arc::new(AtomicU64::new(0));
+    let shared = Arc::new(DirectoryManifestShared::default());
 
     let walker_config = WalkerConfig {
         root_path: &config.root_path,
@@ -539,49 +669,69 @@ fn collect_directory_manifest_stats_impl(config: &DirectoryManifestConfig) -> Di
         exclude_patterns: vec![],
         git_ignore: false,
         hidden: false,
+        max_depth: (config.max_depth > 0).then_some(config.max_depth as usize),
     };
 
-    let max_depth = config.max_depth;
-    let max_results = config.max_results;
-    let file_count_clone = file_count.clone();
-    let directory_count_clone = directory_count.clone();
-    let total_size_clone = total_size.clone();
-    let entries_returned_clone = entries_returned.clone();
+    let mut visitor_builder = DirectoryManifestVisitorBuilder {
+        shared: shared.clone(),
+        config: DirectoryManifestWorkerConfig {
+            root_path: config.root_path.clone(),
+            max_depth: config.max_depth,
+            max_results: config.max_results,
+            collect_entries,
+        },
+    };
+    build_walker(&walker_config)
+        .build_parallel()
+        .visit(&mut visitor_builder);
 
-    run_walker(walker_config, move |entry: &ignore::DirEntry| {
-        let depth = entry.depth() as u32;
-        if depth == 0 {
-            return ignore::WalkState::Continue;
-        }
-        if max_depth > 0 && depth > max_depth {
-            return ignore::WalkState::Continue;
-        }
+    let mut entries = std::mem::take(&mut *shared.entries.lock().unwrap_or_else(|e| e.into_inner()));
+    if collect_entries {
+        entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    }
 
-        let current = entries_returned_clone.load(Ordering::Relaxed);
-        if max_results > 0 && current >= max_results {
-            return ignore::WalkState::Quit;
-        }
+    DirectoryManifestExecution {
+        entries_returned: if collect_entries {
+            entries.len() as u64
+        } else {
+            shared.entries_returned.load(Ordering::Relaxed)
+        },
+        file_count: shared.file_count.load(Ordering::Relaxed),
+        directory_count: shared.directory_count.load(Ordering::Relaxed),
+        total_size: shared.total_size.load(Ordering::Relaxed),
+        entries,
+        truncated: shared.truncated.load(Ordering::Relaxed),
+        elapsed_ms: start.elapsed().as_millis() as u64,
+    }
+}
 
-        if let Ok(metadata) = entry.metadata() {
-            entries_returned_clone.fetch_add(1, Ordering::Relaxed);
-            if metadata.is_dir() {
-                directory_count_clone.fetch_add(1, Ordering::Relaxed);
-            } else if metadata.is_file() {
-                file_count_clone.fetch_add(1, Ordering::Relaxed);
-                total_size_clone.fetch_add(metadata.len(), Ordering::Relaxed);
-            }
-        }
+fn collect_directory_manifest_impl(config: &DirectoryManifestConfig) -> DirectoryManifestResult {
+    let execution = execute_directory_manifest(config, true);
 
-        ignore::WalkState::Continue
-    });
+    DirectoryManifestResult {
+        status: "Success".to_string(),
+        root_path: config.root_path.to_string_lossy().into_owned(),
+        max_depth: config.max_depth,
+        entries_returned: execution.entries_returned,
+        file_count: execution.file_count,
+        directory_count: execution.directory_count,
+        total_size: execution.total_size,
+        elapsed_ms: execution.elapsed_ms,
+        entries: execution.entries,
+        truncated: execution.truncated,
+    }
+}
+
+fn collect_directory_manifest_stats_impl(config: &DirectoryManifestConfig) -> DirectoryManifestStats {
+    let execution = execute_directory_manifest(config, false);
 
     DirectoryManifestStats {
         status: PcaiStatus::Success,
-        entries_returned: entries_returned.load(Ordering::Relaxed),
-        file_count: file_count.load(Ordering::Relaxed),
-        directory_count: directory_count.load(Ordering::Relaxed),
-        total_size: total_size.load(Ordering::Relaxed),
-        elapsed_ms: start.elapsed().as_millis() as u64,
+        entries_returned: execution.entries_returned,
+        file_count: execution.file_count,
+        directory_count: execution.directory_count,
+        total_size: execution.total_size,
+        elapsed_ms: execution.elapsed_ms,
     }
 }
 
@@ -645,6 +795,307 @@ pub fn collect_directory_manifest_stats_ffi(
     }
 }
 
-pub mod tests {
-    // Tests omitted
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn create_hierarchy_dir() -> TempDir {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        fs::write(dir.path().join("root_file.txt"), "0123456789").expect("write root_file.txt");
+
+        let dir_a = dir.path().join("dir_a");
+        fs::create_dir(&dir_a).expect("create dir_a");
+        fs::write(dir_a.join("level2.txt"), "01234567890123456789").expect("write level2.txt");
+
+        let dir_b = dir_a.join("dir_b");
+        fs::create_dir(&dir_b).expect("create dir_b");
+        fs::write(dir_b.join("level3.txt"), "012345678901234567890123456789").expect("write level3.txt");
+
+        let dir_c = dir_b.join("dir_c");
+        fs::create_dir(&dir_c).expect("create dir_c");
+        fs::write(dir_c.join("level4.txt"), "0123456789012345678901234567890123456789").expect("write level4.txt");
+
+        dir
+    }
+
+    fn create_wide_parallel_dir(subdirs: usize, files_per_subdir: usize) -> TempDir {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        for d in 0..subdirs {
+            let sub = dir.path().join(format!("sub_{d:02}"));
+            fs::create_dir(&sub).expect("create subdir");
+            for f in 0..files_per_subdir {
+                let payload = format!("dir={d:02} file={f:03} payload");
+                fs::write(sub.join(format!("file_{f:03}.txt")), payload).expect("write file");
+            }
+        }
+        dir
+    }
+
+    fn file_search_config(root: &std::path::Path, pattern: &str, max_results: u64) -> FileSearchConfig {
+        let glob = Glob::new(pattern).expect("valid glob");
+        FileSearchConfig {
+            root_path: root.to_path_buf(),
+            pattern: pattern.to_string(),
+            matcher: glob.compile_matcher(),
+            max_results,
+        }
+    }
+
+    #[test]
+    fn test_find_files_glob_matching_and_exact_stats() {
+        let dir = TempDir::new().expect("temp dir");
+        fs::write(dir.path().join("a.txt"), "hello").expect("write a.txt");
+        fs::write(dir.path().join("b.log"), "world!").expect("write b.log");
+        let sub = dir.path().join("nested");
+        fs::create_dir(&sub).expect("create nested");
+        fs::write(sub.join("c.txt"), "1234567").expect("write c.txt");
+        fs::write(sub.join("d.rs"), "fn main() {}").expect("write d.rs");
+
+        let cfg = file_search_config(dir.path(), "*.txt", 0);
+        let result = find_files_impl(&cfg);
+        assert_eq!(result.status, "Success");
+        assert!(!result.truncated);
+        assert_eq!(result.files.len(), 2);
+        assert_eq!(result.files_matched, 2);
+        assert_eq!(result.total_size, 5 + 7);
+        assert!(result.files.windows(2).all(|w| w[0].path <= w[1].path));
+
+        let stats = find_files_stats_impl(&cfg);
+        assert!(stats.status.is_success());
+        assert_eq!(stats.files_matched, 2);
+        assert_eq!(stats.total_size, 12);
+    }
+
+    #[test]
+    fn test_find_files_max_results_exact_no_overcount_under_parallel_traversal() {
+        let dir = create_wide_parallel_dir(16, 25);
+        let total_files = 16 * 25;
+
+        // Repeatedly stress parallel traversal with strict truncation limit.
+        for _ in 0..5 {
+            let cfg = file_search_config(dir.path(), "*.txt", 25);
+            let result = find_files_impl(&cfg);
+            assert_eq!(result.status, "Success");
+            assert!(result.truncated, "expected truncated=true when matching > max_results");
+            assert_eq!(result.files.len(), 25, "files.len() must equal max_results");
+            assert_eq!(
+                result.files_matched, 25,
+                "files_matched must not over-count past max_results when truncated"
+            );
+            let sum_sizes: u64 = result.files.iter().map(|f| f.size).sum();
+            assert_eq!(result.total_size, sum_sizes);
+        }
+
+        // Exact boundary: max_results == total matching files must not report truncated.
+        let exact_cfg = file_search_config(dir.path(), "*.txt", total_files as u64);
+        let exact_result = find_files_impl(&exact_cfg);
+        assert_eq!(exact_result.files.len(), total_files);
+        assert_eq!(exact_result.files_matched, total_files as u64);
+        assert!(!exact_result.truncated);
+    }
+
+    #[test]
+    fn test_collect_directory_manifest_max_results_exact_under_parallel_traversal() {
+        let dir = create_wide_parallel_dir(16, 25);
+        let total_entries = (16 + 16 * 25) as u64;
+
+        for _ in 0..5 {
+            let cfg = DirectoryManifestConfig {
+                root_path: dir.path().to_path_buf(),
+                max_depth: 0,
+                max_results: 30,
+            };
+            let result = collect_directory_manifest_impl(&cfg);
+            assert_eq!(result.status, "Success");
+            assert!(result.truncated, "expected truncated=true");
+            assert_eq!(result.entries.len(), 30, "entries.len() must never exceed max_results");
+            assert_eq!(result.entries_returned, 30);
+
+            let expected_files = result.entries.iter().filter(|e| e.entry_type == "file").count() as u64;
+            let expected_dirs = result.entries.iter().filter(|e| e.entry_type == "directory").count() as u64;
+            let expected_size: u64 = result.entries.iter().map(|e| e.size).sum();
+
+            assert_eq!(result.file_count, expected_files);
+            assert_eq!(result.directory_count, expected_dirs);
+            assert_eq!(result.file_count + result.directory_count, 30);
+            assert_eq!(result.total_size, expected_size);
+            assert!(result
+                .entries
+                .windows(2)
+                .all(|w| w[0].relative_path <= w[1].relative_path));
+
+            let stats = collect_directory_manifest_stats_impl(&cfg);
+            assert!(stats.status.is_success());
+            assert_eq!(
+                stats.entries_returned, 30,
+                "stats entries_returned must never exceed max_results"
+            );
+            assert_eq!(stats.file_count + stats.directory_count, 30);
+        }
+
+        // Exact boundary: max_results == total_entries must not report truncated.
+        let exact_cfg = DirectoryManifestConfig {
+            root_path: dir.path().to_path_buf(),
+            max_depth: 0,
+            max_results: total_entries,
+        };
+        let exact_result = collect_directory_manifest_impl(&exact_cfg);
+        assert_eq!(exact_result.entries_returned, total_entries);
+        assert!(!exact_result.truncated);
+    }
+
+    #[test]
+    fn test_collect_directory_manifest_max_depth_and_stats_parity() {
+        let dir = create_hierarchy_dir();
+
+        // max_depth = 1: only root_file.txt (10B) and dir_a/
+        let cfg1 = DirectoryManifestConfig {
+            root_path: dir.path().to_path_buf(),
+            max_depth: 1,
+            max_results: 0,
+        };
+        let res1 = collect_directory_manifest_impl(&cfg1);
+        assert_eq!(res1.status, "Success");
+        assert!(!res1.truncated);
+        assert_eq!(res1.entries_returned, 2);
+        assert_eq!(res1.file_count, 1);
+        assert_eq!(res1.directory_count, 1);
+        assert_eq!(res1.total_size, 10);
+        assert!(res1.entries.iter().all(|e| e.depth == 1));
+        let rels1: Vec<&str> = res1.entries.iter().map(|e| e.relative_path.as_str()).collect();
+        assert_eq!(rels1, vec!["dir_a", "root_file.txt"]);
+
+        let stats1 = collect_directory_manifest_stats_impl(&cfg1);
+        assert!(stats1.status.is_success());
+        assert_eq!(stats1.entries_returned, res1.entries_returned);
+        assert_eq!(stats1.file_count, res1.file_count);
+        assert_eq!(stats1.directory_count, res1.directory_count);
+        assert_eq!(stats1.total_size, res1.total_size);
+
+        // max_depth = 2: dir_a, dir_a/dir_b, dir_a/level2.txt (20B), root_file.txt (10B)
+        let cfg2 = DirectoryManifestConfig {
+            root_path: dir.path().to_path_buf(),
+            max_depth: 2,
+            max_results: 0,
+        };
+        let res2 = collect_directory_manifest_impl(&cfg2);
+        assert_eq!(res2.entries_returned, 4);
+        assert_eq!(res2.file_count, 2);
+        assert_eq!(res2.directory_count, 2);
+        assert_eq!(res2.total_size, 30);
+        assert!(res2.entries.iter().all(|e| e.depth <= 2));
+
+        let stats2 = collect_directory_manifest_stats_impl(&cfg2);
+        assert_eq!(stats2.entries_returned, res2.entries_returned);
+        assert_eq!(stats2.file_count, res2.file_count);
+        assert_eq!(stats2.directory_count, res2.directory_count);
+        assert_eq!(stats2.total_size, res2.total_size);
+
+        // max_depth = 0 (unlimited): all 7 entries (4 files = 100B, 3 dirs)
+        let cfg0 = DirectoryManifestConfig {
+            root_path: dir.path().to_path_buf(),
+            max_depth: 0,
+            max_results: 0,
+        };
+        let res0 = collect_directory_manifest_impl(&cfg0);
+        assert_eq!(res0.entries_returned, 7);
+        assert_eq!(res0.file_count, 4);
+        assert_eq!(res0.directory_count, 3);
+        assert_eq!(res0.total_size, 100);
+
+        let stats0 = collect_directory_manifest_stats_impl(&cfg0);
+        assert_eq!(stats0.entries_returned, res0.entries_returned);
+        assert_eq!(stats0.file_count, res0.file_count);
+        assert_eq!(stats0.directory_count, res0.directory_count);
+        assert_eq!(stats0.total_size, res0.total_size);
+    }
+
+    #[test]
+    fn test_empty_dir_and_ffi_error_handling() {
+        let empty = TempDir::new().expect("empty temp dir");
+
+        let file_res = find_files_impl(&file_search_config(empty.path(), "*", 0));
+        assert_eq!(file_res.status, "Success");
+        assert_eq!(file_res.files_matched, 0);
+        assert!(file_res.files.is_empty());
+        assert!(!file_res.truncated);
+
+        let manifest_cfg = DirectoryManifestConfig {
+            root_path: empty.path().to_path_buf(),
+            max_depth: 0,
+            max_results: 0,
+        };
+        let manifest_res = collect_directory_manifest_impl(&manifest_cfg);
+        assert_eq!(manifest_res.status, "Success");
+        assert_eq!(manifest_res.entries_returned, 0);
+        assert_eq!(manifest_res.file_count, 0);
+        assert_eq!(manifest_res.directory_count, 0);
+        assert_eq!(manifest_res.total_size, 0);
+        assert!(!manifest_res.truncated);
+
+        let manifest_stats = collect_directory_manifest_stats_impl(&manifest_cfg);
+        assert!(manifest_stats.status.is_success());
+        assert_eq!(manifest_stats.entries_returned, 0);
+
+        // Nonexistent path returns PathNotFound across FFI entrypoints.
+        let missing = empty.path().join("does_not_exist_pcai");
+        let missing_c = CString::new(missing.to_string_lossy().as_ref()).expect("cstring");
+        let pat_c = CString::new("*.txt").expect("cstring");
+
+        let buf = find_files_ffi(missing_c.as_ptr(), pat_c.as_ptr(), 0);
+        assert_eq!(buf.status, PcaiStatus::PathNotFound);
+
+        let fstats = find_files_stats_ffi(missing_c.as_ptr(), pat_c.as_ptr(), 0);
+        assert_eq!(fstats.status, PcaiStatus::PathNotFound);
+
+        let compact = find_files_compact_ffi(missing_c.as_ptr(), pat_c.as_ptr(), 0);
+        assert_eq!(compact.status, PcaiStatus::PathNotFound);
+
+        let mbuf = collect_directory_manifest_ffi(missing_c.as_ptr(), 0, 0);
+        assert_eq!(mbuf.status, PcaiStatus::PathNotFound);
+
+        let mstats = collect_directory_manifest_stats_ffi(missing_c.as_ptr(), 0, 0);
+        assert_eq!(mstats.status, PcaiStatus::PathNotFound);
+
+        // Null / empty / invalid pattern checks.
+        let valid_c = CString::new(empty.path().to_string_lossy().as_ref()).expect("cstring");
+        assert_eq!(
+            find_files_ffi(valid_c.as_ptr(), std::ptr::null(), 0).status,
+            PcaiStatus::NullPointer
+        );
+        let empty_pat = CString::new("").expect("cstring");
+        assert_eq!(
+            find_files_ffi(valid_c.as_ptr(), empty_pat.as_ptr(), 0).status,
+            PcaiStatus::InvalidArgument
+        );
+        let bad_glob = CString::new("[unterminated").expect("cstring");
+        assert_eq!(
+            find_files_ffi(valid_c.as_ptr(), bad_glob.as_ptr(), 0).status,
+            PcaiStatus::InvalidArgument
+        );
+    }
+
+    #[test]
+    fn test_find_files_compact_ffi_header_matches_truncated_result() {
+        let dir = create_wide_parallel_dir(4, 10);
+        let root_c = CString::new(dir.path().to_string_lossy().as_ref()).expect("cstring");
+        let pat_c = CString::new("*.txt").expect("cstring");
+
+        let mut buf = find_files_compact_ffi(root_c.as_ptr(), pat_c.as_ptr(), 12);
+        assert!(buf.is_valid());
+        assert!(buf.length >= std::mem::size_of::<FileSearchCompactHeader>());
+
+        // SAFETY: `buf.is_valid()` guarantees non-null `data` with at least `size_of::<FileSearchCompactHeader>()` bytes.
+        let header = unsafe { std::ptr::read_unaligned(buf.data as *const FileSearchCompactHeader) };
+        assert_eq!(header.status, PcaiStatus::Success);
+        assert_eq!(header.entry_count, 12);
+        assert_eq!(header.files_matched, 12);
+        assert_eq!(header.truncated, 1);
+
+        crate::string::pcai_free_byte_buffer(&mut buf);
+        assert!(buf.data.is_null());
+    }
 }

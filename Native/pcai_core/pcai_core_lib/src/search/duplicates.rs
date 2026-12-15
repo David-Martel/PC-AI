@@ -104,6 +104,7 @@ impl DuplicateConfig {
 
         // Parse include pattern
         let include_matcher = if !include_pattern.is_null() {
+            // SAFETY: `include_pattern` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
             let c_str = unsafe { CStr::from_ptr(include_pattern) };
             let pattern = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
             if !pattern.is_empty() {
@@ -118,6 +119,7 @@ impl DuplicateConfig {
 
         // Parse exclude pattern
         let exclude_matcher = if !exclude_pattern.is_null() {
+            // SAFETY: `exclude_pattern` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
             let c_str = unsafe { CStr::from_ptr(exclude_pattern) };
             let pattern = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
             if !pattern.is_empty() {

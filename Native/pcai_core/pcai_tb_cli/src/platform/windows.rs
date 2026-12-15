@@ -30,17 +30,21 @@ unsafe fn pwstr_to_string(ptr: *const u16) -> String {
         return String::new();
     }
     let mut len = 0usize;
-    while *ptr.add(len) != 0 {
+    // SAFETY: Caller guarantees `ptr` points to a valid NUL-terminated UTF-16 string.
+    while unsafe { *ptr.add(len) } != 0 {
         len += 1;
     }
-    String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
+    // SAFETY: `ptr` is non-null and valid for `len` initialized `u16` elements up to the NUL terminator.
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    String::from_utf16_lossy(slice)
 }
 
 unsafe fn pstr_to_string(ptr: *const u8) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    CStr::from_ptr(ptr.cast()).to_string_lossy().into_owned()
+    // SAFETY: Caller guarantees `ptr` points to a valid NUL-terminated C string.
+    unsafe { CStr::from_ptr(ptr.cast()) }.to_string_lossy().into_owned()
 }
 
 fn oper_status_to_string(status: i32) -> &'static str {
@@ -82,6 +86,8 @@ pub fn enumerate_usb4_pnp_devices() -> Result<Vec<Usb4DeviceInfo>> {
     super::windows_inventory::collect_present_usb4_devices(|present_only| {
         let filter_usb4: [u16; 5] = [b'U' as u16, b'S' as u16, b'B' as u16, b'4' as u16, 0];
         let flags = CM_GETIDLIST_FILTER_ENUMERATOR | if present_only { CM_GETIDLIST_FILTER_PRESENT } else { 0 };
+        // SAFETY: `filter_usb4` is a NUL-terminated UTF-16 string, `char_len` is a valid out-pointer,
+        // and `buf` is allocated with `char_len + 2` `u16` elements before calling `CM_Get_Device_ID_ListW`.
         unsafe {
             let mut char_len: u32 = 0;
             let cr_size = CM_Get_Device_ID_List_SizeW(&mut char_len, filter_usb4.as_ptr(), flags);
@@ -113,6 +119,7 @@ pub fn query_pnp_ancestry(instance_id: &str, max_depth: usize) -> Vec<String> {
     let mut ancestry = vec![trimmed.to_string()];
     let mut wide_id: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
     let mut dev_inst: u32 = 0;
+    // SAFETY: `dev_inst` is a valid out-pointer and `wide_id` is a NUL-terminated UTF-16 device instance ID.
     let locate_rc = unsafe { CM_Locate_DevNodeW(&mut dev_inst, wide_id.as_mut_ptr(), CM_LOCATE_DEVNODE_NORMAL) };
     if locate_rc != CR_SUCCESS {
         return ancestry;
@@ -121,11 +128,13 @@ pub fn query_pnp_ancestry(instance_id: &str, max_depth: usize) -> Vec<String> {
     let mut id_buf = vec![0u16; (MAX_DEVICE_ID_LEN as usize) + 1];
     while ancestry.len() < max_depth {
         let mut parent_inst: u32 = 0;
+        // SAFETY: `dev_inst` is a valid `DEVINST` handle and `parent_inst` is a valid out-pointer.
         let parent_rc = unsafe { CM_Get_Parent(&mut parent_inst, dev_inst, 0) };
         if parent_rc != CR_SUCCESS || parent_inst == 0 || parent_inst == dev_inst {
             break;
         }
         id_buf.fill(0);
+        // SAFETY: `parent_inst` is a valid `DEVINST` handle and `id_buf` holds `id_buf.len()` writable `u16` elements.
         let id_rc = unsafe { CM_Get_Device_IDW(parent_inst, id_buf.as_mut_ptr(), id_buf.len() as u32, 0) };
         if id_rc != CR_SUCCESS {
             break;
@@ -146,6 +155,8 @@ pub fn query_pnp_ancestry(instance_id: &str, max_depth: usize) -> Vec<String> {
 }
 
 pub fn query_interface_mtu_and_metric_checked(if_index: u32, family: u16) -> Option<(u32, u32)> {
+    // SAFETY: `MIB_IPINTERFACE_ROW` is a plain-old-data Win32 struct valid when zero-initialized,
+    // and `GetIpInterfaceEntry` reads/writes it via a valid `&mut` pointer.
     unsafe {
         let mut row: MIB_IPINTERFACE_ROW = std::mem::zeroed();
         row.Family = family;
@@ -161,6 +172,9 @@ pub fn query_interface_mtu_and_metric_checked(if_index: u32, family: u16) -> Opt
 
 fn collect_neighbors_by_if_index() -> HashMap<u32, Vec<NeighborCacheEntry>> {
     let mut map: HashMap<u32, Vec<NeighborCacheEntry>> = HashMap::new();
+    // SAFETY: `GetIpNetTable2` allocates a valid `MIB_IPNET_TABLE2` on `NO_ERROR` with `NumEntries`
+    // contiguous `MIB_IPNET_ROW2` elements; union address variants are read only after checking
+    // `si_family`, and `FreeMibTable` frees `table_ptr` once before returning.
     unsafe {
         let mut table_ptr: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
         let rc = GetIpNetTable2(AF_UNSPEC, &mut table_ptr);
@@ -225,6 +239,9 @@ pub fn collect_windows_snapshot(include_disconnected: bool) -> Result<PlatformTh
     let mut neighbor_map = collect_neighbors_by_if_index();
     let mut adapters = Vec::new();
 
+    // SAFETY: `GetAdaptersAddresses` writes a linked list of `IP_ADAPTER_ADDRESSES_LH` records into
+    // `buffer` (resized on `ERROR_BUFFER_OVERFLOW`). Every list/sockaddr pointer is null-checked before
+    // dereference, sockaddr casts match `sa_family`, and Windows populates NUL-terminated adapter strings.
     unsafe {
         let mut size: u32 = 32 * 1024;
         let mut buffer = vec![0u8; size as usize];

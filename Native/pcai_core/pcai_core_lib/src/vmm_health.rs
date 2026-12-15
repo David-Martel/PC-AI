@@ -116,6 +116,8 @@ pub fn check_vmm_health() -> VmmHealth {
             bridge_latency_ms: 0,
         };
 
+        // SAFETY: `socket` is called with valid AF_HYPERV constants and no pointer arguments;
+        // `closesocket` is invoked only when `s != INVALID_SOCKET`.
         unsafe {
             let s = socket(AF_HYPERV as i32, SOCK_STREAM, 0);
             if s != INVALID_SOCKET {

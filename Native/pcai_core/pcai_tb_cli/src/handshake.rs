@@ -128,6 +128,7 @@ fn resolve_scope_id(scope_str: &str) -> Option<u32> {
     #[cfg(unix)]
     {
         if let Ok(c_name) = std::ffi::CString::new(scope_str) {
+            // SAFETY: `c_name` is a valid NUL-terminated C string passed to `if_nametoindex`.
             let idx = unsafe { libc::if_nametoindex(c_name.as_ptr()) };
             if idx > 0 {
                 return Some(idx);

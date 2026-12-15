@@ -266,6 +266,7 @@ pub extern "C" fn pcai_search_logs(
     }
 
     // Convert C strings to Rust strings
+    // SAFETY: `root_path` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
     let root_path_str = unsafe {
         match CStr::from_ptr(root_path).to_str() {
             Ok(s) => s.to_string(),
@@ -273,6 +274,7 @@ pub extern "C" fn pcai_search_logs(
         }
     };
 
+    // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
     let pattern_str = unsafe {
         match CStr::from_ptr(pattern).to_str() {
             Ok(s) => s.to_string(),
@@ -283,6 +285,7 @@ pub extern "C" fn pcai_search_logs(
     let file_pattern_str = if file_pattern.is_null() {
         None
     } else {
+        // SAFETY: `file_pattern` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
         unsafe {
             match CStr::from_ptr(file_pattern).to_str() {
                 Ok(s) => Some(s.to_string()),
@@ -322,6 +325,7 @@ pub extern "C" fn pcai_search_logs_json(
     }
 
     // Convert C strings to Rust strings
+    // SAFETY: `root_path` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
     let root_path_str = unsafe {
         match CStr::from_ptr(root_path).to_str() {
             Ok(s) => s.to_string(),
@@ -332,6 +336,7 @@ pub extern "C" fn pcai_search_logs_json(
         }
     };
 
+    // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
     let pattern_str = unsafe {
         match CStr::from_ptr(pattern).to_str() {
             Ok(s) => s.to_string(),
@@ -345,6 +350,7 @@ pub extern "C" fn pcai_search_logs_json(
     let file_pattern_str = if file_pattern.is_null() {
         None
     } else {
+        // SAFETY: `file_pattern` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
         unsafe {
             match CStr::from_ptr(file_pattern).to_str() {
                 Ok(s) => Some(s.to_string()),

@@ -1787,6 +1787,7 @@ fn acquire_shared_custody_locks(dirs: &[&Path]) -> Result<Vec<fs::File>> {
             fs::File::open(&lock_path).with_context(|| format!("Failed to open lock '{}'", lock_path.display()))?;
         let deadline = Instant::now() + Duration::from_millis(2000);
         loop {
+            // SAFETY: `file` owns a valid open file descriptor for the duration of the `flock` call.
             let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
             if rc == 0 {
                 break;
@@ -2027,6 +2028,8 @@ pub fn run_bounded_command_with_deadline(
         {
             if let Ok(pgid) = i32::try_from(child_pid) {
                 if pgid > 0 {
+                    // SAFETY: `pgid` is a positive process group ID derived from the spawned child's PID
+                    // (which started its own process group); negating targets only that group.
                     unsafe {
                         let _ = libc::kill(-pgid, libc::SIGKILL);
                     }
@@ -2062,6 +2065,8 @@ pub fn run_bounded_command_with_deadline(
     {
         if let Ok(pgid) = i32::try_from(pid) {
             if pgid > 0 {
+                // SAFETY: `pgid` is a positive process group ID derived from the spawned child's PID;
+                // negating targets only that child's process group.
                 unsafe {
                     let _ = libc::kill(-pgid, libc::SIGKILL);
                 }

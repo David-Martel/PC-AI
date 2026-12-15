@@ -35,6 +35,7 @@ use std::os::raw::c_char;
 /// Input variables must be a JSON string: {"key": "value"}
 #[no_mangle]
 pub extern "C" fn pcai_assemble_prompt(template: *const c_char, json_vars: *const c_char) -> PcaiStringBuffer {
+    // SAFETY: `template` is checked non-null before `CStr::from_ptr`; FFI caller guarantees a valid NUL-terminated C string.
     let template = unsafe {
         if template.is_null() {
             return crate::string::error_buffer(crate::error::PcaiStatus::InvalidArgument);
@@ -42,6 +43,7 @@ pub extern "C" fn pcai_assemble_prompt(template: *const c_char, json_vars: *cons
         CStr::from_ptr(template).to_string_lossy()
     };
 
+    // SAFETY: `json_vars` is checked non-null before `CStr::from_ptr`; FFI caller guarantees a valid NUL-terminated C string.
     let json_vars = unsafe {
         if json_vars.is_null() {
             return crate::string::error_buffer(crate::error::PcaiStatus::InvalidArgument);

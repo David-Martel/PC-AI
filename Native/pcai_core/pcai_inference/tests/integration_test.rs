@@ -413,6 +413,7 @@ mod ffi_tests {
 
     #[test]
     fn test_ffi_init_null_backend() {
+        // SAFETY: `pcai_init` explicitly accepts null and returns `InvalidInput`.
         let result = unsafe { pcai_init(std::ptr::null()) };
         // InvalidInput error code = -3
         assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
@@ -420,6 +421,7 @@ mod ffi_tests {
         let err = pcai_last_error();
         assert!(!err.is_null());
 
+        // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
         assert!(err_str.to_str().unwrap().contains("Invalid"));
     }
@@ -427,6 +429,7 @@ mod ffi_tests {
     #[test]
     fn test_ffi_init_unknown_backend() {
         let backend = CString::new("unknown_backend").expect("CString should accept valid test input");
+        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_init(backend.as_ptr()) };
         // InvalidInput error code = -3
         assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
@@ -434,6 +437,7 @@ mod ffi_tests {
         let err = pcai_last_error();
         assert!(!err.is_null());
 
+        // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
         assert!(err_str.to_str().unwrap().contains("Unknown backend"));
     }
@@ -444,11 +448,13 @@ mod ffi_tests {
         pcai_shutdown(); // Clean state
 
         let backend = CString::new("llamacpp").expect("CString should accept valid test input");
+        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_init(backend.as_ptr()) };
 
         if result != 0 {
             let err = pcai_last_error();
             if !err.is_null() {
+                // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
                 let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
                 eprintln!("Init failed: {}", err_str.to_str().unwrap());
             }
@@ -464,6 +470,7 @@ mod ffi_tests {
         pcai_shutdown(); // Clean state
 
         let backend = CString::new("mistralrs").expect("CString should accept valid test input");
+        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_init(backend.as_ptr()) };
         assert_eq!(result, 0);
 
@@ -472,6 +479,7 @@ mod ffi_tests {
 
     #[test]
     fn test_ffi_load_model_null_path() {
+        // SAFETY: `pcai_load_model` explicitly accepts null and returns `InvalidInput`.
         let result = unsafe { pcai_load_model(std::ptr::null(), 0) };
         // InvalidInput error code = -3
         assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
@@ -485,6 +493,7 @@ mod ffi_tests {
         pcai_shutdown(); // Ensure no backend initialized
 
         let path = CString::new("/nonexistent/model.gguf").expect("CString should accept valid test input");
+        // SAFETY: `path` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_load_model(path.as_ptr(), 0) };
         // NotInitialized error code = -1
         assert_eq!(result, PcaiErrorCode::NotInitialized as i32);
@@ -492,18 +501,21 @@ mod ffi_tests {
         let err = pcai_last_error();
         assert!(!err.is_null());
 
+        // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
         assert!(err_str.to_str().unwrap().contains("not initialized"));
     }
 
     #[test]
     fn test_ffi_generate_null_prompt() {
+        // SAFETY: `pcai_generate` explicitly accepts null and returns null with `InvalidInput`.
         let result = unsafe { pcai_generate(std::ptr::null(), 10, 0.7) };
         assert!(result.is_null());
 
         let err = pcai_last_error();
         assert!(!err.is_null());
 
+        // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
         assert!(err_str.to_str().unwrap().contains("Invalid prompt"));
     }
@@ -513,12 +525,14 @@ mod ffi_tests {
         pcai_shutdown(); // Ensure no backend initialized
 
         let prompt = CString::new("Test prompt").expect("CString should accept valid test input");
+        // SAFETY: `prompt` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_generate(prompt.as_ptr(), 10, 0.7) };
         assert!(result.is_null());
 
         let err = pcai_last_error();
         assert!(!err.is_null());
 
+        // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
         assert!(err_str.to_str().unwrap().contains("not initialized"));
     }
@@ -530,17 +544,20 @@ mod ffi_tests {
 
         // Initialize backend
         let backend = CString::new("llamacpp").expect("CString should accept valid test input");
+        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
         let init_result = unsafe { pcai_init(backend.as_ptr()) };
         assert_eq!(init_result, 0);
 
         // Try to generate without loading model
         let prompt = CString::new("Test prompt").expect("CString should accept valid test input");
+        // SAFETY: `prompt` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_generate(prompt.as_ptr(), 10, 0.7) };
         assert!(result.is_null());
 
         let err = pcai_last_error();
         assert!(!err.is_null());
 
+        // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
         assert!(err_str.to_str().unwrap().contains("not loaded"));
 
@@ -550,6 +567,7 @@ mod ffi_tests {
     #[test]
     fn test_ffi_free_string_null() {
         // Should not crash
+        // SAFETY: `pcai_free_string` explicitly treats null as a no-op.
         unsafe { pcai_free_string(std::ptr::null_mut()) };
     }
 
@@ -578,17 +596,20 @@ mod ffi_tests {
 
         // Initialize
         let backend = CString::new("llamacpp").expect("CString should accept valid test input");
+        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
         assert_eq!(unsafe { pcai_init(backend.as_ptr()) }, 0);
 
         // Load model
         let model_path = common::require_test_model();
         let path = CString::new(model_path.to_str().expect("test model path must be valid UTF-8"))
             .expect("CString should accept valid test input");
+        // SAFETY: `path` is a live NUL-terminated `CString` for the duration of this call.
         let load_result = unsafe { pcai_load_model(path.as_ptr(), 0) };
 
         if load_result != 0 {
             let err = pcai_last_error();
             if !err.is_null() {
+                // SAFETY: `err` was checked non-null and points into thread-local error storage until the next FFI call.
                 let err_str = unsafe { std::ffi::CStr::from_ptr(err) };
                 eprintln!("Load failed: {}", err_str.to_str().unwrap());
             }
@@ -601,6 +622,7 @@ mod ffi_tests {
         let result_ptr = unsafe { pcai_generate(prompt.as_ptr(), 10, 0.1) };
         assert!(!result_ptr.is_null());
 
+        // SAFETY: `result_ptr` was asserted non-null and points to a NUL-terminated C string owned until freed below.
         let result_str = unsafe { std::ffi::CStr::from_ptr(result_ptr) };
         let text = result_str.to_str().expect("result should be valid UTF-8");
         assert!(!text.is_empty());

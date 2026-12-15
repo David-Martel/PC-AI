@@ -24,6 +24,8 @@ pub fn collect_process_telemetry() -> Vec<ProcessHistory> {
     let mut pids = [0u32; 2048]; // Increased buffer
     let mut bytes_returned = 0;
 
+    // SAFETY: `pids` is a 2048-element `u32` buffer sized by `size_of_val(&pids)`, `OpenProcess` handles are
+    // checked non-null before querying image/memory/IO/handle info into valid stack buffers and then closed.
     unsafe {
         if EnumProcesses(
             pids.as_mut_ptr(),

@@ -28,6 +28,8 @@ pub fn collect_disk_health() -> Vec<DiskHealthDetail> {
             Err(_) => continue,
         };
 
+        // SAFETY: `c_path` is a NUL-terminated device path, `smart_version` and `bytes_returned`
+        // are valid out-buffers for `DeviceIoControl`, and `CloseHandle` closes `h_device` before returning.
         unsafe {
             let h_device = CreateFileA(
                 c_path.as_ptr() as *const u8,

@@ -53,8 +53,11 @@ pub fn publish(directory: &Path, name: &str, bytes: &[u8], expected_uid: u32) ->
         // fstatat does not follow an existing record symlink; all paths remain relative
         // to the held directory even if its original pathname is moved concurrently.
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `fd` is an open directory descriptor owned by `dir`, `target` is NUL-terminated,
+        // and `stat` is a valid out-pointer for `libc::fstatat`.
         let status = unsafe { libc::fstatat(fd, target.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
         if status == 0 {
+            // SAFETY: `libc::fstatat` returned 0, guaranteeing `stat` was fully initialized by the OS.
             let stat = unsafe { stat.assume_init() };
             ensure!(
                 stat.st_mode & libc::S_IFMT == libc::S_IFREG,
@@ -82,6 +85,7 @@ pub fn publish(directory: &Path, name: &str, bytes: &[u8], expected_uid: u32) ->
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             file.write_all(bytes)?;
             file.sync_all()?;
+            // SAFETY: `fd` is an open directory descriptor owned by `dir`, and `stage`/`target` are NUL-terminated C strings.
             let renamed = unsafe { libc::renameat(fd, stage.as_ptr(), fd, target.as_ptr()) };
             if renamed != 0 {
                 return Err(std::io::Error::last_os_error()).context("Cannot publish status stage");
@@ -92,6 +96,7 @@ pub fn publish(directory: &Path, name: &str, bytes: &[u8], expected_uid: u32) ->
         })();
         // Once rename succeeds there is no stage to remove; never unlink target.
         if result.is_err() && !published {
+            // SAFETY: `fd` is an open directory descriptor owned by `dir`, and `stage` is a NUL-terminated C string.
             let _ = unsafe { libc::unlinkat(fd, stage.as_ptr(), 0) };
         }
         result
@@ -123,6 +128,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        // SAFETY: `libc::geteuid` is an always-safe POSIX query with no pointer arguments or preconditions.
         (dir, unsafe { libc::geteuid() })
     }
     #[cfg(target_os = "linux")]

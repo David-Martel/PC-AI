@@ -55,7 +55,10 @@ unsafe fn c_str_to_str<'a>(ptr: *const c_char) -> Result<&'a str, PcaiStatus> {
     if ptr.is_null() {
         return Err(PcaiStatus::NullPointer);
     }
-    CStr::from_ptr(ptr).to_str().map_err(|_| PcaiStatus::InvalidUtf8)
+    // SAFETY: Caller guarantees `ptr` is a valid, NUL-terminated C string living at least `'a`.
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .map_err(|_| PcaiStatus::InvalidUtf8)
 }
 
 fn create_backup(path: &Path) -> std::io::Result<()> {
@@ -131,7 +134,8 @@ pub extern "C" fn pcai_fs_version() -> u32 {
 ///
 /// The `path` must be a valid, null-terminated C string.
 pub unsafe extern "C" fn pcai_delete_fs_item(path: *const c_char, recursive: bool) -> PcaiStatus {
-    let path_str = match c_str_to_str(path) {
+    // SAFETY: FFI caller guarantees `path` is null or a valid, NUL-terminated C string for this call.
+    let path_str = match unsafe { c_str_to_str(path) } {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -151,15 +155,18 @@ pub unsafe extern "C" fn pcai_replace_in_file(
     is_regex: bool,
     backup: bool,
 ) -> PcaiStatus {
-    let file_path_str = match c_str_to_str(file_path) {
+    // SAFETY: FFI caller guarantees `file_path` is null or a valid, NUL-terminated C string for this call.
+    let file_path_str = match unsafe { c_str_to_str(file_path) } {
         Ok(s) => s,
         Err(e) => return e,
     };
-    let pattern_str = match c_str_to_str(pattern) {
+    // SAFETY: FFI caller guarantees `pattern` is null or a valid, NUL-terminated C string for this call.
+    let pattern_str = match unsafe { c_str_to_str(pattern) } {
         Ok(s) => s,
         Err(e) => return e,
     };
-    let replacement_str = match c_str_to_str(replacement) {
+    // SAFETY: FFI caller guarantees `replacement` is null or a valid, NUL-terminated C string for this call.
+    let replacement_str = match unsafe { c_str_to_str(replacement) } {
         Ok(s) => s,
         Err(e) => return e,
     };
@@ -191,7 +198,8 @@ pub unsafe extern "C" fn pcai_replace_in_files(
 ) -> PcaiStringBuffer {
     let start = Instant::now();
 
-    let root_str = match c_str_to_str(root_path) {
+    // SAFETY: FFI caller guarantees `root_path` is null or a valid, NUL-terminated C string for this call.
+    let root_str = match unsafe { c_str_to_str(root_path) } {
         Ok(s) => s,
         Err(_) => {
             let result = ReplaceResult::error("Invalid root path pointer".to_string());
@@ -199,7 +207,8 @@ pub unsafe extern "C" fn pcai_replace_in_files(
             return PcaiStringBuffer::from_string(&json);
         }
     };
-    let file_pat = match c_str_to_str(file_pattern) {
+    // SAFETY: FFI caller guarantees `file_pattern` is null or a valid, NUL-terminated C string for this call.
+    let file_pat = match unsafe { c_str_to_str(file_pattern) } {
         Ok(s) => s,
         Err(_) => {
             let result = ReplaceResult::error("Invalid file pattern pointer".to_string());
@@ -207,7 +216,8 @@ pub unsafe extern "C" fn pcai_replace_in_files(
             return PcaiStringBuffer::from_string(&json);
         }
     };
-    let content_pat = match c_str_to_str(content_pattern) {
+    // SAFETY: FFI caller guarantees `content_pattern` is null or a valid, NUL-terminated C string for this call.
+    let content_pat = match unsafe { c_str_to_str(content_pattern) } {
         Ok(s) => s,
         Err(_) => {
             let result = ReplaceResult::error("Invalid content pattern pointer".to_string());
@@ -215,7 +225,8 @@ pub unsafe extern "C" fn pcai_replace_in_files(
             return PcaiStringBuffer::from_string(&json);
         }
     };
-    let repl = match c_str_to_str(replacement) {
+    // SAFETY: FFI caller guarantees `replacement` is null or a valid, NUL-terminated C string for this call.
+    let repl = match unsafe { c_str_to_str(replacement) } {
         Ok(s) => s,
         Err(_) => {
             let result = ReplaceResult::error("Invalid replacement pointer".to_string());

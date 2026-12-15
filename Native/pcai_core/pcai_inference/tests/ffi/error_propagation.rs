@@ -20,6 +20,7 @@ fn test_unknown_backend_error() {
     pcai_shutdown();
 
     let backend = CString::new("unknown_backend_12345").expect("CString should accept valid test input");
+    // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
     let result = unsafe { pcai_init(backend.as_ptr()) };
 
     assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
@@ -27,6 +28,7 @@ fn test_unknown_backend_error() {
     let err_ptr = pcai_last_error();
     assert!(!err_ptr.is_null());
 
+    // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
     let err_str = unsafe { CStr::from_ptr(err_ptr) };
     let err_text = err_str.to_str().expect("Error should be valid UTF-8");
 
@@ -51,12 +53,14 @@ fn test_not_initialized_error() {
     #[cfg(feature = "ffi")]
     {
         use pcai_inference_lib::ffi::pcai_load_model;
+        // SAFETY: `path` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_load_model(path.as_ptr(), 0) };
         assert_eq!(result, PcaiErrorCode::NotInitialized as i32);
 
         let err_ptr = pcai_last_error();
         assert!(!err_ptr.is_null());
 
+        // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { CStr::from_ptr(err_ptr) };
         let err_text = err_str.to_str().expect("Error should be valid UTF-8");
 
@@ -101,6 +105,7 @@ mod llamacpp_error_tests {
         let err_ptr = pcai_last_error();
         assert!(!err_ptr.is_null());
 
+        // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { CStr::from_ptr(err_ptr) };
         let err_text = err_str.to_str().expect("Error should be valid UTF-8");
 
@@ -140,6 +145,7 @@ mod llamacpp_error_tests {
         let err_ptr = pcai_last_error();
         assert!(!err_ptr.is_null());
 
+        // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
         let err_str = unsafe { CStr::from_ptr(err_ptr) };
         let err_text = err_str.to_str().expect("Error should be valid UTF-8");
 
@@ -167,11 +173,13 @@ mod llamacpp_error_tests {
 
         for (backend_name, _description) in test_cases {
             let backend = CString::new(backend_name).expect("CString should accept valid test input");
+            // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
             let result = unsafe { pcai_init(backend.as_ptr()) };
 
             if result == -1 {
                 let err_ptr = pcai_last_error();
                 if !err_ptr.is_null() {
+                    // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
                     let err_str = unsafe { CStr::from_ptr(err_ptr) };
                     let err_text = err_str.to_str().expect("Error should be valid UTF-8");
 
@@ -196,6 +204,7 @@ fn test_success_clears_error() {
 
     // First, cause an error
     let invalid = CString::new("invalid").expect("CString should accept valid test input");
+    // SAFETY: `invalid` is a live NUL-terminated `CString` for the duration of this call.
     let _ = unsafe { pcai_init(invalid.as_ptr()) };
 
     // Verify error is set
@@ -208,6 +217,7 @@ fn test_success_clears_error() {
     #[cfg(feature = "llamacpp")]
     {
         let backend = CString::new("llamacpp").expect("CString should accept valid test input");
+        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_init(backend.as_ptr()) };
 
         if result == 0 {
@@ -226,6 +236,7 @@ fn test_version_string() {
     let version_ptr = pcai_version();
     assert!(!version_ptr.is_null());
 
+    // SAFETY: `version_ptr` was asserted non-null and points to a `'static` NUL-terminated version string.
     let version_str = unsafe { CStr::from_ptr(version_ptr) };
     let version = version_str.to_str().expect("Version should be valid UTF-8");
 
@@ -247,12 +258,14 @@ fn test_error_codes() {
     pcai_shutdown();
 
     // Test invalid input error
+    // SAFETY: `pcai_init` explicitly accepts null and returns `InvalidInput`.
     let result = unsafe { pcai_init(std::ptr::null()) };
     assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
     assert_eq!(pcai_last_error_code(), PcaiErrorCode::InvalidInput as i32);
 
     // Test unknown backend error (also InvalidInput)
     let unknown = CString::new("unknown_backend").expect("CString should accept valid test input");
+    // SAFETY: `unknown` is a live NUL-terminated `CString` for the duration of this call.
     let result = unsafe { pcai_init(unknown.as_ptr()) };
     assert_eq!(result, PcaiErrorCode::InvalidInput as i32);
     assert_eq!(pcai_last_error_code(), PcaiErrorCode::InvalidInput as i32);
@@ -271,6 +284,7 @@ mod error_code_tests {
         pcai_shutdown();
 
         let path = CString::new("/test/model.gguf").expect("CString should accept valid test input");
+        // SAFETY: `path` is a live NUL-terminated `CString` for the duration of this call.
         let result = unsafe { pcai_load_model(path.as_ptr(), 0) };
 
         assert_eq!(result, PcaiErrorCode::NotInitialized as i32);
@@ -342,12 +356,14 @@ fn test_prompt_too_large() {
     let large_prompt = "x".repeat(101 * 1024);
     let prompt_cstr = CString::new(large_prompt).expect("CString should accept valid test input");
 
+    // SAFETY: `prompt_cstr` is a live NUL-terminated `CString` for the duration of this call.
     let result = unsafe { pcai_generate(prompt_cstr.as_ptr(), 10, 0.7) };
     assert!(result.is_null());
 
     let err_ptr = pcai_last_error();
     assert!(!err_ptr.is_null());
 
+    // SAFETY: `err_ptr` was checked non-null and points into thread-local error storage until the next FFI call.
     let err_str = unsafe { CStr::from_ptr(err_ptr) };
     let err_text = err_str.to_str().expect("Error should be valid UTF-8");
 

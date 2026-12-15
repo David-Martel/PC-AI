@@ -34,6 +34,20 @@ Describe 'Resolve-MachinePathEntry' {
         $pol = Read-MachinePathPolicy -Path (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json') -Context $ctx
         $pol.ForbiddenEntries | Should -Not -Contain 'C:\Users\tester\.cargo\bin'
     }
+    It 'reads the policy and builds the context when CARGO_HOME is on a drive that is not mounted' {
+        # Why: CARGO_HOME lives on T: on the fleet, but a host can run this audit with that drive absent (an unmounted
+        # VHD, a hosted CI runner). Join-Path validates the drive and threw DriveNotFound, so the whole policy failed to
+        # load. The letter is picked at run time so the test means the same thing on every host.
+        $mounted = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Name.ToUpperInvariant() })
+        $free = [char[]]('QRSUVWXYZ'.ToCharArray()) | Where-Object { $mounted -notcontains [string]$_ } | Select-Object -First 1
+        if (-not $free) { Set-ItResult -Skipped -Because 'every candidate drive letter is mounted on this host'; return }
+        $cargo = "${free}:\Cargo"
+        $ctx = Get-MachinePathContext -UserHome 'C:\Users\tester' -CargoHome $cargo
+        $ctx.CargoHome | Should -Be $cargo
+        $pol = Read-MachinePathPolicy -Path (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json') -Context $ctx
+        $pol.ForbiddenEntries | Should -Not -Contain "$cargo\bin"
+        Resolve-MachinePathEntry -Entry "$cargo\bin" -Context $ctx | Should -Be "$cargo\bin"
+    }
     It 'strips quotes and a trailing backslash but keeps a drive root' {
         Resolve-MachinePathEntry -Entry '"C:\Tools\"' -Context $script:Ctx | Should -Be 'C:\Tools'
         Resolve-MachinePathEntry -Entry 'C:\' -Context $script:Ctx | Should -Be 'C:\'

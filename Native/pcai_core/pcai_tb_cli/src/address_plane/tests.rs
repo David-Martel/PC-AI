@@ -17,6 +17,8 @@ fn doc_config() -> AddressPlaneConfig {
     AddressPlaneConfig {
         ula_prefix: "fd00:db8:1".into(),
         pool: PairwisePool::parse("198.51.100.0/24").unwrap(),
+        // fd00:db8:1 is in the scrub-label space, which the guard refuses on a live adapter; these tests do not apply.
+        allow_label_prefix: true,
     }
 }
 
@@ -27,6 +29,7 @@ fn route(prefix: &str, interface: &str, index: u32, protocol: &str) -> LiveRoute
         interface_index: Some(index),
         metric: Some(5),
         protocol: protocol.into(),
+        table: None,
     }
 }
 
@@ -133,7 +136,7 @@ fn tailscale_overlap_is_refused() {
         crate::identity::validate_ula_prefix(&ula.ula_prefix).is_ok(),
         "a registry may name it"
     );
-    let report = evaluate(&ula, 7, None, None);
+    let report = evaluate(&ula, 4, None, None);
     assert!(report.refused);
     assert_eq!(kinds(&report.findings), [FindingKind::TailscaleUlaOverlap]);
 
@@ -141,24 +144,29 @@ fn tailscale_overlap_is_refused() {
         pool: PairwisePool::parse(&v4(100, 100, 0, 0, 24)).unwrap(),
         ..doc_config()
     };
-    let report = evaluate(&cgnat, 7, None, None);
+    let report = evaluate(&cgnat, 4, None, None);
     assert!(report.refused);
     assert_eq!(kinds(&report.findings), [FindingKind::TailscaleCgnatOverlap]);
 
     // Positive control: the documentation configuration passes clean.
-    let clean = evaluate(&doc_config(), 7, None, None);
+    let clean = evaluate(&doc_config(), 4, None, None);
     assert!(!clean.refused && clean.findings.is_empty());
 }
 
-// Protects: the planned metric must not tie with Tailscale silently. Detects: the default metric 5 (equal to the
-// Tailscale interface metric) without a finding, a finding for other metrics, and a live Tailscale interface at a
-// different metric being ignored. Needs nothing. Breadcrumb: check_interface_metric.
+// Protects: the fabric's metric must be strictly lower (preferred) than Tailscale's (G4). Detects: the default metric 5
+// (equal to Tailscale's) without a finding, a HIGHER metric passing (the fabric would lose ties), a lower one being
+// flagged, and a live Tailscale interface being ignored in favour of the default. Needs nothing. Breadcrumb:
+// check_interface_metric.
 #[test]
-fn metric_tie_with_tailscale_is_a_warning_not_a_refusal() {
+fn metric_not_below_tailscale_is_a_warning_not_a_refusal() {
     let tie = check_interface_metric(5, None);
-    assert_eq!(kinds(&tie), [FindingKind::MetricEqualsTailscale]);
+    assert_eq!(kinds(&tie), [FindingKind::MetricNotBelowTailscale]);
     assert_eq!(tie[0].severity, Severity::Warning);
-    assert!(check_interface_metric(7, None).is_empty());
+    assert_eq!(
+        kinds(&check_interface_metric(25, None)),
+        [FindingKind::MetricNotBelowTailscale]
+    );
+    assert!(check_interface_metric(4, None).is_empty(), "strictly lower is the goal");
 
     let table = LiveRoutingTable {
         routes: vec![],
@@ -177,17 +185,143 @@ fn metric_tie_with_tailscale_is_a_warning_not_a_refusal() {
             },
         ],
     };
-    // A live Tailscale interface at 7 makes 7 a tie, and 5 stops being one (the live value is authoritative).
+    // A live Tailscale interface at 7 makes 7 and above a finding, and 5 stops being one (the live value is
+    // authoritative, not the default).
     let live_tie = check_interface_metric(7, Some(&table));
-    assert_eq!(kinds(&live_tie), [FindingKind::MetricEqualsTailscale]);
+    assert_eq!(kinds(&live_tie), [FindingKind::MetricNotBelowTailscale]);
     assert!(live_tie[0].source.as_deref().unwrap().contains("Tailscale"));
+    assert_eq!(
+        kinds(&check_interface_metric(8, Some(&table))),
+        [FindingKind::MetricNotBelowTailscale]
+    );
     assert!(check_interface_metric(5, Some(&table)).is_empty());
     // A non-Tailscale interface at the planned metric is none of this guard's business.
-    assert!(check_interface_metric(20, Some(&table)).is_empty());
+    assert!(check_interface_metric(6, Some(&table)).is_empty());
     let report = evaluate(&doc_config(), 5, None, None);
-    assert!(!report.refused, "a metric tie must never refuse apply");
+    assert!(!report.refused, "a metric finding must never refuse apply");
 }
 
+// Protects: the live-overlap check works at the fabric's own /64 plane, not the whole site /48 (G5). Detects: a LAN
+// /64 under the same /48 (a canary plane at another subnet id) refusing a host that is fine, and the fabric plane
+// itself being missed. Needs nothing. Breadcrumb: live_findings, AddressPlaneConfig::ula_plane_prefix.
+#[test]
+fn a_lan_plane_under_the_same_site_prefix_is_not_an_overlap() {
+    let config = doc_config();
+    let lan = LiveRoutingTable {
+        routes: vec![route("fd00:db8:1:50::/64", "Ethernet", 3, "Manual")],
+        interfaces: vec![],
+    };
+    assert!(live_findings(&config, &lan, &owned_usb4()).is_empty());
+    let fabric_plane = LiveRoutingTable {
+        routes: vec![route("fd00:db8:1:d700::/64", "Ethernet", 3, "Manual")],
+        interfaces: vec![],
+    };
+    assert_eq!(
+        kinds(&live_findings(&config, &fabric_plane, &owned_usb4())),
+        [FindingKind::LiveRouteOverlap],
+        "positive control: the fabric's own plane on a foreign interface is refused"
+    );
+}
+
+// Protects: default routes never count as overlaps although every prefix overlaps them, with an IPv4 and an IPv6
+// default present at once, and the two halves of a split default are not overlaps either (G5). Detects: a default-route refusal that
+// would block every host with a gateway. Positive control: a /8 around the pool is refused. Needs nothing.
+// Breadcrumb: live_findings.
+#[test]
+fn default_and_split_default_routes_are_not_overlaps() {
+    let config = doc_config();
+    let split = LiveRoutingTable {
+        routes: vec![
+            route("0.0.0.0/0", "Ethernet", 3, "NetMgmt"),
+            route("::/0", "Ethernet", 3, "NetMgmt"),
+            route(&v4(0, 0, 0, 0, 1), "Wi-Fi", 12, "NetMgmt"),
+            route(&v4(128, 0, 0, 0, 1), "Wi-Fi", 12, "NetMgmt"),
+        ],
+        interfaces: vec![],
+    };
+    // A VPN client installs the two /1 halves instead of a default; they cover the pool but say nothing about who
+    // owns it, so they are skipped like a default.
+    assert!(live_findings(&config, &split, &owned_usb4()).is_empty());
+    let around = LiveRoutingTable {
+        routes: vec![route(&v4(198, 0, 0, 0, 8), "Ethernet", 3, "NetMgmt")],
+        interfaces: vec![],
+    };
+    assert_eq!(
+        kinds(&live_findings(&config, &around, &owned_usb4())),
+        [FindingKind::LiveRouteOverlap]
+    );
+}
+
+// Protects: a Linux table keeps every routing table and reads `default` in the IPv6 table as ::/0 (G5). Detects: a
+// v6 default parsed as 0.0.0.0/0 (a family confusion), a Tailscale or reply-path table being dropped, and the table
+// being absent from the finding. Needs nothing. Breadcrumb: parse_linux_routes_json.
+#[test]
+fn linux_routes_keep_policy_tables_and_the_default_family() {
+    let v6 = r#"[{"dst":"default","dev":"eth0","protocol":"ra","table":"main"},
+                 {"dst":"fd00:db8:1:d700::/64","dev":"ts-reply","table":1014}]"#;
+    let routes = parse_linux_routes_json(v6, true).unwrap();
+    assert_eq!(routes[0].prefix.to_string(), "::/0");
+    assert!(routes[0].prefix.is_default());
+    assert_eq!(routes[1].table.as_deref(), Some("1014"));
+    let v4_text = r#"[{"dst":"default","dev":"eth0","table":"main"}]"#;
+    assert_eq!(
+        parse_linux_routes_json(v4_text, false).unwrap()[0].prefix.to_string(),
+        "0.0.0.0/0"
+    );
+    let table = LiveRoutingTable {
+        routes,
+        interfaces: vec![],
+    };
+    let findings = live_findings(&doc_config(), &table, &OwnedInterfaces::default());
+    assert_eq!(kinds(&findings), [FindingKind::LiveRouteOverlap]);
+    assert!(
+        findings[0].message.contains("routing table 1014"),
+        "{}",
+        findings[0].message
+    );
+}
+
+// Protects: Docker's other default pool (G5). Detects: a pool inside the 192.168 /16 not being warned about, and a
+// pool next to it being warned about. Needs nothing. Breadcrumb: PairwisePool::inside_docker_default_range.
+#[test]
+fn docker_192_168_pool_is_flagged() {
+    assert!(PairwisePool::parse(&v4(192, 168, 240, 0, 20))
+        .unwrap()
+        .inside_docker_default_range());
+    assert!(!PairwisePool::parse(&v4(192, 167, 0, 0, 20))
+        .unwrap()
+        .inside_docker_default_range());
+    assert!(!PairwisePool::parse("198.51.100.0/24")
+        .unwrap()
+        .inside_docker_default_range());
+}
+
+// Protects: the scrub-label space is refused on a live adapter (G8) unless a test or the explicit environment flag
+// allows it. Detects: an example registry copied verbatim configuring a live host, and a guard that fires for every
+// prefix. Needs nothing. Breadcrumb: label_prefix_findings, AddressPlaneConfig::allow_label_prefix.
+#[test]
+fn the_label_prefix_is_refused_unless_explicitly_allowed() {
+    let label = AddressPlaneConfig {
+        allow_label_prefix: false,
+        ..doc_config()
+    };
+    let refused = evaluate(&label, 4, None, None);
+    assert!(refused.refused);
+    assert_eq!(kinds(&refused.findings), [FindingKind::LabelPrefixOnLiveAdapter]);
+    assert!(
+        evaluate(&doc_config(), 4, None, None).findings.is_empty(),
+        "the override clears it"
+    );
+    let random = AddressPlaneConfig {
+        ula_prefix: "fd3c:9a1e:77b4".into(),
+        allow_label_prefix: false,
+        ..doc_config()
+    };
+    assert!(
+        evaluate(&random, 4, None, None).findings.is_empty(),
+        "an ordinary ULA prefix passes"
+    );
+}
 // Protects: overlap with live routes is refused and classified. Detects: a Docker network, a router-advertised prefix
 // or a plain route inside the fabric ranges passing silently. Needs nothing. Breadcrumb: live_findings.
 #[test]
@@ -196,7 +330,7 @@ fn live_overlaps_are_refused_and_classified() {
     let table = LiveRoutingTable {
         routes: vec![
             route(&v4(198, 51, 100, 0, 25), "docker0", 4, "kernel"),
-            route("fd00:db8:1:77::/64", "Wi-Fi", 12, "RouterAdvertisement"),
+            route("fd00:db8:1:d700::/64", "Wi-Fi", 12, "RouterAdvertisement"),
             route(&v4(198, 51, 100, 128, 26), "Ethernet", 3, "NetMgmt"),
             // Unrelated routes and defaults never count.
             route(&v4(192, 0, 2, 0, 24), "Ethernet", 3, "NetMgmt"),
@@ -206,7 +340,7 @@ fn live_overlaps_are_refused_and_classified() {
         ],
         interfaces: vec![],
     };
-    let report = evaluate(&config, 7, Some((&table, &owned_usb4())), None);
+    let report = evaluate(&config, 4, Some((&table, &owned_usb4())), None);
     assert!(report.refused);
     let mut got = kinds(&report.findings);
     got.sort_by_key(|k| *k as u8);
@@ -280,7 +414,7 @@ fn the_fabrics_own_routes_are_not_overlaps_but_foreign_copies_are() {
 // finding or a refusal. Needs nothing. Breadcrumb: evaluate.
 #[test]
 fn an_unreadable_live_table_is_a_warning() {
-    let report = evaluate(&doc_config(), 7, None, Some("access denied"));
+    let report = evaluate(&doc_config(), 4, None, Some("access denied"));
     assert!(!report.refused);
     assert_eq!(kinds(&report.findings), [FindingKind::LiveTableUnavailable]);
     assert!(report.findings[0].message.contains("access denied"));
@@ -344,14 +478,14 @@ fn routing_tables_parse_on_both_platforms() {
     assert!(parse_windows_routing_json("{}").is_err());
     assert!(parse_windows_routing_json("not json").is_err());
 
-    let v4_routes = parse_linux_routes_json(LINUX_V4).unwrap();
+    let v4_routes = parse_linux_routes_json(LINUX_V4, false).unwrap();
     assert_eq!(v4_routes.len(), 2, "the local-table entry is bookkeeping");
     assert!(v4_routes[0].prefix.is_default());
     assert_eq!(v4_routes[1].interface, "br-1a2b3c");
-    let v6_routes = parse_linux_routes_json(LINUX_V6).unwrap();
+    let v6_routes = parse_linux_routes_json(LINUX_V6, true).unwrap();
     assert_eq!(v6_routes.len(), 1, "multicast bookkeeping is skipped");
     assert!(v6_routes[0].router_advertised());
-    assert!(parse_linux_routes_json("{}").is_err());
+    assert!(parse_linux_routes_json("{}", false).is_err());
 }
 
 struct TableRunner {
@@ -479,8 +613,59 @@ fn default_routes_and_gateways_are_forbidden_on_every_platform() {
         "netsh interface ipv6 set route fd00:db8:1::5/128 7 :: metric=5",
         "ip -6 route replace fd00:db8:1::5/128 dev usb4 metric 5",
         "New-NetRoute -InterfaceIndex 7 -AddressFamily IPv4 -DestinationPrefix 198.51.100.5/32 -NextHop 198.51.100.6 -RouteMetric 5",
+        // Clearing or reading a gateway is the defensive direction and stays allowed; setting one does not.
+        "nmcli connection modify usb4 ipv4.gateway '' ipv6.gateway \"\"",
+        "nmcli connection modify usb4 ipv4.gateway= ipv4.dns ''",
+        "nmcli -g ipv4.gateway connection show uuid 00000000-0000-0000-0000-000000000001",
     ] {
         assert_eq!(forbidden_fabric_command(command), None, "must be allowed: {command}");
+    }
+}
+
+// Protects G1/G2 against spellings that slip past a literal match: split defaults (a /1 pair, how VPN clients install
+// a default), PowerShell's numeric enum (`-Advertising 1`), abbreviated and colon-joined parameters. Detects a guard
+// that only knows the canonical text. The allowed rows are the controls: disabling is never refused. Needs nothing.
+// Breadcrumb: statement_violation, is_default_token, is_parameter.
+#[test]
+fn split_defaults_numeric_enums_and_abbreviated_parameters_are_refused() {
+    for dest in [
+        v4(0, 0, 0, 0, 1),
+        v4(128, 0, 0, 0, 1),
+        "::/1".to_string(),
+        "8000::/1".to_string(),
+    ] {
+        let command = format!("New-NetRoute -InterfaceIndex 7 -DestinationPrefix {dest}");
+        assert_eq!(
+            forbidden_fabric_command(&command),
+            Some(Forbidden::DefaultRoute),
+            "{command}"
+        );
+        let ip = format!("ip route add {dest} dev usb4");
+        assert_eq!(forbidden_fabric_command(&ip), Some(Forbidden::DefaultRoute), "{ip}");
+    }
+    for command in [
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising 1",
+        "Set-NetIPInterface -InterfaceIndex 7 -Adv Enabled",
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising:Enabled",
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertis:1",
+    ] {
+        assert_eq!(
+            forbidden_fabric_command(command),
+            Some(Forbidden::RouterAdvertisement),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        forbidden_fabric_command("New-NetIPAddress -InterfaceIndex 7 -IPAddress 192.0.2.5 -DefaultG 192.0.2.6"),
+        Some(Forbidden::DefaultRoute)
+    );
+    for allowed in [
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising 0",
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising Disabled",
+        "Set-NetIPInterface -InterfaceIndex 7 -Adv:Disabled",
+        "New-NetRoute -InterfaceIndex 7 -DestinationPrefix fd00:db8:1:d700::5/128 -NextHop ::",
+    ] {
+        assert_eq!(forbidden_fabric_command(allowed), None, "{allowed}");
     }
 }
 

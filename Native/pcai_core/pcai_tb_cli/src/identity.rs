@@ -1857,6 +1857,23 @@ mod tests {
         assert!(resolve_peer_identity(Some("dtm-carbon-two"), None, Some(&reg_path)).is_err());
     }
 
+    // Protects cross-tool agreement for a configured pool: PowerShell Get-ThunderboltPeerIdentity and pcai-tb must
+    // derive the same /30 from the same pool, or two hosts running different tools would configure different
+    // links. The expected octets were produced by the PowerShell derivation (Tests/Unit/PcaiAddressPlanes.Tests.ps1
+    // asserts the same literals), so this is a two-implementation oracle, not a copy of this code. Needs nothing.
+    // Breadcrumb: compute_commutative_pairwise_ipv4_in.
+    #[test]
+    fn configured_pool_derivation_matches_the_powershell_oracle() {
+        let pool = PairwisePool::parse("198.51.100.0/24").unwrap();
+        let pair = compute_commutative_pairwise_ipv4_in("example-hub-a", "example-hub-b", &pool).unwrap();
+        // 198.51.100.72/30: the low host name takes .73 and the high takes .74 (documentation range).
+        assert_eq!(pair.local_ipv4_address, "198.51.100.73");
+        assert_eq!(pair.peer_ipv4_address, "198.51.100.74");
+        let swapped = compute_commutative_pairwise_ipv4_in("example-hub-b", "example-hub-a", &pool).unwrap();
+        assert_eq!(swapped.local_ipv4_address, "198.51.100.74");
+        assert_eq!(swapped.peer_ipv4_address, "198.51.100.73");
+    }
+
     // Protects the registry location rule (flag, then PCAI_TB_REGISTRY, then the per-OS default) as a pure
     // function, so no test touches the process environment. Detects a swapped precedence, an ignored or empty
     // env var, and a relative XDG_CONFIG_HOME being trusted. Needs nothing; breadcrumb: resolve_registry_location_from.

@@ -262,11 +262,14 @@ impl PairwisePool {
         self.base + slot * 4
     }
 
-    /// True when the pool lies inside the range Docker's default address pools allocate from.
+    /// True when the pool lies inside the range Docker's default address pools allocate from: a `/16` for each of
+    /// `172.17` to `172.31`, and the `192.168` `/16` in `/20` slices.
     #[must_use]
     pub fn inside_docker_default_range(&self) -> bool {
         let octets = Ipv4Addr::from(self.base).octets();
-        octets[0] == 172 && DOCKER_SECOND_OCTET.contains(&octets[1]) && self.len >= 16
+        let in_172 = octets[0] == 172 && DOCKER_SECOND_OCTET.contains(&octets[1]);
+        let in_192 = octets[0] == 192 && octets[1] == 168;
+        (in_172 || in_192) && self.len >= 16
     }
 }
 
@@ -289,6 +292,9 @@ pub struct AddressPlaneConfig {
     pub ula_prefix: String,
     /// Pool of pairwise IPv4 `/30` link subnets.
     pub pool: PairwisePool,
+    /// Lets a prefix in the scrub-label space `fd00:db8::/32` pass. Never read from a registry: only tests and the
+    /// `PCAI_TB_ALLOW_LABEL_PREFIX` environment variable set it.
+    pub allow_label_prefix: bool,
 }
 
 impl Default for AddressPlaneConfig {
@@ -296,6 +302,7 @@ impl Default for AddressPlaneConfig {
         Self {
             ula_prefix: crate::identity::DEFAULT_ULA_PREFIX.to_string(),
             pool: PairwisePool::builtin(),
+            allow_label_prefix: false,
         }
     }
 }
@@ -310,17 +317,23 @@ impl AddressPlaneConfig {
         Ok(Self {
             ula_prefix: crate::identity::registry_ula_prefix(registry),
             pool: crate::identity::registry_pairwise_pool(registry)?,
+            allow_label_prefix: false,
         })
     }
 
     /// Loads the registry at `path` (or the default registry location) and reads the planes from it.
+    ///
+    /// `PCAI_TB_ALLOW_LABEL_PREFIX=1` sets [`Self::allow_label_prefix`]; it exists so tests and documentation
+    /// examples can run a label-space registry end to end.
     ///
     /// # Errors
     ///
     /// Returns an error when the registry cannot be loaded or names a pool that [`PairwisePool::parse`] refuses.
     pub fn load(path: Option<&std::path::Path>) -> Result<Self> {
         let (registry, _) = crate::identity::load_peer_registry(path)?;
-        Self::from_registry(registry.as_ref())
+        let mut config = Self::from_registry(registry.as_ref())?;
+        config.allow_label_prefix = std::env::var("PCAI_TB_ALLOW_LABEL_PREFIX").is_ok_and(|v| v == "1");
+        Ok(config)
     }
 
     /// The `/48` site prefix every fabric ULA lives under.
@@ -330,6 +343,18 @@ impl AddressPlaneConfig {
     /// Returns an error when the configured prefix is not three hextets.
     pub fn ula_site_prefix(&self) -> Result<IpPrefix> {
         IpPrefix::parse(&format!("{}::/48", self.ula_prefix))
+    }
+
+    /// The `/64` the fabric's deterministic ULA addresses live in (`<prefix>:d700::/64`).
+    ///
+    /// Live overlap is checked at this granularity, not at the whole `/48`: the site `/48` also holds the LAN's
+    /// own `/64`s (a canary plane, for one), and those are not the fabric's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the configured prefix is not three hextets.
+    pub fn ula_plane_prefix(&self) -> Result<IpPrefix> {
+        IpPrefix::parse(&format!("{}:d700::/64", self.ula_prefix))
     }
 }
 
@@ -359,8 +384,10 @@ pub enum FindingKind {
     RouterPrefixOverlap,
     /// Any other live route overlaps a fabric prefix.
     LiveRouteOverlap,
-    /// The planned interface metric ties with the Tailscale interface.
-    MetricEqualsTailscale,
+    /// The planned interface metric is not strictly lower (preferred) than the Tailscale interface's.
+    MetricNotBelowTailscale,
+    /// The ULA prefix lies in the scrub-label space (`fd00:db8::/32`), which is for tests and examples only.
+    LabelPrefixOnLiveAdapter,
     /// The live routing table could not be read, so live overlaps are unchecked.
     LiveTableUnavailable,
 }
@@ -455,7 +482,7 @@ fn static_overlap(label: &str, fabric: IpPrefix, reserved: IpPrefix, kind: Findi
 /// default `172.17` to `172.31` range.
 #[must_use]
 pub fn static_findings(config: &AddressPlaneConfig) -> Vec<AddressFinding> {
-    let mut findings = Vec::new();
+    let mut findings = label_prefix_findings(config);
     let pool = config.pool.prefix();
     if let Ok(ula) = config.ula_site_prefix() {
         findings.extend(static_overlap(
@@ -476,7 +503,7 @@ pub fn static_findings(config: &AddressPlaneConfig) -> Vec<AddressFinding> {
             kind: FindingKind::DockerDefaultPool,
             severity: Severity::Warning,
             fabric: pool.to_string(),
-            other: Some("Docker default address pools (a /16 for each of 172.17 to 172.31)".into()),
+            other: Some("Docker default address pools (a /16 for each of 172.17 to 172.31, and the 192.168 /16)".into()),
             source: Some("docker".into()),
             message: format!(
                 "pairwise IPv4 pool {pool} sits inside Docker's default address range; a Docker network created later can collide with it. Set pairwiseIpv4Pool in the registry to move it (an owner-scheduled cutover: it renumbers live links)"
@@ -488,9 +515,13 @@ pub fn static_findings(config: &AddressPlaneConfig) -> Vec<AddressFinding> {
 
 /// Checks a planned interface metric against the Tailscale interface.
 ///
+/// The fabric's metric must be strictly lower (preferred) than Tailscale's, so a tie or a higher value is reported.
 /// `live` is the live routing table when one was read; its Tailscale interfaces are compared as well as the
-/// default [`TAILSCALE_INTERFACE_METRIC`]. A tie is a warning, not a refusal: the metric is a deliberate choice
-/// (`--metric`) and changing the default is an owner-scheduled change.
+/// default [`TAILSCALE_INTERFACE_METRIC`]. This compares interface metrics only: a Windows route's effective metric
+/// is the interface plus the route metric, and longest-prefix match decides before either (the fabric's `/128` and
+/// `/32` routes win that way). On Linux there is no interface metric, so only the default stands in. The finding
+/// is a warning, not a refusal: the metric is a deliberate choice (`--metric`) and changing the default is an
+/// owner-scheduled change.
 #[must_use]
 pub fn check_interface_metric(metric: u32, live: Option<&LiveRoutingTable>) -> Vec<AddressFinding> {
     let mut sources: Vec<String> = Vec::new();
@@ -502,12 +533,16 @@ pub fn check_interface_metric(metric: u32, live: Option<&LiveRoutingTable>) -> V
                 continue;
             }
             saw_live_tailscale = true;
-            if [iface.ipv4_metric, iface.ipv6_metric].contains(&Some(metric)) {
+            if [iface.ipv4_metric, iface.ipv6_metric]
+                .into_iter()
+                .flatten()
+                .any(|theirs| metric >= theirs)
+            {
                 sources.push(format!("live interface '{}'", iface.alias));
             }
         }
     }
-    if !saw_live_tailscale && metric == TAILSCALE_INTERFACE_METRIC {
+    if !saw_live_tailscale && metric >= TAILSCALE_INTERFACE_METRIC {
         sources.push(format!(
             "the default Tailscale interface metric {TAILSCALE_INTERFACE_METRIC}"
         ));
@@ -515,16 +550,47 @@ pub fn check_interface_metric(metric: u32, live: Option<&LiveRoutingTable>) -> V
     sources
         .into_iter()
         .map(|source| AddressFinding {
-            kind: FindingKind::MetricEqualsTailscale,
+            kind: FindingKind::MetricNotBelowTailscale,
             severity: Severity::Warning,
             fabric: format!("metric {metric}"),
             other: None,
             source: Some(source.clone()),
             message: format!(
-                "planned USB4 metric {metric} equals {source}; the two tie for route selection. Pass --metric (or set defaultInterfaceMetric) to choose deliberately, or schedule the change with the owner"
+                "planned USB4 metric {metric} is not lower than {source}; the fabric must be preferred over it. Pass --metric (or set defaultInterfaceMetric) to choose deliberately, or schedule the change with the owner"
             ),
         })
         .collect()
+}
+
+/// The scrub-label space for site ULA values in tests, fixtures and examples.
+const LABEL_ULA_SPACE: &str = "fd00:db8::/32";
+
+/// Refuses a ULA prefix in the scrub-label space when `allow_label_prefix` is not set.
+///
+/// `fd00:db8::/32` is a valid ULA but not random and not reserved, so an example configuration copied verbatim must
+/// never configure a live adapter. Tests pass `allow_label_prefix`; the CLI reads it from
+/// `PCAI_TB_ALLOW_LABEL_PREFIX` (see [`AddressPlaneConfig::load`]).
+#[must_use]
+pub fn label_prefix_findings(config: &AddressPlaneConfig) -> Vec<AddressFinding> {
+    if config.allow_label_prefix {
+        return Vec::new();
+    }
+    let (Ok(ula), Ok(label)) = (config.ula_site_prefix(), IpPrefix::parse(LABEL_ULA_SPACE)) else {
+        return Vec::new();
+    };
+    if !label.overlaps(&ula) {
+        return Vec::new();
+    }
+    vec![AddressFinding {
+        kind: FindingKind::LabelPrefixOnLiveAdapter,
+        severity: Severity::Refuse,
+        fabric: ula.to_string(),
+        other: Some(LABEL_ULA_SPACE.into()),
+        source: None,
+        message: format!(
+            "ULA prefix {ula} is inside {LABEL_ULA_SPACE}, the label space for tests and examples; set a random fd00::/8 prefix of your own in the registry (ulaPrefix) before applying to a live adapter"
+        ),
+    }]
 }
 
 /// What kind of interface a name belongs to, judged from its name.
@@ -570,6 +636,9 @@ pub struct LiveRoute {
     pub metric: Option<u32>,
     /// The routing protocol or origin as the platform names it (`ra`, `dhcp`, `kernel`, `NetMgmt`).
     pub protocol: String,
+    /// The Linux routing table the route is in (`main`, `52`, `1014`), when the platform reports one. A policy
+    /// table is real routing state: it counts for overlap and is named in the finding.
+    pub table: Option<String>,
 }
 
 impl LiveRoute {
@@ -627,7 +696,7 @@ impl OwnedInterfaces {
 
 /// Finds live routes that overlap the fabric's prefixes.
 ///
-/// Routes on `owned` interfaces and default routes are skipped. Every other overlap is a refusal, classified as a
+/// Routes on `owned` interfaces, default routes and split-default halves (`/0` and `/1`) are skipped. Every other overlap is a refusal, classified as a
 /// Docker network, a router-advertised prefix or a plain live route.
 #[must_use]
 pub fn live_findings(
@@ -636,12 +705,13 @@ pub fn live_findings(
     owned: &OwnedInterfaces,
 ) -> Vec<AddressFinding> {
     let mut fabric: Vec<(&str, IpPrefix)> = vec![("pairwise IPv4 pool", config.pool.prefix())];
-    if let Ok(ula) = config.ula_site_prefix() {
-        fabric.push(("ULA prefix", ula));
+    if let Ok(plane) = config.ula_plane_prefix() {
+        fabric.push(("fabric ULA plane", plane));
     }
     let mut findings = Vec::new();
     for route in &table.routes {
-        if route.prefix.is_default() || owned.owns(route) {
+        // A default route and the two halves of a split default cover every prefix and say nothing about ownership.
+        if route.prefix.prefix_len() <= 1 || owned.owns(route) {
             continue;
         }
         for (label, prefix) in &fabric {
@@ -662,8 +732,14 @@ pub fn live_findings(
                 other: Some(route.prefix.to_string()),
                 source: Some(route.interface.clone()),
                 message: format!(
-                    "{label} {prefix} overlaps {what} {} on '{}'; applying would shadow or be shadowed by it. Choose another range for the fabric",
-                    route.prefix, route.interface
+                    "{label} {prefix} overlaps {what} {} on '{}'{}; applying would shadow or be shadowed by it. Choose another range for the fabric",
+                    route.prefix,
+                    route.interface,
+                    route
+                        .table
+                        .as_deref()
+                        .filter(|t| *t != "main")
+                        .map_or_else(String::new, |t| format!(" (routing table {t})")),
                 ),
             });
         }
@@ -750,6 +826,7 @@ pub fn parse_windows_routing_json(text: &str) -> Result<LiveRoutingTable> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            table: None,
         });
     }
     for row in json_rows(root.get("interfaces").unwrap_or(&Value::Null)) {
@@ -785,12 +862,16 @@ pub fn parse_windows_routing_json(text: &str) -> Result<LiveRoutingTable> {
     Ok(table)
 }
 
-/// Parses `ip -j route show table all` (or the `-6` form) output.
+/// Parses `ip -j route show table all` output (`ipv6` for the `-6` form).
+///
+/// `default` means `::/0` in the IPv6 table and `0.0.0.0/0` in the IPv4 one, so the family is passed in. Every
+/// routing table is kept, with its name in [`LiveRoute::table`]: Tailscale's table and policy-routing tables hold
+/// real routes.
 ///
 /// # Errors
 ///
 /// Returns an error when the text is not a JSON array.
-pub fn parse_linux_routes_json(text: &str) -> Result<Vec<LiveRoute>> {
+pub fn parse_linux_routes_json(text: &str, ipv6: bool) -> Result<Vec<LiveRoute>> {
     let root: Value = serde_json::from_str(text.trim()).context("`ip -j route` output is not JSON")?;
     let rows = root.as_array().context("`ip -j route` output is not a JSON array")?;
     let mut routes = Vec::new();
@@ -799,11 +880,15 @@ pub fn parse_linux_routes_json(text: &str) -> Result<Vec<LiveRoute>> {
         if row.get("type").and_then(Value::as_str).is_some_and(|t| t != "unicast") {
             continue;
         }
-        let Some(prefix) = row
-            .get("dst")
-            .and_then(Value::as_str)
-            .and_then(|d| IpPrefix::parse(d).ok())
-        else {
+        let Some(dst) = row.get("dst").and_then(Value::as_str) else {
+            continue;
+        };
+        let parsed = if ipv6 && dst.eq_ignore_ascii_case("default") {
+            IpPrefix::parse("::/0")
+        } else {
+            IpPrefix::parse(dst)
+        };
+        let Ok(prefix) = parsed else {
             continue;
         };
         routes.push(LiveRoute {
@@ -816,6 +901,11 @@ pub fn parse_linux_routes_json(text: &str) -> Result<Vec<LiveRoute>> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            table: match row.get("table") {
+                Some(Value::String(name)) => Some(name.clone()),
+                Some(Value::Number(n)) => Some(n.to_string()),
+                _ => None,
+            },
         });
     }
     Ok(routes)
@@ -844,13 +934,13 @@ pub fn collect_live_routing_table<R: CommandRunner>(runner: &R) -> Result<LiveRo
         parse_windows_routing_json(&out)
     } else {
         let mut table = LiveRoutingTable::default();
-        for args in [
-            ["-j", "-4", "route", "show", "table", "all"],
-            ["-j", "-6", "route", "show", "table", "all"],
+        for (args, ipv6) in [
+            (["-j", "-4", "route", "show", "table", "all"], false),
+            (["-j", "-6", "route", "show", "table", "all"], true),
         ] {
             let (ok, out) = runner.run("ip", &args);
             ensure!(ok, "`ip {}` failed: {out}", args.join(" "));
-            table.routes.extend(parse_linux_routes_json(&out)?);
+            table.routes.extend(parse_linux_routes_json(&out, ipv6)?);
         }
         Ok(table)
     }
@@ -883,8 +973,14 @@ fn clean_token(token: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// True for a default route and for the two halves of a split default (a `/1` pair in each family), which together
+/// out-compete a real default route and are how VPN clients install one.
 fn is_default_token(token: &str) -> bool {
-    matches!(token, "default" | "0.0.0.0/0" | "::/0")
+    token == "default" || (token.contains('/') && IpPrefix::parse(token).is_ok_and(|prefix| prefix.prefix_len() <= 1))
+}
+/// True when `token` is a PowerShell parameter name that may be abbreviated: `-Advertising`, `-Adv`, `-Advertisin`.
+fn is_parameter(token: &str, full: &str) -> bool {
+    token.len() >= 4 && token.starts_with('-') && full.starts_with(&token[1..])
 }
 
 fn statement_violation(statement: &str) -> Option<Forbidden> {
@@ -893,12 +989,21 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
         return None;
     }
     let has = |needle: &str| tokens.iter().any(|t| t == needle);
-    let following = |needle: &str, value: &str| tokens.windows(2).any(|w| w[0] == needle && w[1] == value);
     let program = tokens[0].rsplit(['/', '\\']).next().unwrap_or(&tokens[0]);
     let program = program.strip_suffix(".exe").unwrap_or(program);
 
     // Router Advertisement.
-    let ra = following("-advertising", "enabled")
+    // `-Advertising Enabled`, `-Advertising 1` (the enum's numeric form), `-Adv:Enabled` and every other spelling
+    // PowerShell accepts for the parameter.
+    let enables = |value: &str| matches!(value, "enabled" | "1");
+    let advertising_enabled = tokens.iter().enumerate().any(|(i, t)| {
+        let (name, inline) = t.split_once(':').map_or((t.as_str(), None), |(n, v)| (n, Some(v)));
+        is_parameter(name, "advertising")
+            && inline
+                .or_else(|| tokens.get(i + 1).map(String::as_str))
+                .is_some_and(enables)
+    });
+    let ra = advertising_enabled
         || tokens.iter().any(|t| {
             t.ends_with("advertising:enabled")
                 || t.ends_with("advertising=enabled")
@@ -942,15 +1047,24 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
     if creates_route && default_target {
         return Some(Forbidden::DefaultRoute);
     }
-    let gateway = tokens.iter().any(|t| {
-        t.starts_with("-defaultgateway")
-            || t.starts_with("gateway=")
-            || t.starts_with("gwmetric=")
-            || t == "ipv4.gateway"
-            || t == "ipv6.gateway"
-            || t.starts_with("ipv4.gateway=")
-            || t.starts_with("ipv6.gateway=")
-    });
+    // nmcli names the gateway as a property: reading it (`-g ipv4.gateway ... show`) and clearing it
+    // (`ipv4.gateway ''`) are allowed, setting a non-empty value is not.
+    let nm_sets_gateway = program == "nmcli"
+        && (has("modify") || has("add") || has("mod"))
+        && tokens.iter().enumerate().any(|(i, t)| {
+            let value = match t.as_str() {
+                "ipv4.gateway" | "ipv6.gateway" => tokens.get(i + 1).map(String::as_str),
+                other => other
+                    .strip_prefix("ipv4.gateway=")
+                    .or_else(|| other.strip_prefix("ipv6.gateway=")),
+            };
+            value.is_some_and(|v| !v.is_empty())
+        });
+    let gateway = nm_sets_gateway
+        || tokens.iter().any(|t| {
+            let name = t.split_once(':').map_or(t.as_str(), |(n, _)| n);
+            is_parameter(name, "defaultgateway") || t.starts_with("gateway=") || t.starts_with("gwmetric=")
+        });
     if gateway {
         return Some(Forbidden::DefaultRoute);
     }

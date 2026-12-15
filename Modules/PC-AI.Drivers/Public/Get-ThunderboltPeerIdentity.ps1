@@ -16,7 +16,7 @@
     repository ships only Config/thunderbolt-peers.example.json.
 
     When -PeerComputerName is supplied, also computes a commutative, deterministic
-    pairwise IPv4 /30 point-to-point subnet from 172.31.240.0/20 so any two machines
+    pairwise IPv4 /30 point-to-point subnet from the registry's pairwiseIpv4Pool (built-in 172.31.240.0/20) so any two machines
     (e.g., dtm-carbon-two <-> dtm-super-nuc, or dtm-p1gen7 connected simultaneously
     to both dtm-p1gen9 and dtm-carbon-two) derive disjoint /30 subnets and non-colliding
     .1 / .2 host addresses independently without prior coordination.
@@ -100,7 +100,8 @@ function Get-ThunderboltPeerIdentity {
         function Get-CommutativePairwiseIPv4 {
             param(
                 [Parameter(Mandatory)][string]$LocalCanonical,
-                [Parameter(Mandatory)][string]$PeerCanonical
+                [Parameter(Mandatory)][string]$PeerCanonical,
+                [Parameter(Mandatory)][pscustomobject]$Pool
             )
             if ($LocalCanonical -eq $PeerCanonical) {
                 throw "LocalComputer ('$LocalCanonical') and PeerComputer ('$PeerCanonical') must be distinct hosts to derive a pairwise /30 link."
@@ -112,10 +113,11 @@ function Get-ThunderboltPeerIdentity {
             $pairKey = "pc-ai:usb4-ipv4-pair:v1:$low|$high"
             $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($pairKey))
 
-            # Map into 172.31.240.0/20 (16 /24 blocks: 172.31.240.0 .. 172.31.255.252 -> 1024 /30 subnets)
-            $rawSlot = (([uint32]$hash[0] -shl 8) -bor [uint32]$hash[1]) % 1022 + 1
-            $baseIpInt = ([uint32]172 -shl 24) -bor ([uint32]31 -shl 16) -bor ([uint32]240 -shl 8)
-            $subnetInt = $baseIpInt + ([uint32]$rawSlot * 4)
+            # Map into the registry's pool (built-in 172.31.240.0/20: 1024 /30 subnets, the first and last unassigned,
+            # so slot = hash % 1022 + 1). The pool decides SlotModulus; pcai-tb derives the same slot
+            # (address_plane.rs PairwisePool::subnet_for_hash), so both tools agree for any configured pool.
+            $rawSlot = ([long](([uint32]$hash[0] -shl 8) -bor [uint32]$hash[1])) % $Pool.SlotModulus + 1
+            $subnetInt = [uint32]($Pool.Base + $rawSlot * 4)
 
             $lowIpInt  = $subnetInt + 1
             $highIpInt = $subnetInt + 2
@@ -185,6 +187,7 @@ function Get-ThunderboltPeerIdentity {
             @()
         }
         $ulaPrefix = Get-PcaiOwnedUlaPrefix -Registry $registryData
+        $pairwisePool = Get-PcaiPairwiseIPv4Pool -Registry $registryData
     }
 
     process {
@@ -223,7 +226,7 @@ function Get-ThunderboltPeerIdentity {
         $canonicalPeer = $null
         if (-not [string]::IsNullOrWhiteSpace($PeerComputerName)) {
             $canonicalPeer = ConvertTo-CanonicalPeerName -RawName $PeerComputerName -KnownPeers $knownPeers
-            $pairwiseIpv4 = Get-CommutativePairwiseIPv4 -LocalCanonical $canonicalName -PeerCanonical $canonicalPeer
+            $pairwiseIpv4 = Get-CommutativePairwiseIPv4 -LocalCanonical $canonicalName -PeerCanonical $canonicalPeer -Pool $pairwisePool
         }
 
         [PSCustomObject]@{
@@ -247,7 +250,8 @@ function Get-ThunderboltPeerIdentity {
             DefaultShares          = if ($matchedPeer -and $matchedPeer.PSObject.Properties['defaultShares']) { @($matchedPeer.defaultShares) } else { @('C$') }
             PeerComputerName       = $canonicalPeer
             PairwiseIPv4           = $pairwiseIpv4
-            RegistryPath           = $loadedRegistryPath
+            PairwiseIPv4Pool       = $pairwisePool.Cidr
+            RegistryPath          = $loadedRegistryPath
         }
     }
 }

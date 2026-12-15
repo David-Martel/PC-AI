@@ -2191,6 +2191,7 @@ mod tests {
         AddressPlaneConfig {
             ula_prefix: "fd00:db8:1".into(),
             pool: crate::address_plane::PairwisePool::parse("198.51.100.0/24").unwrap(),
+            allow_label_prefix: true,
         }
     }
 
@@ -2202,6 +2203,7 @@ mod tests {
             interface_index: Some(index),
             metric: Some(256),
             protocol: protocol.into(),
+            table: None,
         });
         table
     }
@@ -2219,7 +2221,7 @@ mod tests {
             ("fd00:db8:1:d700::/64", "Ethernet 4", "RouterDiscovery"),
             ("198.51.100.0/24", "docker0", "Local"),
         ] {
-            let report = assess_address_planes(&config, 25, Ok(table_with(prefix, interface, 9, protocol)), &managed);
+            let report = assess_address_planes(&config, 4, Ok(table_with(prefix, interface, 9, protocol)), &managed);
             assert!(report.refused, "{prefix} on {interface} must be refused");
             let gate = address_plane_gate(&report, true).expect("apply is gated");
             assert_eq!(gate.category, "AddressPlaneGate");
@@ -2239,7 +2241,7 @@ mod tests {
         assert!(!own.refused);
         assert!(address_plane_gate(&own, true).is_none());
         // A table that cannot be read warns instead of passing silently, and does not brick register.
-        let unreadable = assess_address_planes(&config, 25, Err(anyhow::anyhow!("access denied")), &managed);
+        let unreadable = assess_address_planes(&config, 4, Err(anyhow::anyhow!("access denied")), &managed);
         assert!(!unreadable.refused);
         assert!(unreadable
             .findings
@@ -2247,8 +2249,7 @@ mod tests {
             .any(|f| f.kind == crate::address_plane::FindingKind::LiveTableUnavailable));
     }
 
-    // Protects the metric warning on the register path: the default 5 ties with Tailscale, a distinct metric does
-    // not. Detects a register run that stays silent about the tie. Needs nothing; breadcrumb: assess_address_planes.
+    // Protects the metric warning on the register path: the default 5 is not below Tailscale's, a lower metric is Detects a register run that stays silent about the tie. Needs nothing; breadcrumb: assess_address_planes.
     #[test]
     fn register_warns_on_a_metric_that_ties_with_tailscale() {
         let config = doc_planes();
@@ -2256,9 +2257,9 @@ mod tests {
         assert!(tie
             .findings
             .iter()
-            .any(|f| f.kind == crate::address_plane::FindingKind::MetricEqualsTailscale));
+            .any(|f| f.kind == crate::address_plane::FindingKind::MetricNotBelowTailscale));
         assert!(!tie.refused, "a tie is a warning, scheduled by the owner");
-        let distinct = assess_address_planes(&config, 25, Ok(LiveRoutingTable::default()), &[]);
+        let distinct = assess_address_planes(&config, 4, Ok(LiveRoutingTable::default()), &[]);
         assert!(distinct.findings.is_empty(), "{:?}", distinct.findings);
     }
 

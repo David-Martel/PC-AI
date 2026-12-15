@@ -3121,6 +3121,33 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(!owned("0.0.0.0/0", &configured));
     }
 
+    // Protects G6/F5: ownership is parsed CIDR containment, never a string prefix. The old test matched
+    // `starts_with("172.31.24")` and `starts_with("172.31.25")`, so these two /24s (outside the built-in /20, which
+    // starts at the 240s) counted as PC-AI's and could be withdrawn. Detects a return to text matching. The /30 and
+    // /32 inside the pool are the positive controls: a test that owns nothing would pass the negatives vacuously.
+    // Needs nothing; breadcrumb: is_protected_default_or_non_owned_route_in_pool.
+    #[test]
+    fn route_ownership_is_cidr_containment_not_a_string_prefix() {
+        let builtin = PairwisePool::builtin();
+        let owned = |route: &str| !is_protected_default_or_non_owned_route_in_pool(route, TEST_ULA_PREFIX, &builtin);
+        let v4 = |a: u8, b: u8, c: u8, d: u8, len: u8| format!("{a}.{b}.{c}.{d}/{len}");
+        assert!(!owned(&v4(172, 31, 24, 0, 24)), "172.31.24/24 is outside 172.31.240/20");
+        assert!(!owned(&v4(172, 31, 25, 0, 24)), "172.31.25/24 is outside 172.31.240/20");
+        assert!(!owned(&v4(172, 31, 24, 9, 32)));
+        assert!(
+            owned(&v4(172, 31, 240, 0, 30)),
+            "positive control: the first /30 of the pool"
+        );
+        assert!(
+            owned(&v4(172, 31, 255, 252, 30)),
+            "positive control: the last /30 of the pool"
+        );
+        assert!(
+            owned(&v4(172, 31, 241, 249, 32)),
+            "positive control: a /32 inside the pool"
+        );
+    }
+
     // Protects the Apply boundary: only /128 routes inside the registry's own three-hextet ULA prefix count as
     // PC-AI's, so a registry prefix can never make PC-AI withdraw a neighbouring or foreign ULA route. Detects a
     // prefix match without the hextet boundary (fd00:db8:1 claiming fd00:db8:10::), the built-in prefix still

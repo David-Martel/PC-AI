@@ -776,6 +776,7 @@ fn cli_route_plan_routes_recorded_hub_chain_through_named_transit() {
     let (dir, input, policy) = route_plan_inputs("route-plan-chain", &["dtm-super-nuc"]);
     let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",
@@ -821,6 +822,7 @@ fn cli_route_plan_refuses_overlap_and_reads_the_registry_planes() {
         let path = dir.join("registry.json");
         fs::write(&path, serde_json::to_vec(&registry).unwrap()).unwrap();
         hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+            .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
             .args([
                 "route-plan",
                 "--input",
@@ -859,6 +861,32 @@ fn cli_route_plan_refuses_overlap_and_reads_the_registry_planes() {
             assert!(pool.contains(ip), "{ip} must come from the registry pool");
         }
     }
+
+    // G8: the scrub-label prefix (the registry just written still holds it) is refused unless the explicit override
+    // is set, which is why every other route-plan run here sets it. Positive control: the runs above succeeded with it.
+    let unguarded = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env_remove("PCAI_TB_ALLOW_LABEL_PREFIX")
+        .args([
+            "route-plan",
+            "--input",
+            input.to_str().unwrap(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--registry",
+            dir.join("registry.json").to_str().unwrap(),
+            "--compact",
+        ])
+        .output()
+        .expect("run route-plan");
+    assert!(
+        !unguarded.status.success(),
+        "a label-space registry must be refused without the override"
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&unguarded.stdout).expect("JSON is still emitted");
+    assert_eq!(
+        plan["address_plane"]["findings"][0]["kind"],
+        "label-prefix-on-live-adapter"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -905,6 +933,7 @@ fn cli_route_plan_commands_parse_and_bind_to_real_cmdlet_parameters() {
     let (dir, input, policy) = route_plan_inputs("route-plan-pwsh", &["dtm-super-nuc"]);
     let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",
@@ -1048,6 +1077,7 @@ fn cli_route_plan_journal_is_protected_write_ahead_and_retired() {
     let (dir, input, policy) = route_plan_inputs("route-plan-journal", &["dtm-super-nuc"]);
     let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",

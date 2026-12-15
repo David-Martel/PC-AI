@@ -58,8 +58,13 @@
     Interface metric for IPv4 and IPv6 on active USB4 P2P adapters (default: 5).
 
 .PARAMETER AssignPairwiseIPv4
-    Also assign a commutative pairwise /30 IPv4 address (from 172.31.240.0/20) once a
-    peer's identity is confirmed on an interface.
+    Also assign a commutative pairwise /30 IPv4 address (from the registry's pairwiseIpv4Pool,
+    built-in 172.31.240.0/20) once a peer's identity is confirmed on an interface.
+
+    Before any change, the ULA prefix and pool are checked against Tailscale's ranges, Docker's default
+    pools and the live routing table (docs/usb4/address-planes.md). An overlap refuses -Apply; an
+    InterfaceMetric equal to Tailscale's (5, the default) only warns. The command never enables Router
+    Advertisement and never installs a default route.
 
 .PARAMETER UpdateHostsFile
     Atomically update the hosts file with <peer>-tb -> Peer PrimaryUla mappings.
@@ -240,6 +245,35 @@ function Register-ThunderboltPeer {
     $plannedActions = [System.Collections.Generic.List[PSCustomObject]]::new()
     $adapterPlans = [System.Collections.Generic.List[PSCustomObject]]::new()
 
+    # Address planes: the registry's ULA prefix and pairwise pool against Tailscale, Docker and the live routing
+    # table (mirrors pcai-tb register). Routes on this host's own USB4 adapters are the fabric's own and never count.
+    # A refusal stops -Apply before anything changes; a metric tie with Tailscale is only a warning.
+    $addressRegistry = $null
+    if ($localIdentity.RegistryPath -and (Test-Path -LiteralPath $localIdentity.RegistryPath)) {
+        try { $addressRegistry = Get-Content -LiteralPath $localIdentity.RegistryPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $addressRegistry = $null }
+    }
+    $liveTable = Get-PcaiLiveRoutingTable
+    $addressPlane = Get-PcaiAddressPlaneFinding `
+        -UlaPrefix (Get-PcaiOwnedUlaPrefix -Registry $addressRegistry) `
+        -Pool (Get-PcaiPairwiseIPv4Pool -Registry $addressRegistry) `
+        -InterfaceMetric $InterfaceMetric `
+        -LiveRoute @($liveTable.Routes) -LiveInterface @($liveTable.Interfaces) `
+        -OwnedInterfaceIndex @($allAdapters | ForEach-Object { [int]$_.InterfaceIndex }) `
+        -OwnedInterfaceAlias @($allAdapters | ForEach-Object { [string]$_.InterfaceAlias }) `
+        -LiveTableUnavailable $liveTable.Error
+    foreach ($finding in $addressPlane.Findings) {
+        Write-Warning "address plane $($finding.Severity): $($finding.Message)"
+    }
+    if ($addressPlane.Refused) {
+        $plannedActions.Add([PSCustomObject]@{
+            InterfaceAlias = '*'
+            InterfaceIndex = 0
+            Step           = 'AddressPlaneGate'
+            Address        = $null
+            Description    = 'Refused: ' + ((@($addressPlane.Findings | Where-Object { $_.Severity -eq 'refuse' }) | ForEach-Object { $_.Message }) -join '; ')
+        })
+    }
+
     foreach ($adapter in $allAdapters) {
         $ifAlias = [string]$adapter.InterfaceAlias
         $ifIndex = [int]$adapter.InterfaceIndex
@@ -321,7 +355,12 @@ function Register-ThunderboltPeer {
             PlannedActions  = @($plannedActions)
             DiscoveredPeers = @()
             HostsFilePath   = $HostsFilePath
+            AddressPlane    = $addressPlane
         }
+    }
+
+    if ($addressPlane.Refused) {
+        throw "Refusing -Apply: the configured address planes overlap a live or reserved range. $((@($addressPlane.Findings | Where-Object { $_.Severity -eq 'refuse' }) | ForEach-Object { $_.Message }) -join '; ')"
     }
 
     if (-not $PSCmdlet.ShouldProcess($localIdentity.ComputerName, 'Apply Thunderbolt / USB4 peer identity, handshake, and routing')) {
@@ -580,6 +619,7 @@ function Register-ThunderboltPeer {
         PlannedActions  = @($plannedActions)
         DiscoveredPeers = @($discoveredPeers)
         HostsFilePath   = $HostsFilePath
+        AddressPlane    = $addressPlane
     }
 }
 

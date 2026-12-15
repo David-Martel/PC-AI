@@ -1335,7 +1335,7 @@ mod tests {
         let default_plan = plan_for(&AddressPlaneConfig::default());
         assert!(!default_plan.address_plane.refused);
         let kinds: Vec<_> = default_plan.address_plane.findings.iter().map(|f| f.kind).collect();
-        assert!(kinds.contains(&FindingKind::MetricEqualsTailscale), "{kinds:?}");
+        assert!(kinds.contains(&FindingKind::MetricNotBelowTailscale), "{kinds:?}");
         assert!(kinds.contains(&FindingKind::DockerDefaultPool), "{kinds:?}");
         assert!(default_plan
             .warnings
@@ -1348,6 +1348,7 @@ mod tests {
         let doc = AddressPlaneConfig {
             ula_prefix: "fd00:db8:1".into(),
             pool: PairwisePool::parse("198.51.100.0/24").unwrap(),
+            allow_label_prefix: true,
         };
         let plan = plan_for(&doc);
         assert!(!plan.edges.is_empty());
@@ -1368,6 +1369,7 @@ mod tests {
         let overlapping = AddressPlaneConfig {
             ula_prefix: "fd7a:115c:a1e0".into(),
             pool: doc.pool,
+            allow_label_prefix: false,
         };
         let refused = plan_for(&overlapping);
         assert!(refused.address_plane.refused);
@@ -1392,15 +1394,15 @@ mod tests {
             .address_plane
             .findings
             .iter()
-            .any(|f| f.kind == FindingKind::MetricEqualsTailscale));
+            .any(|f| f.kind == FindingKind::MetricNotBelowTailscale));
         let mut policy_distinct = policy_tie.clone();
-        policy_distinct.route_metric = 25;
+        policy_distinct.route_metric = 4;
         let distinct = build_route_plan_in(&observation(), &policy_distinct, &fleet(), now(), &config).unwrap();
         assert!(!distinct
             .address_plane
             .findings
             .iter()
-            .any(|f| f.kind == FindingKind::MetricEqualsTailscale));
+            .any(|f| f.kind == FindingKind::MetricNotBelowTailscale));
     }
 
     fn chain_interface(

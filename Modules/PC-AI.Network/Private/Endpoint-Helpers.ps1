@@ -232,6 +232,27 @@ function Read-PcaiPeerRegistry {
     return $null
 }
 
+function Get-PcaiRegistryUlaPrefix {
+    # The ULA prefix this registry assigns, resolved exactly as the Drivers module (Get-PcaiOwnedUlaPrefix) and
+    # pcai-tb (identity.rs registry_ula_prefix, validate_ula_prefix) do: top-level ulaPrefix, then the legacy
+    # ipam.ulaPrefix, then the built-in default; three hextets inside fd00::/8 or it throws. This copy used to read
+    # only the top-level key and accept any text, so a registry that set ipam.ulaPrefix, or a typo, produced
+    # endpoint addresses the Drivers module and the native tool never derive.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()]$Registry)
+    $prefix = [string](Get-PcaiProperty $Registry 'ulaPrefix' '')
+    if ([string]::IsNullOrWhiteSpace($prefix)) {
+        $ipam = Get-PcaiProperty $Registry 'ipam'
+        $prefix = if ($ipam) { [string](Get-PcaiProperty $ipam 'ulaPrefix' '') } else { '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($prefix)) { $prefix = 'fd00:7462:7032' }
+    if ($prefix -notmatch '^fd[0-9a-f]{2}:[0-9a-f]{1,4}:[0-9a-f]{1,4}$') {
+        throw "Registry ulaPrefix '$prefix' must be exactly three hextets inside fd00::/8, for example fd00:1234:5678."
+    }
+    return $prefix.ToLowerInvariant()
+}
+
 function Resolve-PcaiPeer {
     # Finds a registry peer by PeerId (name, alias, tbHostAlias or node id) or by HostName (name, alias, tbHostAlias)
     # and returns its known addressing, or $null. Both registry shapes the Drivers module reads are accepted:
@@ -274,7 +295,7 @@ function Resolve-PcaiPeer {
     if (-not $match) { return $null }
 
     $name = ConvertTo-PcaiCanonicalPeerName -Name ([string]$match.name)
-    $ulaPrefix = [string](Get-PcaiProperty $Registry 'ulaPrefix' 'fd00:7462:7032')
+    $ulaPrefix = Get-PcaiRegistryUlaPrefix -Registry $Registry
     $hextets = Get-PcaiPeerNodeHextet -CanonicalName $name
     $shortLinkLocal = Get-PcaiProperty $match 'shortLinkLocal'
     $shortUla = Get-PcaiProperty $match 'shortUla'

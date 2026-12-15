@@ -127,7 +127,7 @@ fn bounded_text(value: &str, maximum: usize) -> bool {
     !value.is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
 }
 
-fn normalized_guid(value: &str) -> Result<String> {
+pub(crate) fn normalized_guid(value: &str) -> Result<String> {
     let value = value
         .strip_prefix('{')
         .and_then(|v| v.strip_suffix('}'))
@@ -146,7 +146,7 @@ fn normalized_guid(value: &str) -> Result<String> {
     Ok(value.to_ascii_lowercase())
 }
 
-fn normalized_mac(value: &str) -> Result<String> {
+pub(crate) fn normalized_mac(value: &str) -> Result<String> {
     let compact: String = value.chars().filter(|c| *c != ':' && *c != '-').collect();
     ensure!(
         compact.len() == 12 && compact.bytes().all(|b| b.is_ascii_hexdigit()),

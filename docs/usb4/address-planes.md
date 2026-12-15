@@ -1,7 +1,7 @@
 # USB4 address planes: guards and configuration
 
 This page describes what the code enforces today about the addresses the USB4 fabric uses. The design behind it, and the
-slices that follow this one, are in the address-planes design (`docs/design/address-planes.md`, [PR #592](https://github.com/David-Martel/PC-AI/pull/592)). Nothing here
+slices that follow this one, are in [the address-planes design](../design/address-planes.md) (PR #592). Nothing here
 changes an address a live link uses; the built-in prefix and pool are still the defaults, and moving them is an
 owner-scheduled cutover (see [What is not done yet](#what-is-not-done-yet)).
 

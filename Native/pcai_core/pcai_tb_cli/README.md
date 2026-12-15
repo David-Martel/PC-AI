@@ -84,6 +84,7 @@ pcai-tb verify-custody --compact
 pcai-tb observe --compact
 pcai-tb vnv --output vnv-evidence.json --compact
 pcai-tb route-plan --input observation.json --policy route-policy.json
+pcai-tb route-rekey --previous recorded-plan.json [--input register-report.json] --compact
 pcai-tb unregister --peer dtm-p1gen9 --adapter 02-00-00-0B-00-19
 pcai-tb connect dtm-p1gen9 --resolve-only -v            # ssh ProxyCommand; --resolve-only prints the verified path
 pcai-tb connect example-target --via example-relay -v  # after direct usb4/lan, before the tailnet: through a fleet host
@@ -135,6 +136,7 @@ usable evidence. The separate configfs result describes the exact mount at
 Windows returns `UnsupportedPlatform`. See [USB4 transport qualification](../../../docs/usb4/rdma-preview.md#linux-and-mixed-fleets).
 
 `route-plan` plans /30 addressing, host routes and transit forwarding for hosts joined through hubs or an intermediate host. It only prints commands; see [multi-hop routing](../../../docs/usb4/multi-hop-routing.md).
+`route-rekey` is the read-only follow-up after Windows re-enumerates an adapter: it matches this host's endpoints of a recorded plan to the live adapters by the peer a handshake verified behind each one, and prints the re-keyed host block when every endpoint resolves (exit 3 otherwise). A register report from another host, or a plan already re-keyed for another host, is an error. See [re-keying](../../../docs/usb4/multi-hop-routing.md#re-keying-after-an-adapter-moves).
 `unregister` is the inverse of `register`. Without `--apply` it only plans. It recomputes ownership from the registry: this host's deterministic LLA and ULA addresses, the derived pairwise /30 for a fleet peer, and that peer's /128 ULA routes. A peer counts as present on the link if its /30, a neighbor entry or one of its routes is there, or if it is named with `--peer`. Routes are read from the interface's route table, so routes registered without a /30 are found too. Nothing else is touched. MTU and interface metric are left unchanged, because `register` records no preimage; the report's `Notes` give the manual restore command. A route delete that fails is accepted as already absent only after re-reading the route table.
 
 On a hub, dock or multi-port host there is one USB4 adapter per peer. `register --peer` and `unregister --peer` then need `--adapter <GUID|MAC>`. Without it, `register` refuses a hint that discovery did not bind, and `unregister` refuses any peer-scoped run. Both report a failed `PeerHintGate` action and change no adapter. This stops a peer-scoped `unregister` from removing local addresses that another registered link on the same host still uses. Earlier versions dropped the hint silently. Aliases and indices never select an adapter, because Windows renumbers them when the cable path changes.

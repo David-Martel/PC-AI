@@ -12,11 +12,16 @@
 
 ### 1.1 Key Design Decisions & Consensus Answers (Thread: `fleet-unification`)
 
-1. **Decision 1 — Site ULA `/48` vs P2P ULA & IPv4 Ranges**:
-   - **Pros/Cons of Single Site `/48` (`fd00:db8:1::/48`) vs Dual Prefix**:
-     - `claude-asus-fleetnet` correctly observed that `fd00:db8:1::/48` is an RFC 4193 random `/48` prefix, whereas `fd00:7462:7032::/48` (the code default) used ASCII `"tbp2"`.
-     - **Consensus**: We support carving subnet IDs under `fd00:db8:1::/48` (e.g., `fd00:db8:1:50::/64` for the bridged `192.0.2.0/24` LAN/SFP+/USB4-bridge canary plane and `fd00:db8:1:d700::/64` for routed P2P links) while retaining backwards-compatible support in `pcai-tb` for `fd00:7462:7032::/48` until all Slice C gates cut over.
-     - For IPv4 routed P2P links: deterministic `/30` subnets from `172.31.240.0/20` (where an example pair is `172.31.240.8/30`, which is subnet index `2` inside `172.31.240.0/20`). Explicit registry overrides (`198.51.100.0/30` on `minisforum <-> example-peer-b`) take precedence when declared.
+1. **Decision 1 — Address planes (superseded by [address-planes.md](address-planes.md))**:
+   - Addressing now has one owner: [address-planes.md](address-planes.md) covers the ULA tiers, the IPv4 pool, the
+     conflict matrix against router-assigned, tailnet and Docker address space, router-less operation, the guards and the
+     migration. This file keeps the V&V traceability and the topology below.
+   - Two corrections to what this decision recorded earlier. `fd00:db8:1::/48` is a **scrub label** in this repository: a
+     syntactically valid ULA, but neither an RFC 4193 random `/48` nor a reserved documentation range (IPv6 has none for
+     ULAs; the documentation ranges are `2001:db8::/32` and `3fff::/20`). And the code default `fd00:7462:7032::/48`
+     (ASCII `"tbp2"`) stays recognised as PC-AI-owned until the cutover slice has moved every peer.
+   - Bridged LAN canary plane and routed P2P links stay separate: the canary prefix is the LAN's, never a point-to-point
+     subnet. Explicit registry `/30` overrides take precedence over derived ones when declared.
 2. **Decision 2 — Pending TPM Intake Gate Mapping (`PENDING-FABRIC-F09..F13`)**:
    - Until `DOC-036` / `TR-FABRIC-F09..F13` are formally admitted into `vigil_ai`'s TPM/requirements registry, every slice criterion uses `PENDING-FABRIC-F09..F13` with `tpm_admission_status: "PENDING_TPM_INTAKE"` and `acceptance_credit: false` in both code (`// trace: PENDING-FABRIC-F09 [implements]` / `[verifies]`) and live `pcai-tb vnv` JSON output (`vigil.hil-device-evidence/v1`).
 3. **Decision 3 — Fail-Closed Verdict Enum & Sentinel vs Registry Authority**:
@@ -34,7 +39,7 @@
 ```mermaid
 flowchart LR
     subgraph GEN7["dtm-p1gen7 (Windows 11)"]
-        G7_TB["Ethernet 18 (USB4 P2P)\n172.31.252.133/30\nfd00:7462:7032:d700::60fb:293e/64\nMetric 5, MTU 62000"]
+        G7_TB["USB4 P2P adapter\n203.0.113.1/30\nnode-a fabric ULA/128\nMetric 5, MTU 62000"]
         G7_LAN["Ethernet 8 (Wired LAN)\n192.0.2.10/24\nMetric 10"]
     end
 
@@ -48,11 +53,11 @@ flowchart LR
     end
 
     subgraph HUB_PLUG["Plugable TBT4-UDX1 Dock"]
-        PLUG_R["domain1/1-1\nUUID 8c5e8780-00d7-986c-ffff-ffffffffffff"]
+        PLUG_R["domain1/1-1\nUUID (hub, elided)"]
     end
 
     subgraph GEN9["dtm-p1gen9 (Windows 11)"]
-        G9_TB["Ethernet 4 (USB4 P2P)\n172.31.252.134/30\nfd00:7462:7032:d700::f1d0:888e/64\nMetric 5, MTU 62000"]
+        G9_TB["USB4 P2P adapter\n203.0.113.2/30\nnode-b fabric ULA/128\nMetric 5, MTU 62000"]
         G9_DOCK["Ethernet 2 (Bridged via sw0)\n192.0.2.11/24\nfd00:db8:1:50::9/64\nMetric 10, MTU 1500"]
         G9_WIFI["Wi-Fi\n192.0.2.12/24\nMetric 35"]
     end

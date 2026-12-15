@@ -235,6 +235,22 @@ function Set-PcaiProcessEnvironmentVariable {
     }
 }
 
+function Get-PcaiNativeLoadedWrapperAssembly {
+    <#
+    .SYNOPSIS
+        Returns the PcaiNative wrapper assembly already loaded in this process, or nothing.
+    .DESCRIPTION
+        Assemblies cannot be unloaded, so the first PcaiNative wrapper a process loads is the one every later call uses.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Reflection.Assembly])]
+    param()
+
+    [System.AppDomain]::CurrentDomain.GetAssemblies() |
+        Where-Object { $_.GetName().Name -eq 'PcaiNative' } |
+        Select-Object -First 1
+}
+
 function Initialize-PcaiNative {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -396,21 +412,29 @@ function Initialize-PcaiNative {
         }
 
         # Check if already loaded
-        $loadedAssembly = [System.AppDomain]::CurrentDomain.GetAssemblies() |
-            Where-Object { $_.GetName().Name -eq 'PcaiNative' }
+        $loadedAssembly = Get-PcaiNativeLoadedWrapperAssembly
 
         if (-not $loadedAssembly) {
             Add-Type -Path $wrapperPath -ErrorAction Stop
             Write-Verbose 'Loaded PcaiNative.dll assembly'
         } else {
-            Write-Verbose 'PcaiNative assembly already loaded'
+            # Add-Type is skipped, so the loaded wrapper's types answer every call. Admitting the selected pair while a
+            # different wrapper runs would publish a wrapper path for a file that is not loaded.
+            $loadedLocation = [string]$loadedAssembly.Location
+            if (-not $loadedLocation -or -not [System.IO.Path]::IsPathFullyQualified($loadedLocation) -or
+                -not [string]::Equals([System.IO.Path]::GetFullPath($loadedLocation), [System.IO.Path]::GetFullPath($wrapperPath), $pathComparison)) {
+                $loadedFrom = if ($loadedLocation) { "'$loadedLocation'" } else { 'from memory, with no file location,' }
+                $failure = "PCAI Native wrapper $loadedFrom is already loaded in this process, so '$wrapperPath' cannot be used. Start a new PowerShell session to load a different wrapper."
+            } else {
+                Write-Verbose "PcaiNative assembly already loaded from '$loadedLocation'"
+            }
         }
 
         # A process binds one core for its lifetime. If it already bound a different one (an earlier selection, or the
         # default loader's bare name), the path and digest published here would describe a file that is not running.
         # Before any binding, the resolver reports the core PCAI_CORE_LIB_PATH names, which is the selected one.
         $resolverType = 'PcaiNative.NativeResolver' -as [type]
-        if ($resolverType -and $resolverType.GetMethod('GetResolvedLibraryPath', [type[]]@([string]))) {
+        if (-not $failure -and $resolverType -and $resolverType.GetMethod('GetResolvedLibraryPath', [type[]]@([string]))) {
             $boundCore = [PcaiNative.NativeResolver]::GetResolvedLibraryPath('pcai_core_lib')
             if ($boundCore -and (-not [System.IO.Path]::IsPathFullyQualified($boundCore) -or
                     -not [string]::Equals([System.IO.Path]::GetFullPath($boundCore), [System.IO.Path]::GetFullPath($coreLibPath), $pathComparison))) {

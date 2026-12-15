@@ -161,6 +161,10 @@ pub struct PinnedKeys {
     pub accepted: Vec<(String, Vec<u8>)>,
     /// Blobs marked `@revoked` (for any host: OpenSSH applies a revocation to the key itself).
     pub revoked: Vec<Vec<u8>>,
+    /// True when `known_hosts` has at least one pin line for this alias, counted before revocations remove
+    /// keys from `accepted`. An alias with no pin line is unpinned however many unrelated `@revoked` lines
+    /// the file holds; an alias whose every pinned key was revoked is still pinned.
+    pub alias_pinned: bool,
 }
 
 impl PinnedKeys {
@@ -180,6 +184,7 @@ pub fn pinned_keys_for(alias: &str, lines: &[KnownHostLine]) -> PinnedKeys {
         match l.marker {
             Marker::Revoked => pinned.revoked.push(l.key_blob.clone()),
             Marker::None if l.matches(alias) => {
+                pinned.alias_pinned = true;
                 let entry = (l.key_type.clone(), l.key_blob.clone());
                 if !pinned.accepted.contains(&entry) {
                     pinned.accepted.push(entry);

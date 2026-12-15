@@ -21,11 +21,13 @@
 //! never selected. A route nothing contradicts stays selectable; whether a key was actually seen is
 //! reported per route (`verified`).
 //!
-//! Pure: this module never touches the network. Design: `docs/networking/fabric-routes.md`.
+//! Pure: this module never touches the network; [`discover`] makes the observations it reads.
+//! Design: `docs/networking/fabric-routes.md`.
 
 pub mod cli;
+pub mod discover;
 
-use crate::inventory::{Host, HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
+use crate::inventory::{canonical_address, Host, HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
 use serde::{Deserialize, Serialize};
 
 /// Schema of a link observation file.
@@ -63,6 +65,14 @@ pub struct LinkObservation {
     pub to: String,
     /// Route kind of the hop.
     pub kind: RouteKind,
+    /// The address probed, as the inventory route names it. When set, the observation applies only to hops
+    /// at that address, so one failed address of several does not block the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The SSH port probed. When set, the observation applies only to hops that dial that port, so a closed
+    /// port on one route does not block another route to the same address on a different port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
     /// Whether the hop answered.
     pub state: LinkState,
     /// SHA-256 fingerprint (OpenSSH form) the far end presented, when one was read.
@@ -112,6 +122,10 @@ pub struct Hop {
     /// (link-local, ULA or the pairwise /30 derived from the two host names).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The SSH port `from` dials for a LAN-family or tailnet hop (the route's own service port, else the
+    /// host's, else 22); `None` for other kinds. It only matches observations and is not in the report.
+    #[serde(skip)]
+    pub port: Option<u16>,
     pub source: HopSource,
 }
 
@@ -334,6 +348,11 @@ impl<'a> Graph<'a> {
                     } else {
                         r.address.clone()
                     },
+                    port: if r.kind.is_lan_family() || r.kind == RouteKind::Tailnet {
+                        discover::ssh_port(target, Some(r), r.kind)
+                    } else {
+                        None
+                    },
                     source,
                 },
             ));
@@ -350,6 +369,7 @@ impl<'a> Graph<'a> {
                         to: to.to_string(),
                         kind: RouteKind::Usb4,
                         address: None,
+                        port: None,
                         source,
                     },
                 ));
@@ -398,6 +418,7 @@ impl<'a> Graph<'a> {
                 to: target.to_string(),
                 kind: RouteKind::Jump,
                 address: r.address.clone(),
+                port: None,
                 source: HopSource::InventoryRoute,
             };
             out.push((
@@ -448,12 +469,21 @@ impl<'a> Graph<'a> {
             .unwrap_or_default();
         let kind_matches =
             |o: &LinkObservation| o.kind == hop.kind || (hop.kind == RouteKind::Jump && o.kind != RouteKind::Tailnet);
+        // An observation that names its address applies only to a hop at that address, compared as the
+        // inventory compares addresses: an IP literal in any spelling, a name without case or padding.
+        let address_matches = |o: &LinkObservation| match (o.address.as_deref(), hop.address.as_deref()) {
+            (Some(seen), Some(hop)) => canonical_address(seen) == canonical_address(hop),
+            _ => true,
+        };
+        // An observation that names its port applies only to a hop that dials that port.
+        let port_matches = |o: &LinkObservation| match (o.port, hop.port) {
+            (Some(seen), Some(dialed)) => seen == dialed,
+            _ => true,
+        };
         let mut verified = false;
-        for o in self
-            .links
-            .iter()
-            .filter(|o| o.from == hop.from && o.to == hop.to && kind_matches(o))
-        {
+        for o in self.links.iter().filter(|o| {
+            o.from == hop.from && o.to == hop.to && kind_matches(o) && address_matches(o) && port_matches(o)
+        }) {
             if o.state == LinkState::Down {
                 return (
                     RouteStatus::LinkDown,

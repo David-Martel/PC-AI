@@ -235,7 +235,8 @@ function Test-MachinePathEntries {
     }
 
     # Required entries and order of the head block, evaluated on resolved user entries that exist.
-    $userResolved = @($UserEntries | ForEach-Object { Resolve-MachinePathEntry -Entry $_ -Context $Context })
+    # Typed so [array]::FindIndex binds to Predicate[string] below; an empty object[] has no matching overload.
+    [string[]]$userResolved = @($UserEntries | ForEach-Object { Resolve-MachinePathEntry -Entry $_ -Context $Context })
     foreach ($req in $Policy.RequiredUserEntries) {
         if (-not ($userResolved | Where-Object { $cmp.Equals($_, $req.TrimEnd('\')) })) {
             $findings.Add((New-MachinePathFinding Warn 'PATH-MISSING' 'User' $req 'Required entry is not on the user PATH.'))

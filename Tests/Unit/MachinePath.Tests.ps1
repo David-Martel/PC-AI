@@ -84,6 +84,17 @@ Describe 'Test-MachinePathEntries' {
         $f = Test-MachinePathEntries -UserEntries @('C:\Tools') -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
         ($f | Where-Object Code -eq 'PATH-MISSING').Subject | Should -Contain 'T:\Cargo\bin'
     }
+    It 'audits an empty user PATH without errors' {
+        # Why: the head-order check called [array]::FindIndex on an empty object[] with a Predicate[string]; PowerShell
+        # found no overload and wrote one error per head entry. Found while auditing a machine PATH on its own (#612).
+        $Policy = $script:Policy
+        @($Policy.UserPathHead).Count | Should -BeGreaterThan 0 -Because 'the order check only runs when the policy has a head block'
+        $errs = $null
+        $f = Test-MachinePathEntries -UserEntries @() -MachineEntries @('C:\Windows') -Policy $Policy -Context $script:Ctx -DirectoryExists $script:AllExist -ErrorVariable errs -ErrorAction SilentlyContinue
+        @($errs) | Should -BeNullOrEmpty
+        # Positive control: the audit still ran and reports every required entry as missing.
+        ($f | Where-Object Code -eq 'PATH-MISSING').Subject | Should -Contain 'T:\Cargo\bin'
+    }
     It 'reports an error when the user PATH is longer than userLengthError' {
         # Why: on dtm-super-nuc (2026-12-15) a 2434-character user PATH reached sshd sessions as nothing at all, so
         # RUSTC_WRAPPER=sccache found no sccache; a warning about "older tools" understated it.

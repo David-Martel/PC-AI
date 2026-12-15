@@ -29,6 +29,9 @@ namespace PcaiNative {
         public static int FreeCalls;
         public static MemoryPressureReport MemoryReport;
     }
+    // OptimizerModule.IsAvailable has required PcaiCore.IsAvailable since b2f34bc0 (required-export
+    // admission). The synthetic core is always admitted, so the wrapper's own probe below decides.
+    internal static class PcaiCore { public static bool IsAvailable => true; }
     internal static class NativeCore {
         public static uint pcai_core_test() => 0x50434149;
         public static MemoryPressureReport pcai_analyze_memory_pressure() {

@@ -842,7 +842,13 @@ pub fn is_protected_default_or_non_owned_route_in_pool(prefix: &str, ula_prefix:
         return true;
     }
     if let Ok(route) = IpPrefix::parse(&norm) {
-        if route.network().is_ipv4() && pool.prefix().contains(&route) {
+        // Owned means a pairwise /30 or a /32 host route inside the pool: never the pool itself, a wider route that
+        // happens to sit inside it (a Docker subnet, say), or a bare address with no prefix length.
+        if route.network().is_ipv4()
+            && norm.contains('/')
+            && matches!(route.prefix_len(), 30 | 32)
+            && pool.prefix().contains(&route)
+        {
             return false;
         }
     }
@@ -1670,6 +1676,7 @@ pub async fn run_usb4_lifecycle_evaluation(
     let reg = reg_opt.unwrap_or(PeerRegistryFile {
         schema_version: Some(serde_json::Value::from(1)),
         ula_prefix: None,
+        ipam: None,
         deterministic_ula_subnet: None,
         pairwise_ipv4_pool: None,
         default_mtu_bytes: Some(62000),
@@ -3134,6 +3141,16 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert!(!owned(&v4(172, 31, 24, 0, 24)), "172.31.24/24 is outside 172.31.240/20");
         assert!(!owned(&v4(172, 31, 25, 0, 24)), "172.31.25/24 is outside 172.31.240/20");
         assert!(!owned(&v4(172, 31, 24, 9, 32)));
+        // Inside the pool is not enough: only a pairwise /30 or a /32 host route is PC-AI's. The pool itself, a wider
+        // route (a Docker subnet) that sits inside it, and a bare address are not.
+        assert!(!owned(&v4(172, 31, 240, 0, 20)), "the pool itself");
+        assert!(!owned(&v4(172, 31, 250, 0, 24)), "a /24 inside the pool");
+        assert!(!owned(&v4(172, 31, 250, 0, 29)), "a /29 inside the pool");
+        let bare = v4(172, 31, 241, 249, 32);
+        assert!(
+            !owned(bare.trim_end_matches("/32")),
+            "a bare address with no prefix length"
+        );
         assert!(
             owned(&v4(172, 31, 240, 0, 30)),
             "positive control: the first /30 of the pool"

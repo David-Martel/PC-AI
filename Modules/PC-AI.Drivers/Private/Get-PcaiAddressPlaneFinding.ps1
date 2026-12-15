@@ -74,6 +74,12 @@ function Get-PcaiAddressPlaneFinding {
             ($a.StartsWith('vethernet') -and $a -match 'nat|wsl|default switch')
     }
 
+    # Fail closed: a prefix that is not three hextets inside fd00::/8 would otherwise skip every ULA check (or throw
+    # from the parser). Mirrors identity.rs validate_ula_prefix.
+    if ($UlaPrefix -notmatch '^fd[0-9a-f]{2}:[0-9a-f]{1,4}:[0-9a-f]{1,4}$') {
+        $bad = & $new 'invalid-ula-prefix' 'refuse' $UlaPrefix $null $null "the ULA prefix '$UlaPrefix' is not three hextets inside fd00::/8, so no ULA check could run; set a valid ulaPrefix in the registry"
+        return [pscustomobject]@{ Findings = @($bad); Refused = $true }
+    }
     $ulaSite = ConvertTo-PcaiIpPrefix -Text "${UlaPrefix}::/48"
     $ulaPlane = ConvertTo-PcaiIpPrefix -Text "${UlaPrefix}:d700::/64"
     $labelSpace = ConvertTo-PcaiIpPrefix -Text 'fd00:db8::/32'
@@ -81,7 +87,9 @@ function Get-PcaiAddressPlaneFinding {
     $tsUla = ConvertTo-PcaiIpPrefix -Text 'fd7a:115c:a1e0::/48'
     $tsCgnat = ConvertTo-PcaiIpPrefix -Text '100.64.0.0/10'
 
-    if (-not ($AllowLabelPrefix -or $env:PCAI_TB_ALLOW_LABEL_PREFIX -eq '1') -and (Test-PcaiIpPrefixOverlap -A $ulaSite -B $labelSpace)) {
+    # An explicit -AllowLabelPrefix (true or false) wins; the environment variable only stands in when it is not given.
+    $labelAllowed = if ($PSBoundParameters.ContainsKey('AllowLabelPrefix')) { [bool]$AllowLabelPrefix } else { $env:PCAI_TB_ALLOW_LABEL_PREFIX -eq '1' }
+    if (-not $labelAllowed -and (Test-PcaiIpPrefixOverlap -A $ulaSite -B $labelSpace)) {
         $findings.Add((& $new 'label-prefix-on-live-adapter' 'refuse' $ulaSite.Text $labelSpace.Text $null "ULA prefix $($ulaSite.Text) is inside $($labelSpace.Text), the label space for tests and examples; set a random fd00::/8 prefix of your own in the registry (ulaPrefix) before applying to a live adapter"))
     }
     if (Test-PcaiIpPrefixOverlap -A $ulaSite -B $tsUla) {
@@ -98,12 +106,20 @@ function Get-PcaiAddressPlaneFinding {
     }
 
     # Metric: the fabric must be strictly lower (preferred) than Tailscale. A Tailscale interface seen live is authoritative; the default only stands in when none was seen.
+    # Optional properties are read through PSObject.Properties so a strict-mode caller and a sparse row both work.
+    $prop = { param($obj, $name) $p = $obj.PSObject.Properties[$name]; if ($null -ne $p) { $p.Value } else { $null } }
     $sawTailscale = $false
+    $metricWarned = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($iface in $LiveInterface) {
-        if (-not (& $isTailscale $iface.InterfaceAlias)) { continue }
+        $ifaceAlias = [string](& $prop $iface 'InterfaceAlias')
+        if (-not (& $isTailscale $ifaceAlias)) { continue }
+        $ifaceMetric = & $prop $iface 'InterfaceMetric'
+        # An interface seen without a metric tells nothing: the default must still stand in for it.
+        if ($null -eq $ifaceMetric) { continue }
         $sawTailscale = $true
-        if ($InterfaceMetric -ge [int]$iface.InterfaceMetric) {
-            $findings.Add((& $new 'metric-not-below-tailscale' 'warning' "metric $InterfaceMetric" $null "live interface '$($iface.InterfaceAlias)'" "planned USB4 metric $InterfaceMetric is not lower than live interface '$($iface.InterfaceAlias)'; the fabric must be preferred over it. Pass -InterfaceMetric to choose deliberately, or schedule the change with the owner"))
+        # Get-NetIPInterface returns one row per address family, so the same interface can arrive twice: warn once.
+        if ($InterfaceMetric -ge [int]$ifaceMetric -and $metricWarned.Add("$ifaceAlias|$([int]$ifaceMetric)")) {
+            $findings.Add((& $new 'metric-not-below-tailscale' 'warning' "metric $InterfaceMetric" $null "live interface '$ifaceAlias'" "planned USB4 metric $InterfaceMetric is not lower than live interface '$ifaceAlias' (metric $([int]$ifaceMetric)); the fabric must be preferred over it. Pass -InterfaceMetric to choose deliberately, or schedule the change with the owner"))
         }
     }
     if (-not $sawTailscale -and $InterfaceMetric -ge $tailscaleMetric) {
@@ -111,14 +127,17 @@ function Get-PcaiAddressPlaneFinding {
     }
 
     foreach ($route in $LiveRoute) {
-        $index = if ($null -ne $route.PSObject.Properties['InterfaceIndex']) { [int]$route.InterfaceIndex } else { -1 }
-        $alias = [string]$route.InterfaceAlias
+        $indexValue = & $prop $route 'InterfaceIndex'
+        $index = if ($null -ne $indexValue) { [int]$indexValue } else { -1 }
+        $alias = [string](& $prop $route 'InterfaceAlias')
         if ($index -in $OwnedInterfaceIndex -or ($alias -and $alias -in $OwnedInterfaceAlias)) { continue }
-        $routePrefix = ConvertTo-PcaiIpPrefix -Text ([string]$route.DestinationPrefix)
+        # A row whose destination cannot be read must not abort the whole check: it is skipped, as Rust skips it.
+        try { $routePrefix = ConvertTo-PcaiIpPrefix -Text ([string](& $prop $route 'DestinationPrefix')) } catch { continue }
         # A default route and the two halves of a split default cover every prefix and say nothing about ownership.
         if ($routePrefix.Length -le 1) { continue }
-        $protocol = ([string]$route.Protocol).ToLowerInvariant()
-        $advertised = $protocol -eq 'ra' -or $protocol -like '*routeradvertisement*' -or $protocol -eq 'dhcp'
+        # Windows reports a router-learned route as protocol Icmp (NetRoute.Protocol never says RouterAdvertisement).
+        $protocol = ([string](& $prop $route 'Protocol')).ToLowerInvariant()
+        $advertised = $protocol -in @('ra', 'dhcp', 'icmp', 'routerdiscovery') -or $protocol -like '*routeradvertisement*'
         foreach ($pair in @(@('pairwise IPv4 pool', $poolPrefix), @('fabric ULA plane', $ulaPlane))) {
             $label, $fabric = $pair
             if (-not (Test-PcaiIpPrefixOverlap -A $fabric -B $routePrefix)) { continue }

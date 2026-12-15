@@ -31,7 +31,10 @@ pcai-tb route-plan --input obs.json --policy policy.json --registry ~/.machine/t
 | `pairwiseIpv4Pool` | `172.31.240.0/20` | The pool the commutative pairwise `/30` is drawn from. A `/16` to `/28`, no host bits, unicast. |
 | `defaultInterfaceMetric` | `5` | The USB4 interface metric when `--metric` is not given. |
 
-Both tools read the keys the same way. Host-name derivation is unchanged: `slot = hash16 % (2^(30-len) - 2) + 1`, and the
+Both tools read the keys the same way: the top-level `ulaPrefix` first, then the legacy `ipam.ulaPrefix`, then the
+default, with a blank value counting as unset (`registry_ula_prefix` in Rust, `Get-PcaiOwnedUlaPrefix` in PowerShell).
+A prefix that is not three hextets inside `fd00::/8` is an error in both, and the address-plane check also refuses it
+(`invalid-ula-prefix`) rather than skipping the ULA checks. Host-name derivation is unchanged: `slot = hash16 % (2^(30-len) - 2) + 1`, and the
 subnet is the pool base plus `slot * 4`. For the built-in `/20` that is `% 1022 + 1`, so existing links keep their
 addresses. A pool the code cannot use (for example a `/29`, or one with host bits) is an error, not a silent fallback to
 the built-in pool: a fallback on one host would renumber that host and not its peer. A pool outside the built-in range
@@ -42,7 +45,8 @@ registry that set only the legacy key produced default-prefix endpoints there. I
 `Get-PcaiRegistryUlaPrefix`, which agrees with `Get-PcaiOwnedUlaPrefix` in the Drivers module and with `pcai-tb`.
 
 Route ownership for withdrawal (`pcai-tb` lifecycle and `Invoke-ThunderboltPeerLifecycle`) is a CIDR containment test
-against the registry pool. It used to be a text prefix test (`172.31.24` and `172.31.25`), which also matched
+against the registry pool, and only a pairwise `/30` or a `/32` host route inside the pool counts: the pool itself, a
+wider route that sits inside it (a Docker subnet, say) and a bare address are not PC-AI's. It used to be a text prefix test (`172.31.24` and `172.31.25`), which also matched
 `172.31.24.0/24` and `172.31.25.0/24`, two ranges outside the pool, so those routes could be withdrawn as if PC-AI had
 installed them.
 
@@ -54,11 +58,11 @@ Each guard has a test that fails without it and a control that shows the test ca
 
 | Guard | What is enforced | Where |
 | --- | --- | --- |
-| No Router Advertisement (G1) | No command or rendered profile enables RA: `Set-NetIPInterface -Advertising Enabled` (also `1`, `-Adv`, `:Enabled`), `netsh ... advertise=enabled`, `radvd`, NetworkManager `ipv4.method` or `ipv6.method` `shared`, networkd `IPv6SendRA=yes`. | `forbidden_fabric_command` and `GuardedRunner` (Rust, around every runner `register` and the lifecycle use); `reject_forbidden_commands` over every planned command; `Get-PcaiForbiddenFabricCommand` (PowerShell). The NetworkManager and networkd profiles have their own tests. |
-| No default route (G2) | No default route or gateway is planned or run, on either platform: `0.0.0.0/0`, `::/0`, `default`, the two halves of a split default (`0.0.0.0/1` with `128.0.0.0/1`, `::/1` with `8000::/1`), `-DefaultGateway` (also abbreviated), `gateway=`, a non-empty `ipv4.gateway`. Clearing a gateway and reading a route are allowed. | Same functions. |
+| No Router Advertisement (G1) | No command or rendered profile enables RA: `Set-NetIPInterface -Advertising Enabled` (also `1`, `-Adv`, `:Enabled`), `netsh ... advertise=enabled`, `radvd`, NetworkManager `ipv4.method` or `ipv6.method` `shared`, networkd `IPv6SendRA=yes`, a keyfile `method=shared`. The program is found at any token position (`sudo ip`, `sh -c "ip ..."`, `& netsh`, inside `{ }`), quotes around a value are ignored (`-Advertising:"1"`), and an empty argument is kept when the argv is joined. | `forbidden_fabric_command` and `GuardedRunner` (Rust, around every runner `register` and the lifecycle use); `reject_forbidden_commands` over every planned command; `Get-PcaiForbiddenFabricCommand` (PowerShell). The NetworkManager and networkd profiles have their own tests. |
+| No default route (G2) | No default route or gateway is planned or run, on either platform: `0.0.0.0/0`, `::/0`, `default`, the two halves of a split default (`0.0.0.0/1` with `128.0.0.0/1`, `::/1` with `8000::/1`), `0::/0` and `8000:0::/1` (any prefix of length 0 or 1, however spelled), `route add <network> mask <mask>` with a mask of at most one leading bit, `nmcli +ipv4.routes` and `ipv4.routes=...`, `-DefaultGateway` (also abbreviated), `gateway=`, a non-empty `ipv4.gateway`. Clearing a gateway and reading a route are allowed. | Same functions. |
 | Metric below Tailscale's (G4) | The planned interface metric must be strictly lower than Tailscale's. The default `5` equals Tailscale's `5`, so the default produces a warning; it is not changed here (see below). | `check_interface_metric`, `Get-PcaiAddressPlaneFinding` |
 | No overlap (G5) | Refuse a ULA prefix inside Tailscale's `/48`, a pool inside `100.64.0.0/10`, and any live route outside the fabric's own adapters that overlaps the pool or the fabric's `/64` plane (`<prefix>:d700::/64`). Docker networks and router-assigned prefixes are named as such. A pool inside Docker's default ranges (`172.17` to `172.31`, the `192.168` `/16`) is a warning. | `evaluate`, `live_findings`, `Get-PcaiAddressPlaneFinding` |
-| Ownership by CIDR (G6) | Withdrawal owns a route only if the registry pool contains it. | `is_protected_default_or_non_owned_route_in_pool`, `Test-PcaiIpPrefixContained` |
+| Ownership by CIDR (G6) | Withdrawal owns a route only if it is a `/30` or `/32` that the registry pool contains. | `is_protected_default_or_non_owned_route_in_pool`, `Test-PcaiIpPrefixContained` |
 | Label prefix (G8) | A ULA prefix in `fd00:db8::/32`, the label space used in tests and examples, is refused unless explicitly allowed. | `label_prefix_findings` |
 | Test prefix (G12) | Tests use a non-default prefix; one test pins the built-in default. | `identity.rs`, `lifecycle.rs` and the Pester file |
 
@@ -77,7 +81,9 @@ exits nonzero when `refused` is true. `register --apply` adds a failed `AddressP
 
 Finding kinds: `tailscale-ula-overlap`, `tailscale-cgnat-overlap`, `docker-default-pool`, `docker-network-overlap`,
 `router-prefix-overlap`, `live-route-overlap`, `metric-not-below-tailscale`, `label-prefix-on-live-adapter`,
-`live-table-unavailable`.
+`live-table-unavailable`, `invalid-ula-prefix`. A route is router-assigned when its protocol is `ra`, `dhcp`, `icmp` (how
+Windows reports a learned route) or contains `RouterAdvertisement`. `route-rekey` refuses a recorded plan whose
+`address_plane.refused` is true.
 
 ### The label prefix and why it is `fd00:db8:1`
 

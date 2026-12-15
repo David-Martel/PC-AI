@@ -89,8 +89,11 @@ address from the registry's pairwise pool (built-in `172.31.240.0/20`) on a plan
 interface produces a warning. Two segments that derive the same /30 stop the plan.
 
 The plan carries an `address_plane` object and never contains a Router Advertisement or a default route: every planned
-command is checked, and a ULA prefix or pool that overlaps Tailscale, a live Docker network or a router-assigned prefix is
-refused (the JSON is still printed and the command exits nonzero). See [address planes](address-planes.md).
+command is checked, and a ULA prefix or pool that overlaps Tailscale's ranges, or a ULA prefix that is not three hextets
+inside `fd00::/8`, is refused (the JSON is still printed and the command exits nonzero). `route-plan` is an offline
+planner: it evaluates the static planes and the metric only and does not read the host's routing table, so a live Docker
+or router-assigned overlap is caught by `register` (which reads the live table), not by `route-plan`. A plan whose
+`address_plane.refused` is true is never re-keyed: `route-rekey` refuses it. See [address planes](address-planes.md).
 
 ## Run it
 

@@ -121,6 +121,9 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Advertising 1' }
         @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Adv Enabled' }
         @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Advertising:Enabled' }
+        @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Advertising:"1"' }
+        @{ Command = 'sudo radvd -C /etc/radvd.conf' }
+        @{ Command = "[ipv6]`nmethod=shared" }
     ) {
         Get-PcaiForbiddenFabricCommand -Text $Command | Should -Be 'RouterAdvertisement'
     }
@@ -139,6 +142,20 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = 'New-NetRoute -InterfaceIndex 7 -DestinationPrefix 128.0.0.0/1' }
         @{ Command = 'ip -6 route add 8000::/1 dev usb4' }
         @{ Command = 'New-NetIPAddress -InterfaceIndex 7 -IPAddress 192.0.2.5 -DefaultG 192.0.2.6' }
+        # Wrapped, quoted and re-spelled defaults (review findings): the program is not the first token, a value is
+        # quoted or joined to its parameter, an IPv6 default is written 0::/0, or route.exe uses a half-default mask.
+        @{ Command = 'sudo ip -6 route add default dev usb4' }
+        @{ Command = 'sh -c "ip -6 route add default dev usb4"' }
+        @{ Command = '& netsh interface ipv4 add route 0.0.0.0/0 7' }
+        @{ Command = '$out = netsh interface ipv4 add route 0.0.0.0/0 7' }
+        @{ Command = 'if ($x) { ip route add default dev usb4 }' }
+        @{ Command = 'New-NetRoute -Dest:0.0.0.0/0 -InterfaceIndex 7' }
+        @{ Command = 'New-NetRoute -DestinationPrefix 0::/0 -InterfaceIndex 7' }
+        @{ Command = 'New-NetRoute -DestinationPrefix 8000:0::/1 -InterfaceIndex 7' }
+        @{ Command = 'nmcli connection modify usb4 +ipv4.routes "0.0.0.0/0 192.0.2.1"' }
+        @{ Command = 'nmcli connection modify usb4 ipv4.routes="0.0.0.0/0 192.0.2.1"' }
+        @{ Command = 'route add 0.0.0.0 mask 128.0.0.0 192.0.2.1' }
+        @{ Command = 'route add 128.0.0.0 mask 128.0.0.0 192.0.2.1' }
     ) {
         Get-PcaiForbiddenFabricCommand -Text $Command | Should -Be 'DefaultRoute'
     }
@@ -154,6 +171,14 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = "nmcli connection modify usb4 ipv4.gateway '' ipv6.method manual" }
         @{ Command = 'nmcli -g ipv4.gateway connection show uuid 00000000-0000-0000-0000-000000000001' }
         @{ Command = "[Network]`nIPv6AcceptRA=no`nIPv6SendRA=no`nDHCP=no" }
+        # Controls for the wrapped and re-spelled forms above: the same programs reading, or adding a non-default route.
+        @{ Command = 'sudo ip -6 route show table all' }
+        @{ Command = 'sh -c "ip route show"' }
+        @{ Command = 'route add 192.0.2.0 mask 255.255.255.0 192.0.2.1' }
+        @{ Command = 'New-NetRoute -Dest:fd00:db8:1:d700::5/128 -InterfaceIndex 7' }
+        @{ Command = 'nmcli connection modify usb4 +ipv4.routes "192.0.2.0/24 192.0.2.1"' }
+        @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Advertising:"0"' }
+        @{ Command = 'nmcli connection modify usb4 ipv4.gateway "" ipv6.method manual' }
     ) {
         Get-PcaiForbiddenFabricCommand -Text $Command | Should -BeNullOrEmpty
     }
@@ -282,6 +307,63 @@ Describe 'Get-PcaiAddressPlaneFinding' -Tag 'Unit', 'Portable' {
         $unreadable = Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -LiveTableUnavailable 'access denied'
         Get-Kinds $unreadable | Should -Contain 'live-table-unavailable'
         $unreadable.Refused | Should -BeFalse
+    }
+
+    # Protects the review fixes for sparse and malformed live data. Detects a StrictMode crash on a row without
+    # optional properties, one unparsable destination aborting the whole check, a ULA prefix outside fd00::/8 being
+    # skipped instead of refused, duplicate metric warnings from the per-family interface rows, a metric-less
+    # Tailscale row hiding the default-5 warning, and Windows' Icmp protocol not counting as router-assigned.
+    # Positive controls: each clean variant passes.
+    It 'tolerates sparse rows, skips unreadable destinations and fails closed on a bad ULA prefix' {
+        Set-StrictMode -Version Latest
+        try {
+            $sparse = [pscustomobject]@{ DestinationPrefix = '198.51.100.64/26' }
+            $r = Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -LiveRoute @($sparse)
+            Get-Kinds $r | Should -Contain 'live-route-overlap'
+            $garbage = [pscustomobject]@{ DestinationPrefix = 'not-a-prefix'; InterfaceAlias = 'Wi-Fi'; InterfaceIndex = 3 }
+            $r = Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -LiveRoute @($garbage, $sparse)
+            Get-Kinds $r | Should -Contain 'live-route-overlap' -Because 'the unreadable row is skipped, the next row still counts'
+            $bad = Get-PcaiAddressPlaneFinding -UlaPrefix '2001:db8:1' -Pool $script:Pool -InterfaceMetric 4
+            $bad.Refused | Should -BeTrue
+            Get-Kinds $bad | Should -Contain 'invalid-ula-prefix'
+            (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd3c:9a1e:77b4' -Pool $script:Pool -InterfaceMetric 4).Refused | Should -BeFalse
+        } finally {
+            Set-StrictMode -Off
+        }
+    }
+
+    It 'warns once per Tailscale interface, ignores a metric-less row and treats Icmp as router-assigned' {
+        $rows = @(
+            [pscustomobject]@{ InterfaceAlias = 'Tailscale'; InterfaceIndex = 9; InterfaceMetric = 5; AddressFamily = 'IPv4' }
+            [pscustomobject]@{ InterfaceAlias = 'Tailscale'; InterfaceIndex = 9; InterfaceMetric = 5; AddressFamily = 'IPv6' }
+        )
+        $r = Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 5 -LiveInterface $rows
+        @($r.Findings | Where-Object Kind -eq 'metric-not-below-tailscale').Count | Should -Be 1
+        $metricless = @([pscustomobject]@{ InterfaceAlias = 'Tailscale'; InterfaceIndex = 9 })
+        Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 5 -LiveInterface $metricless) |
+            Should -Contain 'metric-not-below-tailscale'
+        Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -LiveInterface $metricless) |
+            Should -Not -Contain 'metric-not-below-tailscale'
+        $learned = New-Route '198.51.100.0/25' 'Wi-Fi' -Protocol 'Icmp'
+        Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -LiveRoute @($learned)) |
+            Should -Contain 'router-prefix-overlap'
+        $static = New-Route '198.51.100.0/25' 'Wi-Fi' -Protocol 'NetMgmt'
+        Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -LiveRoute @($static)) |
+            Should -Contain 'live-route-overlap'
+    }
+
+    # Protects: an explicit -AllowLabelPrefix:$false is not overridden by PCAI_TB_ALLOW_LABEL_PREFIX. Detects the
+    # environment variable winning over the caller's switch. The unset-switch case is the positive control.
+    It 'lets an explicit -AllowLabelPrefix:$false beat the environment variable' {
+        $saved = $env:PCAI_TB_ALLOW_LABEL_PREFIX
+        try {
+            $env:PCAI_TB_ALLOW_LABEL_PREFIX = '1'
+            (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -AllowLabelPrefix:$false).Refused | Should -BeTrue
+            $env:PCAI_TB_ALLOW_LABEL_PREFIX = $null
+            (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 4 -AllowLabelPrefix:$false).Refused | Should -BeTrue
+        } finally {
+            $env:PCAI_TB_ALLOW_LABEL_PREFIX = $saved
+        }
     }
 }
 

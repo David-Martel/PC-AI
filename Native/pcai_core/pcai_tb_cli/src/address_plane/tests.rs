@@ -669,6 +669,161 @@ fn split_defaults_numeric_enums_and_abbreviated_parameters_are_refused() {
     }
 }
 
+// Protects G1/G2 against a program that is not the first token, quoted and joined parameter values, the other default
+// spellings (PowerShell IPv6 shorthand, nmcli append and `=` forms, a keyfile, a `route.exe` mask) and an argv whose
+// empty argument carries meaning. Detects a guard that binds the program to token 0 (`sudo ip ...`, `sh -c "ip ..."`,
+// `& netsh ...`, `{ ip ... }`), keeps quotes on a value, or drops `""` from a join. The allowed rows are the controls:
+// the same programs read, show, or clear without being refused. Needs nothing. Breadcrumb: statement_violation,
+// forbidden_fabric_argv.
+#[test]
+fn wrapped_quoted_and_joined_spellings_are_refused_and_empty_arguments_survive() {
+    let default_v4 = v4(0, 0, 0, 0, 0);
+    let half_mask = format!("{}.0.0.0", 128);
+    for command in [
+        "sudo ip -6 route add default dev usb4".to_string(),
+        "sh -c \"ip -6 route add default dev usb4\"".to_string(),
+        format!("& netsh interface ipv4 add route {default_v4} 7"),
+        format!("$out = netsh interface ipv4 add route {default_v4} 7"),
+        "if ($x) { ip route add default dev usb4 }".to_string(),
+        format!("New-NetRoute -Dest:{default_v4} -InterfaceIndex 7"),
+        "New-NetRoute -DestinationPrefix 0::/0 -InterfaceIndex 7".to_string(),
+        "New-NetRoute -DestinationPrefix 8000:0::/1 -InterfaceIndex 7".to_string(),
+        format!("nmcli connection modify usb4 +ipv4.routes \"{default_v4} 192.0.2.1\""),
+        format!("nmcli connection modify usb4 ipv4.routes=\"{default_v4} 192.0.2.1\""),
+        format!("route add 0.0.0.0 mask {half_mask} 192.0.2.1"),
+        format!("route add {half_mask} mask {half_mask} 192.0.2.1"),
+    ] {
+        assert_eq!(
+            forbidden_fabric_command(&command),
+            Some(Forbidden::DefaultRoute),
+            "{command}"
+        );
+    }
+    for command in [
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising:\"1\"",
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising:\"Enabled\"",
+        "sudo radvd -C /etc/radvd.conf",
+        "[ipv6]\nmethod=shared",
+    ] {
+        assert_eq!(
+            forbidden_fabric_command(command),
+            Some(Forbidden::RouterAdvertisement),
+            "{command}"
+        );
+    }
+    // The wrapped form through the runner's argv path.
+    assert_eq!(
+        forbidden_fabric_argv(
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-Command",
+                "netsh interface ipv6 add route ::/0 7 fe80::1"
+            ]
+        ),
+        Some(Forbidden::DefaultRoute)
+    );
+    // An empty argument clears the gateway; joining must not drop it and turn the next token into its value.
+    assert_eq!(
+        forbidden_fabric_argv(
+            "nmcli",
+            &[
+                "connection",
+                "modify",
+                "usb4",
+                "ipv4.gateway",
+                "",
+                "ipv6.method",
+                "manual"
+            ]
+        ),
+        None
+    );
+    assert_eq!(
+        forbidden_fabric_argv("nmcli", &["connection", "modify", "usb4", "ipv4.gateway", "192.0.2.1"]),
+        Some(Forbidden::DefaultRoute)
+    );
+    for allowed in [
+        "sudo ip -6 route show table all",
+        "sh -c \"ip route show\"",
+        "route add 192.0.2.0 mask 255.255.255.0 192.0.2.1",
+        "New-NetRoute -Dest:fd00:db8:1:d700::5/128 -InterfaceIndex 7",
+        "nmcli connection modify usb4 +ipv4.routes \"192.0.2.0/24 192.0.2.1\"",
+        "Set-NetIPInterface -InterfaceIndex 7 -Advertising:\"0\"",
+    ] {
+        assert_eq!(forbidden_fabric_command(allowed), None, "{allowed}");
+    }
+}
+
+// Protects the fail-closed ULA rule: a prefix that is not three hextets inside fd00::/8 skipped every ULA check
+// before. Detects `from_registry` accepting it and `static_findings` staying silent about a hand-built config.
+// Positive control: a valid prefix passes both. Needs nothing. Breadcrumb: from_registry, static_findings.
+#[test]
+fn an_invalid_ula_prefix_is_refused_not_skipped() {
+    let registry: crate::identity::PeerRegistryFile =
+        serde_json::from_str(r#"{"ulaPrefix":"2001:db8:1"}"#).expect("registry parses");
+    assert!(AddressPlaneConfig::from_registry(Some(&registry)).is_err());
+    let ok: crate::identity::PeerRegistryFile =
+        serde_json::from_str(r#"{"ulaPrefix":"fd3c:9a1e:77b4"}"#).expect("registry parses");
+    assert!(AddressPlaneConfig::from_registry(Some(&ok)).is_ok());
+
+    let mut config = doc_config();
+    assert!(!kinds(&static_findings(&config)).contains(&FindingKind::InvalidUlaPrefix));
+    config.ula_prefix = "2001:db8:1".into();
+    let findings = static_findings(&config);
+    assert!(kinds(&findings).contains(&FindingKind::InvalidUlaPrefix));
+    assert!(evaluate(&config, 4, None, None).refused);
+}
+
+// Protects the classification of a Windows router-learned route (`Icmp` in NetRoute.Protocol) as a router-assigned
+// prefix, and the metric rule when a Tailscale interface is seen without any metric. Detects `Icmp` falling through
+// to a generic live-route finding, and a metric-less interface suppressing the default-5 warning. Positive
+// controls: a `NetMgmt` route stays generic, and a Tailscale interface with a metric of 25 stands in for the default.
+// Needs nothing. Breadcrumb: LiveRoute::router_advertised, check_interface_metric.
+#[test]
+fn windows_icmp_routes_are_router_assigned_and_metricless_interfaces_do_not_hide_the_default() {
+    let config = doc_config();
+    let learned = LiveRoutingTable {
+        routes: vec![route(&v4(198, 51, 100, 0, 25), "Wi-Fi", 12, "Icmp")],
+        interfaces: vec![],
+    };
+    let report = evaluate(&config, 4, Some((&learned, &owned_usb4())), None);
+    assert!(kinds(&report.findings).contains(&FindingKind::RouterPrefixOverlap));
+    let generic = LiveRoutingTable {
+        routes: vec![route(&v4(198, 51, 100, 0, 25), "Wi-Fi", 12, "NetMgmt")],
+        interfaces: vec![],
+    };
+    let report = evaluate(&config, 4, Some((&generic, &owned_usb4())), None);
+    assert!(kinds(&report.findings).contains(&FindingKind::LiveRouteOverlap));
+
+    let metricless = LiveRoutingTable {
+        routes: vec![],
+        interfaces: vec![LiveInterface {
+            alias: "Tailscale".into(),
+            index: Some(9),
+            ipv4_metric: None,
+            ipv6_metric: None,
+        }],
+    };
+    assert!(
+        kinds(&check_interface_metric(5, Some(&metricless))).contains(&FindingKind::MetricNotBelowTailscale),
+        "no live metric: the default 5 stands in and 5 is not below 5"
+    );
+    let measured = LiveRoutingTable {
+        routes: vec![],
+        interfaces: vec![LiveInterface {
+            alias: "Tailscale".into(),
+            index: Some(9),
+            ipv4_metric: Some(25),
+            ipv6_metric: None,
+        }],
+    };
+    assert!(
+        check_interface_metric(5, Some(&measured)).is_empty(),
+        "a live 25 is authoritative"
+    );
+}
+
 struct Recording {
     calls: Mutex<Vec<String>>,
 }

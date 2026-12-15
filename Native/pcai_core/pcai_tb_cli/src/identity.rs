@@ -92,6 +92,9 @@ impl Default for Usb4LifecyclePolicy {
 pub struct PeerRegistryFile {
     pub schema_version: Option<serde_json::Value>,
     pub ula_prefix: Option<String>,
+    /// Legacy home of the ULA prefix (`ipam.ulaPrefix`), read after the top-level `ulaPrefix` as the PowerShell side does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipam: Option<LegacyIpam>,
     pub deterministic_ula_subnet: Option<String>,
     pub pairwise_ipv4_pool: Option<String>,
     pub default_mtu_bytes: Option<u32>,
@@ -110,6 +113,15 @@ pub struct PeerRegistryFile {
     pub peers: Option<serde_json::Value>,
     #[serde(default)]
     pub fleet_peers: Vec<PeerRegistryEntry>,
+}
+
+/// The legacy `ipam` object of a registry; only its `ulaPrefix` is read.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyIpam {
+    /// The legacy ULA prefix, used only when the registry has no top-level `ulaPrefix`.
+    #[serde(default)]
+    pub ula_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1207,11 +1219,17 @@ pub fn operating_system_hostname() -> Option<String> {
 /// Three-hextet ULA prefix that deterministic addresses use when a registry sets no `ulaPrefix`.
 pub const DEFAULT_ULA_PREFIX: &str = "fd00:7462:7032";
 
-/// Returns the ULA prefix a registry assigns to PC-AI, or [`DEFAULT_ULA_PREFIX`] when it sets none.
+/// Returns the ULA prefix a registry assigns to PC-AI: the top-level `ulaPrefix`, else the legacy `ipam.ulaPrefix`
+/// (blank values count as unset, as in the PowerShell `Get-PcaiOwnedUlaPrefix`), else [`DEFAULT_ULA_PREFIX`].
 #[must_use]
 pub fn registry_ula_prefix(registry: Option<&PeerRegistryFile>) -> String {
+    fn set(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|v| !v.is_empty())
+    }
     registry
-        .and_then(|r| r.ula_prefix.as_deref())
+        .and_then(|r| {
+            set(r.ula_prefix.as_deref()).or_else(|| set(r.ipam.as_ref().and_then(|i| i.ula_prefix.as_deref())))
+        })
         .unwrap_or(DEFAULT_ULA_PREFIX)
         .to_string()
 }
@@ -1821,6 +1839,24 @@ mod tests {
         let id = resolve_peer_identity(Some("dtm-carbon-two"), None, Some(&reg_path)).expect("resolve");
         assert!(id.deterministic_ula.starts_with(&format!("{DEFAULT_ULA_PREFIX}:d700:")));
         assert_eq!(id.pairwise_ipv4_pool, PairwisePool::builtin().to_string());
+    }
+
+    // Protects PowerShell/Rust parity on the ULA prefix: the top-level `ulaPrefix` wins, then the legacy
+    // `ipam.ulaPrefix`, then the default, and a blank value counts as unset (Get-PcaiOwnedUlaPrefix does the same).
+    // Detects Rust ignoring the legacy key, which gave a registry that sets only it a different prefix in the two
+    // tools. Positive controls: the top-level key beats the legacy one and an absent key falls to the default.
+    // Needs nothing; breadcrumb: registry_ula_prefix.
+    #[test]
+    fn registry_ula_prefix_reads_the_legacy_ipam_key_after_the_top_level_one() {
+        let parse = |json: &str| serde_json::from_str::<PeerRegistryFile>(json).expect("registry parses");
+        let legacy = parse(r#"{"schemaVersion":1,"ipam":{"ulaPrefix":"fd3c:9a1e:77b4"}}"#);
+        assert_eq!(registry_ula_prefix(Some(&legacy)), "fd3c:9a1e:77b4");
+        let both = parse(r#"{"schemaVersion":1,"ulaPrefix":"fd3c:9a1e:1111","ipam":{"ulaPrefix":"fd3c:9a1e:77b4"}}"#);
+        assert_eq!(registry_ula_prefix(Some(&both)), "fd3c:9a1e:1111");
+        let blank = parse(r#"{"schemaVersion":1,"ulaPrefix":"  ","ipam":{"ulaPrefix":"fd3c:9a1e:77b4"}}"#);
+        assert_eq!(registry_ula_prefix(Some(&blank)), "fd3c:9a1e:77b4");
+        let none = parse(r#"{"schemaVersion":1}"#);
+        assert_eq!(registry_ula_prefix(Some(&none)), DEFAULT_ULA_PREFIX);
     }
 
     // Protects the configurable pool: a registry `pairwiseIpv4Pool` (a documentation range, so no fleet value) moves

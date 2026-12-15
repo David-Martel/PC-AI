@@ -312,10 +312,14 @@ impl AddressPlaneConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error when the registry names a pool that [`PairwisePool::parse`] refuses.
+    /// Returns an error when the registry names a ULA prefix that [`crate::identity::validate_ula_prefix`] refuses
+    /// or a pool that [`PairwisePool::parse`] refuses.
     pub fn from_registry(registry: Option<&crate::identity::PeerRegistryFile>) -> Result<Self> {
+        let ula_prefix = crate::identity::registry_ula_prefix(registry);
+        // Fail closed: a prefix outside fd00::/8 or with the wrong hextet count would otherwise skip every ULA check.
+        crate::identity::validate_ula_prefix(&ula_prefix)?;
         Ok(Self {
-            ula_prefix: crate::identity::registry_ula_prefix(registry),
+            ula_prefix,
             pool: crate::identity::registry_pairwise_pool(registry)?,
             allow_label_prefix: false,
         })
@@ -390,6 +394,8 @@ pub enum FindingKind {
     LabelPrefixOnLiveAdapter,
     /// The live routing table could not be read, so live overlaps are unchecked.
     LiveTableUnavailable,
+    /// The configured ULA prefix is not three hextets inside `fd00::/8`, so no ULA check could run.
+    InvalidUlaPrefix,
 }
 
 /// One address-plane finding.
@@ -483,6 +489,17 @@ fn static_overlap(label: &str, fabric: IpPrefix, reserved: IpPrefix, kind: Findi
 #[must_use]
 pub fn static_findings(config: &AddressPlaneConfig) -> Vec<AddressFinding> {
     let mut findings = label_prefix_findings(config);
+    // A config built by hand (not through `from_registry`) can still hold a bad prefix; refuse rather than skip.
+    if let Err(error) = crate::identity::validate_ula_prefix(&config.ula_prefix) {
+        findings.push(AddressFinding {
+            kind: FindingKind::InvalidUlaPrefix,
+            severity: Severity::Refuse,
+            fabric: config.ula_prefix.clone(),
+            other: None,
+            source: None,
+            message: format!("the ULA prefix cannot be checked: {error}"),
+        });
+    }
     let pool = config.pool.prefix();
     if let Ok(ula) = config.ula_site_prefix() {
         findings.extend(static_overlap(
@@ -532,12 +549,10 @@ pub fn check_interface_metric(metric: u32, live: Option<&LiveRoutingTable>) -> V
             if InterfaceClass::of(&iface.alias) != InterfaceClass::Tailscale {
                 continue;
             }
-            saw_live_tailscale = true;
-            if [iface.ipv4_metric, iface.ipv6_metric]
-                .into_iter()
-                .flatten()
-                .any(|theirs| metric >= theirs)
-            {
+            let metrics: Vec<u32> = [iface.ipv4_metric, iface.ipv6_metric].into_iter().flatten().collect();
+            // An interface seen without any metric tells nothing, so the default must still stand in for it.
+            saw_live_tailscale |= !metrics.is_empty();
+            if metrics.iter().any(|&theirs| metric >= theirs) {
                 sources.push(format!("live interface '{}'", iface.alias));
             }
         }
@@ -644,7 +659,9 @@ pub struct LiveRoute {
 impl LiveRoute {
     fn router_advertised(&self) -> bool {
         let p = self.protocol.to_ascii_lowercase();
-        p == "ra" || p.contains("routeradvertisement") || p == "dhcp"
+        // Linux names the origin `ra`; Windows `NetRoute.Protocol` reports a learned route as `Icmp` (and DHCP as
+        // `Dhcp`), while `RouterAdvertisement` is a `PrefixOrigin` that is kept for imported tables.
+        matches!(p.as_str(), "ra" | "dhcp" | "icmp" | "routerdiscovery") || p.contains("routeradvertisement")
     }
 }
 
@@ -967,10 +984,40 @@ impl fmt::Display for Forbidden {
     }
 }
 
+/// Lower-cases a token and drops every quote, so `-Advertising:"1"`, `ipv4.routes="<prefix>` and an empty `''` argument
+/// all reduce to the bare value the command would see.
 fn clean_token(token: &str) -> String {
-    token
-        .trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | '(' | ')' | '`'))
+    let unquoted: String = token.chars().filter(|c| !matches!(c, '"' | '\'' | '`')).collect();
+    unquoted
+        .trim_matches(|c: char| matches!(c, ',' | '(' | ')'))
         .to_ascii_lowercase()
+}
+
+/// The program a token names: its file name without directory or `.exe`.
+fn program_name(token: &str) -> &str {
+    let base = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    base.strip_suffix(".exe").unwrap_or(base)
+}
+
+/// The token itself and the value after each `=` or `:` in it (`-Dest:<prefix>`, `ipv4.routes=<prefix>`).
+fn token_values(token: &str) -> Vec<String> {
+    let mut values = vec![token.to_string()];
+    for separator in ['=', ':'] {
+        if let Some((_, value)) = token.split_once(separator) {
+            values.push(clean_token(value));
+        }
+    }
+    values
+}
+
+/// True for `<network> mask <mask>` when the mask has at most one leading one bit and the network sits inside it: the
+/// `route.exe` spelling of a default route or of one half of a split default.
+fn is_default_mask(network: &str, mask: &str) -> bool {
+    let (Ok(network), Ok(mask)) = (network.parse::<Ipv4Addr>(), mask.parse::<Ipv4Addr>()) else {
+        return false;
+    };
+    let (network, mask) = (u32::from(network), u32::from(mask));
+    mask.leading_ones() <= 1 && mask.count_ones() == mask.leading_ones() && network & mask == network
 }
 
 /// True for a default route and for the two halves of a split default (a `/1` pair in each family), which together
@@ -989,8 +1036,9 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
         return None;
     }
     let has = |needle: &str| tokens.iter().any(|t| t == needle);
-    let program = tokens[0].rsplit(['/', '\\']).next().unwrap_or(&tokens[0]);
-    let program = program.strip_suffix(".exe").unwrap_or(program);
+    // The program is whichever token names one, not only the first: `sudo ip ...`, `sh -c "ip ..."`, `& netsh ...`,
+    // `$out = netsh ...` and `{ ip ... }` all run it.
+    let is_program = |name: &str| tokens.iter().any(|t| program_name(t) == name);
 
     // Router Advertisement.
     // `-Advertising Enabled`, `-Advertising 1` (the enum's numeric form), `-Adv:Enabled` and every other spelling
@@ -1017,11 +1065,13 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
                 || t.ends_with("ipv6.method=shared")
                 || t.ends_with("enable-ra")
                 || t.ends_with("enable-ra=true")
+                // A NetworkManager keyfile or a profile rendered as text: `[ipv6]` then `method=shared`.
+                || t == "method=shared"
         })
         || tokens
             .windows(2)
             .any(|w| matches!(w[0].as_str(), "ipv4.method" | "ipv6.method") && w[1] == "shared")
-        || matches!(program, "radvd" | "radvdump" | "rtadvd");
+        || ["radvd", "radvdump", "rtadvd"].iter().any(|name| is_program(name));
     if ra {
         return Some(Forbidden::RouterAdvertisement);
     }
@@ -1029,27 +1079,27 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
     // Default route or gateway.
     let creates_route = has("new-netroute")
         || has("set-netroute")
-        || (program == "netsh" && has("route") && (has("add") || has("set")))
-        || (program == "ip" && has("route") && ["add", "replace", "append", "change"].iter().any(|v| has(v)))
-        || (program == "route" && (has("add") || has("change")))
-        || (program == "nmcli" && tokens.iter().any(|t| t == "ipv4.routes" || t == "ipv6.routes"));
-    let default_target = tokens.iter().any(|t| is_default_token(t))
+        || (is_program("netsh") && has("route") && (has("add") || has("set")))
+        || (is_program("ip") && has("route") && ["add", "replace", "append", "change"].iter().any(|v| has(v)))
+        || (is_program("route") && (has("add") || has("change")))
+        || (is_program("nmcli")
+            && tokens.iter().any(|t| {
+                // `ipv4.routes`, `ipv4.routes=<value>` and the append form `+ipv4.routes`.
+                let name = t.trim_start_matches('+');
+                name.starts_with("ipv4.routes") || name.starts_with("ipv6.routes")
+            }));
+    let default_target = tokens
+        .iter()
+        .any(|t| token_values(t).iter().any(|value| is_default_token(value)))
         || tokens
             .windows(3)
-            .any(|w| w[0] == "0.0.0.0" && w[1] == "mask" && w[2] == "0.0.0.0")
-        || tokens.iter().any(|t| {
-            is_default_token(
-                t.trim_start_matches("-destinationprefix:")
-                    .trim_start_matches("destinationprefix=")
-                    .trim_start_matches("prefix="),
-            )
-        });
+            .any(|w| w[1] == "mask" && is_default_mask(&w[0], &w[2]));
     if creates_route && default_target {
         return Some(Forbidden::DefaultRoute);
     }
     // nmcli names the gateway as a property: reading it (`-g ipv4.gateway ... show`) and clearing it
     // (`ipv4.gateway ''`) are allowed, setting a non-empty value is not.
-    let nm_sets_gateway = program == "nmcli"
+    let nm_sets_gateway = is_program("nmcli")
         && (has("modify") || has("add") || has("mod"))
         && tokens.iter().enumerate().any(|(i, t)| {
             let value = match t.as_str() {
@@ -1106,7 +1156,13 @@ pub fn forbidden_fabric_argv(program: &str, args: &[&str]) -> Option<Forbidden> 
     let mut line = String::from(program);
     for arg in args {
         line.push(' ');
-        line.push_str(arg);
+        // An empty argument must survive the join: `ipv4.gateway ""` clears a gateway, and dropping the value would
+        // make the next token its value.
+        if arg.is_empty() {
+            line.push_str("''");
+        } else {
+            line.push_str(arg);
+        }
     }
     forbidden_fabric_command(&line)
 }

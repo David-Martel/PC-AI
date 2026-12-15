@@ -253,6 +253,12 @@ pub fn rekey_plan(
     expires_at: DateTime<Utc>,
 ) -> Result<RekeyReport> {
     ensure!(previous.schema == ROUTE_PLAN_SCHEMA, "Unsupported route plan schema");
+    // A plan the address-plane check refused (an overlap with Tailscale, Docker or a live route) says "do not use
+    // this plan"; re-keying it must not launder it into a fresh one with a valid lifetime.
+    ensure!(
+        !previous.address_plane.refused,
+        "The recorded plan was refused by the address-plane check and must not be re-keyed; fix the overlap and record a new plan"
+    );
     ensure!(expires_at > now, "The re-keyed plan must expire after it is evaluated");
     let host = names.canonical(host);
     // A re-keyed plan keeps both endpoints of its edges but only its own host's block, so the
@@ -1226,6 +1232,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.plan.expect("the full plan re-keys the NUC").hosts.len(), 1);
+    }
+
+    // Protects: a recorded plan that the address-plane check refused is never re-keyed into a usable one. Detects:
+    // route-rekey exiting 0 with a fresh plan derived from a plan that overlaps Tailscale, Docker or a live route.
+    // Positive control: the same plan without the refusal re-keys.
+    #[test]
+    fn a_plan_refused_by_the_address_plane_check_is_not_rekeyed() {
+        let mut plan = plan_from(HUB_CHAIN);
+        let live = nuc_live(&plan, Some(30));
+        assert!(
+            rekey_plan(&plan, "dtm-super-nuc", &live, &names(), t0(), expires())
+                .unwrap()
+                .plan
+                .is_some(),
+            "premise: the unrefused plan re-keys"
+        );
+        plan.address_plane.refused = true;
+        let error = rekey_plan(&plan, "dtm-super-nuc", &live, &names(), t0(), expires())
+            .expect_err("a refused plan must not be re-keyed");
+        assert!(error.to_string().contains("address-plane"), "{error}");
     }
 
     // Protects: a plan whose edges name this host but that carries no block for it is refused,

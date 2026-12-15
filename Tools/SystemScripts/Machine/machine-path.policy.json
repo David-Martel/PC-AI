@@ -43,14 +43,9 @@
       "keepOrder": true,
       "machineAdditions": [ "{CargoHome}\\bin" ],
       "reason": "dtm-work keeps ~/bin and ~/.local/bin in the machine PATH for services and sshd, and its ~/bin wrappers (python.cmd, npm.cmd) are deliberate; only dedupe, remove dead entries and add the cargo bin to the machine PATH."
-    },
-    "DTM-SUPER-NUC": {
-      "machineAdditions": [ "{CargoHome}\\bin" ],
-      "reason": "dtm-super-nuc's sshd sessions lost the whole user PATH while it was longer than userLengthError (2434 characters, measured 2026-12-15), so RUSTC_WRAPPER=sccache found no sccache; the cargo bin also goes on the machine PATH so builds over ssh and from services keep working."
     }
   },
   "lengthWarn": 2047,
-  "userLengthError": 2047,
   "lengthError": 30000,
   "requiredPathExt": [ ".EXE", ".CMD", ".BAT", ".COM" ],
   "intentionalShadows": {

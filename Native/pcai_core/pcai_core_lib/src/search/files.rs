@@ -438,8 +438,7 @@ fn execute_file_search(config: &FileSearchConfig, collect_files: bool) -> FileSe
 
     let walker_config = WalkerConfig {
         root_path: &config.root_path,
-        include_patterns: vec![],
-        exclude_patterns: vec![],
+        globs: None,
         git_ignore: false,
         hidden: false,
         max_depth: None,
@@ -668,8 +667,7 @@ fn execute_directory_manifest(config: &DirectoryManifestConfig, collect_entries:
 
     let walker_config = WalkerConfig {
         root_path: &config.root_path,
-        include_patterns: vec![],
-        exclude_patterns: vec![],
+        globs: None,
         git_ignore: false,
         hidden: false,
         max_depth: (config.max_depth > 0).then_some(config.max_depth as usize),

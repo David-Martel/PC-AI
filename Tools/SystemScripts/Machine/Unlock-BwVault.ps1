@@ -51,6 +51,34 @@ function Set-BwVaultSessionFile {
     }
 }
 
+function Enter-BwVaultRealHome {
+    # Claude Code sessions redirect USERPROFILE and HOME to ...\agent-homes\<id>\home, which has no
+    # .bwdata (session file, master-password file) and no real .config\bws. The backend reads both
+    # through $env:USERPROFILE, so in an agent home it found nothing and this launcher failed
+    # (measured 2026-12-14: exit 1 in an agent home, exit 0 with the real profile). Point both at the
+    # real profile for the duration of the call. Outside an agent home USERPROFILE is left alone, so
+    # fixtures and deliberate overrides keep working. PCAI_MACHINE_REAL_HOME overrides the lookup.
+    $saved = @{ USERPROFILE = $env:USERPROFILE; HOME = $env:HOME }
+    $real = $null
+    if ($env:PCAI_MACHINE_REAL_HOME) { $real = $env:PCAI_MACHINE_REAL_HOME.TrimEnd('\') }
+    elseif ($env:USERPROFILE -match '[\\/]agent-homes[\\/]') {
+        try {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+            $real = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $key -Name ProfileImagePath -ErrorAction Stop).ProfileImagePath).TrimEnd('\')
+        }
+        catch { $real = [Environment]::GetFolderPath('UserProfile').TrimEnd('\') }
+    }
+    if ($real) { $env:USERPROFILE = $real; $env:HOME = $real }
+    $saved
+}
+
+function Exit-BwVaultRealHome {
+    param([Parameter(Mandatory)][hashtable]$Saved)
+    $env:USERPROFILE = $Saved.USERPROFILE
+    $env:HOME = $Saved.HOME
+}
+
 function Invoke-BwVaultUnlock {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([int])]
@@ -68,6 +96,7 @@ function Invoke-BwVaultUnlock {
     if (-not $PSCmdlet.ShouldProcess('Bitwarden session', 'Initialize through the validated machine backend')) { return 0 }
 
     $previousSession = $env:BW_SESSION
+    $homeState = Enter-BwVaultRealHome
     try {
         if (-not (Get-Command Initialize-BitwardenSessionFromBackends -CommandType Function -ErrorAction SilentlyContinue)) {
             $backendPath = Join-Path $env:USERPROFILE '.machine\SecretBackendUtilities.ps1'
@@ -91,6 +120,7 @@ function Invoke-BwVaultUnlock {
         $PSCmdlet.WriteWarning('Bitwarden session initialization failed; no session was persisted by this launcher.')
         return 1
     }
+    finally { Exit-BwVaultRealHome -Saved $homeState }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

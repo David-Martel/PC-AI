@@ -317,6 +317,8 @@ worktrees/
 
 # Synthetic credential custody fixtures contain no live credential material.
 !Tests/Unit/SecretBackendCustody.Tests.ps1
+# Stub-CLI tests for the agent secret reader; they hold no credential material.
+!Tests/Unit/GetMachineSecret.Tests.ps1
 
 # Tiny published Candle CPU fixtures are source inputs, not downloaded models.
 !/vendor/candle-core-*/tests/test.pt

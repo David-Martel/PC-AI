@@ -36,6 +36,31 @@ paths:
 `UnifiUdmDriveStackStartup` remains disabled until OneDrive has a clean
 post-repair sync-health window.
 
+## Agent Secret Access
+
+`Machine\Get-MachineSecret.ps1` is the one entry point an agent uses to read a credential. It exists because the
+first-party tools fail in a Claude Code session: the session redirects `USERPROFILE` and `HOME` to
+`...\agent-homes\<id>\home`, where `.bwdata` (the protected `bw` session) and `.config\bws` (the DPAPI token) do not
+exist, so `Unlock-BwVault.ps1` exited 1 there while the same call under the real profile exited 0. The script and
+`Unlock-BwVault.ps1` now resolve the real profile when `USERPROFILE` matches `agent-homes` (`PCAI_MACHINE_REAL_HOME`
+overrides, and is the test seam).
+
+```powershell
+pwsh -NoProfile -File Get-MachineSecret.ps1 -Name ANTHROPIC_API_KEY -Store bws          # value on stdout
+pwsh -NoProfile -File Get-MachineSecret.ps1 -Name 'item name' -Store bw -Field notes
+pwsh -NoProfile -File Get-MachineSecret.ps1 -Name SOME_NAME -Store gh -Repo owner/repo -Exists   # existence only
+```
+
+Exit codes: 0 ok, 2 usage, 3 not found (`-Exists` prints `false`), 4 locked or no credential, 5 ambiguous name, 6 tool
+missing, 7 timeout, 8 not readable (GitHub never returns secret values), 9 empty value, 1 other. The value goes to
+stdout only; stderr carries one `MachineSecret error=<Kind> ...` line that never contains a value. Prefer `-Store bws`
+for automation (about 2 s against 8 to 25 s for `bw` on a loaded host). `-Store auto` tries `bw`, then `bws`.
+
+Tests: `Tests\Unit\GetMachineSecret.Tests.ps1` (black-box, against stub `bw`/`bws`/`gh`) and
+`Tests\Unit\UnlockBwVaultRealHome.Tests.ps1` (the unlock fix, with a positive control that an ordinary profile is
+left alone). The script is not in `managed-files.json`: that list is asserted exactly by `SecretBackendCustody.Tests.ps1`,
+so adding it is a reviewed change of its own.
+
 ## Source Groups
 
 - `C-Scripts`: legacy WSL, Docker, VHD, startup, and registry-credential tools

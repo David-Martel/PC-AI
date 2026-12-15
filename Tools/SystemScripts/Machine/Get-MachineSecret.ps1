@@ -33,7 +33,9 @@
             file ~/.config/bws/.token.
       gh    GitHub Actions secrets. GitHub never returns a value, so only -Exists works (-Repo owner/name
             or -Org). A value request is exit 8, not an empty string.
-      auto  bw, then bws when bw says not found, locked or missing.
+      auto  bw, then bws. A hit in either wins. Not found (exit 3, or -Exists false) is reported only when both
+            stores answered not found; if one could not be asked (locked, tool missing) its error (4 or 6) is
+            reported instead, because absence was not established.
 
     Exit codes:
       0 found (value on stdout; with -Exists, the secret is present)
@@ -42,7 +44,7 @@
       4 locked, not logged in, or no credential to reach the store
       5 ambiguous: more than one item has that name (use the item id)
       6 required tool (bw, bws, gh) is not installed
-      7 timeout
+      7 timeout (a bw/bws/gh call, or the unlock fallback, ran past -TimeoutSeconds)
       8 not readable: the store cannot return values (gh)
       9 empty: the item exists but the requested field is empty
       1 anything else
@@ -63,9 +65,14 @@
 .PARAMETER Org
     gh only: an organization.
 .PARAMETER TimeoutSeconds
-    Hard limit per external call. Default 90: bw takes 5 to 25 s on a busy host.
+    Hard limit per external call, including the Unlock-BwVault.ps1 fallback. Default 90: bw takes 5 to 25 s on a busy host.
 .PARAMETER NoUnlock
     Never run the unlock fallback; report exit 4 when the stored sessions do not work.
+.PARAMETER DryRun
+    Describe what would be read and exit 0, without touching bw, bws or gh, the session files or Unlock-BwVault.ps1.
+    Nothing is written. Also accepted as --DryRun.
+.PARAMETER Help
+    Print usage and exit 0 without touching any store. Also accepted as -h, -help and --help.
 
 .EXAMPLE
     $token = pwsh -NoProfile -File ~/.machine/Get-MachineSecret.ps1 -Name 'github-app/vigil-claude/private-key' -Field notes
@@ -83,7 +90,8 @@ param(
     [string]$Org,
     [ValidateRange(5, 600)][int]$TimeoutSeconds = 90,
     [switch]$NoUnlock,
-    [Alias('h', '?')][switch]$Help
+    [Alias('-DryRun')][switch]$DryRun,
+    [Alias('h', '-help', '?')][switch]$Help
 )
 
 Set-StrictMode -Version 3.0
@@ -216,16 +224,20 @@ function Get-MachineBwSessionCandidate {
 
 function Invoke-MachineBwUnlockFallback {
     # Last resort. Runs the machine backend as a child (so its real-home handling is isolated) and reports
-    # whether it ended in a validated session. The session is then re-read from the protected file.
+    # how it ended: Ok (a validated session), TimedOut (killed at the limit), or Failed. The caller's timeout
+    # applies, and a timeout stays distinct from a failure so it can surface as exit 7, not exit 4.
+    # The session is then re-read from the protected file.
     [CmdletBinding()]
+    [OutputType([string])]
     param([int]$TimeoutSeconds = 120)
     $script = $env:MACHINE_SECRET_UNLOCK_SCRIPT
     if (-not $script) { $script = Join-Path $PSScriptRoot 'Unlock-BwVault.ps1' }
-    if (-not (Test-Path -LiteralPath $script)) { return $false }
+    if (-not (Test-Path -LiteralPath $script)) { return 'Failed' }
     $engine = (Get-Process -Id $PID).Path
     $r = Invoke-MachineSecretProcess -FilePath $engine -Arguments @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $script, '-Quiet') `
         -Environment (Get-MachineSecretChildEnvironment) -TimeoutSeconds $TimeoutSeconds
-    (-not $r.TimedOut) -and ($r.ExitCode -eq 0)
+    if ($r.TimedOut) { return 'TimedOut' }
+    if ($r.ExitCode -eq 0) { 'Ok' } else { 'Failed' }
 }
 
 function Get-MachineBwResult {
@@ -255,10 +267,32 @@ function Get-MachineBwResult {
             throw (New-MachineSecretError Locked 'The Bitwarden vault is locked and no stored session is valid. Run ~/.machine/Unlock-BwVault.ps1, then retry.' 'bw')
         }
         $unlockTried = $true
-        if (-not (Invoke-MachineBwUnlockFallback)) {
+        $unlock = Invoke-MachineBwUnlockFallback -TimeoutSeconds $TimeoutSeconds
+        if ($unlock -eq 'TimedOut') { throw (New-MachineSecretError Timeout "The unlock fallback (Unlock-BwVault.ps1) did not finish within $TimeoutSeconds s." 'bw') }
+        if ($unlock -ne 'Ok') {
             throw (New-MachineSecretError Locked 'The Bitwarden vault is locked and the unlock fallback (Unlock-BwVault.ps1) did not produce a session.' 'bw')
         }
     }
+}
+
+function ConvertFrom-MachineSecretJsonArray {
+    # Windows PowerShell 5.1 emits a parsed JSON array as ONE pipeline object, so `@($json | ConvertFrom-Json)`
+    # is an array holding an array and `$_.key` then member-enumerates it (a lookup of DUP matched every row).
+    # Assigning first, then wrapping, gives the elements on both 5.1 and 7.
+    [CmdletBinding()]
+    param([string]$Json)
+    if ([string]::IsNullOrWhiteSpace($Json)) { return , @() }
+    $parsed = $Json | ConvertFrom-Json
+    , @($parsed)
+}
+
+function Get-MachineSecretMember {
+    # Strict-mode-safe property read: $null when the object has no such property (StrictMode 3.0 throws on a plain read).
+    [CmdletBinding()]
+    param($InputObject, [Parameter(Mandatory)][string]$Name)
+    if ($null -eq $InputObject) { return $null }
+    $p = $InputObject.PSObject.Properties[$Name]
+    if ($p) { $p.Value } else { $null }
 }
 
 function Get-MachineBwSecret {
@@ -276,9 +310,12 @@ function Get-MachineBwSecret {
     else {
         $r = Get-MachineBwResult -BwArguments @('get', 'item', $Name) -TimeoutSeconds $TimeoutSeconds -NoUnlock:$NoUnlock
         $item = "$($r.StdOut)" | ConvertFrom-Json
-        $match = @($item.fields | Where-Object { $_ -and $_.name -ceq $Field })
+        if ($null -eq $item) { throw (New-MachineSecretError Failed 'bw returned no item JSON.' 'bw') }
+        # An item without custom fields has no `fields` property at all (or a null one): that is "no such field", not a crash.
+        $fields = @(Get-MachineSecretMember $item 'fields')
+        $match = @($fields | Where-Object { $_ -and (Get-MachineSecretMember $_ 'name') -ceq $Field })
         if ($match.Count -eq 0) { throw (New-MachineSecretError NotFound "The item has no field named '$Field'." 'bw') }
-        $value = [string]$match[0].value
+        $value = [string](Get-MachineSecretMember $match[0] 'value')
     }
     if ([string]::IsNullOrEmpty($value)) { throw (New-MachineSecretError Empty "The item exists but its '$Field' field is empty." 'bw') }
     $value
@@ -315,7 +352,7 @@ function Get-MachineBwsSecret {
         if ("$($r.StdErr)" -match '(?i)unauthor|401|invalid access token|access token') { throw (New-MachineSecretError Locked 'bws rejected the access token.' 'bws') }
         throw (New-MachineSecretError Failed "bws exited $($r.ExitCode); its message is withheld." 'bws')
     }
-    $all = @("$($r.StdOut)" | ConvertFrom-Json)
+    $all = ConvertFrom-MachineSecretJsonArray "$($r.StdOut)"
     $hits = @($all | Where-Object { $_ -and $_.key -ceq $Name })
     if ($hits.Count -eq 0) { if ($Exists) { return $false }; throw (New-MachineSecretError NotFound 'No BWS secret has that key.' 'bws') }
     if ($hits.Count -gt 1) { throw (New-MachineSecretError Ambiguous 'More than one BWS secret has that key.' 'bws') }
@@ -339,7 +376,7 @@ function Get-MachineGhSecret {
         if ("$($r.StdErr)" -match '(?i)auth|401|403|login|token') { throw (New-MachineSecretError Locked 'gh is not authenticated for that scope (gh auth status).' 'gh') }
         throw (New-MachineSecretError Failed "gh exited $($r.ExitCode); its message is withheld." 'gh')
     }
-    @(@("$($r.StdOut)" | ConvertFrom-Json) | Where-Object { $_ -and $_.name -ceq $Name }).Count -gt 0
+    @((ConvertFrom-MachineSecretJsonArray "$($r.StdOut)") | Where-Object { $_ -and $_.name -ceq $Name }).Count -gt 0
 }
 
 function Get-MachineSecret {
@@ -358,38 +395,49 @@ function Get-MachineSecret {
         [string]$Repo,
         [string]$Org,
         [ValidateRange(5, 600)][int]$TimeoutSeconds = 90,
-        [switch]$NoUnlock
+        [switch]$NoUnlock,
+        [switch]$DryRun
     )
     if ([string]::IsNullOrWhiteSpace($Name) -or $Name.StartsWith('-') -or $Name -match '[\x00-\x1f]') {
         throw (New-MachineSecretError Usage 'Name is empty, starts with "-" or contains control characters.' $Store)
+    }
+    if ($DryRun) {
+        # Describe only. No store, session file or unlock script is touched; the name is not a secret, a value never exists here.
+        $what = if ($Exists) { 'check whether the secret exists' } else { 'read the secret value' }
+        $fieldNote = if ($Store -in 'bw', 'auto') { " field=$Field" } else { '' }
+        return "DRYRUN would $what store=$Store name=$Name$fieldNote timeout=${TimeoutSeconds}s unlock=$(if ($NoUnlock) { 'never' } else { 'only if no stored session works' }). Nothing was read, written or unlocked."
     }
     switch ($Store) {
         'bw' { Get-MachineBwSecret -Name $Name -Field $Field -Exists:$Exists -TimeoutSeconds $TimeoutSeconds -NoUnlock:$NoUnlock }
         'bws' { Get-MachineBwsSecret -Name $Name -Exists:$Exists -TimeoutSeconds $TimeoutSeconds }
         'gh' { Get-MachineGhSecret -Name $Name -Repo $Repo -Org $Org -Exists:$Exists -TimeoutSeconds $TimeoutSeconds }
         'auto' {
-            $first = $null
+            # Absence is a finding only when every store answered "not found". A store that could not be asked
+            # (locked, tool missing) leaves the question open, so its typed error is reported instead of NotFound/false.
+            $unreachable = $null
             foreach ($s in 'bw', 'bws') {
                 try {
                     $v = Get-MachineSecret -Name $Name -Store $s -Field $Field -Exists:$Exists -TimeoutSeconds $TimeoutSeconds -NoUnlock:$NoUnlock
-                    if ($Exists -and -not $v) { if (-not $first) { $first = New-MachineSecretError NotFound 'Absent from bw and bws.' 'auto' }; continue }
+                    if ($Exists -and -not $v) { continue }
                     return $v
                 }
                 catch {
                     $id = $_.FullyQualifiedErrorId
-                    if ($id -in 'MachineSecret.NotFound', 'MachineSecret.Locked', 'MachineSecret.ToolMissing') { if (-not $first) { $first = $_ }; continue }
+                    if ($id -eq 'MachineSecret.NotFound') { continue }
+                    if ($id -in 'MachineSecret.Locked', 'MachineSecret.ToolMissing') { if (-not $unreachable) { $unreachable = $_ }; continue }
                     throw
                 }
             }
+            if ($unreachable) { throw $unreachable }
             if ($Exists) { return $false }
-            throw $first
+            throw (New-MachineSecretError NotFound 'Absent from bw and bws.' 'auto')
         }
     }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
     if ($Help) {
-        'Usage: Get-MachineSecret.ps1 -Name <name> [-Store bw|bws|gh|auto] [-Field password|username|notes|totp|uri|<custom>] [-Exists] [-Repo owner/name] [-Org org] [-TimeoutSeconds 90] [-NoUnlock]'
+        'Usage: Get-MachineSecret.ps1 -Name <name> [-Store bw|bws|gh|auto] [-Field password|username|notes|totp|uri|<custom>] [-Exists] [-Repo owner/name] [-Org org] [-TimeoutSeconds 90] [-NoUnlock] [-DryRun] [-Help|-h|--help]'
         'Exit: 0 ok, 2 usage, 3 not found, 4 locked, 5 ambiguous, 6 tool missing, 7 timeout, 8 not readable, 9 empty, 1 other. Value on stdout only.'
         exit 0
     }
@@ -398,7 +446,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         exit $script:MachineSecretExit.Usage
     }
     try {
-        $result = Get-MachineSecret -Name $Name -Store $Store -Field $Field -Exists:$Exists -Repo $Repo -Org $Org -TimeoutSeconds $TimeoutSeconds -NoUnlock:$NoUnlock
+        $result = Get-MachineSecret -Name $Name -Store $Store -Field $Field -Exists:$Exists -Repo $Repo -Org $Org -TimeoutSeconds $TimeoutSeconds -NoUnlock:$NoUnlock -DryRun:$DryRun
+        if ($DryRun) { Write-Output $result; exit 0 }
         if ($Exists) {
             if ($result) { Write-Output 'true'; exit 0 } else { Write-Output 'false'; exit $script:MachineSecretExit.NotFound }
         }

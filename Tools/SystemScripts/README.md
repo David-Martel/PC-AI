@@ -54,9 +54,18 @@ pwsh -NoProfile -File Get-MachineSecret.ps1 -Name SOME_NAME -Store gh -Repo owne
 Exit codes: 0 ok, 2 usage, 3 not found (`-Exists` prints `false`), 4 locked or no credential, 5 ambiguous name, 6 tool
 missing, 7 timeout, 8 not readable (GitHub never returns secret values), 9 empty value, 1 other. The value goes to
 stdout only; stderr carries one `MachineSecret error=<Kind> ...` line that never contains a value. Prefer `-Store bws`
-for automation (about 2 s against 8 to 25 s for `bw` on a loaded host). `-Store auto` tries `bw`, then `bws`.
+for automation (about 2 s against 8 to 25 s for `bw` on a loaded host). `-Store auto` tries `bw`, then `bws`; it reports
+not found (exit 3, or `false` with `-Exists`) only when both stores answered not found, and returns exit 4 or 6 when one
+could not be asked.
 
-Tests: `Tests\Unit\GetMachineSecret.Tests.ps1` (black-box, against stub `bw`/`bws`/`gh`) and
+The default `bw` path can run `Unlock-BwVault.ps1` when no stored session works, which logs in and rewrites
+`~/.bwdata/session.txt`. That is why the script follows the write-capable contract in `AGENTS.md`: `-DryRun` (or
+`--DryRun`) prints one `DRYRUN would ...` line and exits 0 without starting `bw`, `bws`, `gh` or the unlock script
+and without reading or writing a session file; `-h`, `-help` and `--help` print usage and exit 0; `-NoUnlock`
+forbids the unlock for a real call. The unlock fallback obeys `-TimeoutSeconds` and a timeout there is exit 7, not 4.
+Both engines are supported: the tests run under `pwsh` 7 and Windows PowerShell 5.1.
+
+Tests: `Tests\Unit\GetMachineSecret.Tests.ps1` (black-box, against stub `bw`/`bws`/`gh`; the stubs write marker files so a dry run can be shown to start nothing) and
 `Tests\Unit\UnlockBwVaultRealHome.Tests.ps1` (the unlock fix, with a positive control that an ordinary profile is
 left alone). The script is not in `managed-files.json`: that list is asserted exactly by `SecretBackendCustody.Tests.ps1`,
 so adding it is a reviewed change of its own.

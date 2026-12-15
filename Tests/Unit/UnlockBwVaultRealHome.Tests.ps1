@@ -1,4 +1,3 @@
-#Requires -Version 7.0
 # Unlock-BwVault.ps1 must reach the real profile's .machine and .bwdata when a Claude Code session has redirected
 # USERPROFILE and HOME to ...\agent-homes\<id>\home, and must leave the caller's variables as it found them.
 #

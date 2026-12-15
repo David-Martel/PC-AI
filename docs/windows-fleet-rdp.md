@@ -3,8 +3,10 @@
 Fleet Windows hosts sign the owner in with a local `david` account that is linked to a
 passwordless Microsoft account (MSA). A normal Remote Desktop connection to that account
 passes NLA and then fails at the remote logon screen with Winlogon result 1326. Restricted
-Admin mode avoids the failure where the host still holds a cached MSA verifier. The local
-`fleet-rdp` accounts that already exist on dtm-work and dtm-super-nuc are the break-glass path.
+Admin mode avoids the failure where the host still holds a cached MSA verifier. The
+break-glass path differs by host: dtm-super-nuc keeps its local `fleet-rdp` account, and
+dtm-work retired its `fleet-rdp` account on 2026-12-15 in favour of `david` plus Google
+Credential Provider for Windows (GCPW) sign-in; see [Account policy](#account-policy).
 
 The [MachineCredentials module](../Tools/SystemScripts/Machine/MachineCredentials.psm1)
 diagnoses those paths over SSH: host readiness, the cached MSA verifier, Restricted Admin
@@ -115,7 +117,61 @@ this document does not recommend changing them:
   dtm-work currently have login issues, probably tied to Windows Insider builds, so account
   state is left alone.
 - Do not create new local accounts that are not linked to the MSA. The existing
-  `fleet-rdp` accounts on dtm-work and dtm-super-nuc stay; no others are added.
+  `fleet-rdp` account on dtm-super-nuc stays; no others are added.
+
+On 2026-12-15 the owner set a further rule for dtm-work: one account, `david`, as on the
+other dtm-* hosts. dtm-work's `fleet-rdp` account was therefore retired that day. A
+read-only audit of its profile beforehand found nothing that existed only there:
+
+- Its Dropbox (dtmventures team) and OneDrive (the same personal account as `david`'s
+  OneDrive) sync roots held about 1.23 million files, all but 25 of them online-only.
+  The 25 local files were `desktop.ini` files, shortcuts, PowerShell profiles already
+  synced to OneDrive, and Dropbox Paper stubs.
+- Its Edge bookmarks all appear in `david`'s Edge profile.
+- It held no `.ssh` folder, repositories or scripts.
+
+The removal unregistered the sync roots before anything was deleted, so that no delete can
+reach either cloud. The OneDrive root is a Cloud Files API (cfapi) sync root, so the
+Microsoft unregister call applied to it. The Dropbox root did not: dtm-work's Dropbox used
+the older Dropbox Smart Sync format, served by Dropbox's own `dbx` file-system filter, so its
+placeholders are not cfapi placeholders and the unregister call refused that root. Retiring
+an account whose Dropbox uses that format needs the device unlinked on dropbox.com, without
+deleting files, before its profile folder is deleted.
+
+What was done on dtm-work on 2026-12-15, in order:
+
+1. The account was disabled, and its folders were archived outside the sync roots.
+2. Both sync roots' shell registrations were exported and then removed, and the OneDrive
+   cfapi root was unregistered.
+3. The local account was deleted. Nothing can sign in as `fleet-rdp` or start its Dropbox
+   client any more.
+4. The profile folder and its profile-list entry were left in place because they still hold
+   the Dropbox Smart Sync tree. They are removed after the device is unlinked on
+   dropbox.com.
+
+A manifest on dtm-work records each step with its archive hash and rollback. Deleting the
+account cannot be undone with the same SID; a new `fleet-rdp` account would get a new SID
+and a new profile.
+
+Without `fleet-rdp`, break-glass Remote Desktop into dtm-work is:
+
+1. `david` with `mstsc /restrictedAdmin`, while dtm-work keeps its cached MSA verifier
+   (see [Fleet status](#fleet-status-2026-12-10)). On 2026-12-15 NLA accepted the vault
+   password for `david` on dtm-work, plain and with Restricted Admin, after a wrong-password
+   control was rejected. The probe created no session and left the owner's signed-in session
+   unchanged (#603, `Test-MachineRdpNla`).
+2. `david` signing in through GCPW, which the owner keeps installed for Remote Desktop
+   sign-in (owner decision, 2026-12-15). On that date no Google identity was yet
+   associated with a Windows account (`HKLM\SOFTWARE\Google\GCPW\Users` was absent), so
+   this path is unverified, and the tooling here does not check it.
+
+`Test-MachineRdpReadiness` needs no change. A host with no `fleet-rdp` account gets a
+`FleetRdpAccount` pass ("No local fleet-rdp account; the MSA path applies"). dtm-work
+returned that pass after the deletion on 2026-12-15, with an overall `Pass` for all nine
+checks; see
+[MachineCredentials.psm1](../Tools/SystemScripts/Machine/MachineCredentials.psm1) and the
+"accepts no fleet-rdp" case in
+[MachineRdpTooling.Tests.ps1](../Tests/Unit/MachineRdpTooling.Tests.ps1).
 
 ## Fleet status (2026-12-10)
 
@@ -133,7 +189,7 @@ per host and never in a loop.
 
 | Host | Cached verifier | Remote console path |
 |---|---|---|
-| dtm-work | present | MSA with `/restrictedAdmin`, or the existing fleet-rdp account |
+| dtm-work | present | MSA with `/restrictedAdmin`, or GCPW sign-in (fleet-rdp retired, 2026-12-15) |
 | dtm-super-nuc | present | MSA with `/restrictedAdmin`, or the existing fleet-rdp account |
 | dtm-carbon | present | MSA with `/restrictedAdmin` |
 | dtm-p1gen9 | absent | Parsec, or AMT KVM where the hardware has AMT |
@@ -188,13 +244,13 @@ RCM 1149 logs.
 
 | Evidence | Classification | Meaning and action |
 |---|---|---|
-| RCM 1149, then Winlogon 2 result 1326 (LiveId 6116 0x80043573 "This is a password-less account." when logged) | `OnlineRejectedPasswordless` | NLA passed and the online check refused the passwordless MSA. Connect with `/restrictedAdmin`, or use the fleet-rdp break-glass account. |
-| No RCM 1149, Security 4625 | `NlaFailed` | Wrong password, or no cached verifier on this host. Run `Test-MachineMsaCachedVerifier`. Where the verifier is absent, use Parsec or AMT KVM, or an existing fleet-rdp account. |
+| RCM 1149, then Winlogon 2 result 1326 (LiveId 6116 0x80043573 "This is a password-less account." when logged) | `OnlineRejectedPasswordless` | NLA passed and the online check refused the passwordless MSA. Connect with `/restrictedAdmin`, or use the host's break-glass account (fleet-rdp on dtm-super-nuc, GCPW sign-in on dtm-work). |
+| No RCM 1149, Security 4625 | `NlaFailed` | Wrong password, or no cached verifier on this host. Run `Test-MachineMsaCachedVerifier`. Where the verifier is absent, use Parsec or AMT KVM, or the host's break-glass account. |
 | Winlogon 2 result 0, LSM 21/22 | `Success` | Signed in. |
 | LSM 40 with reason 5 and no logon | `SessionDisconnected` | Another connection replaced the session. Windows client editions allow one remote session. |
 | RCM 261 alone | `ConnectionProbe` | The client's first, credential-less connection (capability and certificate negotiation) or a port check. mstsc makes one before each real attempt. |
 | LiveId 6113 `WLIDAcquireTokensWithNGC` 0x8004882E inside a Restricted Admin session | (in-session) | Expected: no credentials are delegated, so MSA token acquisition fails. |
-| Security 4625 logon type 2, sub-status 0xc000006a inside a Restricted Admin session | (in-session) | Expected: an in-session "enter your Windows password" prompt, such as a browser password manager, cannot validate. Use an existing fleet-rdp account, Parsec or the console for that task. |
+| Security 4625 logon type 2, sub-status 0xc000006a inside a Restricted Admin session | (in-session) | Expected: an in-session "enter your Windows password" prompt, such as a browser password manager, cannot validate. Use the host's break-glass account, Parsec or the console for that task. |
 
 Events before the first RCM 261 that carry no attempt evidence are dropped. An empty window
 returns no attempts and no error. If the Security log is unreadable over SSH, the trace

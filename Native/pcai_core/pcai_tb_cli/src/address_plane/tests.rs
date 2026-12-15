@@ -698,6 +698,9 @@ fn wrapped_quoted_and_joined_spellings_are_refused_and_empty_arguments_survive()
         "& netsh interface ipv6 set route ::/0 7".to_string(),
         // A value glued to a brace.
         format!("if ($x) {{New-NetRoute -DestinationPrefix {default_v4}}}"),
+        "if ($x) {ip route add default dev usb4}".to_string(),
+        format!("if ($x) {{netsh interface ipv4 add route {default_v4} 7}}"),
+        format!("if ($x) {{ ip route add {default_v4}}}"),
     ] {
         assert_eq!(
             forbidden_fabric_command(&command),
@@ -709,6 +712,7 @@ fn wrapped_quoted_and_joined_spellings_are_refused_and_empty_arguments_survive()
         "Set-NetIPInterface -InterfaceIndex 7 -Advertising:\"1\"",
         "Set-NetIPInterface -InterfaceIndex 7 -Advertising:\"Enabled\"",
         "sudo radvd -C /etc/radvd.conf",
+        "if ($x) {radvd -C /etc/radvd.conf}",
         "[ipv6]\nmethod=shared",
     ] {
         assert_eq!(

@@ -123,6 +123,7 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Advertising:Enabled' }
         @{ Command = 'Set-NetIPInterface -InterfaceIndex 7 -Advertising:"1"' }
         @{ Command = 'sudo radvd -C /etc/radvd.conf' }
+        @{ Command = 'if ($x) {radvd -C /etc/radvd.conf}' }
         @{ Command = "[ipv6]`nmethod=shared" }
     ) {
         Get-PcaiForbiddenFabricCommand -Text $Command | Should -Be 'RouterAdvertisement'
@@ -160,6 +161,9 @@ Describe 'Get-PcaiForbiddenFabricCommand' -Tag 'Unit', 'Portable' {
         @{ Command = 'sudo ip route replace default dev usb4' }
         @{ Command = '& netsh interface ipv6 set route ::/0 7' }
         @{ Command = 'if ($x) {New-NetRoute -DestinationPrefix 0.0.0.0/0}' }
+        @{ Command = 'if ($x) {ip route add default dev usb4}' }
+        @{ Command = 'if ($x) {netsh interface ipv4 add route 0.0.0.0/0 7}' }
+        @{ Command = 'if ($x) { ip route add 0.0.0.0/0}' }
     ) {
         Get-PcaiForbiddenFabricCommand -Text $Command | Should -Be 'DefaultRoute'
     }

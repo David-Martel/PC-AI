@@ -1124,7 +1124,7 @@ fn statement_violation(statement: &str) -> Option<Forbidden> {
 /// Returns why `text` must never run on the fabric, or `None`.
 ///
 /// `text` is a PowerShell script, a netsh, `ip`, `nmcli` or `route` command line, or a rendered networkd/NetworkManager
-/// profile. It is split into statements on `;`, `|`, `&&` and newlines, and each statement is checked on its own,
+/// profile. It is split into statements on `;`, `|`, `&&`, `{`, `}` and newlines, and each statement is checked on its own,
 /// so a read-only `Get-NetRoute -DestinationPrefix <default>` is allowed and a `New-NetRoute` to the same prefix is
 /// not.
 ///

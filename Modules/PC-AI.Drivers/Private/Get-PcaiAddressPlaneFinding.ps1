@@ -36,9 +36,15 @@ function Get-PcaiAddressPlaneFinding {
         Aliases of the fabric's own USB4 adapters.
     .PARAMETER LiveTableUnavailable
         Why the live table could not be read; adds a warning instead of passing silently.
+    .PARAMETER AllowLabelPrefix
+        Accept a ULA prefix in the scrub-label space fd00:db8::/32 (tests and examples). Also set by the
+        environment variable PCAI_TB_ALLOW_LABEL_PREFIX=1, as in pcai-tb.
     .EXAMPLE
         $pool = Get-PcaiPairwiseIPv4Pool -Registry $null
-        (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $pool -InterfaceMetric 25).Refused   # False
+        # A random prefix and a metric below Tailscale's: nothing to report.
+        (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd3c:9a1e:77b4' -Pool $pool -InterfaceMetric 4).Refused   # False
+        # The label prefix is refused on a live adapter unless -AllowLabelPrefix is given.
+        (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $pool -InterfaceMetric 4).Refused   # True
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]

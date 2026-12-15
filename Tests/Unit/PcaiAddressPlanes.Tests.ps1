@@ -224,6 +224,9 @@ Describe 'Get-PcaiAddressPlaneFinding' -Tag 'Unit', 'Portable' {
         $live = @([pscustomobject]@{ InterfaceAlias = 'Tailscale'; InterfaceIndex = 9; InterfaceMetric = 25; AddressFamily = 'IPv4' })
         Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 5 -LiveInterface $live) |
             Should -Not -Contain 'metric-not-below-tailscale'
+        # Higher than the live Tailscale metric (not merely equal): only a >= comparison catches this.
+        Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 30 -LiveInterface $live) |
+            Should -Contain 'metric-not-below-tailscale'
         Get-Kinds (Get-PcaiAddressPlaneFinding -UlaPrefix 'fd00:db8:1' -Pool $script:Pool -InterfaceMetric 25 -LiveInterface $live) |
             Should -Contain 'metric-not-below-tailscale'
     }

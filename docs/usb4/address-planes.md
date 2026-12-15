@@ -96,8 +96,11 @@ CLI tests set it.
 * The metric check compares interface metrics. On Windows a route's effective metric is the interface metric plus the
   route metric, and longest-prefix match decides before either; the fabric's `/128` and `/32` routes win that way
   already. On Linux there is no interface metric, so only the default `5` stands in for Tailscale.
-* Bridged (`transparent-bridge`) links are never addressed by the lifecycle: they are preserved as the LAN's. This slice
-  adds no new test of that rule beyond the existing lifecycle tests; link-driven addressing arrives in a later slice.
+* Bridged (`transparent-bridge`) links are not yet covered by an address-plane test (guard G7). What exists: the
+  lifecycle keeps custody of a bridge link marked `preserveBridgeCustody` and never plans stale-route withdrawal for it
+  (`lifecycle.rs`), and registry validation checks bridge links for cycles. What does not: `register` and
+  `route-plan` do not consult the link kind in this slice, so nothing here proves a bridge link yields no address,
+  route or Router Advertisement action. That test needs link-driven addressing, which arrives with S2 (design owner).
 
 ## What is not done yet
 

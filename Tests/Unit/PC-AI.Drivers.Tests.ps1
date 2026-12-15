@@ -1626,6 +1626,8 @@ Describe "Register-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Fast
                     }
                 )
             } -ModuleName PC-AI.Drivers
+            # The address-plane check reads the host's routing table; a unit test must not depend on it.
+            Mock Get-PcaiLiveRoutingTable { [pscustomobject]@{ Routes = @(); Interfaces = @(); Error = $null } } -ModuleName PC-AI.Drivers
         }
 
         It "Should plan all active USB4 P2P adapters simultaneously without throwing a single-adapter error" {

@@ -342,7 +342,15 @@ function Initialize-PcaiNative {
     $script:PcaiNativeDllPath = $dllPath
     $script:PcaiNativeCoreLibraryPath = $coreLibPath
     $script:PcaiNativeWrapperPath = $wrapperPath
-    $script:PcaiNativeArtifactHash = (Get-FileHash -LiteralPath $coreLibPath -Algorithm SHA256).Hash
+    # Version and digest describe an admitted core only, so neither survives from an earlier attempt.
+    $script:PcaiNativeVersion = $null
+    $script:PcaiNativeArtifactHash = $null
+
+    # Restored if this attempt fails. A PCAI_CORE_LIB_PATH left behind would act as an authoritative override on the
+    # next call and pin it to the core that was just refused.
+    $priorCoreOverride = [System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process')
+    $priorPath = [System.Environment]::GetEnvironmentVariable('PATH', 'Process')
+    $failure = $null
 
     try {
         # Ensure C# NativeResolver sees the exact resolved core library path
@@ -350,10 +358,9 @@ function Initialize-PcaiNative {
 
         # Prepend the native library directory to PATH using the OS path separator
         $pathSep = [System.IO.Path]::PathSeparator
-        $currentPath = [System.Environment]::GetEnvironmentVariable('PATH', 'Process')
-        $pathEntries = @($currentPath -split [regex]::Escape([string]$pathSep) | Where-Object { $_ })
+        $pathEntries = @($priorPath -split [regex]::Escape([string]$pathSep) | Where-Object { $_ })
         if ($pathEntries -notcontains $dllPath) {
-            [System.Environment]::SetEnvironmentVariable('PATH', "$dllPath$pathSep$currentPath", 'Process')
+            [System.Environment]::SetEnvironmentVariable('PATH', "$dllPath$pathSep$priorPath", 'Process')
             Write-Verbose "Added $dllPath to process PATH"
         }
 
@@ -368,25 +375,40 @@ function Initialize-PcaiNative {
             Write-Verbose 'PcaiNative assembly already loaded'
         }
 
-        # Test core availability
-        if ([PcaiNative.PcaiCore]::IsAvailable) {
-            $script:PcaiNativeVersion = [PcaiNative.PcaiCore]::Version
-            Write-Verbose "PCAI System version: $($script:PcaiNativeVersion)"
+        # A process binds one core for its lifetime. If it already bound a different one (an earlier selection, or the
+        # default loader's bare name), the path and digest published here would describe a file that is not running.
+        # Before any binding, the resolver reports the core PCAI_CORE_LIB_PATH names, which is the selected one.
+        $resolverType = 'PcaiNative.NativeResolver' -as [type]
+        if ($resolverType -and $resolverType.GetMethod('GetResolvedLibraryPath', [type[]]@([string]))) {
+            $boundCore = [PcaiNative.NativeResolver]::GetResolvedLibraryPath('pcai_core_lib')
+            $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+            if ($boundCore -and (-not [System.IO.Path]::IsPathFullyQualified($boundCore) -or
+                    -not [string]::Equals([System.IO.Path]::GetFullPath($boundCore), [System.IO.Path]::GetFullPath($coreLibPath), $pathComparison))) {
+                $failure = "PCAI Native core '$boundCore' is already bound in this process, so '$coreLibPath' cannot be used. Start a new PowerShell session to load a different core."
+            }
+        }
 
-            Write-Verbose 'PCAI Core loaded and functional'
-
-            $script:PcaiNativeLoaded = $true
-            return $true
-        } else {
-            Write-Warning 'PCAI Core library loaded but not functional'
-            $script:PcaiNativeLoaded = $false
-            return $false
+        # Test core availability: PcaiCore admits a core only if it exports the required C ABI and passes its probe.
+        if (-not $failure) {
+            if ([PcaiNative.PcaiCore]::IsAvailable) {
+                $script:PcaiNativeVersion = [PcaiNative.PcaiCore]::Version
+                $script:PcaiNativeArtifactHash = (Get-FileHash -LiteralPath $coreLibPath -Algorithm SHA256).Hash
+                Write-Verbose "PCAI System version: $($script:PcaiNativeVersion)"
+                Write-Verbose 'PCAI Core loaded and functional'
+                $script:PcaiNativeLoaded = $true
+                return $true
+            }
+            $failure = "PCAI Native core '$coreLibPath' (wrapper '$wrapperPath') failed admission: it lacks required exports or failed its probe. Rebuild or reinstall the wrapper and core together."
         }
     } catch {
-        Write-Warning "Failed to load PCAI Native: $_"
-        $script:PcaiNativeLoaded = $false
-        return $false
+        $failure = "Failed to load PCAI Native wrapper '$wrapperPath' with core '$coreLibPath': $_"
     }
+
+    Write-Warning $failure
+    [System.Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH', $priorCoreOverride, 'Process')
+    [System.Environment]::SetEnvironmentVariable('PATH', $priorPath, 'Process')
+    $script:PcaiNativeLoaded = $false
+    return $false
 }
 
 function Test-PcaiNativeAvailable {

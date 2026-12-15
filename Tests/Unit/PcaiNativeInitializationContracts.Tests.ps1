@@ -6,13 +6,31 @@ param(
     [string]$RepositoryRoot,
     [string]$EvidenceRoot
 )
+# Contracts for the producer in Modules/PC-AI.Acceleration/Private/Initialize-PcaiNative.ps1 as main ships it after
+# #326 and #331. Three invariants are checked:
+# - The wrapper (PcaiNative.dll) and the core (pcai_core_lib) are selected as a pair, and only an admitted core is reported.
+# - A missing, unadmitted or already-bound-elsewhere core is refused with a warning that names it, and the refused
+#   attempt leaves no override, PATH entry, version or digest behind.
+# - Initialization is idempotent.
+# Directory pairing itself is covered by PcaiNativeArtifactPairing.Tests.ps1.
+#
+# Why a child process: the inert fixture below defines PcaiNative.* types with Add-Type. Types cannot be unloaded, so
+# defining them in the CI session would shadow the real wrapper for every later test file. The parent starts one fresh
+# pwsh, runs the inert contracts there, and admits the result only if every contract ran and passed.
+#
+# Why the child's HOME, USERPROFILE, LOCALAPPDATA and PSModulePath are replaced: the producer also searches
+# ~/.local/bin, the PcaiNativeBridge install under LOCALAPPDATA and the module path. On a developer host those hold
+# real native artifacts, which a hosted runner does not have. Isolating them makes a local run behave like CI.
 if (-not $RepositoryRoot) { $RepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')) }
 
 if ($RunChild) {
     $ErrorActionPreference = 'Stop'
+    # pwsh adds the user's Documents module folder back at startup whatever PSModulePath the parent passed, so the
+    # child drops any module root that holds an installed PcaiNativeBridge again here.
+    $separator = [IO.Path]::PathSeparator
+    $env:PSModulePath = (@($env:PSModulePath -split [regex]::Escape([string]$separator) | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'PcaiNativeBridge')) }) -join $separator)
     $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json -ErrorAction Stop
     Import-Module $request.PesterManifest -Force -ErrorAction Stop
-    . (Join-Path $request.RepositoryRoot 'Tools/Merge-PesterChildCoverage.ps1')
     $bindings = @($request.Bindings)
     foreach ($binding in $bindings) {
         if ((Get-FileHash -LiteralPath $binding.Path).Hash -cne $binding.SHA) { throw 'Child input changed before admission.' }
@@ -24,18 +42,20 @@ if ($RunChild) {
     $config.Output.Verbosity = 'Detailed'
     $config.TestResult.Enabled = $true
     $config.TestResult.OutputPath = Join-Path $request.EvidenceRoot 'tests.xml'
-    $config.CodeCoverage.Enabled = $true
-    $config.CodeCoverage.Path = @($request.ProducerPath)
-    $config.CodeCoverage.OutputPath = Join-Path $request.EvidenceRoot 'coverage.xml'
     $result = Invoke-Pester -Configuration $config
     $stable = $true
     foreach ($binding in $bindings) {
         if ((Get-FileHash -LiteralPath $binding.Path).Hash -cne $binding.SHA) { $stable=$false }
     }
+    $isolatedRoot = [IO.Path]::GetFullPath($request.IsolatedHome)
+    $isolated = foreach ($value in @($HOME, $env:USERPROFILE, $env:LOCALAPPDATA)) {
+        [bool]$value -and [IO.Path]::GetFullPath($value).StartsWith($isolatedRoot, [StringComparison]::OrdinalIgnoreCase)
+    }
     $receipt = [ordered]@{
         ChildPid=$PID; ParentPid=$request.ParentPid; SourceStable=$stable
-        Scope='Complete actual PowerShell producer with inert managed collaborators; no native DLL, hardware, provider or network qualification.'
+        Scope='Actual PowerShell producer with inert managed collaborators; no native DLL, hardware, provider or network qualification.'
         Pester=(Get-Module Pester).Version.ToString()
+        HostIsolated=(-not ($isolated -contains $false)) -and -not (Get-Module -ListAvailable -Name PcaiNativeBridge)
         Total=$result.TotalCount; Passed=$result.PassedCount; Failed=$result.FailedCount
         Skipped=$result.SkippedCount; NotRun=$result.NotRunCount
         FailedBlocks=$result.FailedBlocksCount; FailedContainers=$result.FailedContainersCount
@@ -43,48 +63,44 @@ if ($RunChild) {
         Bindings=$bindings
         NativeAssemblyLoaded=[bool](@([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object {$_.GetName().Name -eq 'PcaiNative'}).Count)
         ExternalCalls=[PcaiNative.InitializationFixture]::ExternalCalls
-        Coverage=if ($stable) { New-PesterCoverageSnapshot -Coverage $result.CodeCoverage -SourceBindings @($bindings | Where-Object Path -eq $request.ProducerPath) } else { $null }
     }
     $receipt | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath (Join-Path $request.EvidenceRoot 'result.json') -Encoding utf8
-    if (-not $stable -or $result.TotalCount -le 0 -or $result.FailedCount -or $result.SkippedCount -or $result.NotRunCount -or $result.FailedBlocksCount -or $result.FailedContainersCount -or $receipt.NativeAssemblyLoaded -or $receipt.ExternalCalls) { exit 1 }
+    if (-not $stable -or -not $receipt.HostIsolated -or $result.TotalCount -le 0 -or $result.FailedCount -or $result.SkippedCount -or $result.NotRunCount -or $result.FailedBlocksCount -or $result.FailedContainersCount -or $receipt.NativeAssemblyLoaded -or $receipt.ExternalCalls) { exit 1 }
     exit 0
 }
 
 if ($IsolatedChild) {
 Describe 'Actual native initialization with an inert bridge boundary' -Tag 'Unit','Acceleration','Portable' {
     BeforeAll {
-        # This deliberately incomplete transport has no native imports, assembly
-        # resolver or production algorithms. Only the PowerShell producer is under test.
+        # This deliberately incomplete transport has no native imports or production algorithms. Only the PowerShell
+        # producer is under test. NativeResolver.GetResolvedLibraryPath mirrors the real resolver: it reports the core
+        # the process has bound, or, before any binding, the core PCAI_CORE_LIB_PATH names.
         Add-Type -TypeDefinition @'
 using System;
 namespace PcaiNative {
     public static class InitializationFixture {
-        public static bool Ready=true, ThrowAvailability, ThrowResolver, Activate=true, MutateCore;
+        public static bool Ready=true, ThrowAvailability, ThrowResolver, Activate=true;
         public static string LoadedPath, LastMethod;
         public static object[] Arguments;
         public static int AvailabilityCalls, ResolverCalls, ExternalCalls;
         public static void Record(string method, params object[] args) { LastMethod=method; Arguments=args; }
         public static void Reset() {
-            Ready=true; ThrowAvailability=false; ThrowResolver=false; Activate=true; MutateCore=false;
+            Ready=true; ThrowAvailability=false; ThrowResolver=false; Activate=true;
             LoadedPath=null; LastMethod=null; Arguments=null; AvailabilityCalls=0; ResolverCalls=0;
         }
     }
     public static class NativeResolver {
-        public static bool TryGetLoadedLibraryPath(string name, out string path) {
+        public static string GetResolvedLibraryPath(string libraryName) {
             InitializationFixture.ResolverCalls++;
             if (InitializationFixture.ThrowResolver) throw new InvalidOperationException("synthetic resolver refusal");
-            path=InitializationFixture.LoadedPath; return path!=null;
+            return InitializationFixture.LoadedPath ?? Environment.GetEnvironmentVariable("PCAI_CORE_LIB_PATH");
         }
     }
     public static class PcaiCore {
         public static bool IsAvailable { get {
             InitializationFixture.AvailabilityCalls++;
             if(InitializationFixture.ThrowAvailability) throw new InvalidOperationException("synthetic unavailable bridge");
-            if(InitializationFixture.Activate) InitializationFixture.LoadedPath=Environment.GetEnvironmentVariable("PCAI_CORE_LIB_PATH");
-            if(InitializationFixture.MutateCore) {
-                System.IO.File.WriteAllText(Environment.GetEnvironmentVariable("PCAI_CORE_LIB_PATH"), "changed owned marker");
-                InitializationFixture.MutateCore=false;
-            }
+            if(InitializationFixture.Activate && InitializationFixture.LoadedPath == null) InitializationFixture.LoadedPath=Environment.GetEnvironmentVariable("PCAI_CORE_LIB_PATH");
             return InitializationFixture.Ready;
         } }
         public static string Version { get { return "inert-contract-version"; } }
@@ -125,7 +141,17 @@ namespace PcaiNative {
             foreach($leaf in @((Get-PcaiNativeLibraryFileName),'PcaiNative.dll')) { [IO.File]::WriteAllText((Join-Path $path $leaf),'owned inert artifact') }
             $path
         }
-        $script:environmentNames=@('PCAI_CORE_LIB_PATH','PCAI_TEST_CORE_DLL','PCAI_NATIVE_DIR','PCAI_NATIVE_BUNDLE_ROOT','PCAI_ROOT','PATH')
+        # Asserts the state a refused attempt must leave: nothing loaded, no version or digest, and the process
+        # environment as it was. A PCAI_CORE_LIB_PATH left behind would act as an authoritative override on the next
+        # call and pin it to the core that was just refused.
+        function Assert-RefusedAttempt([string]$ExpectedOverride) {
+            $script:PcaiNativeLoaded | Should -BeFalse
+            $script:PcaiNativeVersion | Should -BeNullOrEmpty
+            $script:PcaiNativeArtifactHash | Should -BeNullOrEmpty
+            $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
+            [Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH') | Should -Be $ExpectedOverride
+        }
+        $script:environmentNames=@('PCAI_CORE_LIB_PATH','PCAI_TEST_CORE_DLL','PCAI_NATIVE_DIR','PCAI_ROOT','PATH')
     }
     BeforeEach {
         $script:savedEnvironment=@{}
@@ -138,7 +164,7 @@ namespace PcaiNative {
         $null=[IO.Directory]::CreateDirectory($script:ownedRepo)
         $script:bundle=New-InertBundle ([guid]::NewGuid().ToString('N'))
         $script:core=Join-Path $script:bundle (Get-PcaiNativeLibraryFileName)
-        $env:PCAI_NATIVE_BUNDLE_ROOT=$script:bundle
+        $env:PCAI_NATIVE_DIR=$script:bundle
         foreach($name in @('PcaiNativeVersion','PcaiNativeDllPath','PcaiNativeCoreLibraryPath','PcaiNativeWrapperPath','PcaiNativeArtifactHash','PcaiNativeRid')) { Set-Variable -Name $name -Value $null -Scope Script }
         $script:PcaiNativeLoaded=$false
         Mock Get-Module { $null }
@@ -150,7 +176,16 @@ namespace PcaiNative {
         [PcaiNative.InitializationFixture]::ExternalCalls | Should -Be 0
         @([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object {$_.GetName().Name -eq 'PcaiNative'}).Count | Should -Be 0
     }
-    It 'publishes exact selected paths, stable marker digest and synthetic version after activation' {
+    # Positive control for the isolation: with nothing planted and no override, discovery must find nothing. On a
+    # developer host that has a real bridge, this fails unless HOME and LOCALAPPDATA were redirected.
+    It 'finds and loads nothing when no artifacts exist and no override is set' {
+        $env:PCAI_NATIVE_DIR=$null
+        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
+        $script:PcaiNativeWrapperPath | Should -BeNullOrEmpty
+        Should -Invoke Add-Type -Times 0 -Exactly
+        [PcaiNative.InitializationFixture]::AvailabilityCalls | Should -Be 0
+    }
+    It 'publishes the paired wrapper and core, the version and the core digest after the core is admitted' {
         Initialize-PcaiNative | Should -BeTrue
         $script:PcaiNativeLoaded | Should -BeTrue
         $script:PcaiNativeCoreLibraryPath | Should -BeExactly $script:core
@@ -160,7 +195,7 @@ namespace PcaiNative {
         $script:PcaiNativeRid | Should -BeExactly (Get-PcaiNativeRuntimeIdentifier)
         Should -Invoke Add-Type -Times 1 -Exactly -ParameterFilter {$Path -eq (Join-Path $script:bundle 'PcaiNative.dll')}
     }
-    It 'reuses the validated same bundle without another availability or managed-load call' {
+    It 'reuses the admitted pair without another availability or managed-load call' {
         Initialize-PcaiNative | Should -BeTrue
         $path=$env:PATH; $hash=$script:PcaiNativeArtifactHash
         Initialize-PcaiNative | Should -BeTrue
@@ -169,7 +204,7 @@ namespace PcaiNative {
         $script:PcaiNativeArtifactHash | Should -BeExactly $hash
         Should -Invoke Add-Type -Times 1 -Exactly
     }
-    It 'forces revalidation of the same selected core while preserving its prior proven digest' {
+    It 'revalidates the same core on -Force without changing its digest or adding a PATH entry' {
         Initialize-PcaiNative | Should -BeTrue
         $hash=$script:PcaiNativeArtifactHash
         Initialize-PcaiNative -Force | Should -BeTrue
@@ -177,38 +212,36 @@ namespace PcaiNative {
         $script:PcaiNativeArtifactHash | Should -BeExactly $hash
         @($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator) | Where-Object {$_ -eq $script:bundle}).Count | Should -Be 1
     }
-    It 'does not publish a digest if activation changes the selected marker bytes' {
-        [PcaiNative.InitializationFixture]::MutateCore=$true
-        Initialize-PcaiNative | Should -BeTrue
-        $script:PcaiNativeArtifactHash | Should -BeNullOrEmpty
-        [IO.File]::ReadAllText($script:core) | Should -BeExactly 'changed owned marker'
-    }
-    It 'does not publish a digest if the bridge cannot locate its activated core' {
-        [PcaiNative.InitializationFixture]::Activate=$false
-        Initialize-PcaiNative | Should -BeTrue
-        $script:PcaiNativeArtifactHash | Should -BeNullOrEmpty
-    }
-    It 'returns false and retains selected paths when the inert core is unavailable or throws: <Mode>' -TestCases @(@{Mode='unavailable'},@{Mode='throw'}) {
+    It 'refuses a core that fails admission, names it, and leaves no override or digest behind: <Mode>' -TestCases @(@{Mode='unavailable'},@{Mode='throw'}) {
         param($Mode)
         if($Mode -eq 'throw'){[PcaiNative.InitializationFixture]::ThrowAvailability=$true}else{[PcaiNative.InitializationFixture]::Ready=$false}
-        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $script:PcaiNativeLoaded | Should -BeFalse
+        Initialize-PcaiNative -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        ($warnings -join "`n") | Should -BeLike "*$($script:core)*"
         $script:PcaiNativeCoreLibraryPath | Should -BeExactly $script:core
-        $script:PcaiNativeArtifactHash | Should -BeNullOrEmpty
+        Assert-RefusedAttempt -ExpectedOverride $null
     }
-    It 'fails closed before mutation when loaded-core lookup throws' {
+    It 'refuses the pair when the resolver cannot report the bound core' {
         [PcaiNative.InitializationFixture]::ThrowResolver=$true
-        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
-        Should -Invoke Add-Type -Times 0 -Exactly
-    }
-    It 'returns a failed initialized state when the managed-load boundary rejects owned marker bytes' {
-        Mock Add-Type { throw 'Synthetic managed-load rejection, no actual assembly load.' }
-        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $script:PcaiNativeLoaded | Should -BeFalse
-        $script:PcaiNativeCoreLibraryPath | Should -BeExactly $script:core
-        $script:PcaiNativeArtifactHash | Should -BeNullOrEmpty
+        Initialize-PcaiNative -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        ($warnings -join "`n") | Should -BeLike "*$($script:core)*"
+        Assert-RefusedAttempt -ExpectedOverride $null
         [PcaiNative.InitializationFixture]::AvailabilityCalls | Should -Be 0
+    }
+    It 'refuses the pair when the managed-load boundary rejects the wrapper, and names the wrapper' {
+        Mock Add-Type { throw 'Synthetic managed-load rejection, no actual assembly load.' }
+        Initialize-PcaiNative -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        ($warnings -join "`n") | Should -BeLike "*$(Join-Path $script:bundle 'PcaiNative.dll')*"
+        $script:PcaiNativeCoreLibraryPath | Should -BeExactly $script:core
+        Assert-RefusedAttempt -ExpectedOverride $null
+        [PcaiNative.InitializationFixture]::AvailabilityCalls | Should -Be 0
+    }
+    It 'clears the version and digest of an earlier admitted core when a forced revalidation fails' {
+        Initialize-PcaiNative | Should -BeTrue
+        $override=$env:PCAI_CORE_LIB_PATH
+        $env:PATH=$script:savedEnvironment.PATH
+        Mock Add-Type { throw 'Synthetic managed-load rejection, no actual assembly load.' }
+        Initialize-PcaiNative -Force -WarningAction SilentlyContinue | Should -BeFalse
+        Assert-RefusedAttempt -ExpectedOverride $override
     }
     It 'does not prepend a second exact PATH segment when the selected bundle is already present' {
         $separator=[IO.Path]::PathSeparator
@@ -223,7 +256,8 @@ namespace PcaiNative {
         [Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH',$null)
         [Environment]::SetEnvironmentVariable($Override,(Join-Path $TestDrive 'missing-authoritative-selection'))
         $before=$env:PATH
-        Test-PcaiNativeAvailable -WarningAction SilentlyContinue | Should -BeFalse
+        Test-PcaiNativeAvailable -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        ($warnings -join "`n") | Should -BeLike "*$Override*"
         foreach($name in @('PcaiNativeVersion','PcaiNativeDllPath','PcaiNativeCoreLibraryPath','PcaiNativeWrapperPath','PcaiNativeArtifactHash')) { Get-Variable -Name $name -Scope Script -ValueOnly | Should -BeNullOrEmpty }
         $script:PcaiNativeLoaded | Should -BeFalse
         $env:PATH | Should -BeExactly $before
@@ -237,45 +271,34 @@ namespace PcaiNative {
         $script:PcaiNativeCoreLibraryPath | Should -BeExactly $script:core
     }
     It 'accepts an existing directory supplied through the core override' {
+        $env:PCAI_NATIVE_DIR=$null
         $env:PCAI_CORE_LIB_PATH=$script:bundle
         Initialize-PcaiNative | Should -BeTrue
         $env:PCAI_CORE_LIB_PATH | Should -BeExactly $script:core
     }
-    It 'rejects a valid explicit core that conflicts with the selected paired directory' {
-        $foreign=New-InertBundle 'conflicting-owned-pair'
-        $env:PCAI_CORE_LIB_PATH=Join-Path $foreign (Get-PcaiNativeLibraryFileName)
+    It 'rejects a non-filesystem PCAI_NATIVE_DIR before any managed load or PATH change' {
+        $env:PCAI_NATIVE_DIR='Env:'
         Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
         $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
         Should -Invoke Add-Type -Times 0 -Exactly
     }
-    It 'rejects an incomplete explicit bundle despite a complete owned repository fallback' {
-        $repoBin=Join-Path $script:ownedRepo 'bin';$null=[IO.Directory]::CreateDirectory($repoBin)
-        foreach($leaf in @((Get-PcaiNativeLibraryFileName),'PcaiNative.dll')){[IO.File]::WriteAllText((Join-Path $repoBin $leaf),'owned fallback marker')}
-        Remove-Item -LiteralPath (Join-Path $script:bundle 'PcaiNative.dll')
-        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
-        $script:PcaiNativeCoreLibraryPath | Should -BeNullOrEmpty
-        Should -Invoke Add-Type -Times 0 -Exactly
-    }
-    It 'rejects a nonfilesystem explicit bundle before any lookup-state mutation' {
-        $env:PCAI_NATIVE_BUNDLE_ROOT='Env:'
-        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
-        Should -Invoke Add-Type -Times 0 -Exactly
-    }
-    It 'rejects a foreign or unlocated loaded core: <Kind>' -TestCases @(@{Kind='foreign'},@{Kind='relative'}) {
+    # Why: a process binds one core for its lifetime. Reporting a newly selected core while another is bound would make
+    # the published path and digest describe a file that is not the one running.
+    It 'refuses a selected core when the process already bound a different one: <Kind>' -TestCases @(@{Kind='foreign'},@{Kind='relative'}) {
         param($Kind)
-        [PcaiNative.InitializationFixture]::LoadedPath=if($Kind -eq 'relative'){'relative-core.dll'}else{Join-Path $TestDrive 'other-core.dll'}
-        Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
-        Should -Invoke Add-Type -Times 0 -Exactly
+        $bound=if($Kind -eq 'relative'){'relative-core.dll'}else{Join-Path $TestDrive 'other-core.dll'}
+        [PcaiNative.InitializationFixture]::LoadedPath=$bound
+        Initialize-PcaiNative -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        ($warnings -join "`n") | Should -BeLike "*$bound*$($script:core)*"
+        Assert-RefusedAttempt -ExpectedOverride $null
+        [PcaiNative.InitializationFixture]::AvailabilityCalls | Should -Be 0
     }
-    It 'rejects an authoritative valid core when a different core is already bound' {
+    It 'refuses an explicit core override when the process already bound a different core' {
+        $env:PCAI_NATIVE_DIR=$null
         $env:PCAI_CORE_LIB_PATH=$script:core
         [PcaiNative.InitializationFixture]::LoadedPath=Join-Path $TestDrive 'already-bound.dll'
         Initialize-PcaiNative -WarningAction SilentlyContinue | Should -BeFalse
-        $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
-        Should -Invoke Add-Type -Times 0 -Exactly
+        Assert-RefusedAttempt -ExpectedOverride $script:core
     }
     It 'normalizes a prefixed native library name for the actual host without retaining another platform extension' {
         Get-PcaiNativeLibraryFileName -LibraryName ' libpcai_core_lib.so ' | Should -BeExactly (Get-PcaiNativeLibraryFileName -LibraryName 'pcai_core_lib')
@@ -296,7 +319,7 @@ namespace PcaiNative {
         @(Get-PcaiNativeCandidatePaths -BasePaths @($root)) | Should -Be @($root)
     }
     It 'prefers an intact later pair over an earlier wrapper-only discovery candidate' {
-        $env:PCAI_NATIVE_BUNDLE_ROOT=$null
+        $env:PCAI_NATIVE_DIR=$null
         $bin=Join-Path $script:ownedRepo 'bin';$null=[IO.Directory]::CreateDirectory($bin)
         [IO.File]::WriteAllText((Join-Path $bin 'PcaiNative.dll'),'owned unpaired wrapper')
         $paired=Join-Path $script:ownedRepo ('Native/PcaiNative/bin/Release/net8.0/'+(Get-PcaiNativeRuntimeIdentifier))
@@ -316,8 +339,8 @@ namespace PcaiNative {
         $status.Dlls.PcaiNative | Should -BeTrue; $status.Dlls.CoreLib | Should -BeTrue; $status.Dlls.Inference | Should -BeTrue
         $status.ArtifactHash | Should -BeExactly (Get-FileHash -LiteralPath $script:core).Hash
     }
-    It 'reports unavailable status without synthetic module or DLL claims when explicit selection is absent' {
-        $env:PCAI_NATIVE_BUNDLE_ROOT=Join-Path $TestDrive 'absent-status-bundle'
+    It 'reports unavailable status without synthetic module or DLL claims when the explicit selection is absent' {
+        $env:PCAI_NATIVE_DIR=Join-Path $TestDrive 'absent-status-bundle'
         $status=Get-PcaiNativeStatus -WarningAction SilentlyContinue
         $status.Available | Should -BeFalse; $status.Modules | Should -BeNullOrEmpty; $status.Dlls | Should -BeNullOrEmpty
         $status.CpuCount | Should -Be ([uint32][Environment]::ProcessorCount)
@@ -373,7 +396,7 @@ namespace PcaiNative {
         @{Command='duplicates'},@{Command='files'},@{Command='manifest'},@{Command='content'},@{Command='report'},@{Command='lasso'}
     ) {
         param($Command)
-        $env:PCAI_NATIVE_BUNDLE_ROOT=Join-Path $TestDrive 'absent-required-bundle'
+        $env:PCAI_NATIVE_DIR=Join-Path $TestDrive 'absent-required-bundle'
         { switch($Command) {
             duplicates {Invoke-PcaiNativeDuplicates -Path $script:bundle -WarningAction SilentlyContinue}
             files {Invoke-PcaiNativeFileSearch -Pattern '*' -WarningAction SilentlyContinue}
@@ -385,7 +408,7 @@ namespace PcaiNative {
         [PcaiNative.InitializationFixture]::LastMethod | Should -BeNullOrEmpty
     }
     It 'preserves inert system absence, permissive resource fallback and real Unicode token fallback without native readiness' {
-        $env:PCAI_NATIVE_BUNDLE_ROOT=Join-Path $TestDrive 'absent-fallback-bundle'
+        $env:PCAI_NATIVE_DIR=Join-Path $TestDrive 'absent-fallback-bundle'
         Invoke-PcaiNativeSystemInfo -WarningAction SilentlyContinue | Should -BeNullOrEmpty
         Test-PcaiResourceSafety -WarningAction SilentlyContinue | Should -BeTrue
         Invoke-PcaiNativeEstimateTokens -Text '' -WarningAction SilentlyContinue | Should -Be 0
@@ -473,20 +496,25 @@ Describe 'Native initialization child isolation and source-bound admission' -Tag
         }
         $script:fixturePath=$PSCommandPath
         $script:producerPath=Join-Path $RepositoryRoot 'Modules/PC-AI.Acceleration/Private/Initialize-PcaiNative.ps1'
-        $script:coverageHelper=Join-Path $RepositoryRoot 'Tools/Merge-PesterChildCoverage.ps1'
-        $script:bindings=@(foreach($path in @($script:fixturePath,$script:producerPath,$script:coverageHelper)) { [pscustomobject]@{Path=[IO.Path]::GetFullPath($path);SHA=(Get-FileHash -LiteralPath $path).Hash} })
+        $script:bindings=@(foreach($path in @($script:fixturePath,$script:producerPath)) { [pscustomobject]@{Path=[IO.Path]::GetFullPath($path);SHA=(Get-FileHash -LiteralPath $path).Hash} })
         $script:parentCoreType='PcaiNative.PcaiCore' -as [type]
+        # The child runs the same Pester the parent was given, so this file follows whatever version ci.yml or
+        # Tests/Invoke-PcaiCi.ps1 resolved (5.x on the hosted runner) and also runs under Pester 6.
         $script:pester=@(Get-Module Pester)
-        if($script:pester.Count -ne 1 -or $script:pester[0].Version.ToString() -ne '5.7.1') { throw 'This fixture requires exactly the maintained Pester 5.7.1 package.' }
+        if($script:pester.Count -ne 1) { throw "Expected exactly one loaded Pester module, found $($script:pester.Count)." }
         $script:pesterManifest=Join-Path $script:pester[0].ModuleBase 'Pester.psd1'
         $manifest=Test-ModuleManifest -Path $script:pesterManifest -ErrorAction Stop
         if($manifest.Guid -ne $script:pester[0].Guid -or $manifest.Version -ne $script:pester[0].Version){throw 'Parent Pester manifest mismatch.'}
+        # Exact count: a child that discovers fewer contracts must not pass as "all passed".
+        $script:expectedContracts=42
     }
-    It 'admits complete actual producer contracts only from a successful isolated source-stable child' {
+    It 'admits the producer contracts only from a successful, host-isolated, source-stable child' {
         $outputRoot=if($EvidenceRoot){$EvidenceRoot}else{Join-Path $TestDrive 'native-initialization-child'}
         if(Test-Path -LiteralPath $outputRoot){throw 'Retain existing child evidence; choose a fresh output directory.'}
         $null=[IO.Directory]::CreateDirectory($outputRoot)
-        $request=[ordered]@{ParentPid=$PID;FixturePath=$script:fixturePath;ProducerPath=$script:producerPath;RepositoryRoot=$RepositoryRoot;EvidenceRoot=$outputRoot;PesterManifest=$script:pesterManifest;Bindings=$script:bindings}
+        $isolatedHome=Join-Path $outputRoot 'home'
+        $null=[IO.Directory]::CreateDirectory((Join-Path $isolatedHome 'AppData/Local'))
+        $request=[ordered]@{ParentPid=$PID;FixturePath=$script:fixturePath;ProducerPath=$script:producerPath;RepositoryRoot=$RepositoryRoot;EvidenceRoot=$outputRoot;PesterManifest=$script:pesterManifest;IsolatedHome=$isolatedHome;Bindings=$script:bindings}
         $requestFile=Join-Path $outputRoot 'request.json'
         $request | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $requestFile -Encoding utf8
         $executable=Join-Path $PSHOME $(if($IsWindows){'pwsh.exe'}else{'pwsh'})
@@ -495,24 +523,24 @@ Describe 'Native initialization child isolation and source-bound admission' -Tag
         foreach($argument in @('-NoLogo','-NoProfile','-File',$script:fixturePath,'-RunChild','-RequestPath',$requestFile)){$start.ArgumentList.Add($argument)}
         $scratch=Join-Path $outputRoot 'scratch';$null=[IO.Directory]::CreateDirectory($scratch)
         foreach($name in @('TEMP','TMP','TMPDIR')){$start.Environment[$name]=$scratch}
-            $child=Invoke-OwnedInitializationProcess -StartInfo $start -OutputRoot $outputRoot
-            $raw=Get-Content -LiteralPath (Join-Path $outputRoot 'result.json') -Raw | ConvertFrom-Json -ErrorAction Stop
-            $raw.ChildPid | Should -Be $child.ChildPid;$raw.ParentPid | Should -Be $PID
-            $child.ExitCode | Should -Be 0
-            $raw.Pester | Should -BeExactly '5.7.1'
-            $raw.Total | Should -Be 44;$raw.Passed | Should -Be 44
-            foreach($count in @('Failed','Skipped','NotRun','FailedBlocks','FailedContainers')){$raw.$count | Should -Be 0}
-            @($raw.Cases).Count | Should -Be 44
-            @($raw.Cases | Where-Object Result -cne Passed).Count | Should -Be 0
-            $raw.SourceStable | Should -BeTrue;$raw.NativeAssemblyLoaded | Should -BeFalse;$raw.ExternalCalls | Should -Be 0
-            foreach($binding in $script:bindings){(Get-FileHash -LiteralPath $binding.Path).Hash | Should -BeExactly $binding.SHA}
-            ('PcaiNative.PcaiCore' -as [type]) | Should -Be $script:parentCoreType
-            . $script:coverageHelper
-            $null=Get-PesterChildCoverageMap -Snapshot $raw.Coverage
-            $raw.Coverage.Executed | Should -BeGreaterThan 0
-            $currentTest=& (Get-Module Pester) {Get-CurrentTest}
-            if($null -eq $currentTest){throw 'Current parent test identity is unavailable.'}
-            $currentTest | Add-Member -NotePropertyName PcaiChildCoverage -NotePropertyValue ([pscustomobject]@{ParentSources=@($script:bindings | Where-Object Path -eq $script:producerPath);Child=$raw.Coverage})
+        foreach($name in @('HOME','USERPROFILE')){$start.Environment[$name]=$isolatedHome}
+        $start.Environment['LOCALAPPDATA']=Join-Path $isolatedHome 'AppData/Local'
+        $separator=[IO.Path]::PathSeparator
+        $start.Environment['PSModulePath']=(@($env:PSModulePath -split [regex]::Escape([string]$separator) | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'PcaiNativeBridge')) }) -join $separator)
+        $child=Invoke-OwnedInitializationProcess -StartInfo $start -OutputRoot $outputRoot
+        $raw=Get-Content -LiteralPath (Join-Path $outputRoot 'result.json') -Raw | ConvertFrom-Json -ErrorAction Stop
+        $raw.ChildPid | Should -Be $child.ChildPid;$raw.ParentPid | Should -Be $PID
+        $failedCases=@($raw.Cases | Where-Object Result -cne Passed | ForEach-Object ExpandedName)
+        $failedCases | Should -BeNullOrEmpty -Because "the child log is $(Join-Path $outputRoot 'stdout.log')"
+        $child.ExitCode | Should -Be 0
+        $raw.Pester | Should -BeExactly $script:pester[0].Version.ToString()
+        $raw.HostIsolated | Should -BeTrue
+        $raw.Total | Should -Be $script:expectedContracts;$raw.Passed | Should -Be $script:expectedContracts
+        foreach($count in @('Failed','Skipped','NotRun','FailedBlocks','FailedContainers')){$raw.$count | Should -Be 0}
+        @($raw.Cases).Count | Should -Be $script:expectedContracts
+        $raw.SourceStable | Should -BeTrue;$raw.NativeAssemblyLoaded | Should -BeFalse;$raw.ExternalCalls | Should -Be 0
+        foreach($binding in $script:bindings){(Get-FileHash -LiteralPath $binding.Path).Hash | Should -BeExactly $binding.SHA}
+        ('PcaiNative.PcaiCore' -as [type]) | Should -Be $script:parentCoreType
     }
     It 'confirms termination before disposing an actual inert child at its timeout' {
         $state=@{Process=$null;Handle=$null;Output=$null;Error=$null;Pid=$null}

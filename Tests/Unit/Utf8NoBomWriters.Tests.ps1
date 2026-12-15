@@ -16,13 +16,40 @@
     file written with the BOM encoding proves the byte check can fail. The static guard scans
     Modules\ so a new BOM writer cannot slip back in; its scanner has its own positive control.
 
+    Tags: the behavioural tests are tagged Windows, not Portable. They run Windows-only writers
+    (Optimize-WSLConfig reads $env:USERPROFILE and Win32_OperatingSystem through Get-CimInstance),
+    and this repository does not make Windows code portable to satisfy a Linux run (CLAUDE.md,
+    "Platform scope"). The static guard only parses source text, so it is tagged Portable and the
+    file is listed in Tests/linux-ci-pester.txt, which runs only the Portable tests on Linux.
+
     Related: TODO.md section 1d (Config Encoding), Modules/PC-AI.LLM/Public/Set-LLMConfig.ps1
     (the reference fix).
 #>
 
-Describe 'UTF-8 writers of machine-read files do not emit a BOM' -Tag 'Unit', 'Portable' {
+BeforeAll {
+    $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+
+    # Collects WriteAllText/WriteAllLines/AppendAllText calls whose arguments name [Text.Encoding]::UTF8.
+    function Get-BomWriterCall {
+        param([string]$Source, [string]$Label)
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errors)
+        $calls = $ast.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
+            $n.Member.Extent.Text -in 'WriteAllText', 'WriteAllLines', 'AppendAllText'
+        }, $true)
+        foreach ($c in $calls) {
+            $callArgs = @($c.Arguments)
+            if ($callArgs.Count -ge 3 -and $callArgs[-1].Extent.Text -match '(?i)Encoding\]::UTF8$') {
+                [pscustomobject]@{ File = $Label; Line = $c.Extent.StartLineNumber; Content = $callArgs[1].Extent.Text }
+            }
+        }
+    }
+}
+
+Describe 'UTF-8 writers of machine-read files do not emit a BOM' -Tag 'Unit', 'Windows' {
     BeforeAll {
-        $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
         $script:Accent   = [string][char]0x00E9   # non-ASCII payload: proves text still round-trips as UTF-8
 
         function Get-FirstBytes {
@@ -35,24 +62,6 @@ Describe 'UTF-8 writers of machine-read files do not emit a BOM' -Tag 'Unit', 'P
             param([string]$Path)
             $b = Get-FirstBytes -Path $Path
             ($b.Length -ge 3) -and ($b[0] -eq 0xEF) -and ($b[1] -eq 0xBB) -and ($b[2] -eq 0xBF)
-        }
-
-        # Collects WriteAllText/WriteAllLines/AppendAllText calls whose arguments name [Text.Encoding]::UTF8.
-        function Get-BomWriterCall {
-            param([string]$Source, [string]$Label)
-            $errors = $null
-            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errors)
-            $calls = $ast.FindAll({
-                param($n)
-                $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
-                $n.Member.Extent.Text -in 'WriteAllText', 'WriteAllLines', 'AppendAllText'
-            }, $true)
-            foreach ($c in $calls) {
-                $callArgs = @($c.Arguments)
-                if ($callArgs.Count -ge 3 -and $callArgs[-1].Extent.Text -match '(?i)Encoding\]::UTF8$') {
-                    [pscustomobject]@{ File = $Label; Line = $c.Extent.StartLineNumber; Content = $callArgs[1].Extent.Text }
-                }
-            }
         }
 
         # Control: a file written the old way really does start with the BOM.
@@ -126,7 +135,9 @@ Describe 'UTF-8 writers of machine-read files do not emit a BOM' -Tag 'Unit', 'P
         Test-HasUtf8Bom $path | Should -BeFalse
         (Get-Content -LiteralPath $path -Raw) | Should -Match '(?m)^\[wsl2\]'
     }
+}
 
+Describe 'Static guard over Modules\ for UTF-8 BOM writers' -Tag 'Unit', 'Portable' {
     Context 'Static guard over Modules\' {
         It 'scanner flags a BOM writer and ignores a BOM-less one (positive control)' {
             $bad  = '[System.IO.File]::WriteAllText($p, $json, [System.Text.Encoding]::UTF8)'

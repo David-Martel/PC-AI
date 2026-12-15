@@ -1,0 +1,23 @@
+[package]
+name = "shared_mcp_bridge"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "stdio-to-HTTP bridge for MCP clients that cannot send a bearer header without writing the token into their config"
+
+[[bin]]
+name = "shared-mcp-bridge"
+path = "src/main.rs"
+
+[dependencies]
+# Token reading and validation are shared with the header helper, so both refuse the same bad files.
+shared_mcp_header = { path = "../shared_mcp_header" }
+reqwest.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

@@ -180,8 +180,8 @@ mod tests {
         }
         assert!(!list.allows(&name("evil.example")));
 
-        let list = HostAllowList::new("192.168.1.20".parse().expect("literal"), &[]).expect("lan list");
-        assert!(list.allows(&ip("192.168.1.20")));
+        let list = HostAllowList::new("192.0.2.1".parse().expect("literal"), &[]).expect("lan list");
+        assert!(list.allows(&ip("192.0.2.1")));
 
         for wildcard in ["0.0.0.0", "::"] {
             let list = HostAllowList::new(wildcard.parse().expect("literal"), &[]).expect("wildcard list");

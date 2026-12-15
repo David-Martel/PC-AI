@@ -222,6 +222,49 @@ pub fn reconcile(policy: &EdgePolicy, observation: &Observation) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Protects the no-Router-Advertisement rule on the systemd-networkd path: the rendered profile must listen to no
+    // RA, send no RA, and use no DHCP, and none of its lines may be a command the address-plane guard forbids. The
+    // positive control renders the mutated text (IPv6SendRA=yes) and requires the same checks to catch it, so the
+    // assertions cannot pass on an empty or unrelated string. Needs a synthetic edge; breadcrumb: networkd_edge::render.
+    #[test]
+    fn rendered_profile_never_sends_or_accepts_router_advertisements() {
+        let edge = DerivedEdge {
+            peer_node_id: "peer".into(),
+            peer_name: "example-peer".into(),
+            local_controller_uuid: "00000000-0000-0000-0000-000000000001".into(),
+            remote_controller_uuid: "00000000-0000-0000-0000-000000000002".into(),
+            edge_id: "edge".into(),
+            local_ula: "fd00:db8:1::1".into(),
+            peer_ula: "fd00:db8:1::2".into(),
+            prefix_len: 64,
+            mtu: 1500,
+            ssh_alias: None,
+        };
+        let text = render(&edge, 1);
+        let advertises = |profile: &str| {
+            profile.lines().any(|line| {
+                let line = line.trim().to_ascii_lowercase();
+                line == "ipv6sendra=yes"
+                    || line == "ipv6acceptra=yes"
+                    || line == "dhcp=yes"
+                    || line.starts_with("ipv6prefix")
+            })
+        };
+        assert!(text.contains("IPv6SendRA=no") && text.contains("IPv6AcceptRA=no") && text.contains("DHCP=no"));
+        assert!(!advertises(&text));
+        assert!(text
+            .lines()
+            .all(|l| crate::address_plane::forbidden_fabric_command(l).is_none()));
+        let mutated = text.replace("IPv6SendRA=no", "IPv6SendRA=yes");
+        assert!(
+            advertises(&mutated),
+            "positive control: the check must see a sending profile"
+        );
+        assert!(
+            !text.contains("Gateway=") && !text.contains("[Route]"),
+            "no default route or gateway"
+        );
+    }
     // Protect effective config; detects a drop-in overriding an exact main profile.
     // Needs temporary filesystem; breadcrumb: networkd_edge::no_dropins.
     #[test]

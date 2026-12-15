@@ -803,6 +803,65 @@ fn cli_route_plan_routes_recorded_hub_chain_through_named_transit() {
     assert_eq!(routed["hops"][1], "dtm-super-nuc");
 }
 
+// Protects the address-plane gate of the route-plan entrypoint: a registry whose ULA prefix lies inside Tailscale's
+// ULA range yields a plan whose JSON says `address_plane.refused` and a nonzero exit, a registry pool from a
+// documentation range moves every planned edge address into that pool, and the clean registry exits zero. The
+// last two are the positive controls, so a refusal cannot come from an unrelated failure. Detects a CLI that
+// ignores the registry planes or reports overlap without failing. Needs: fixture files only.
+// Breadcrumb: src/main.rs route-plan dispatch, AddressPlaneConfig::load.
+#[test]
+fn cli_route_plan_refuses_overlap_and_reads_the_registry_planes() {
+    let (dir, input, policy) = route_plan_inputs("route-plan-planes", &["dtm-super-nuc"]);
+    let base: serde_json::Value = serde_json::from_str(&fs::read_to_string(example_registry_path()).unwrap()).unwrap();
+    let run = |planes: &[(&str, &str)]| {
+        let mut registry = base.clone();
+        for (key, value) in planes {
+            registry[*key] = serde_json::Value::String((*value).to_string());
+        }
+        let path = dir.join("registry.json");
+        fs::write(&path, serde_json::to_vec(&registry).unwrap()).unwrap();
+        hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+            .args([
+                "route-plan",
+                "--input",
+                input.to_str().unwrap(),
+                "--policy",
+                policy.to_str().unwrap(),
+                "--registry",
+                path.to_str().unwrap(),
+                "--compact",
+            ])
+            .output()
+            .expect("run route-plan")
+    };
+
+    let clean = run(&[("ulaPrefix", "fd00:db8:1")]);
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(plan["address_plane"]["refused"], false);
+
+    let overlapping = run(&[("ulaPrefix", "fd7a:115c:a1e0")]);
+    assert!(
+        !overlapping.status.success(),
+        "an overlapping registry must exit nonzero"
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&overlapping.stdout).expect("JSON is still emitted");
+    assert_eq!(plan["address_plane"]["refused"], true);
+    assert_eq!(plan["address_plane"]["findings"][0]["kind"], "tailscale-ula-overlap");
+
+    let pooled = run(&[("ulaPrefix", "fd00:db8:1"), ("pairwiseIpv4Pool", "198.51.100.0/24")]);
+    assert!(pooled.status.success(), "{}", String::from_utf8_lossy(&pooled.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&pooled.stdout).unwrap();
+    let pool = pcai_tb::address_plane::PairwisePool::parse("198.51.100.0/24").unwrap();
+    for edge in plan["edges"].as_array().unwrap() {
+        for end in edge["endpoints"].as_array().unwrap() {
+            let ip: std::net::Ipv4Addr = end["ipv4_address"].as_str().unwrap().parse().unwrap();
+            assert!(pool.contains(ip), "{ip} must come from the registry pool");
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // Protects: route-plan stays a planner. Detects: accepting --apply, other mutation flags or
 // a missing policy. Needs: fixture files only. Breadcrumb: src/main.rs route-plan option gate.
 #[test]

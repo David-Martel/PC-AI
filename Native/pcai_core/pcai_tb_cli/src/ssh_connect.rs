@@ -22,8 +22,9 @@
 //! stderr and the candidate is discarded. ssh itself then authenticates the host with
 //! `StrictHostKeyChecking yes`; the probe only selects the path.
 
+use crate::address_plane::PairwisePool;
 use crate::identity::{
-    canonicalize_peer_name, compute_commutative_pairwise_ipv4, load_peer_registry_checked, local_hostname,
+    canonicalize_peer_name, compute_commutative_pairwise_ipv4_in, load_peer_registry_checked, local_hostname,
     resolve_peer_identity, ThunderboltPeerIdentity,
 };
 use crate::known_hosts::{
@@ -193,8 +194,14 @@ impl PeerTarget {
     /// Adds the pairwise /30 between local (this host's canonical name) and the peer. A cable between
     /// the two carries it when this host's end is on the USB4 interface; see [`usb4_candidates`].
     #[must_use]
-    pub fn with_pairwise_v4(mut self, local: &str) -> Self {
-        self.pairwise_v4 = compute_commutative_pairwise_ipv4(local, &self.canonical)
+    pub fn with_pairwise_v4(self, local: &str) -> Self {
+        self.with_pairwise_v4_in(local, &PairwisePool::builtin())
+    }
+
+    /// Like [`Self::with_pairwise_v4`] for the pool the registry assigns (`pairwiseIpv4Pool`).
+    #[must_use]
+    pub fn with_pairwise_v4_in(mut self, local: &str, pool: &PairwisePool) -> Self {
+        self.pairwise_v4 = compute_commutative_pairwise_ipv4_in(local, &self.canonical, pool)
             .ok()
             .and_then(|p| Some((p.local_ipv4_address.parse().ok()?, p.peer_ipv4_address.parse().ok()?)));
         self
@@ -1343,7 +1350,8 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let diag = Diagnostics { verbose: args.verbose };
     let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
     let port = args.port.unwrap_or(id.ssh_port);
-    let target = PeerTarget::from_identity(&id, port).with_pairwise_v4(&local_canonical(args.registry.as_deref()));
+    let target = PeerTarget::from_identity(&id, port)
+        .with_pairwise_v4_in(&local_canonical(args.registry.as_deref()), &id.pool());
     let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
@@ -1446,7 +1454,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
             .map(|spec| {
                 let spec = spec.clone().canonicalized(&known_peers);
                 let plan = spec
-                    .target_address(&target.canonical, &args.lan_domain)
+                    .target_address_in(&target.canonical, &args.lan_domain, &id.pool())
                     .and_then(|address| {
                         let cmd = relay_command(
                             &args.ssh_program,

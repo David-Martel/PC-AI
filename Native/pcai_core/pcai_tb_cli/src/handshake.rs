@@ -1,5 +1,5 @@
 use crate::identity::{
-    canonicalize_peer_name, compute_commutative_pairwise_ipv4, known_fleet_peer_names, load_peer_registry_checked,
+    canonicalize_peer_name, compute_commutative_pairwise_ipv4_in, known_fleet_peer_names, load_peer_registry_checked,
     local_hostname, resolve_peer_identity, PairwiseIpv4Contract,
 };
 use crate::platform::{collect_platform_snapshot, ThunderboltAdapterState};
@@ -606,22 +606,23 @@ pub(crate) async fn probe_work_batch(
                     || handshake_method == "SSH-Banner+DeterministicIPv6"
                     || handshake_method == "SSH-Banner+XDomainHardwarePeer");
 
-            let (is_known_fleet, expected_ula, expected_lla, pairwise_v4) =
-                if let Some(ref peer_canon) = resolved_peer_name {
-                    if let Ok(pid) = resolve_peer_identity(Some(peer_canon), Some(&local_clone), reg_buf.as_deref()) {
-                        let pair_local = compute_commutative_pairwise_ipv4(&local_clone, peer_canon).ok();
-                        (
-                            pid.is_known_fleet_peer,
-                            Some(pid.primary_ula),
-                            Some(pid.primary_link_local),
-                            pair_local,
-                        )
-                    } else {
-                        (false, None, None, None)
-                    }
+            let (is_known_fleet, expected_ula, expected_lla, pairwise_v4) = if let Some(ref peer_canon) =
+                resolved_peer_name
+            {
+                if let Ok(pid) = resolve_peer_identity(Some(peer_canon), Some(&local_clone), reg_buf.as_deref()) {
+                    let pair_local = compute_commutative_pairwise_ipv4_in(&local_clone, peer_canon, &pid.pool()).ok();
+                    (
+                        pid.is_known_fleet_peer,
+                        Some(pid.primary_ula),
+                        Some(pid.primary_link_local),
+                        pair_local,
+                    )
                 } else {
                     (false, None, None, None)
-                };
+                }
+            } else {
+                (false, None, None, None)
+            };
 
             let preferred_transport = if item.scope_type == "IPv6ULA" && (ssh_open || winrm_open) {
                 item.connect_target.clone()

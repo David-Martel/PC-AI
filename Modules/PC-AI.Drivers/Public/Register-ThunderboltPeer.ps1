@@ -252,14 +252,17 @@ function Register-ThunderboltPeer {
     if ($localIdentity.RegistryPath -and (Test-Path -LiteralPath $localIdentity.RegistryPath)) {
         try { $addressRegistry = Get-Content -LiteralPath $localIdentity.RegistryPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $addressRegistry = $null }
     }
+    # The fabric's own routes include those on every USB4 adapter of this host, not only the ones selected for this run
+    # (-InterfaceAlias narrows $allAdapters), so the owned list comes from an unfiltered inventory.
+    $ownedAdapters = if ($InterfaceAlias) { @(Get-ThunderboltNetworkStatus | Where-Object { $_.Role -eq 'P2PNetwork' }) } else { $allAdapters }
     $liveTable = Get-PcaiLiveRoutingTable
     $addressPlane = Get-PcaiAddressPlaneFinding `
         -UlaPrefix (Get-PcaiOwnedUlaPrefix -Registry $addressRegistry) `
         -Pool (Get-PcaiPairwiseIPv4Pool -Registry $addressRegistry) `
         -InterfaceMetric $InterfaceMetric `
         -LiveRoute @($liveTable.Routes) -LiveInterface @($liveTable.Interfaces) `
-        -OwnedInterfaceIndex @($allAdapters | ForEach-Object { [int]$_.InterfaceIndex }) `
-        -OwnedInterfaceAlias @($allAdapters | ForEach-Object { [string]$_.InterfaceAlias }) `
+        -OwnedInterfaceIndex @($ownedAdapters | ForEach-Object { [int]$_.InterfaceIndex }) `
+        -OwnedInterfaceAlias @($ownedAdapters | ForEach-Object { [string]$_.InterfaceAlias }) `
         -LiveTableUnavailable $liveTable.Error
     foreach ($finding in $addressPlane.Findings) {
         Write-Warning "address plane $($finding.Severity): $($finding.Message)"

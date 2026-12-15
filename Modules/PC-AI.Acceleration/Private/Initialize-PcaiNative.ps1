@@ -209,6 +209,32 @@ function Select-PcaiNativeArtifactPair {
     }
 }
 
+function Set-PcaiProcessEnvironmentVariable {
+    <#
+    .SYNOPSIS
+        Sets a process environment variable, or removes it when the value is null or empty.
+    .DESCRIPTION
+        PowerShell passes $null to a .NET string parameter as an empty string, and on .NET 9 and later
+        SetEnvironmentVariable keeps an empty variable instead of removing it. [NullString]::Value removes it.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$Value
+    )
+
+    if ([string]::IsNullOrEmpty($Value)) {
+        [System.Environment]::SetEnvironmentVariable($Name, [NullString]::Value, 'Process')
+    } else {
+        [System.Environment]::SetEnvironmentVariable($Name, $Value, 'Process')
+    }
+}
+
 function Initialize-PcaiNative {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -243,7 +269,12 @@ function Initialize-PcaiNative {
         return $false
     }
 
-    if ($script:PcaiNativeLoaded -and -not $Force) {
+    # The cached shortcut holds only while the selection is the admitted core. Test-PcaiNativeAvailable and
+    # Get-PcaiNativeStatus never pass -Force, so a newly selected core must fall through to the bound-core check.
+    $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $selectionChanged = $explicitCorePath -and $script:PcaiNativeCoreLibraryPath -and
+        -not [string]::Equals([System.IO.Path]::GetFullPath($explicitCorePath), [System.IO.Path]::GetFullPath($script:PcaiNativeCoreLibraryPath), $pathComparison)
+    if ($script:PcaiNativeLoaded -and -not $Force -and -not $selectionChanged) {
         Write-Verbose 'PCAI Native already loaded, skipping initialization'
         return $true
     }
@@ -381,7 +412,6 @@ function Initialize-PcaiNative {
         $resolverType = 'PcaiNative.NativeResolver' -as [type]
         if ($resolverType -and $resolverType.GetMethod('GetResolvedLibraryPath', [type[]]@([string]))) {
             $boundCore = [PcaiNative.NativeResolver]::GetResolvedLibraryPath('pcai_core_lib')
-            $pathComparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
             if ($boundCore -and (-not [System.IO.Path]::IsPathFullyQualified($boundCore) -or
                     -not [string]::Equals([System.IO.Path]::GetFullPath($boundCore), [System.IO.Path]::GetFullPath($coreLibPath), $pathComparison))) {
                 $failure = "PCAI Native core '$boundCore' is already bound in this process, so '$coreLibPath' cannot be used. Start a new PowerShell session to load a different core."
@@ -404,10 +434,11 @@ function Initialize-PcaiNative {
         $failure = "Failed to load PCAI Native wrapper '$wrapperPath' with core '$coreLibPath': $_"
     }
 
-    Write-Warning $failure
-    [System.Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH', $priorCoreOverride, 'Process')
-    [System.Environment]::SetEnvironmentVariable('PATH', $priorPath, 'Process')
+    # Roll back before warning: with -WarningAction Stop the warning throws, and the refused core must not stay pinned.
+    Set-PcaiProcessEnvironmentVariable -Name 'PCAI_CORE_LIB_PATH' -Value $priorCoreOverride
+    Set-PcaiProcessEnvironmentVariable -Name 'PATH' -Value $priorPath
     $script:PcaiNativeLoaded = $false
+    Write-Warning $failure
     return $false
 }
 

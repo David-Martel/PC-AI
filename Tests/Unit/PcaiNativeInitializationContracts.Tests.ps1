@@ -144,12 +144,24 @@ namespace PcaiNative {
         # Asserts the state a refused attempt must leave: nothing loaded, no version or digest, and the process
         # environment as it was. A PCAI_CORE_LIB_PATH left behind would act as an authoritative override on the next
         # call and pin it to the core that was just refused.
-        function Assert-RefusedAttempt([string]$ExpectedOverride) {
+        # The parameter is untyped on purpose: a [string] parameter turns $null into '', and an override that was unset
+        # must come back unset, not as an empty variable.
+        function Assert-RefusedAttempt($ExpectedOverride) {
             $script:PcaiNativeLoaded | Should -BeFalse
             $script:PcaiNativeVersion | Should -BeNullOrEmpty
             $script:PcaiNativeArtifactHash | Should -BeNullOrEmpty
             $env:PATH | Should -BeExactly $script:savedEnvironment.PATH
-            [Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH') | Should -Be $ExpectedOverride
+            if ($null -eq $ExpectedOverride) {
+                [Environment]::GetEnvironmentVariables('Process').Contains('PCAI_CORE_LIB_PATH') | Should -BeFalse -Because 'an unset override must be removed, not left empty'
+            } else {
+                [Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH') | Should -BeExactly $ExpectedOverride
+            }
+        }
+        # PowerShell passes $null to a .NET string parameter as '', and on .NET 9 and later SetEnvironmentVariable
+        # keeps an empty variable instead of removing it. [NullString]::Value is the only way to remove one.
+        function Set-TestEnvironment([string]$Name, $Value) {
+            if ($null -eq $Value) { [Environment]::SetEnvironmentVariable($Name, [NullString]::Value) }
+            else { [Environment]::SetEnvironmentVariable($Name, $Value) }
         }
         $script:environmentNames=@('PCAI_CORE_LIB_PATH','PCAI_TEST_CORE_DLL','PCAI_NATIVE_DIR','PCAI_ROOT','PATH')
     }
@@ -157,7 +169,7 @@ namespace PcaiNative {
         $script:savedEnvironment=@{}
         foreach($name in $script:environmentNames) {
             $script:savedEnvironment[$name]=[Environment]::GetEnvironmentVariable($name)
-            if($name -ne 'PATH') { [Environment]::SetEnvironmentVariable($name,$null) }
+            if($name -ne 'PATH') { Set-TestEnvironment $name $null }
         }
         [PcaiNative.InitializationFixture]::Reset()
         $script:ownedRepo=Join-Path $TestDrive ('owned-repository-'+[guid]::NewGuid().ToString('N'))
@@ -172,7 +184,7 @@ namespace PcaiNative {
         Mock Add-Type { if(-not $Path -or -not $Path.StartsWith($TestDrive,[StringComparison]::OrdinalIgnoreCase)) { [PcaiNative.InitializationFixture]::ExternalCalls++; throw 'Unowned managed load forbidden' } }
     }
     AfterEach {
-        foreach($name in $script:environmentNames) { [Environment]::SetEnvironmentVariable($name,$script:savedEnvironment[$name]) }
+        foreach($name in $script:environmentNames) { Set-TestEnvironment $name $script:savedEnvironment[$name] }
         [PcaiNative.InitializationFixture]::ExternalCalls | Should -Be 0
         @([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object {$_.GetName().Name -eq 'PcaiNative'}).Count | Should -Be 0
     }
@@ -243,6 +255,24 @@ namespace PcaiNative {
         Initialize-PcaiNative -Force -WarningAction SilentlyContinue | Should -BeFalse
         Assert-RefusedAttempt -ExpectedOverride $override
     }
+    # Why: Test-PcaiNativeAvailable and Get-PcaiNativeStatus never pass -Force, so the cached shortcut must not accept a
+    # newly selected core that differs from the admitted one.
+    It 'refuses a different core selected after admission, also through Test-PcaiNativeAvailable' {
+        Initialize-PcaiNative | Should -BeTrue
+        $admitted=$script:core
+        $other=Join-Path (New-InertBundle ('other-'+[guid]::NewGuid().ToString('N'))) (Get-PcaiNativeLibraryFileName)
+        $env:PATH=$script:savedEnvironment.PATH
+        $env:PCAI_CORE_LIB_PATH=$other
+        Test-PcaiNativeAvailable -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        ($warnings -join "`n") | Should -BeLike "*$admitted*$other*"
+        Assert-RefusedAttempt -ExpectedOverride $other
+    }
+    # Why: with -WarningAction Stop the warning throws. Rolling back first means the refused core still cannot stay pinned.
+    It 'rolls back before warning, so -WarningAction Stop cannot leave the refused core pinned' {
+        [PcaiNative.InitializationFixture]::Ready=$false
+        { Initialize-PcaiNative -WarningAction Stop } | Should -Throw
+        Assert-RefusedAttempt -ExpectedOverride $null
+    }
     It 'does not prepend a second exact PATH segment when the selected bundle is already present' {
         $separator=[IO.Path]::PathSeparator
         $env:PATH="$script:bundle$separator$($script:savedEnvironment.PATH)"
@@ -253,8 +283,8 @@ namespace PcaiNative {
     It 'rejects an invalid authoritative <Override> even after successful cached initialization' -TestCases @(@{Override='PCAI_CORE_LIB_PATH'},@{Override='PCAI_TEST_CORE_DLL'},@{Override='PCAI_NATIVE_DIR'}) {
         param($Override)
         Initialize-PcaiNative | Should -BeTrue
-        [Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH',$null)
-        [Environment]::SetEnvironmentVariable($Override,(Join-Path $TestDrive 'missing-authoritative-selection'))
+        Set-TestEnvironment 'PCAI_CORE_LIB_PATH' $null
+        Set-TestEnvironment $Override (Join-Path $TestDrive 'missing-authoritative-selection')
         $before=$env:PATH
         Test-PcaiNativeAvailable -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
         ($warnings -join "`n") | Should -BeLike "*$Override*"
@@ -506,7 +536,7 @@ Describe 'Native initialization child isolation and source-bound admission' -Tag
         $manifest=Test-ModuleManifest -Path $script:pesterManifest -ErrorAction Stop
         if($manifest.Guid -ne $script:pester[0].Guid -or $manifest.Version -ne $script:pester[0].Version){throw 'Parent Pester manifest mismatch.'}
         # Exact count: a child that discovers fewer contracts must not pass as "all passed".
-        $script:expectedContracts=42
+        $script:expectedContracts=44
     }
     It 'admits the producer contracts only from a successful, host-isolated, source-stable child' {
         $outputRoot=if($EvidenceRoot){$EvidenceRoot}else{Join-Path $TestDrive 'native-initialization-child'}

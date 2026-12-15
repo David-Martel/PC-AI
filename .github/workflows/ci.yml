@@ -1,11 +1,52 @@
 name: CI
 
+# Windows validation on GitHub-hosted runners (free for a public repository), for pull requests and main pushes that
+# touch code, plus manual dispatch. It is NOT a required check: linux-ci.yml's ci-gate is the merge gate, and this
+# workflow adds the Windows-only coverage (FFI DLL, PowerShell 7 suite, .NET build) that no self-hosted runner gives.
+# It moved off manual-only dispatch (#489) on 2026-12-15 under the owner direction "any and all capable systems should be
+# utilized for all possible CI/CD jobs"; hosted windows-latest jobs were running for PC-AI that day
+# (portable-bootstrap, usb4-route-verification). Docs-only changes do not start it. Keep the two path lists equal
+# (Tests/Unit/WindowsCiDispatch.Tests.ps1 checks it).
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/ci.yml"
+      - ".cargo/**"
+      - "Config/**"
+      - "Deploy/**"
+      - "Modules/**"
+      - "Native/**"
+      - "Tests/**"
+      - "Tools/**"
+      - "vendor/**"
+      - "*.ps1"
+      - "*.psd1"
+      - "clippy.toml"
+      - "rustfmt.toml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ci.yml"
+      - ".cargo/**"
+      - "Config/**"
+      - "Deploy/**"
+      - "Modules/**"
+      - "Native/**"
+      - "Tests/**"
+      - "Tools/**"
+      - "vendor/**"
+      - "*.ps1"
+      - "*.psd1"
+      - "clippy.toml"
+      - "rustfmt.toml"
   workflow_dispatch:
 
+# One group per pull request, so a re-push cancels the run it superseded. Push and dispatch runs are keyed by commit and
+# never cancelled, so a merge does not cancel the previous main commit's run (the Tests/Unit/WorkflowConcurrency rule).
 concurrency:
-  group: windows-ci-manual
-  cancel-in-progress: false
+  group: windows-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

@@ -575,8 +575,8 @@ fixtures do not qualify the production Rust core or a deployed native bundle.
 
 ## Local CI mirror
 
-GitHub-hosted runners are disabled for this account, so `ci.yml` never runs and its failures stay
-invisible. `Tests/Invoke-PcaiCi.ps1` runs the same commands locally:
+`ci.yml` runs on GitHub-hosted Windows runners for pull requests and main pushes that touch code (since 2026-12-15;
+it is not a required check). To get its signal before a push, `Tests/Invoke-PcaiCi.ps1` runs the same commands locally:
 
 ```powershell
 pwsh Tests/Invoke-PcaiCi.ps1 -Plan              # list the Quick steps

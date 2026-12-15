@@ -128,7 +128,7 @@ Describe 'Pull-request workflows cancel superseded runs' -Tag 'Unit', 'Portable'
                 ForEach-Object { $_.Trim() } |
                 Where-Object { $_ -and -not $_.StartsWith('#') }
         )
-        $entries | Should -Contain 'WorkflowConcurrency.Tests.ps1' -Because 'ci.yml is disabled, so linux-ci.yml pester-lint only runs files listed in Tests/linux-ci-pester.txt'
+        $entries | Should -Contain 'WorkflowConcurrency.Tests.ps1' -Because 'linux-ci.yml is the merge gate, and its pester-lint only runs files listed in Tests/linux-ci-pester.txt'
     }
 
     It 'keys linux-ci.yml push runs by commit so a merge never cancels the previous main commit''s gate' {

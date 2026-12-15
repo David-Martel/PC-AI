@@ -1083,3 +1083,65 @@ fn an_unrelated_revoked_line_does_not_make_an_unpinned_host_a_mismatch() {
     assert_eq!(all_revoked.check(&probe(TARGET_KEY)), KeyCheck::Mismatch);
     assert_eq!(all_revoked.check(&probe(presented)), KeyCheck::Mismatch);
 }
+
+// Protects: the first example of the codex review of #560 ("Make key negotiation consistent with inventory
+// fingerprint precedence"). The inventory pins the server's current ed25519 key; known_hosts holds only an
+// older RSA key; the server holds ed25519 alone. The first probe must already offer ed25519, so the hop is
+// `up` and `match`. Detects: `HostPins::algorithms` taking the types from known_hosts although the
+// inventory's fingerprints govern `check`: it asks for RSA only, the server shares no algorithm, and a
+// reachable host with the pinned key is recorded down. (The server-holds-both case is covered by
+// the_inventory_pinned_key_is_found_whatever_type_known_hosts_holds, where the retry in `probe_addr`
+// hides this defect.) Positive control: with no inventory fingerprints, known_hosts governs and the same
+// server is rightly down, because only RSA is offered. Needs: nothing. Breadcrumb: HostPins::algorithms.
+#[tokio::test(start_paused = true)]
+async fn inventory_fingerprints_choose_the_offered_key_types_not_known_hosts() {
+    const ED_KEY: u8 = 21;
+    const RSA_KEY: u8 = 22;
+    let addr = at("198.51.100.30");
+    let probe = Probe {
+        to: "example-target".into(),
+        kind: RouteKind::Lan,
+        address: "198.51.100.30".into(),
+        port: 22,
+        absent: None,
+    };
+    let run = |fingerprints: Vec<String>| {
+        let probe = probe.clone();
+        async move {
+            let pins = BTreeMap::from([(
+                "example-target".to_string(),
+                HostPins {
+                    fingerprints,
+                    known: PinnedKeys {
+                        accepted: vec![("ssh-rsa".to_string(), ed25519_blob(RSA_KEY))],
+                        revoked: Vec::new(),
+                        alias_pinned: true,
+                    },
+                },
+            )]);
+            let dialer = FakeDialer {
+                typed: HashMap::from([(addr, vec![("ssh-ed25519", ED_KEY)])]),
+                ..FakeDialer::default()
+            };
+            observe(
+                Arc::new(dialer),
+                resolver(),
+                "example-origin",
+                vec![probe],
+                &pins,
+                Duration::from_secs(5),
+                "2026-12-14T00:00:00Z",
+            )
+            .await
+            .remove(0)
+        }
+    };
+    let governed = run(vec![fingerprint(&ed25519_blob(ED_KEY))]).await;
+    assert_eq!(
+        (governed.state, governed.key_check),
+        (LinkState::Up, Some(KeyCheck::Match)),
+        "{governed:#?}"
+    );
+    let known_hosts_only = run(Vec::new()).await;
+    assert_eq!(known_hosts_only.state, LinkState::Down, "{known_hosts_only:#?}");
+}

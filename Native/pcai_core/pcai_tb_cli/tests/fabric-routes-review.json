@@ -611,6 +611,63 @@
           "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
         }
       ]
+    },
+    {
+      "selector": "fabric_routes::tests::an_observation_address_matches_whatever_its_spelling",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "fc0fafd28be3c9bf669ad1368374769ba5025372",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/tests.rs",
+          "sha256": "afab49aae3c8d4cf7de7dc5986135a29d94b5c18dbeb57ff77020148fd7c7076"
+        },
+        {
+          "path": "src/fabric_routes/mod.rs",
+          "sha256": "78d10f9efcd1d33c0f0889f7552252b5a7568f13591183a960c57b15c04997b2"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes::discover::tests::inventory_fingerprints_choose_the_offered_key_types_not_known_hosts",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "fc0fafd28be3c9bf669ad1368374769ba5025372",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/fabric_routes/discover/tests.rs",
+          "sha256": "4662b27bbde2645599425be4542fc9e87ef7524beb28587748fba91757b5a2d6"
+        },
+        {
+          "path": "src/fabric_routes/discover.rs",
+          "sha256": "958b91d8eb886aadb3d7934c4bc6e808dc671d6592fd90e23ecd961449ff39e8"
+        }
+      ]
+    },
+    {
+      "selector": "fabric_routes_cli::discover_no_usb4_writes_no_usb4_entry_for_a_declared_link",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "fc0fafd28be3c9bf669ad1368374769ba5025372",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/fabric_routes_cli.rs",
+          "sha256": "445349916e01333fb0efc7c1ac4a8debf56f805ad673bc7045f03f1bfa7b105e"
+        },
+        {
+          "path": "src/fabric_routes/cli.rs",
+          "sha256": "80842ae578d8c102decfb83f555440210428b6ac8a143d071f33b1297bee626e"
+        }
+      ]
     }
   ]
 }

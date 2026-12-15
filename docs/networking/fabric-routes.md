@@ -91,7 +91,9 @@ Hosts may be named by name or alias. `keyCheck` is the prober's own verdict agai
 `mismatch`, `unpinned`); `fingerprint` is also compared with the target's `identity.hostKeyFingerprints` in the
 inventory. A hop is matched by its two ends and kind (an observation of any non-tailnet kind applies to a `jump`
 second hop). `address`, when present, is the address probed as the inventory route names it, and the observation then
-applies only to a hop at that address: a host with two LAN addresses, one dead, keeps its working LAN route. `port`,
+applies only to a hop at that address: a host with two LAN addresses, one dead, keeps its working LAN route. The two
+addresses are compared as the inventory compares route addresses (`canonical_address`): an IP literal in any spelling
+(`2001:db8::1` and `2001:0DB8:0:0:0:0:0:1` are one address) and a name without regard to case or padding. `port`,
 when present, is the SSH port probed, and the observation then applies only to a hop that dials that port (the route's
 own `services.ssh` port, else the host's, else 22): two routes to one address on different ports are judged on their
 own. A file without `address` or `port` matches as before.

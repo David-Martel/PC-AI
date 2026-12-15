@@ -406,3 +406,57 @@ fn discover_exit_codes_follow_the_contract() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("pcai-tb fabric discover"));
 }
+
+// Protects: `--no-usb4` through the shipped binary. The inventory declares a USB4 peer link between the
+// origin and the probed host, which is exactly what makes an empty "measured: no cable" set write a `down`
+// USB4 observation. With `--no-usb4` the file must hold no USB4 entry. Detects: the flag reaching the
+// planner as an empty set of live USB4 addresses instead of "not measured" (codex review of #560, "Omit USB4
+// observations when discovery is explicitly disabled"). Positive control: the LAN probe of the same run is
+// written, so the file is not empty for another reason. The measured side (an empty read records declared
+// links down, a cabled one dials) is covered by
+// discover/tests.rs::an_empty_but_read_usb4_list_records_declared_links_down; it is not repeated here
+// because a CLI run without the flag reads this machine's live interfaces. Needs: nothing.
+// Breadcrumb: src/fabric_routes/cli.rs::run_discover (`usb4_local_addresses`).
+#[test]
+fn discover_no_usb4_writes_no_usb4_entry_for_a_declared_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let closed = {
+        let l = std::net::TcpListener::bind("127.0.0.4:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let inv = discover_inventory(&dir, 9, 9, closed);
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&inv).unwrap()).unwrap();
+    doc["peerLinks"] = json!([{ "id": "example-cable", "kind": "usb4", "a": "example-origin", "b": "example-down" }]);
+    let with_link = dir.path().join("inventory-usb4.json");
+    std::fs::write(&with_link, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let with_link = with_link.to_str().unwrap();
+    let links = dir.path().join("links.json");
+    let out = pcai_tb(&[
+        "fabric",
+        "discover",
+        "--inventory",
+        with_link,
+        "--from",
+        "example-origin",
+        "--target",
+        "example-down",
+        "--no-usb4",
+        "--timeout-ms",
+        "500",
+        "--out",
+        links.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let set: Value = serde_json::from_slice(&std::fs::read(&links).unwrap()).unwrap();
+    let kinds: Vec<&str> = set["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"lan"), "the LAN probe is written: {set:#}");
+    assert!(
+        !kinds.contains(&"usb4"),
+        "--no-usb4 records nothing about USB4: {set:#}"
+    );
+}

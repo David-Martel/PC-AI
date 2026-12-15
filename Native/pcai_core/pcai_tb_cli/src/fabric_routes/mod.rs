@@ -27,7 +27,7 @@
 pub mod cli;
 pub mod discover;
 
-use crate::inventory::{Host, HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
+use crate::inventory::{canonical_address, Host, HostStatus, Inventory, Location, PeerLinkKind, RouteKind};
 use serde::{Deserialize, Serialize};
 
 /// Schema of a link observation file.
@@ -469,9 +469,10 @@ impl<'a> Graph<'a> {
             .unwrap_or_default();
         let kind_matches =
             |o: &LinkObservation| o.kind == hop.kind || (hop.kind == RouteKind::Jump && o.kind != RouteKind::Tailnet);
-        // An observation that names its address applies only to a hop at that address.
+        // An observation that names its address applies only to a hop at that address, compared as the
+        // inventory compares addresses: an IP literal in any spelling, a name without case or padding.
         let address_matches = |o: &LinkObservation| match (o.address.as_deref(), hop.address.as_deref()) {
-            (Some(seen), Some(hop)) => seen.trim().eq_ignore_ascii_case(hop.trim()),
+            (Some(seen), Some(hop)) => canonical_address(seen) == canonical_address(hop),
             _ => true,
         };
         // An observation that names its port applies only to a hop that dials that port.

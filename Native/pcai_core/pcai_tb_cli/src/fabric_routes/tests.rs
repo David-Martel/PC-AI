@@ -381,3 +381,45 @@ fn a_usb4_route_restricted_to_home_is_not_recreated_when_planning_away() {
     let away = first_hops(Location::Away);
     assert!(!away.contains(&RouteKind::Usb4), "{away:?}");
 }
+
+// Protects: an observation's address is compared the way the inventory compares addresses
+// (`canonical_address`), not as raw text. The target has two LAN routes at documentation IPv6 addresses; the
+// observation file spells the dead one differently (leading zeros, upper case, padding) from the inventory.
+// The spelling variant still makes its own route `link-down`, and only that route. Detects: a plain string
+// comparison that ignores a down observation whose spelling differs, so a dead address stays selectable
+// (the residual of codex review of #560, "Preserve route identity when emitting per-address observations").
+// Positive controls: the second address, observed up, stays viable and is selected, and a down observation
+// for a third, unrelated address blocks neither. Needs: nothing. Breadcrumb: Graph::hop_status
+// (`address_matches`), inventory::canonical_address.
+#[test]
+fn an_observation_address_matches_whatever_its_spelling() {
+    let mut inv = inventory("");
+    let host = inv.hosts.iter_mut().find(|h| h.name == "example-target").unwrap();
+    let lan = host.routes.iter_mut().find(|r| r.kind == RouteKind::Lan).unwrap();
+    lan.address = Some("2001:db8::1".into());
+    let mut second = lan.clone();
+    second.address = Some("2001:db8::2".into());
+    second.priority = 40;
+    host.routes.push(second);
+    let at = |address: &str, state: LinkState| LinkObservation {
+        address: Some(address.into()),
+        ..obs("example-origin", "example-target", RouteKind::Lan, state, None)
+    };
+    let found = [
+        at(" 2001:0DB8:0:0:0:0:0:1 ", LinkState::Down),
+        at("2001:db8::2", LinkState::Up),
+        at("2001:db8::3", LinkState::Down),
+    ];
+    let report = plan_routes(&inv, "example-origin", Location::Home, &found, Some("example-target")).unwrap();
+    let t = target(&report, "example-target");
+    let status_at = |address: &str| {
+        t.routes
+            .iter()
+            .find(|r| r.hops[0].kind == RouteKind::Lan && r.hops[0].address.as_deref() == Some(address))
+            .unwrap_or_else(|| panic!("{address} is listed: {t:#?}"))
+            .status
+    };
+    assert_eq!(status_at("2001:db8::1"), RouteStatus::LinkDown, "{t:#?}");
+    assert_eq!(status_at("2001:db8::2"), RouteStatus::Viable, "{t:#?}");
+    assert_eq!(selected(t).hops[0].address.as_deref(), Some("2001:db8::2"), "{t:#?}");
+}

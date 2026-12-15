@@ -209,7 +209,9 @@ function Search-WithRipgrep {
         [string]$RgPath
     )
 
-    $args = @()
+    # --no-config: ripgrep reads RIPGREP_CONFIG_PATH before these arguments, so a user's defaults (--smart-case,
+    # --max-columns, --max-count) would change what this function returns. Its parameters alone decide the search.
+    $args = @('--no-config')
 
     # Build glob patterns
     foreach ($inc in $Include) {

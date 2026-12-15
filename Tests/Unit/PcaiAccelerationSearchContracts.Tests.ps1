@@ -54,6 +54,23 @@ Describe 'Acceleration content and log search contracts' -Tag 'Unit', 'Accelerat
     It 'applies the public global bound to FilesOnly results too' {
         @(Search-ContentFast -Path $script:SearchFixture -Pattern alpha -FilePattern '*.log' -FilesOnly -MaxResults 1) | Should -HaveCount 1
     }
+    It 'ignores a user ripgrep config that would change case, bounds or columns' {
+        # Why: ripgrep reads RIPGREP_CONFIG_PATH before its arguments, and the fleet's config sets --smart-case,
+        # --max-columns and similar defaults. A -CaseSensitive search then matched case-insensitively and long lines
+        # came back elided. The search functions must answer for their own parameters only, so they pass --no-config.
+        $config = Join-Path $script:SearchFixture 'user-ripgrep.config'
+        [IO.File]::WriteAllText($config, "--ignore-case`n--max-count=1`n--max-columns=3`n")
+        $saved = $env:RIPGREP_CONFIG_PATH
+        try {
+            $env:RIPGREP_CONFIG_PATH = $config
+            $content = @(Search-ContentFast -Path $script:SearchFixture -Pattern '^alpha' -FilePattern '*.log' -CaseSensitive)
+            $logs = @(Search-LogsFast -Path $script:SearchFixture -Pattern '^alpha' -Include '*.log' -CaseSensitive)
+        } finally { $env:RIPGREP_CONFIG_PATH = $saved }
+        $content | Should -HaveCount 4
+        @($content | Where-Object Line -ceq 'ALPHA a+b') | Should -HaveCount 0
+        @($content | Where-Object Line -ceq 'alpha a.b') | Should -HaveCount 1
+        $logs | Should -HaveCount 4
+    }
     It 'treats an empty successful search as no matches' {
         @(Search-ContentFast -Path $script:SearchFixture -Pattern missing) | Should -HaveCount 0
     }

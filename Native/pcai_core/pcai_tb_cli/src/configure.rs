@@ -1,6 +1,10 @@
+use crate::address_plane::{
+    collect_live_routing_table, evaluate, AddressPlaneConfig, AddressPlaneReport, GuardedRunner, LiveRoutingTable,
+    OwnedInterfaces, Severity,
+};
 use crate::handshake::{discover_repair_peers, discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    compute_commutative_pairwise_ipv4, load_peer_registry_checked, resolve_peer_identity, resolve_registry_location,
+    compute_commutative_pairwise_ipv4_in, load_peer_registry_checked, resolve_peer_identity, resolve_registry_location,
     RegistryOrigin, ThunderboltPeerIdentity,
 };
 use crate::platform::hidden_command;
@@ -67,6 +71,10 @@ pub struct ThunderboltRegistrationReport {
     pub adapters: Vec<ThunderboltAdapterState>,
     pub discovered_peers: Vec<DiscoveredThunderboltPeer>,
     pub actions: Vec<PlannedAction>,
+    /// Address-plane findings (Tailscale, Docker, live-route overlaps, metric tie). A refusal also adds an
+    /// `AddressPlaneGate` action, so `--apply` exits nonzero without changing anything.
+    #[serde(default)]
+    pub address_plane: AddressPlaneReport,
 }
 
 pub fn check_applied_actions(actions: &[PlannedAction]) -> Result<()> {
@@ -1007,7 +1015,9 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
                 }
 
                 if assign_pairwise_ipv4 {
-                    if let Ok(pair) = compute_commutative_pairwise_ipv4(&local_id.computer_name, peer_name) {
+                    if let Ok(pair) =
+                        compute_commutative_pairwise_ipv4_in(&local_id.computer_name, peer_name, &local_id.pool())
+                    {
                         let v4_exists = adapter.addresses.iter().any(|a| a.address == pair.local_ipv4_address);
                         let mut v4_act = PlannedAction {
                             interface_index: if_idx,
@@ -1119,6 +1129,45 @@ fn registration_preflight_actions(
     actions
 }
 
+/// Evaluates the address planes for `register` from an already-read live table.
+///
+/// An unreadable table is a warning (the overlap check is skipped and says so), never a silent pass.
+fn assess_address_planes(
+    config: &AddressPlaneConfig,
+    metric: u32,
+    table: Result<LiveRoutingTable>,
+    managed: &[(u32, String)],
+) -> AddressPlaneReport {
+    match table {
+        Ok(table) => {
+            let mut owned = OwnedInterfaces::default();
+            for (index, alias) in managed {
+                owned.insert(*index, alias);
+            }
+            evaluate(config, metric, Some((&table, &owned)), None)
+        }
+        Err(error) => evaluate(config, metric, None, Some(&error.to_string())),
+    }
+}
+
+/// The action that stops `register --apply` when the address planes are refused; `None` otherwise.
+fn address_plane_gate(report: &AddressPlaneReport, apply: bool) -> Option<PlannedAction> {
+    if !(apply && report.refused) {
+        return None;
+    }
+    let reasons: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Refuse)
+        .map(|f| f.message.as_str())
+        .collect();
+    Some(registration_gate(
+        "AddressPlaneGate",
+        "address planes",
+        format!("Refusing Apply: {}", reasons.join("; ")),
+    ))
+}
+
 fn registration_gate(category: &str, target: &str, error: String) -> PlannedAction {
     PlannedAction {
         interface_index: 0,
@@ -1179,7 +1228,24 @@ pub async fn register_local_thunderbolt_fabric_scoped(
     let os_identity = crate::identity::operating_system_hostname()
         .map(|hostname| resolve_peer_identity(Some(&hostname), None, registry_path))
         .transpose()?;
+    // Every mutating command goes through the address-plane guard, which refuses Router Advertisement and default
+    // route commands whatever code path builds them.
+    let runner = GuardedRunner::new(StdCommandRunner);
+    let address_config = AddressPlaneConfig::load(registry_path)?;
+    // Routes on any USB4 adapter, connected or not, are the fabric's own; only other interfaces can overlap it.
+    let managed: Vec<(u32, String)> = collect_platform_snapshot(true)
+        .map_or_else(|_| snapshot.adapters.clone(), |all| all.adapters)
+        .iter()
+        .map(|a| (a.interface_index, a.interface_alias.clone()))
+        .collect();
+    let address_plane = assess_address_planes(
+        &address_config,
+        interface_metric,
+        collect_live_routing_table(&runner),
+        &managed,
+    );
     let mut actions = registration_preflight_actions(&local_id, snapshot.adapters.len(), apply, os_identity.as_ref());
+    actions.extend(address_plane_gate(&address_plane, apply));
     let preflight_ok = actions.is_empty();
     let discovered = if !preflight_ok {
         Vec::new()
@@ -1221,7 +1287,6 @@ pub async fn register_local_thunderbolt_fabric_scoped(
     // An ambiguous hint blocks every mutation, not just the unbound adapter.
     let preflight_ok = preflight_ok && !actions.iter().any(|a| a.category == "PeerHintGate");
 
-    let runner = StdCommandRunner;
     let mut rollback_actions = Vec::new();
 
     for adapter in targets.into_iter().filter(|_| preflight_ok) {
@@ -1262,6 +1327,7 @@ pub async fn register_local_thunderbolt_fabric_scoped(
         adapters: snapshot.adapters,
         discovered_peers: discovered,
         actions,
+        address_plane,
     })
 }
 
@@ -1630,7 +1696,8 @@ pub fn plan_and_apply_unregister_actions<R: CommandRunner>(
     }
     let parsed = |ula: &str| ula.parse::<std::net::Ipv6Addr>().ok();
     for peer in peers {
-        let pair = compute_commutative_pairwise_ipv4(&local_id.computer_name, &peer.computer_name).ok();
+        let pair =
+            compute_commutative_pairwise_ipv4_in(&local_id.computer_name, &peer.computer_name, &local_id.pool()).ok();
         let pair_present = pair.as_ref().is_some_and(|p| has_v4_30(&p.local_ipv4_address));
         let neighbor_seen = adapter.neighbors.iter().any(|n| {
             peer.all_link_local_addresses
@@ -1758,7 +1825,7 @@ pub fn unregister_local_thunderbolt_fabric(
             anyhow::bail!("Explicit --peer '{name}' is not a registered fleet peer in thunderbolt-peers.json");
         }
     }
-    let runner = StdCommandRunner;
+    let runner = GuardedRunner::new(StdCommandRunner);
     let mut notes = Vec::new();
     for adapter in snapshot.adapters.iter().filter(|_| preflight_ok) {
         actions.extend(plan_and_apply_unregister_actions(
@@ -2117,7 +2184,84 @@ pub fn install_framework(apply: bool, explicit_registry: Option<&Path>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::compute_commutative_pairwise_ipv4;
     use std::sync::Mutex;
+
+    fn doc_planes() -> AddressPlaneConfig {
+        AddressPlaneConfig {
+            ula_prefix: "fd00:db8:1".into(),
+            pool: crate::address_plane::PairwisePool::parse("198.51.100.0/24").unwrap(),
+            allow_label_prefix: true,
+        }
+    }
+
+    fn table_with(prefix: &str, interface: &str, index: u32, protocol: &str) -> LiveRoutingTable {
+        let mut table = LiveRoutingTable::default();
+        table.routes.push(crate::address_plane::LiveRoute {
+            prefix: crate::address_plane::IpPrefix::parse(prefix).unwrap(),
+            interface: interface.into(),
+            interface_index: Some(index),
+            metric: Some(256),
+            protocol: protocol.into(),
+            table: None,
+        });
+        table
+    }
+
+    // Protects the register Apply boundary: a live route on another interface that overlaps the fabric planes
+    // (here a router-advertised prefix and a Docker network) stops --apply with an AddressPlaneGate error, and the
+    // same routes owned by the USB4 adapter or a clean table do not. Detects a gate that fires on the fabric's own
+    // routes (which would block every re-register), one that never fires, and one that fires in a read-only run.
+    // Needs nothing live; breadcrumb: assess_address_planes, address_plane_gate.
+    #[test]
+    fn register_apply_is_refused_on_a_live_overlap_and_only_then() {
+        let config = doc_planes();
+        let managed = vec![(31, "Ethernet 18".to_string())];
+        for (prefix, interface, protocol) in [
+            ("fd00:db8:1:d700::/64", "Ethernet 4", "RouterDiscovery"),
+            ("198.51.100.0/24", "docker0", "Local"),
+        ] {
+            let report = assess_address_planes(&config, 4, Ok(table_with(prefix, interface, 9, protocol)), &managed);
+            assert!(report.refused, "{prefix} on {interface} must be refused");
+            let gate = address_plane_gate(&report, true).expect("apply is gated");
+            assert_eq!(gate.category, "AddressPlaneGate");
+            assert!(gate.error.as_deref().unwrap().contains(prefix));
+            assert!(
+                address_plane_gate(&report, false).is_none(),
+                "a read-only run reports, never gates"
+            );
+        }
+        // Positive control: the same prefix on the managed USB4 adapter is the fabric's own route.
+        let own = assess_address_planes(
+            &config,
+            25,
+            Ok(table_with("fd00:db8:1:d700::/64", "Ethernet 18", 31, "Manual")),
+            &managed,
+        );
+        assert!(!own.refused);
+        assert!(address_plane_gate(&own, true).is_none());
+        // A table that cannot be read warns instead of passing silently, and does not brick register.
+        let unreadable = assess_address_planes(&config, 4, Err(anyhow::anyhow!("access denied")), &managed);
+        assert!(!unreadable.refused);
+        assert!(unreadable
+            .findings
+            .iter()
+            .any(|f| f.kind == crate::address_plane::FindingKind::LiveTableUnavailable));
+    }
+
+    // Protects the metric warning on the register path: the default 5 is not below Tailscale's, a lower metric is Detects a register run that stays silent about the tie. Needs nothing; breadcrumb: assess_address_planes.
+    #[test]
+    fn register_warns_on_a_metric_that_ties_with_tailscale() {
+        let config = doc_planes();
+        let tie = assess_address_planes(&config, 5, Ok(LiveRoutingTable::default()), &[]);
+        assert!(tie
+            .findings
+            .iter()
+            .any(|f| f.kind == crate::address_plane::FindingKind::MetricNotBelowTailscale));
+        assert!(!tie.refused, "a tie is a warning, scheduled by the owner");
+        let distinct = assess_address_planes(&config, 4, Ok(LiveRoutingTable::default()), &[]);
+        assert!(distinct.findings.is_empty(), "{:?}", distinct.findings);
+    }
 
     fn example_registry_path() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/thunderbolt-peers.example.json")

@@ -1626,6 +1626,8 @@ Describe "Register-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Fast
                     }
                 )
             } -ModuleName PC-AI.Drivers
+            # The address-plane check reads the host's routing table; a unit test must not depend on it.
+            Mock Get-PcaiLiveRoutingTable { [pscustomobject]@{ Routes = @(); Interfaces = @(); Error = $null } } -ModuleName PC-AI.Drivers
         }
 
         It "Should plan all active USB4 P2P adapters simultaneously without throwing a single-adapter error" {
@@ -1636,6 +1638,58 @@ Describe "Register-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Fast
             $plan.AdapterPlans[0].InterfaceIndex | Should -Be 95
             $plan.AdapterPlans[1].InterfaceIndex | Should -Be 96
             ($plan.PlannedActions | Where-Object Step -eq 'BindLocalUlaIPv6').Count | Should -BeGreaterOrEqual 2
+        }
+    }
+
+    Context "When -InterfaceAlias selects one of two USB4 adapters" {
+        # Protects: routes on every USB4 adapter of the host are the fabric's own, not only the selected one's.
+        # Detects: the address-plane check taking its owned-adapter list from the alias-filtered inventory, so the
+        # configured sibling adapter's pairwise route reads as a foreign overlap and refuses registration. The same
+        # route on a non-USB4 interface is the positive control: it must still refuse.
+        # Needs: a temporary registry (PCAI_TB_REGISTRY) and mocks for the adapter inventory and routing table.
+        # Breadcrumb: Modules/PC-AI.Drivers/Public/Register-ThunderboltPeer.ps1 ($ownedAdapters).
+        BeforeAll {
+            $script:AliasRegistry = Join-Path $TestDrive 'peers-alias.json'
+            @{ schemaVersion = 1; ulaPrefix = 'fd3c:9a1e:77b4'; pairwiseIpv4Pool = '198.51.100.0/24' } |
+                ConvertTo-Json | Set-Content -LiteralPath $script:AliasRegistry -Encoding UTF8
+            $script:PreviousRegistryEnv = $env:PCAI_TB_REGISTRY
+            $env:PCAI_TB_REGISTRY = $script:AliasRegistry
+            Mock Get-ThunderboltNetworkStatus {
+                param([string[]]$InterfaceAlias)
+                $all = @(
+                    [PSCustomObject]@{ InterfaceAlias = 'Ethernet 18'; InterfaceIndex = 95; Name = 'USB4(TM) P2P Network Adapter #4'
+                        Description = 'USB4(TM) P2P Network Adapter #4'; Role = 'P2PNetwork'; NetEnabled = $true; LinkSpeedGbps = 20.0
+                        MacAddress = '00-00-5E-00-53-05'; IPv4Addresses = @(); IPv6Addresses = @('fe80::5e:53:4'); NeighborCandidates = @(); RecommendedActions = @() },
+                    [PSCustomObject]@{ InterfaceAlias = 'Ethernet 19'; InterfaceIndex = 96; Name = 'USB4(TM) P2P Network Adapter #5'
+                        Description = 'USB4(TM) P2P Network Adapter #5'; Role = 'P2PNetwork'; NetEnabled = $true; LinkSpeedGbps = 40.0
+                        MacAddress = '00-00-5E-00-53-47'; IPv4Addresses = @(); IPv6Addresses = @('fe80::364d:a1ff:fec4:c423'); NeighborCandidates = @(); RecommendedActions = @() }
+                )
+                if ($InterfaceAlias) { $all | Where-Object { $_.InterfaceAlias -in $InterfaceAlias } } else { $all }
+            } -ModuleName PC-AI.Drivers
+        }
+        AfterAll {
+            if ($null -eq $script:PreviousRegistryEnv) { Remove-Item Env:PCAI_TB_REGISTRY -ErrorAction SilentlyContinue }
+            else { $env:PCAI_TB_REGISTRY = $script:PreviousRegistryEnv }
+        }
+
+        It "does not treat the sibling USB4 adapter's pairwise route as an overlap, but still refuses another interface's" {
+            Mock Get-PcaiLiveRoutingTable {
+                [pscustomobject]@{
+                    Routes     = @([pscustomobject]@{ DestinationPrefix = '198.51.100.8/30'; InterfaceIndex = 96; InterfaceAlias = 'Ethernet 19'; Protocol = 'NetMgmt' })
+                    Interfaces = @(); Error = $null
+                }
+            } -ModuleName PC-AI.Drivers
+            $own = Register-ThunderboltPeer -ComputerName 'dtm-p1gen7' -InterfaceAlias 'Ethernet 18'
+            $own.AdapterCount | Should -Be 1
+            $own.AddressPlane.Refused | Should -BeFalse
+
+            Mock Get-PcaiLiveRoutingTable {
+                [pscustomobject]@{
+                    Routes     = @([pscustomobject]@{ DestinationPrefix = '198.51.100.8/30'; InterfaceIndex = 7; InterfaceAlias = 'Wi-Fi'; Protocol = 'NetMgmt' })
+                    Interfaces = @(); Error = $null
+                }
+            } -ModuleName PC-AI.Drivers
+            (Register-ThunderboltPeer -ComputerName 'dtm-p1gen7' -InterfaceAlias 'Ethernet 18').AddressPlane.Refused | Should -BeTrue
         }
     }
 }

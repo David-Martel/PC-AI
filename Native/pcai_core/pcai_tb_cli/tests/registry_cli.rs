@@ -776,6 +776,7 @@ fn cli_route_plan_routes_recorded_hub_chain_through_named_transit() {
     let (dir, input, policy) = route_plan_inputs("route-plan-chain", &["dtm-super-nuc"]);
     let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",
@@ -801,6 +802,102 @@ fn cli_route_plan_routes_recorded_hub_chain_through_named_transit() {
         .unwrap();
     assert_eq!(routed["status"], "Routed");
     assert_eq!(routed["hops"][1], "dtm-super-nuc");
+}
+
+// Protects the address-plane gate of the route-plan entrypoint: a registry whose ULA prefix lies inside Tailscale's
+// ULA range yields a plan whose JSON says `address_plane.refused` and a nonzero exit, a registry pool from a
+// documentation range moves every planned edge address into that pool, and the clean registry exits zero. The
+// last two are the positive controls, so a refusal cannot come from an unrelated failure. Detects a CLI that
+// ignores the registry planes or reports overlap without failing. Needs: fixture files only.
+// Breadcrumb: src/main.rs route-plan dispatch, AddressPlaneConfig::load.
+#[test]
+fn cli_route_plan_refuses_overlap_and_reads_the_registry_planes() {
+    let (dir, input, policy) = route_plan_inputs("route-plan-planes", &["dtm-super-nuc"]);
+    let base: serde_json::Value = serde_json::from_str(&fs::read_to_string(example_registry_path()).unwrap()).unwrap();
+    let run = |planes: &[(&str, &str)]| {
+        let mut registry = base.clone();
+        for (key, value) in planes {
+            registry[*key] = serde_json::Value::String((*value).to_string());
+        }
+        let path = dir.join("registry.json");
+        fs::write(&path, serde_json::to_vec(&registry).unwrap()).unwrap();
+        hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+            .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
+            .args([
+                "route-plan",
+                "--input",
+                input.to_str().unwrap(),
+                "--policy",
+                policy.to_str().unwrap(),
+                "--registry",
+                path.to_str().unwrap(),
+                "--compact",
+            ])
+            .output()
+            .expect("run route-plan")
+    };
+
+    let clean = run(&[("ulaPrefix", "fd00:db8:1")]);
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(plan["address_plane"]["refused"], false);
+
+    let overlapping = run(&[("ulaPrefix", "fd7a:115c:a1e0")]);
+    assert!(
+        !overlapping.status.success(),
+        "an overlapping registry must exit nonzero"
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&overlapping.stdout).expect("JSON is still emitted");
+    assert_eq!(plan["address_plane"]["refused"], true);
+    assert_eq!(plan["address_plane"]["findings"][0]["kind"], "tailscale-ula-overlap");
+
+    // A prefix outside fd00::/8 stops the command with an error that names the key; it is not planned around and no
+    // plan is printed (the overlap case above is the one that prints a plan with `refused: true`).
+    let invalid = run(&[("ulaPrefix", "2001:db8:1")]);
+    assert!(!invalid.status.success(), "an invalid ulaPrefix must exit nonzero");
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("ulaPrefix"),
+        "the error names the key: {}",
+        String::from_utf8_lossy(&invalid.stderr)
+    );
+
+    let pooled = run(&[("ulaPrefix", "fd00:db8:1"), ("pairwiseIpv4Pool", "198.51.100.0/24")]);
+    assert!(pooled.status.success(), "{}", String::from_utf8_lossy(&pooled.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&pooled.stdout).unwrap();
+    let pool = pcai_tb::address_plane::PairwisePool::parse("198.51.100.0/24").unwrap();
+    for edge in plan["edges"].as_array().unwrap() {
+        for end in edge["endpoints"].as_array().unwrap() {
+            let ip: std::net::Ipv4Addr = end["ipv4_address"].as_str().unwrap().parse().unwrap();
+            assert!(pool.contains(ip), "{ip} must come from the registry pool");
+        }
+    }
+
+    // G8: the scrub-label prefix (the registry just written still holds it) is refused unless the explicit override
+    // is set, which is why every other route-plan run here sets it. Positive control: the runs above succeeded with it.
+    let unguarded = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env_remove("PCAI_TB_ALLOW_LABEL_PREFIX")
+        .args([
+            "route-plan",
+            "--input",
+            input.to_str().unwrap(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--registry",
+            dir.join("registry.json").to_str().unwrap(),
+            "--compact",
+        ])
+        .output()
+        .expect("run route-plan");
+    assert!(
+        !unguarded.status.success(),
+        "a label-space registry must be refused without the override"
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&unguarded.stdout).expect("JSON is still emitted");
+    assert_eq!(
+        plan["address_plane"]["findings"][0]["kind"],
+        "label-prefix-on-live-adapter"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // Protects: route-plan stays a planner. Detects: accepting --apply, other mutation flags or
@@ -846,6 +943,7 @@ fn cli_route_plan_commands_parse_and_bind_to_real_cmdlet_parameters() {
     let (dir, input, policy) = route_plan_inputs("route-plan-pwsh", &["dtm-super-nuc"]);
     let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",
@@ -989,6 +1087,7 @@ fn cli_route_plan_journal_is_protected_write_ahead_and_retired() {
     let (dir, input, policy) = route_plan_inputs("route-plan-journal", &["dtm-super-nuc"]);
     let registry = example_registry_path();
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",
@@ -1180,6 +1279,8 @@ fn cli_unregister_and_adapter_selector_are_scoped() {
 /// Runs the real `route-plan` over the recorded chain and returns its plan file.
 fn recorded_chain_plan(dir: &std::path::Path, input: &std::path::Path, policy: &std::path::Path) -> PathBuf {
     let output = hidden_command(env!("CARGO_BIN_EXE_pcai-tb"))
+        // The example registry's ULA prefix is the scrub label, which route-plan refuses without this override.
+        .env("PCAI_TB_ALLOW_LABEL_PREFIX", "1")
         .args([
             "route-plan",
             "--input",

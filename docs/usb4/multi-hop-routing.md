@@ -85,8 +85,16 @@ root router. Three things prevented traffic between Gen7 and Gen9:
 
 Addresses already present on an interface are reported as `already_present` and
 have no rollback, because the plan did not create them. A different
-`172.31.240.0/20` address on a planned interface produces a warning. Two
-segments that derive the same /30 stop the plan.
+address from the registry's pairwise pool (built-in `172.31.240.0/20`) on a planned
+interface produces a warning. Two segments that derive the same /30 stop the plan.
+
+The plan carries an `address_plane` object and never contains a Router Advertisement or a default route: every planned
+command is checked, and a ULA prefix or pool that overlaps Tailscale's ranges is refused (the JSON is still printed and the command exits nonzero). A registry
+`ulaPrefix` that is not three hextets inside `fd00::/8` stops the command earlier with an error naming the key, and no
+plan is printed. `route-plan` is an offline
+planner: it evaluates the static planes and the metric only and does not read the host's routing table, so a live Docker
+or router-assigned overlap is caught by `register` (which reads the live table), not by `route-plan`. A plan whose
+`address_plane.refused` is true is never re-keyed: `route-rekey` refuses it. See [address planes](address-planes.md).
 
 ## Run it
 

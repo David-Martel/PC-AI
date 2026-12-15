@@ -9,7 +9,7 @@ use pcai_tb::handshake::discover_thunderbolt_peers;
 use pcai_tb::identity::{load_peer_registry, resolve_peer_identity};
 use pcai_tb::lifecycle::run_usb4_lifecycle_evaluation;
 use pcai_tb::platform::collect_platform_snapshot;
-use pcai_tb::route_plan::{build_route_plan, RoutePolicy};
+use pcai_tb::route_plan::{build_route_plan_in, RoutePolicy};
 use pcai_tb::stream_preflight::observe_stream_preflight;
 use pcai_tb::switch::{
     collect_switch_status, collect_switch_status_with_options, run_switch_observe, run_vnv_verification,
@@ -472,8 +472,15 @@ async fn main() -> Result<()> {
                 .into_iter()
                 .map(|name| name.to_ascii_lowercase())
                 .collect();
-        let plan = build_route_plan(&observation, &policy, &known, chrono::Utc::now())?;
+        let config = pcai_tb::address_plane::AddressPlaneConfig::load(parsed.registry.as_deref())?;
+        let plan = build_route_plan_in(&observation, &policy, &known, chrono::Utc::now(), &config)?;
         emit_json(&plan, parsed.compact)?;
+        if plan.address_plane.refused {
+            anyhow::bail!(
+                "pcai-tb route-plan: the configured address planes are refused: {}",
+                plan.address_plane.summary_lines().join("; ")
+            );
+        }
         return Ok(());
     }
     if parsed.subcommand == "route-rekey" {

@@ -282,6 +282,29 @@ mod tests {
             assert!(validate_profile(&bad, "edge", "fd12::1").is_err(), "accepted {bad:?}");
         }
     }
+    // Protects the no-Router-Advertisement rule on the NetworkManager path: `ipv6.method=shared` (and `ipv4.method=shared`)
+    // makes NetworkManager run dnsmasq or radvd-style advertisements and share the uplink, which would put an RA on
+    // the USB4 link. Detects an adopted profile that is shared (accepted) and the other methods that also change
+    // addressing (auto, dhcp, link-local, ignore); only manual IPv6 with disabled IPv4 is admitted. The first assert
+    // is the positive control: the same text with `manual` is accepted. Needs pure settings fixtures.
+    // Breadcrumb: nm_edge::validate_profile.
+    #[test]
+    fn shared_profiles_that_would_advertise_routers_are_refused() {
+        let good = "edge\nno\ndisabled\nmanual\nfd12::1/64\nyes\n";
+        assert!(validate_profile(good, "edge", "fd12::1").is_ok());
+        for method in ["shared", "auto", "dhcp", "link-local", "ignore"] {
+            let ipv6 = good.replace("manual", method);
+            assert!(
+                validate_profile(&ipv6, "edge", "fd12::1").is_err(),
+                "ipv6.method={method}"
+            );
+            let ipv4 = good.replace("disabled", method);
+            assert!(
+                validate_profile(&ipv4, "edge", "fd12::1").is_err(),
+                "ipv4.method={method}"
+            );
+        }
+    }
     // Protect foreign custody, routing and DNS; detects each injected side effect.
     // Needs pure settings fixtures; breadcrumb: nm_edge::validate_inert_settings.
     #[test]

@@ -4,6 +4,7 @@
 //! Synthetic only: `example-*` names; every IPv4 address is derived by `compute_commutative_pairwise_ipv4`.
 
 use super::*;
+use crate::identity::compute_commutative_pairwise_ipv4;
 
 const LOCAL: &str = "example-local";
 const PEER: &str = "example-peer";

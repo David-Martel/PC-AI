@@ -9,9 +9,8 @@ src/identity.rs 6 0 0
 src/inventory/import.rs 1 0 0
 src/inventory/mod.rs 0 0 4
 src/inventory/tests.rs 3 3 3
-src/lifecycle.rs 7 6 0
+src/lifecycle.rs 4 6 0
 src/platform/windows.rs 0 1 0
-src/route_plan.rs 4 0 0
 src/ssh_connect.rs 0 0 1
 src/ssh_wire.rs 0 0 4
 src/switch.rs 13 2 0

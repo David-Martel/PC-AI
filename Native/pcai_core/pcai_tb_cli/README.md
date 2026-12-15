@@ -62,6 +62,11 @@ the default location and never copies a repository file. The test
 [`example_config_guard`](tests/example_config_guard.rs) fails when a shipped example holds an address outside the
 documentation ranges. See also the [SSH resolver guide](../../../docs/networking/ssh-resolution.md).
 
+The example's ULA prefix, `fd00:db8:1`, is in the scrub-label space `fd00:db8::/32`. `route-plan` and `register`
+refuse a prefix there so an example copied verbatim cannot configure a live adapter; replace `ulaPrefix` with your
+own random `fd00::/8` prefix. To run the example end to end in a test, set `PCAI_TB_ALLOW_LABEL_PREFIX=1`. The
+address-plane guards are described in [address planes](../../../docs/usb4/address-planes.md).
+
 ## Subcommands
 
 The examples below read the registry from the default location. Add `--registry <path>` (for example the example

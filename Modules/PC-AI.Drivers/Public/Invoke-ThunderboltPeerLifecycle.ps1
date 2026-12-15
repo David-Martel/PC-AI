@@ -1009,6 +1009,7 @@ function Invoke-ThunderboltPeerLifecycle {
 
     # Compare the same /48 used by identity, independent of IPv6 zero padding or compression.
     $ownedUlaPrefix = Get-PcaiOwnedUlaPrefix -Registry $registry
+    $ownedPool = Get-PcaiPairwiseIPv4Pool -Registry $registry
     $ownedUlaNetwork = [BitConverter]::ToString(([ipaddress]"${ownedUlaPrefix}::").GetAddressBytes(), 0, 6)
     foreach ($route in $netRoutes) {
         $dest = [string]$route.DestinationPrefix
@@ -1024,7 +1025,9 @@ function Invoke-ThunderboltPeerLifecycle {
             [ipaddress]::TryParse($dest.Substring(0, $dest.Length - 4), [ref]$routeAddress) -and
             $routeAddress.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6 -and
             [BitConverter]::ToString($routeAddress.GetAddressBytes(), 0, 6) -eq $ownedUlaNetwork
-        $isPcaiOwnedPairwiseIpv4 = $dest -match '^172\.31\.(24\d|25[0-5])\.\d+/(30|32)$'
+        # An IPv4 /30 or /32 is PC-AI's only inside the registry's pairwise pool (built-in 172.31.240.0/20).
+        $isPcaiOwnedPairwiseIpv4 = $dest -match '^\d{1,3}(\.\d{1,3}){3}/(30|32)$' -and
+            (Test-PcaiIpPrefixContained -Pool $ownedPool -Prefix $dest)
         if (-not $isPcaiOwnedUlaHostRoute -and -not $isPcaiOwnedPairwiseIpv4) {
             continue
         }

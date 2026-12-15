@@ -26,7 +26,7 @@ is neither replaced nor downgraded: this component uses its own explicit policy.
 | Mode | Behavior |
 | --- | --- |
 | `Peer` | Enrolled direct connectivity and private transport addresses; no default gateway or DNS takeover. |
-| `Provider` | Opt-in internet sharing from a healthy eligible wired uplink, using ICS or an explicitly reserved existing WinNAT child. |
+| `Provider` | Opt-in internet sharing (the one deliberate default route over USB4; the [address-plane guards](address-planes.md#exceptions-and-limits) do not cover it) from a healthy eligible wired uplink, using ICS or an explicitly reserved existing WinNAT child. |
 | `Consumer` | Opt-in shared internet, with source-bound proof before an owned default route/DNS promotion. |
 
 Provider/Consumer policies also supply `sharing`:

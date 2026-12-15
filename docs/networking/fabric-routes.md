@@ -34,7 +34,8 @@ reaches host B over the LAN and B is cabled to C over USB4, then A to C through 
 uses the cable for the second leg and keeps working when C's own LAN path is down. A plain list of C's routes never
 offers that path.
 
-This is an SSH-level hop. The relay host does not forward IP packets; for routed transit over USB4 see
+This is an SSH-level hop and adds no address or route: the fabric never installs a default route or advertises routers
+([address planes](../usb4/address-planes.md)). The relay host does not forward IP packets; for routed transit over USB4 see
 [multi-hop routing](../usb4/multi-hop-routing.md), which is a separate, opt-in plan.
 
 ## What is listed

@@ -8,7 +8,7 @@
 //! - takes segments only from a fresh [`build_plan`] projection, which pairs endpoints by
 //!   reciprocal neighbor MAC and remote address rather than by alias or index;
 //! - derives each segment's /30 from the two registered host names
-//!   ([`compute_commutative_pairwise_ipv4`]), so the addresses are the same on every plug;
+//!   ([`compute_commutative_pairwise_ipv4_in`]), so the addresses are the same on every plug;
 //! - routes between hosts that share no cable through hosts the policy names as transit;
 //! - prefixes every host's commands with a guard that the planned ifIndex still carries
 //!   the observed MAC and interface GUID, and expires with the observation TTL.
@@ -16,8 +16,9 @@
 //! It never applies anything. The output is text for an owner to review and run, with a
 //! rollback for each action. See `docs/usb4/multi-hop-routing.md`.
 
+use crate::address_plane::{evaluate, forbidden_fabric_command, AddressPlaneConfig, AddressPlaneReport, PairwisePool};
 use crate::fabric_plan::{build_plan, FabricObservation, ObservedSegment};
-use crate::identity::compute_commutative_pairwise_ipv4;
+use crate::identity::compute_commutative_pairwise_ipv4_in;
 use anyhow::{ensure, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -26,9 +27,6 @@ use std::net::Ipv4Addr;
 
 pub const ROUTE_POLICY_SCHEMA: &str = "pcai.usb4-route-policy/v1";
 pub const ROUTE_PLAN_SCHEMA: &str = "pcai.usb4-route-plan/v1";
-
-const PAIRWISE_POOL_BASE: u32 = u32::from_be_bytes([172, 31, 240, 0]);
-const PAIRWISE_POOL_MASK: u32 = 0xFFFF_F000; // 172.31.240.0/20
 
 fn default_route_metric() -> u32 {
     5
@@ -74,6 +72,9 @@ pub struct RoutePlan {
     pub hosts: Vec<HostRoutePlan>,
     pub blocked: Vec<String>,
     pub warnings: Vec<String>,
+    /// Address-plane findings (Tailscale and Docker overlaps, metric tie). `refused` means do not use this plan.
+    #[serde(default)]
+    pub address_plane: AddressPlaneReport,
     /// Present only on a plan derived by [`crate::rekey::rekey_plan`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rekey: Option<crate::rekey::RekeyProvenance>,
@@ -168,10 +169,6 @@ fn bare_guid(value: &str) -> String {
     value.trim_matches(|c| c == '{' || c == '}').to_ascii_lowercase()
 }
 
-fn in_pairwise_pool(ip: Ipv4Addr) -> bool {
-    u32::from(ip) & PAIRWISE_POOL_MASK == PAIRWISE_POOL_BASE
-}
-
 fn same_slash30(a: Ipv4Addr, b: Ipv4Addr) -> bool {
     u32::from(a) & 0xFFFF_FFFC == u32::from(b) & 0xFFFF_FFFC
 }
@@ -192,6 +189,7 @@ fn edge_from_segment(
     observation: &FabricObservation,
     segment: &ObservedSegment,
     known_hosts: &BTreeSet<String>,
+    pool: &PairwisePool,
 ) -> std::result::Result<Edge, String> {
     let [a, b] = &segment.endpoints;
     for host in [&a.host, &b.host] {
@@ -202,7 +200,7 @@ fn edge_from_segment(
             ));
         }
     }
-    let pair = compute_commutative_pairwise_ipv4(&a.host, &b.host).map_err(|e| e.to_string())?;
+    let pair = compute_commutative_pairwise_ipv4_in(&a.host, &b.host, pool).map_err(|e| e.to_string())?;
     let parse = |text: &str| text.parse::<Ipv4Addr>().map_err(|e| e.to_string());
     let a_ip = parse(&pair.local_ipv4_address)?;
     let b_ip = parse(&pair.peer_ipv4_address)?;
@@ -446,6 +444,33 @@ pub fn build_route_plan(
     known_hosts: &BTreeSet<String>,
     evaluated_at_utc: DateTime<Utc>,
 ) -> Result<RoutePlan> {
+    build_route_plan_in(
+        observation,
+        policy,
+        known_hosts,
+        evaluated_at_utc,
+        &AddressPlaneConfig::default(),
+    )
+}
+
+/// Plans addressing and routes for the planes `config` names (the registry's `ulaPrefix` and `pairwiseIpv4Pool`).
+///
+/// Besides the plan, the result carries the address-plane findings in `address_plane` (and as warnings): a pool or
+/// prefix that overlaps Tailscale is `refused`, the Docker default-range pool and a metric that ties with Tailscale
+/// are warnings. The plan never emits a Router Advertisement or a default route; a generated command that did is an
+/// error, not a plan.
+///
+/// # Errors
+///
+/// Fails on a bad policy, an unregistered transit host, colliding `/30`s, or a generated command the address-plane
+/// guard forbids.
+pub fn build_route_plan_in(
+    observation: &FabricObservation,
+    policy: &RoutePolicy,
+    known_hosts: &BTreeSet<String>,
+    evaluated_at_utc: DateTime<Utc>,
+    config: &AddressPlaneConfig,
+) -> Result<RoutePlan> {
     ensure!(policy.schema == ROUTE_POLICY_SCHEMA, "Unsupported route policy schema");
     ensure!(
         (1..=9999).contains(&policy.route_metric),
@@ -488,13 +513,16 @@ pub fn build_route_plan(
             "Windows creates a new USB4 adapter (GUID, MAC, ifIndex) when the cable path or hub port changes; recollect and regenerate after any replug.".into(),
             "Forwarding and routes do not change Windows Firewall: a destination's inbound rules must admit the remote /30 source.".into(),
         ],
+        address_plane: evaluate(config, policy.route_metric, None, None),
     };
+    let findings = plan.address_plane.summary_lines();
+    plan.warnings.extend(findings);
     let clock_guard = apply_clock_guard(plan.evaluated_at_utc, plan.expires_at_utc);
 
     // Edges keyed by host pair; parallel segments keep the lowest edge ID.
     let mut edges: BTreeMap<(String, String), Edge> = BTreeMap::new();
     for segment in &fabric.segments {
-        match edge_from_segment(observation, segment, known_hosts) {
+        match edge_from_segment(observation, segment, known_hosts, &config.pool) {
             Ok(edge) => {
                 let key = (edge.ends[0].host.clone(), edge.ends[1].host.clone());
                 if let Some(existing) = edges.get(&key) {
@@ -576,7 +604,7 @@ pub fn build_route_plan(
             for stale in end
                 .observed_v4
                 .iter()
-                .filter(|ip| in_pairwise_pool(**ip) && **ip != end.address)
+                .filter(|ip| config.pool.contains(**ip) && **ip != end.address)
             {
                 plan.warnings.push(format!(
                     "{} ifIndex {} holds pool address {stale}, not the derived {}; review before applying",
@@ -889,12 +917,37 @@ pub fn build_route_plan(
         plan.warnings
             .push("Observation TTL has expired; the plan describes stale adapters".into());
     }
+    reject_forbidden_commands(&plan)?;
     Ok(plan)
+}
+
+/// Refuses a plan whose generated text would advertise routers or install a default route or gateway.
+///
+/// The planner only ever writes `/30` addresses, `/32` host routes and IPv4 forwarding on USB4 interfaces. This is
+/// the check that keeps it so: the address-plane guard runs over every command the plan hands an operator.
+fn reject_forbidden_commands(plan: &RoutePlan) -> Result<()> {
+    for host in &plan.hosts {
+        let lines = host.preflight.iter().chain(&host.guard).map(|line| (line, "check"));
+        let actions = host.actions.iter().flat_map(|action| {
+            action
+                .apply
+                .iter()
+                .map(|line| (line, "apply"))
+                .chain(action.rollback.iter().map(|line| (line, "rollback")))
+        });
+        for (line, role) in lines.chain(actions) {
+            if let Some(reason) = forbidden_fabric_command(line) {
+                anyhow::bail!("Refusing to emit a {role} command for {}: {reason}", host.host);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::address_plane::FindingKind;
 
     const HUB_CHAIN: &str = include_str!("../tests/fixtures/usb4-hub-chain-observation.json");
 
@@ -1197,17 +1250,163 @@ mod tests {
     }
 
     // Protects: a pool address left behind by an earlier plug is surfaced, not silently kept
-    // or removed. Detects: missing review warning for a mismatched 172.31.240.0/20 address.
-    // Needs: fixture with an extra pool address. Breadcrumb: stale pool warning.
+    // or removed. Detects: missing review warning for a mismatched pool address. The stale
+    // address is computed from the pool; host and ifIndex are read from the fixture, so no
+    // fleet value is written here. Needs: fixture with an extra pool address.
+    // Breadcrumb: stale pool warning.
     #[test]
     fn foreign_pool_address_on_an_endpoint_is_reported() {
         let mut obs = observation();
-        obs.hosts[2].interfaces[0].addresses.push("172.31.240.77".into());
+        let pool = PairwisePool::builtin();
+        let stale = Ipv4Addr::from(u32::from(pool.base_address()) + 77);
+        assert!(pool.contains(stale));
+        let host = obs.hosts[2].host.clone();
+        let if_index = obs.hosts[2].interfaces[0].interface_index;
+        obs.hosts[2].interfaces[0].addresses.push(stale.to_string());
         let plan = build_route_plan(&obs, &policy(&["dtm-super-nuc"]), &fleet(), now()).unwrap();
-        assert!(plan
+        let wanted = format!("{host} ifIndex {if_index} holds pool address {stale}");
+        assert!(plan.warnings.iter().any(|w| w.contains(&wanted)), "{:?}", plan.warnings);
+    }
+
+    fn plan_for(config: &AddressPlaneConfig) -> RoutePlan {
+        build_route_plan_in(&observation(), &policy(&["dtm-super-nuc"]), &fleet(), now(), config).unwrap()
+    }
+
+    fn every_command(plan: &RoutePlan) -> Vec<String> {
+        plan.hosts
+            .iter()
+            .flat_map(|h| {
+                h.preflight.iter().chain(&h.guard).cloned().chain(
+                    h.actions
+                        .iter()
+                        .flat_map(|a| a.apply.iter().chain(a.rollback.iter()).cloned()),
+                )
+            })
+            .collect()
+    }
+
+    // Protects: a route plan that moves the fabric must stay a plan of /30 addresses, /32 host routes and forwarding.
+    // Detects: any emitted command that advertises routers (Set-NetIPInterface -Advertising, netsh advertise) or
+    // installs a default route or gateway, in the plan itself and in every action's apply and rollback text.
+    // The positive control proves the scan sees real commands (a plan with no commands would pass vacuously) and
+    // that the validator rejects a poisoned plan. Needs: the fixture observation. Breadcrumb: reject_forbidden_commands.
+    #[test]
+    fn plan_never_advertises_routers_or_installs_a_default_route() {
+        let plan = plan_for(&AddressPlaneConfig::default());
+        let commands = every_command(&plan);
+        assert!(
+            commands.iter().any(|c| c.contains("New-NetRoute")) && commands.iter().any(|c| c.contains("Forwarding")),
+            "positive control: the plan must contain real route and forwarding commands"
+        );
+        for command in &commands {
+            let lower = command.to_ascii_lowercase();
+            assert!(!lower.contains("advertis"), "{command}");
+            assert!(!lower.contains("0.0.0.0/0") && !lower.contains("::/0"), "{command}");
+            // A next hop is legitimate only on a /32 host route through a named transit host.
+            if lower.contains("-nexthop") {
+                assert!(lower.contains("/32"), "{command}");
+            }
+        }
+        assert!(reject_forbidden_commands(&plan).is_ok());
+
+        for poison in [
+            "Set-NetIPInterface -InterfaceIndex 7 -Advertising Enabled",
+            "netsh interface ipv6 set interface 7 advertise=enabled",
+            "New-NetRoute -DestinationPrefix 0.0.0.0/0 -InterfaceIndex 7 -NextHop 198.51.100.1",
+            "New-NetRoute -DestinationPrefix ::/0 -InterfaceIndex 7",
+        ] {
+            let mut bad = plan.clone();
+            let action = bad
+                .hosts
+                .iter_mut()
+                .flat_map(|h| h.actions.iter_mut())
+                .next()
+                .expect("plan has an action");
+            action.apply = Some(poison.to_string());
+            assert!(reject_forbidden_commands(&bad).is_err(), "must refuse: {poison}");
+            bad.hosts[0].guard.push(poison.to_string());
+            assert!(reject_forbidden_commands(&bad).is_err());
+        }
+    }
+
+    // Protects: the address planes are reported where the operator reads the plan. Detects: a plan that drops the
+    // findings, a Tailscale overlap that is not refused, and a configured pool that the planner ignores. The
+    // documentation pool and prefix keep the fixture free of fleet values. Needs: the fixture observation.
+    // Breadcrumb: build_route_plan_in.
+    #[test]
+    fn plan_reports_address_plane_findings_and_honours_the_configured_pool() {
+        // Default planes: nothing refused; the metric tie and the Docker-range pool are warned about.
+        let default_plan = plan_for(&AddressPlaneConfig::default());
+        assert!(!default_plan.address_plane.refused);
+        let kinds: Vec<_> = default_plan.address_plane.findings.iter().map(|f| f.kind).collect();
+        assert!(kinds.contains(&FindingKind::MetricNotBelowTailscale), "{kinds:?}");
+        assert!(kinds.contains(&FindingKind::DockerDefaultPool), "{kinds:?}");
+        assert!(default_plan
             .warnings
             .iter()
-            .any(|w| w.contains("dtm-p1gen9 ifIndex 28 holds pool address 172.31.240.77")));
+            .any(|w| w.contains("address plane warning")));
+        let json = serde_json::to_value(&default_plan).unwrap();
+        assert_eq!(json["address_plane"]["refused"], false);
+
+        // A registry pool: every edge address comes from it, none from the built-in pool.
+        let doc = AddressPlaneConfig {
+            ula_prefix: "fd00:db8:1".into(),
+            pool: PairwisePool::parse("198.51.100.0/24").unwrap(),
+            allow_label_prefix: true,
+        };
+        let plan = plan_for(&doc);
+        assert!(!plan.edges.is_empty());
+        for edge in &plan.edges {
+            for end in &edge.endpoints {
+                let ip: Ipv4Addr = end.ipv4_address.parse().unwrap();
+                assert!(doc.pool.contains(ip), "{ip} must come from the configured pool");
+                assert!(!PairwisePool::builtin().contains(ip));
+            }
+        }
+        assert!(!plan
+            .address_plane
+            .findings
+            .iter()
+            .any(|f| f.kind == FindingKind::DockerDefaultPool));
+
+        // A prefix inside Tailscale's ULA is refused and still reported as JSON.
+        let overlapping = AddressPlaneConfig {
+            ula_prefix: "fd7a:115c:a1e0".into(),
+            pool: doc.pool,
+            allow_label_prefix: false,
+        };
+        let refused = plan_for(&overlapping);
+        assert!(refused.address_plane.refused);
+        let json = serde_json::to_value(&refused).unwrap();
+        assert_eq!(json["address_plane"]["refused"], true);
+        assert_eq!(json["address_plane"]["findings"][0]["kind"], "tailscale-ula-overlap");
+        assert_eq!(json["address_plane"]["findings"][0]["severity"], "refuse");
+
+        // Positive control: the same plan on a clean prefix is not refused.
+        assert!(!plan.address_plane.refused);
+    }
+
+    // Protects: the metric the plan would install is compared with Tailscale's. Detects: a plan that silently ties at
+    // metric 5 and one that cannot tell a distinct metric from a tie. Needs: nothing live. Breadcrumb: evaluate.
+    #[test]
+    fn plan_warns_only_when_the_metric_ties_with_tailscale() {
+        let config = AddressPlaneConfig::default();
+        let mut policy_tie = policy(&["dtm-super-nuc"]);
+        policy_tie.route_metric = 5;
+        let tie = build_route_plan_in(&observation(), &policy_tie, &fleet(), now(), &config).unwrap();
+        assert!(tie
+            .address_plane
+            .findings
+            .iter()
+            .any(|f| f.kind == FindingKind::MetricNotBelowTailscale));
+        let mut policy_distinct = policy_tie.clone();
+        policy_distinct.route_metric = 4;
+        let distinct = build_route_plan_in(&observation(), &policy_distinct, &fleet(), now(), &config).unwrap();
+        assert!(!distinct
+            .address_plane
+            .findings
+            .iter()
+            .any(|f| f.kind == FindingKind::MetricNotBelowTailscale));
     }
 
     fn chain_interface(

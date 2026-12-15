@@ -19,7 +19,8 @@
 //! Relays are one hop deep: every child runs with `PCAI_TB_RELAY_DEPTH=1`, and a `connect` that
 //! sees it ignores `--via`. Design: docs/networking/ssh-relays.md.
 
-use crate::identity::{canonicalize_peer_name, compute_commutative_pairwise_ipv4, PeerRegistryEntry};
+use crate::address_plane::PairwisePool;
+use crate::identity::{canonicalize_peer_name, compute_commutative_pairwise_ipv4_in, PeerRegistryEntry};
 use crate::known_hosts::{verdict, KeyVerdict, PinnedKeys};
 use crate::ssh_connect::{
     race, AttemptRecord, BoxFuture, Candidate, Diagnostics, Dialer, LateCandidates, PathClass, RaceConfig, RaceFailure,
@@ -96,13 +97,28 @@ impl RelaySpec {
     /// # Errors
     /// Fails when the relay is the target (no pairwise link to oneself).
     pub fn target_address(&self, target_canonical: &str, lan_domain: &str) -> anyhow::Result<String> {
+        self.target_address_in(target_canonical, lan_domain, &PairwisePool::builtin())
+    }
+
+    /// Like [`Self::target_address`] for the pool the registry assigns (`pairwiseIpv4Pool`).
+    ///
+    /// # Errors
+    /// Fails when the relay is the target (no pairwise link to oneself).
+    pub fn target_address_in(
+        &self,
+        target_canonical: &str,
+        lan_domain: &str,
+        pool: &PairwisePool,
+    ) -> anyhow::Result<String> {
         anyhow::ensure!(
             !self.relay.eq_ignore_ascii_case(target_canonical),
             "--via {} is the target itself",
             self.relay
         );
         Ok(match self.second_hop {
-            SecondHop::Usb4 => compute_commutative_pairwise_ipv4(&self.relay, target_canonical)?.peer_ipv4_address,
+            SecondHop::Usb4 => {
+                compute_commutative_pairwise_ipv4_in(&self.relay, target_canonical, pool)?.peer_ipv4_address
+            }
             SecondHop::Lan => format!("{target_canonical}.{}", lan_domain.trim_end_matches('.')),
         })
     }

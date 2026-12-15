@@ -1,3 +1,4 @@
+use crate::address_plane::PairwisePool;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -91,6 +92,9 @@ impl Default for Usb4LifecyclePolicy {
 pub struct PeerRegistryFile {
     pub schema_version: Option<serde_json::Value>,
     pub ula_prefix: Option<String>,
+    /// Legacy home of the ULA prefix (`ipam.ulaPrefix`), read after the top-level `ulaPrefix` as the PowerShell side does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipam: Option<LegacyIpam>,
     pub deterministic_ula_subnet: Option<String>,
     pub pairwise_ipv4_pool: Option<String>,
     pub default_mtu_bytes: Option<u32>,
@@ -109,6 +113,15 @@ pub struct PeerRegistryFile {
     pub peers: Option<serde_json::Value>,
     #[serde(default)]
     pub fleet_peers: Vec<PeerRegistryEntry>,
+}
+
+/// The legacy `ipam` object of a registry; only its `ulaPrefix` is read.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyIpam {
+    /// The legacy ULA prefix, used only when the registry has no top-level `ulaPrefix`.
+    #[serde(default)]
+    pub ula_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -480,6 +493,22 @@ pub struct ThunderboltPeerIdentity {
     pub peer_computer_name: Option<String>,
     pub pairwise_ipv4: Option<PairwiseIpv4Contract>,
     pub registry_path: Option<String>,
+    /// The pairwise IPv4 pool this identity's registry assigns (`pairwiseIpv4Pool`), so every consumer derives
+    /// link addresses from the same pool as the identity.
+    #[serde(default = "builtin_pool_text")]
+    pub pairwise_ipv4_pool: String,
+}
+
+fn builtin_pool_text() -> String {
+    PairwisePool::builtin().to_string()
+}
+
+impl ThunderboltPeerIdentity {
+    /// The pool this identity derives pairwise links from; the built-in pool when the text is unusable.
+    #[must_use]
+    pub fn pool(&self) -> PairwisePool {
+        PairwisePool::parse(&self.pairwise_ipv4_pool).unwrap_or_default()
+    }
 }
 
 pub fn parse_ipv6_cidr(cidr: &str) -> Result<(Ipv6Addr, u8)> {
@@ -666,9 +695,10 @@ pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
         }
     }
 
-    if let Some(prefix) = reg.ula_prefix.as_deref() {
-        validate_ula_prefix(prefix)?;
-    }
+    // Validate the prefix every derivation will use (top-level, else legacy `ipam.ulaPrefix`, else the default), not
+    // only the top-level key: a bad legacy value would otherwise load and produce non-ULA addresses.
+    validate_ula_prefix(&registry_ula_prefix(Some(reg)))?;
+    registry_pairwise_pool(Some(reg))?;
 
     // Validate Linux /30 profile dictionary if present as an object
     if let Some(serde_json::Value::Object(ref map)) = reg.peers {
@@ -1189,13 +1219,40 @@ pub fn operating_system_hostname() -> Option<String> {
 /// Three-hextet ULA prefix that deterministic addresses use when a registry sets no `ulaPrefix`.
 pub const DEFAULT_ULA_PREFIX: &str = "fd00:7462:7032";
 
-/// Returns the ULA prefix a registry assigns to PC-AI, or [`DEFAULT_ULA_PREFIX`] when it sets none.
+/// Returns the ULA prefix a registry assigns to PC-AI: the top-level `ulaPrefix`, else the legacy `ipam.ulaPrefix`
+/// (blank values count as unset, as in the PowerShell `Get-PcaiOwnedUlaPrefix`), else [`DEFAULT_ULA_PREFIX`].
 #[must_use]
 pub fn registry_ula_prefix(registry: Option<&PeerRegistryFile>) -> String {
+    fn set(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|v| !v.is_empty())
+    }
     registry
-        .and_then(|r| r.ula_prefix.as_deref())
+        .and_then(|r| {
+            set(r.ula_prefix.as_deref()).or_else(|| set(r.ipam.as_ref().and_then(|i| i.ula_prefix.as_deref())))
+        })
         .unwrap_or(DEFAULT_ULA_PREFIX)
         .to_string()
+}
+
+/// Returns the pairwise IPv4 pool a registry assigns (`pairwiseIpv4Pool`), or the built-in pool when it sets none.
+///
+/// # Errors
+///
+/// Returns an error when the registry names a pool [`PairwisePool::parse`] refuses.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::address_plane::PairwisePool;
+/// use pcai_tb::identity::registry_pairwise_pool;
+///
+/// assert_eq!(registry_pairwise_pool(None).unwrap(), PairwisePool::builtin());
+/// ```
+pub fn registry_pairwise_pool(registry: Option<&PeerRegistryFile>) -> Result<PairwisePool> {
+    match registry.and_then(|r| r.pairwise_ipv4_pool.as_deref()) {
+        Some(text) => PairwisePool::parse(text),
+        None => Ok(PairwisePool::builtin()),
+    }
 }
 
 /// Environment variable that points at the peer registry file.
@@ -1534,7 +1591,38 @@ fn format_ipv4_u32(val: u32) -> String {
     )
 }
 
+/// Derives the pairwise `/30` for two hosts from the built-in pool.
+///
+/// Use [`compute_commutative_pairwise_ipv4_in`] when a registry may set its own `pairwiseIpv4Pool`.
 pub fn compute_commutative_pairwise_ipv4(local_canonical: &str, peer_canonical: &str) -> Result<PairwiseIpv4Contract> {
+    compute_commutative_pairwise_ipv4_in(local_canonical, peer_canonical, &PairwisePool::builtin())
+}
+
+/// Derives the pairwise `/30` for two hosts from `pool`.
+///
+/// Both ends compute the same subnet whichever name is first; the lower name takes the first usable address.
+///
+/// # Errors
+///
+/// Returns an error when the two names are the same host.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::address_plane::PairwisePool;
+/// use pcai_tb::identity::compute_commutative_pairwise_ipv4_in;
+///
+/// let pool = PairwisePool::parse("198.51.100.0/24").unwrap();
+/// let ab = compute_commutative_pairwise_ipv4_in("host-a", "host-b", &pool).unwrap();
+/// let ba = compute_commutative_pairwise_ipv4_in("host-b", "host-a", &pool).unwrap();
+/// assert_eq!(ab.subnet_prefix, ba.subnet_prefix);
+/// assert!(ab.subnet_prefix.starts_with("198.51.100."));
+/// ```
+pub fn compute_commutative_pairwise_ipv4_in(
+    local_canonical: &str,
+    peer_canonical: &str,
+    pool: &PairwisePool,
+) -> Result<PairwiseIpv4Contract> {
     if local_canonical == peer_canonical {
         anyhow::bail!(
             "LocalComputer ('{local_canonical}') and PeerComputer ('{peer_canonical}') must be distinct hosts to derive a pairwise /30 link."
@@ -1550,9 +1638,7 @@ pub fn compute_commutative_pairwise_ipv4(local_canonical: &str, peer_canonical: 
     hasher.update(format!("pc-ai:usb4-ipv4-pair:v1:{low}|{high}").as_bytes());
     let digest = hasher.finalize();
 
-    let raw_slot = u32::from(u16::from_be_bytes([digest[0], digest[1]])) % 1022 + 1;
-    let base_ip_int: u32 = (172 << 24) | (31 << 16) | (240 << 8);
-    let subnet_int = base_ip_int + (raw_slot * 4);
+    let subnet_int = pool.subnet_for_hash(u16::from_be_bytes([digest[0], digest[1]]));
     let low_ip_int = subnet_int + 1;
     let high_ip_int = subnet_int + 2;
 
@@ -1583,10 +1669,8 @@ pub fn resolve_peer_identity(
     let (reg_opt, loaded_path) = load_peer_registry_checked(registry_path)?;
 
     let known_peers = reg_opt.as_ref().map(|r| r.fleet_peers.as_slice()).unwrap_or(&[]);
-    let ula_prefix = reg_opt
-        .as_ref()
-        .and_then(|r| r.ula_prefix.as_deref())
-        .unwrap_or(DEFAULT_ULA_PREFIX);
+    let ula_prefix = registry_ula_prefix(reg_opt.as_ref());
+    let pool = registry_pairwise_pool(reg_opt.as_ref())?;
 
     let canonical_name = canonicalize_peer_name(&raw_input, known_peers);
     let matched_peer = known_peers
@@ -1622,7 +1706,7 @@ pub fn resolve_peer_identity(
     let (canonical_peer_opt, pairwise_opt) = if let Some(peer_raw) = peer_computer_name {
         if !peer_raw.trim().is_empty() {
             let canon_peer = canonicalize_peer_name(peer_raw, known_peers);
-            let pair = compute_commutative_pairwise_ipv4(&canonical_name, &canon_peer)?;
+            let pair = compute_commutative_pairwise_ipv4_in(&canonical_name, &canon_peer, &pool)?;
             (Some(canon_peer), Some(pair))
         } else {
             (None, None)
@@ -1662,6 +1746,7 @@ pub fn resolve_peer_identity(
         peer_computer_name: canonical_peer_opt,
         pairwise_ipv4: pairwise_opt,
         registry_path: loaded_path,
+        pairwise_ipv4_pool: pool.to_string(),
     })
 }
 
@@ -1718,7 +1803,13 @@ mod tests {
     fn test_deterministic_identity_arbitrary_hosts() {
         let dir = tempfile::tempdir().expect("tempdir");
         let reg_path = dir.path().join("empty.json");
-        fs::write(&reg_path, r#"{"schemaVersion":1,"fleetPeers":[]}"#).unwrap();
+        // A non-default prefix supplied through the registry: the identity must come from the registry, not from the
+        // built-in constant, or the assertion below on the prefix cannot hold.
+        fs::write(
+            &reg_path,
+            r#"{"schemaVersion":1,"ulaPrefix":"fd00:db8:1","fleetPeers":[]}"#,
+        )
+        .unwrap();
 
         let a = resolve_peer_identity(Some("dtm-carbon-two"), None, Some(&reg_path)).expect("resolve carbon-two");
         let b = resolve_peer_identity(Some("dtm-supernuc"), None, Some(&reg_path)).expect("resolve supernuc");
@@ -1726,11 +1817,97 @@ mod tests {
         assert_eq!(b.computer_name, "dtm-super-nuc");
         assert_ne!(a.deterministic_ula, b.deterministic_ula);
         assert!(a.deterministic_link_local.starts_with("fe80::d700:"));
-        assert!(a.deterministic_ula.starts_with(&format!("{DEFAULT_ULA_PREFIX}:d700:")));
+        assert!(a.deterministic_ula.starts_with("fd00:db8:1:d700:"));
+        assert!(!a.deterministic_ula.starts_with(DEFAULT_ULA_PREFIX));
         assert!(a.deterministic_link_local.parse::<std::net::Ipv6Addr>().is_ok());
         assert!(a.deterministic_ula.parse::<std::net::Ipv6Addr>().is_ok());
 
         assert!(resolve_peer_identity(Some("dtm-carbon-two"), None, Some(Path::new("/nonexistent"))).is_err());
+    }
+
+    // Protects the one place the built-in ULA prefix is pinned: a registry that sets no `ulaPrefix` yields exactly
+    // DEFAULT_ULA_PREFIX, and the constant itself does not change under a refactor. Every other test uses a registry
+    // prefix, so this is the only test that may fail when the default is deliberately cut over (owner-scheduled).
+    // Detects a changed constant and a default that no longer reaches resolve_peer_identity. Needs a temp registry.
+    #[test]
+    fn default_ula_prefix_is_pinned_for_a_registry_without_one() {
+        assert_eq!(DEFAULT_ULA_PREFIX, "fd00:7462:7032");
+        assert_eq!(registry_ula_prefix(None), DEFAULT_ULA_PREFIX);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let reg_path = dir.path().join("empty.json");
+        fs::write(&reg_path, r#"{"schemaVersion":1,"fleetPeers":[]}"#).unwrap();
+        let id = resolve_peer_identity(Some("dtm-carbon-two"), None, Some(&reg_path)).expect("resolve");
+        assert!(id.deterministic_ula.starts_with(&format!("{DEFAULT_ULA_PREFIX}:d700:")));
+        assert_eq!(id.pairwise_ipv4_pool, PairwisePool::builtin().to_string());
+    }
+
+    // Protects PowerShell/Rust parity on the ULA prefix: the top-level `ulaPrefix` wins, then the legacy
+    // `ipam.ulaPrefix`, then the default, and a blank value counts as unset (Get-PcaiOwnedUlaPrefix does the same).
+    // Detects Rust ignoring the legacy key, which gave a registry that sets only it a different prefix in the two
+    // tools. Positive controls: the top-level key beats the legacy one and an absent key falls to the default.
+    // Needs nothing; breadcrumb: registry_ula_prefix.
+    #[test]
+    fn registry_ula_prefix_reads_the_legacy_ipam_key_after_the_top_level_one() {
+        let parse = |json: &str| serde_json::from_str::<PeerRegistryFile>(json).expect("registry parses");
+        let legacy = parse(r#"{"schemaVersion":1,"ipam":{"ulaPrefix":"fd3c:9a1e:77b4"}}"#);
+        assert_eq!(registry_ula_prefix(Some(&legacy)), "fd3c:9a1e:77b4");
+        let both = parse(r#"{"schemaVersion":1,"ulaPrefix":"fd3c:9a1e:1111","ipam":{"ulaPrefix":"fd3c:9a1e:77b4"}}"#);
+        assert_eq!(registry_ula_prefix(Some(&both)), "fd3c:9a1e:1111");
+        let blank = parse(r#"{"schemaVersion":1,"ulaPrefix":"  ","ipam":{"ulaPrefix":"fd3c:9a1e:77b4"}}"#);
+        assert_eq!(registry_ula_prefix(Some(&blank)), "fd3c:9a1e:77b4");
+        let none = parse(r#"{"schemaVersion":1}"#);
+        assert_eq!(registry_ula_prefix(Some(&none)), DEFAULT_ULA_PREFIX);
+    }
+
+    // Protects the configurable pool: a registry `pairwiseIpv4Pool` (a documentation range, so no fleet value) moves
+    // the derived /30 into it, both ends agree, and the identity records the pool its consumers must reuse.
+    // Detects a derivation that still uses the built-in pool, and a pool that is read but not carried on the identity.
+    // Needs a temp registry; breadcrumb: registry_pairwise_pool.
+    #[test]
+    fn registry_pool_drives_the_pairwise_derivation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let reg_path = dir.path().join("pool.json");
+        fs::write(
+            &reg_path,
+            r#"{"schemaVersion":1,"ulaPrefix":"fd00:db8:1","pairwiseIpv4Pool":"198.51.100.0/24","fleetPeers":[]}"#,
+        )
+        .unwrap();
+        let a = resolve_peer_identity(Some("dtm-carbon-two"), Some("dtm-supernuc"), Some(&reg_path)).expect("a");
+        let pair = a.pairwise_ipv4.as_ref().expect("pairwise contract");
+        let pool = PairwisePool::parse("198.51.100.0/24").unwrap();
+        for text in [&pair.local_ipv4_address, &pair.peer_ipv4_address] {
+            assert!(
+                pool.contains(text.parse().unwrap()),
+                "{text} must be inside the registry pool"
+            );
+        }
+        assert_eq!(a.pairwise_ipv4_pool, "198.51.100.0/24");
+        let builtin = compute_commutative_pairwise_ipv4("dtm-carbon-two", "dtm-super-nuc").unwrap();
+        assert_ne!(pair.local_ipv4_address, builtin.local_ipv4_address);
+        // An unusable pool is a registry error, not a silent fallback to the built-in pool.
+        fs::write(
+            &reg_path,
+            r#"{"schemaVersion":1,"pairwiseIpv4Pool":"198.51.100.0/31","fleetPeers":[]}"#,
+        )
+        .unwrap();
+        assert!(resolve_peer_identity(Some("dtm-carbon-two"), None, Some(&reg_path)).is_err());
+    }
+
+    // Protects cross-tool agreement for a configured pool: PowerShell Get-ThunderboltPeerIdentity and pcai-tb must
+    // derive the same /30 from the same pool, or two hosts running different tools would configure different
+    // links. The expected octets were produced by the PowerShell derivation (Tests/Unit/PcaiAddressPlanes.Tests.ps1
+    // asserts the same literals), so this is a two-implementation oracle, not a copy of this code. Needs nothing.
+    // Breadcrumb: compute_commutative_pairwise_ipv4_in.
+    #[test]
+    fn configured_pool_derivation_matches_the_powershell_oracle() {
+        let pool = PairwisePool::parse("198.51.100.0/24").unwrap();
+        let pair = compute_commutative_pairwise_ipv4_in("example-hub-a", "example-hub-b", &pool).unwrap();
+        // 198.51.100.72/30: the low host name takes .73 and the high takes .74 (documentation range).
+        assert_eq!(pair.local_ipv4_address, "198.51.100.73");
+        assert_eq!(pair.peer_ipv4_address, "198.51.100.74");
+        let swapped = compute_commutative_pairwise_ipv4_in("example-hub-b", "example-hub-a", &pool).unwrap();
+        assert_eq!(swapped.local_ipv4_address, "198.51.100.74");
+        assert_eq!(swapped.peer_ipv4_address, "198.51.100.73");
     }
 
     // Protects the registry location rule (flag, then PCAI_TB_REGISTRY, then the per-OS default) as a pure
@@ -1957,6 +2134,18 @@ mod tests {
             registry.normalize_and_validate().is_err(),
             "a registry with a short ulaPrefix must not load"
         );
+        // The resolved prefix is what is validated, so the legacy key cannot smuggle a bad value past the check, and a
+        // blank top-level key falls back to a valid legacy one instead of being refused. Positive control: a valid
+        // legacy value loads.
+        let load = |json: &str| {
+            serde_json::from_str::<PeerRegistryFile>(json)
+                .unwrap()
+                .normalize_and_validate()
+        };
+        assert!(load(r#"{"schemaVersion": 1, "ipam": {"ulaPrefix": "2001:db8:1"}}"#).is_err());
+        assert!(load(r#"{"schemaVersion": 1, "ipam": {"ulaPrefix": "fd00:db8"}}"#).is_err());
+        assert!(load(r#"{"schemaVersion": 1, "ipam": {"ulaPrefix": "fd3c:9a1e:77b4"}}"#).is_ok());
+        assert!(load(r#"{"schemaVersion": 1, "ulaPrefix": " ", "ipam": {"ulaPrefix": "fd3c:9a1e:77b4"}}"#).is_ok());
     }
 
     #[test]

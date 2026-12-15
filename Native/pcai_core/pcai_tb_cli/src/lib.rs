@@ -1,3 +1,4 @@
+pub mod address_plane;
 pub mod benchmark;
 pub mod client_plan;
 pub mod configure;

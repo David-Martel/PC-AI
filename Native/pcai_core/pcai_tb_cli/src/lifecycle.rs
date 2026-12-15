@@ -1,10 +1,11 @@
+use crate::address_plane::{GuardedRunner, IpPrefix, PairwisePool};
 use crate::configure::{plan_and_apply_adapter_actions, CommandRunner, PlannedAction, StdCommandRunner};
 use crate::handshake::{discover_thunderbolt_peers, DiscoveredThunderboltPeer};
 use crate::identity::{
-    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4, ipv6_in_subnet,
-    load_peer_registry_checked, local_hostname, parse_ipv6_cidr, registry_ula_prefix, resolve_peer_identity,
-    validate_ula_prefix, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass, Usb4LifecyclePolicy,
-    Usb4LifecycleState, DEFAULT_ULA_PREFIX,
+    canonicalize_peer_name, classify_usb4_pnp_ancestry, compute_commutative_pairwise_ipv4_in, ipv6_in_subnet,
+    load_peer_registry_checked, local_hostname, parse_ipv6_cidr, registry_pairwise_pool, registry_ula_prefix,
+    resolve_peer_identity, validate_ula_prefix, PeerRegistryFile, TopologyLinkSpec, TopologyPathClass,
+    Usb4LifecyclePolicy, Usb4LifecycleState, DEFAULT_ULA_PREFIX,
 };
 use crate::platform::{collect_platform_snapshot, PlatformThunderboltSnapshot, ThunderboltAdapterState};
 use anyhow::Result;
@@ -789,7 +790,7 @@ fn reapply_admitted_links(links: &[PeerLinkLifecycleStatus], mut reapply: impl F
 }
 
 /// Returns true if a route prefix is a default route (`0.0.0.0/0`, `::/0`) or outside PC-AI's
-/// deterministic P2P pools (the built-in ULA prefix [`DEFAULT_ULA_PREFIX`] and `172.31.240.0/20`).
+/// deterministic P2P pools (the built-in ULA prefix [`DEFAULT_ULA_PREFIX`] and the built-in IPv4 pool).
 ///
 /// Use [`is_protected_default_or_non_owned_route_in`] when a registry may set its own `ulaPrefix`.
 pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
@@ -809,6 +810,26 @@ pub fn is_protected_default_or_non_owned_route(prefix: &str) -> bool {
 /// assert!(is_protected_default_or_non_owned_route_in("fd00:db8::/64", "fd00:0db8:0000"));
 /// ```
 pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str) -> bool {
+    is_protected_default_or_non_owned_route_in_pool(prefix, ula_prefix, &PairwisePool::builtin())
+}
+
+/// Returns whether a route must stay protected under the registry's ULA prefix and pairwise IPv4 pool.
+///
+/// An IPv4 route is owned only when it lies inside `pool` (the registry's `pairwiseIpv4Pool`); an IPv6 route only
+/// when it is a `/128` inside the ULA prefix. Default routes are never owned, whatever the pool.
+///
+/// # Examples
+///
+/// ```
+/// use pcai_tb::address_plane::PairwisePool;
+/// use pcai_tb::lifecycle::is_protected_default_or_non_owned_route_in_pool;
+///
+/// let pool = PairwisePool::parse("198.51.100.0/24").unwrap();
+/// assert!(!is_protected_default_or_non_owned_route_in_pool("198.51.100.5/32", "fd00:db8:1", &pool));
+/// assert!(is_protected_default_or_non_owned_route_in_pool("203.0.113.5/32", "fd00:db8:1", &pool));
+/// assert!(is_protected_default_or_non_owned_route_in_pool("0.0.0.0/0", "fd00:db8:1", &pool));
+/// ```
+pub fn is_protected_default_or_non_owned_route_in_pool(prefix: &str, ula_prefix: &str, pool: &PairwisePool) -> bool {
     let norm = prefix.trim().to_ascii_lowercase();
     if norm.is_empty()
         || norm == "0.0.0.0/0"
@@ -817,14 +838,21 @@ pub fn is_protected_default_or_non_owned_route_in(prefix: &str, ula_prefix: &str
         || norm == "::"
         || norm.starts_with("0.0.0.0/")
         || norm.starts_with("::/0")
-        || norm.starts_with("10.254.253.")
-        || norm.starts_with("192.168.")
     {
         return true;
     }
-    if norm.starts_with("172.31.24") || norm.starts_with("172.31.25") {
-        return false;
+    if let Ok(route) = IpPrefix::parse(&norm) {
+        // Owned means a pairwise /30 or a /32 host route inside the pool: never the pool itself, a wider route that
+        // happens to sit inside it (a Docker subnet, say), or a bare address with no prefix length.
+        if route.network().is_ipv4()
+            && norm.contains('/')
+            && matches!(route.prefix_len(), 30 | 32)
+            && pool.prefix().contains(&route)
+        {
+            return false;
+        }
     }
+    // Anything that is not an owned pool route above and not an IPv6 /128 is protected: the `let ... else` returns true.
     let Some(address) = norm.strip_suffix("/128").and_then(|address| address.parse().ok()) else {
         return true;
     };
@@ -983,7 +1011,7 @@ fn bound_route_adapter<'a>(
 }
 
 /// Plans and optionally executes withdrawal of PC-AI-owned stale routes (`/128` ULA in the registry's ULA prefix
-/// and pairwise `/30` or `/32` in `172.31.240.0/20`) for peers whose lifecycle state is not `Ready`,
+/// and pairwise `/30` or `/32` in the registry pool) for peers whose lifecycle state is not `Ready`,
 /// while preserving configured bridge custody, active pairs such as `dtm-p1gen7<->dtm-p1gen9`,
 /// and default routes (`0.0.0.0/0`, `::/0`).
 pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
@@ -996,12 +1024,11 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 ) -> Vec<StaleRouteWithdrawalAction> {
     let mut actions = Vec::new();
     let mut active_ready_scopes: HashSet<(String, u32)> = HashSet::new();
-    let ula_prefix = registry_ula_prefix(
-        load_peer_registry_checked(registry_path)
-            .ok()
-            .and_then(|(r, _)| r)
-            .as_ref(),
-    );
+    let registry = load_peer_registry_checked(registry_path).ok().and_then(|(r, _)| r);
+    let ula_prefix = registry_ula_prefix(registry.as_ref());
+    // The registry is validated on load, so a bad pool never reaches here; the built-in pool matches ula_prefix's
+    // fallback when no registry could be read.
+    let pool = registry_pairwise_pool(registry.as_ref()).unwrap_or_default();
 
     for pl in peer_links {
         if pl.lifecycle_state == Usb4LifecycleState::Ready && pl.canary.canary_passed && !pl.evidence.expired {
@@ -1097,7 +1124,7 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
 
         for ula in &peer_id.all_ula_addresses {
             let prefix = format!("{ula}/128");
-            if is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
+            if is_protected_default_or_non_owned_route_in_pool(&prefix, &ula_prefix, &pool) {
                 continue;
             }
             let cmd_summary =
@@ -1155,9 +1182,9 @@ pub fn plan_and_withdraw_stale_owned_routes<R: CommandRunner>(
             });
         }
 
-        if let Ok(pair_v4) = compute_commutative_pairwise_ipv4(local_host_canon, &pl.peer_host) {
+        if let Ok(pair_v4) = compute_commutative_pairwise_ipv4_in(local_host_canon, &pl.peer_host, &pool) {
             let prefix = format!("{}/32", pair_v4.peer_ipv4_address);
-            if !is_protected_default_or_non_owned_route_in(&prefix, &ula_prefix) {
+            if !is_protected_default_or_non_owned_route_in_pool(&prefix, &ula_prefix, &pool) {
                 // Only withdraw if the local adapter actually holds the stale pairwise /30 IPv4 for this disconnected peer
                 let has_stale_v4 = target_if_idx > 0
                     && adapters
@@ -1643,9 +1670,11 @@ pub async fn run_usb4_lifecycle_evaluation(
     let raw_host = local_hostname();
     let (reg_opt, _) = load_peer_registry_checked(registry_path)?;
     let route_ula_prefix = registry_ula_prefix(reg_opt.as_ref());
+    let route_pool = registry_pairwise_pool(reg_opt.as_ref())?;
     let reg = reg_opt.unwrap_or(PeerRegistryFile {
         schema_version: Some(serde_json::Value::from(1)),
         ula_prefix: None,
+        ipam: None,
         deterministic_ula_subnet: None,
         pairwise_ipv4_pool: None,
         default_mtu_bytes: Some(62000),
@@ -1879,7 +1908,7 @@ pub async fn run_usb4_lifecycle_evaluation(
         });
     }
 
-    let runner = StdCommandRunner;
+    let runner = GuardedRunner::new(StdCommandRunner);
     let stale_route_withdrawals = if policy.withdraw_owned_stale_routes_on_expire_or_disconnect {
         plan_and_withdraw_stale_owned_routes(
             &runner,
@@ -1951,7 +1980,7 @@ pub async fn run_usb4_lifecycle_evaluation(
         && stale_route_withdrawals
             .iter()
             .filter(|w| !w.preserved)
-            .all(|w| !is_protected_default_or_non_owned_route_in(&w.route_prefix, &route_ula_prefix));
+            .all(|w| !is_protected_default_or_non_owned_route_in_pool(&w.route_prefix, &route_ula_prefix, &route_pool));
 
     if let Some(error) = svc_telemetry.collection_error {
         warnings.push(error);
@@ -2424,9 +2453,13 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         }
     }
 
-    /// A short ULA under the built-in prefix, which is the prefix a registry without `ulaPrefix` owns.
+    /// The registry ULA prefix these tests configure. It is deliberately not the built-in default, so a code path
+    /// that falls back to the default instead of reading the registry produces the wrong address and fails.
+    const TEST_ULA_PREFIX: &str = "fd00:db8:1";
+
+    /// A short ULA under the test registry prefix ([`TEST_ULA_PREFIX`]).
     fn default_ula(node: &str) -> String {
-        format!("{}::{node}", crate::identity::DEFAULT_ULA_PREFIX)
+        format!("{TEST_ULA_PREFIX}::{node}")
     }
 
     fn sample_known_peers() -> Vec<PeerRegistryEntry> {
@@ -2442,7 +2475,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 ssh_port: Some(22),
                 ssh_user: Some("david".to_string()),
                 win_rm_port: Some(5985),
-                lan_addresses: vec!["192.168.50.228".to_string()],
+                lan_addresses: vec!["192.0.2.228".to_string()],
                 default_shares: vec!["C$".to_string()],
             },
             PeerRegistryEntry {
@@ -3054,15 +3087,80 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
 
     #[test]
     fn test_protected_default_route_guard_never_withdraws_default_or_lan_routes() {
-        assert!(is_protected_default_or_non_owned_route("0.0.0.0/0"));
-        assert!(is_protected_default_or_non_owned_route("::/0"));
-        assert!(is_protected_default_or_non_owned_route("10.254.253.0/30"));
-        assert!(is_protected_default_or_non_owned_route("192.168.50.0/24"));
-        assert!(!is_protected_default_or_non_owned_route(&format!(
-            "{}/128",
-            default_ula("100:1")
-        )));
-        assert!(!is_protected_default_or_non_owned_route("172.31.241.249/32"));
+        let pool = PairwisePool::builtin();
+        let guarded = |route: &str| is_protected_default_or_non_owned_route_in_pool(route, TEST_ULA_PREFIX, &pool);
+        assert!(guarded("0.0.0.0/0"));
+        assert!(guarded("::/0"));
+        assert!(guarded("10.254.253.0/30"));
+        assert!(guarded("192.168.1.0/24"));
+        assert!(!guarded(&format!("{}/128", default_ula("100:1"))));
+        assert!(!guarded("172.31.241.249/32"));
+    }
+
+    // Protects the pairwise IPv4 ownership boundary: a route is PC-AI's only inside the registry's pool, whatever
+    // that pool is. The previous check matched the text prefix of the built-in pool, so a configured pool owned
+    // nothing and the built-in pool's text was owned forever. Detects both directions, plus a default route that a
+    // wide pool must never make ownable. Needs nothing; breadcrumb: is_protected_default_or_non_owned_route_in_pool.
+    #[test]
+    fn ipv4_route_ownership_follows_the_registry_pool() {
+        let configured = PairwisePool::parse("198.51.100.0/24").unwrap();
+        let builtin = PairwisePool::builtin();
+        let owned = |route: &str, pool: &PairwisePool| {
+            !is_protected_default_or_non_owned_route_in_pool(route, TEST_ULA_PREFIX, pool)
+        };
+        assert!(owned("198.51.100.5/32", &configured));
+        assert!(owned("198.51.100.4/30", &configured));
+        assert!(!owned("203.0.113.5/32", &configured), "outside the configured pool");
+        let builtin_host = format!(
+            "{}/32",
+            std::net::Ipv4Addr::from(u32::from(builtin.base_address()) + 0x1f9)
+        );
+        assert!(
+            !owned(&builtin_host, &configured),
+            "the built-in pool is not owned under another pool"
+        );
+        assert!(owned(&builtin_host, &builtin));
+        assert!(!owned("198.51.100.5/32", &builtin));
+        // A route wider than the pool is not contained by it.
+        assert!(!owned("198.51.100.0/23", &configured));
+        assert!(!owned("0.0.0.0/0", &configured));
+    }
+
+    // Protects G6/F5: ownership is parsed CIDR containment, never a string prefix. The old test matched
+    // `starts_with("172.31.24")` and `starts_with("172.31.25")`, so these two /24s (outside the built-in /20, which
+    // starts at the 240s) counted as PC-AI's and could be withdrawn. Detects a return to text matching. The /30 and
+    // /32 inside the pool are the positive controls: a test that owns nothing would pass the negatives vacuously.
+    // Needs nothing; breadcrumb: is_protected_default_or_non_owned_route_in_pool.
+    #[test]
+    fn route_ownership_is_cidr_containment_not_a_string_prefix() {
+        let builtin = PairwisePool::builtin();
+        let owned = |route: &str| !is_protected_default_or_non_owned_route_in_pool(route, TEST_ULA_PREFIX, &builtin);
+        let v4 = |a: u8, b: u8, c: u8, d: u8, len: u8| format!("{a}.{b}.{c}.{d}/{len}");
+        assert!(!owned(&v4(172, 31, 24, 0, 24)), "172.31.24/24 is outside 172.31.240/20");
+        assert!(!owned(&v4(172, 31, 25, 0, 24)), "172.31.25/24 is outside 172.31.240/20");
+        assert!(!owned(&v4(172, 31, 24, 9, 32)));
+        // Inside the pool is not enough: only a pairwise /30 or a /32 host route is PC-AI's. The pool itself, a wider
+        // route (a Docker subnet) that sits inside it, and a bare address are not.
+        assert!(!owned(&v4(172, 31, 240, 0, 20)), "the pool itself");
+        assert!(!owned(&v4(172, 31, 250, 0, 24)), "a /24 inside the pool");
+        assert!(!owned(&v4(172, 31, 250, 0, 29)), "a /29 inside the pool");
+        let bare = v4(172, 31, 241, 249, 32);
+        assert!(
+            !owned(bare.trim_end_matches("/32")),
+            "a bare address with no prefix length"
+        );
+        assert!(
+            owned(&v4(172, 31, 240, 0, 30)),
+            "positive control: the first /30 of the pool"
+        );
+        assert!(
+            owned(&v4(172, 31, 255, 252, 30)),
+            "positive control: the last /30 of the pool"
+        );
+        assert!(
+            owned(&v4(172, 31, 241, 249, 32)),
+            "positive control: a /32 inside the pool"
+        );
     }
 
     // Protects the Apply boundary: only /128 routes inside the registry's own three-hextet ULA prefix count as
@@ -3476,6 +3574,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         let reg_path = dir.path().join("peers.json");
         let reg_json = serde_json::json!({
             "schemaVersion": 1,
+            "ulaPrefix": TEST_ULA_PREFIX,
             "fleetPeers": known
         });
         std::fs::write(&reg_path, serde_json::to_string(&reg_json).unwrap()).unwrap();
@@ -3638,7 +3737,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         std::fs::write(
             &path,
             serde_json::to_vec(&serde_json::json!({
-                "schemaVersion": 1, "fleetPeers": sample_known_peers()
+                "schemaVersion": 1, "ulaPrefix": TEST_ULA_PREFIX, "fleetPeers": sample_known_peers()
             }))
             .unwrap(),
         )

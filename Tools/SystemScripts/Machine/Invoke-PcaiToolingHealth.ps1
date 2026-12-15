@@ -29,8 +29,9 @@ interactive shell. It checks:
   by SHA-256 after normalizing CRLF to LF and reported SAME or DIFF. A DIFF raises severity to
   warn. Nothing is copied.
 - Machine PATH (Windows, report only, skipped by -Quick): runs Tools/SystemScripts/Machine/Test-MachinePath.ps1
-  from the PC-AI checkout. Any Error finding (for example PATH-SHRINK, which makes sshd drop the user PATH)
-  raises severity to warn; warnings are counted only. Nothing is repaired: see docs/MACHINE_PATH_POLICY.md.
+  as committed at the PC-AI default-branch ref (exported with git archive to a temporary directory, so a dirty
+  or stale working tree does not matter). Any Error finding (for example PATH-SHRINK, which makes sshd drop the
+  user PATH) raises severity to warn; warnings are counted only. Nothing is repaired: see docs/MACHINE_PATH_POLICY.md.
 
 Writes status.json and posts a compact summary to agent-bus when the result changes.
 .PARAMETER Quick
@@ -950,35 +951,70 @@ function Get-PcaiAgentsDocDrift {
     }
 }
 
+# The machine PATH audit is these three files; Test-MachinePath.ps1 loads the other two from its own directory.
+$script:MachinePathAuditFiles = @(
+    'Tools/SystemScripts/Machine/Test-MachinePath.ps1'
+    'Tools/SystemScripts/Machine/MachinePath.psm1'
+    'Tools/SystemScripts/Machine/machine-path.policy.json'
+)
+
+function Export-PcaiMachinePathAudit {
+    <#
+    .SYNOPSIS
+    Writes the machine PATH audit files at a ref of the PC-AI checkout into a directory and returns the script path.
+    .DESCRIPTION
+    The audit runs from the fetched default-branch ref, not from the working tree: on 2026-12-15 the PC-AI checkout
+    this run finds was dirty or stashed and 9-31 commits behind on all four Windows hosts, so the working-tree copy
+    lacked the PATH-SHRINK check and would have reported a clean PATH. git archive reads the ref without touching the
+    checkout. Returns $null when the ref or a file is missing.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Ref, [Parameter(Mandatory)][string]$Destination)
+    $zip = Join-Path $Destination 'audit.zip'
+    $r = Invoke-PcaiToolingCommand -FilePath 'git' -TimeoutSeconds 20 -ArgumentList (@('-C', $RepoPath, 'archive', '--format=zip', '-o', $zip, $Ref, '--') + $script:MachinePathAuditFiles)
+    if ($r.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $zip -PathType Leaf)) { return $null }
+    Expand-Archive -LiteralPath $zip -DestinationPath $Destination -Force
+    $script = Join-Path $Destination $script:MachinePathAuditFiles[0]
+    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { return $null }
+    return $script
+}
+
 function Get-PcaiMachinePathAudit {
     <#
     .SYNOPSIS
-    Runs the machine PATH audit from a PC-AI checkout and returns its counts and Error findings. Read only.
+    Runs the machine PATH audit at the PC-AI default-branch ref and returns its counts and Error findings. Read only.
     .DESCRIPTION
     Test-MachinePath.ps1 (docs/MACHINE_PATH_POLICY.md) runs in a child pwsh because it exits with its status
     (0 clean, 1 warnings, 2 errors). Installers and Windows updates can put back a machine PATH that makes
     sshd drop the user PATH (PATH-SHRINK, Win32-OpenSSH#2474), so the scheduled run repeats the audit; it
-    never repairs. A missing checkout, a non-Windows host, a timeout or unreadable output is a skip with a
+    never repairs. The files come from Export-PcaiMachinePathAudit into a temporary directory that is removed
+    afterwards. A missing checkout or ref, a non-Windows host, a timeout or unreadable output is a skip with a
     reason, not a failure.
     #>
     [CmdletBinding()]
-    param([string]$RepoPath, [bool]$OnWindows = $IsWindows, [ValidateRange(5, 300)][int]$TimeoutSeconds = 60)
+    param([string]$RepoPath, [string]$Ref = 'refs/remotes/origin/main', [bool]$OnWindows = $IsWindows, [ValidateRange(5, 300)][int]$TimeoutSeconds = 60)
     $skip = {
         param([string]$Reason)
-        [pscustomobject]@{ Checked = $false; Reason = "skipped: $Reason"; ExitCode = $null; Error = 0; Warn = 0; Errors = @() }
+        [pscustomobject]@{ Checked = $false; Reason = "skipped: $Reason"; Ref = $Ref; ExitCode = $null; Error = 0; Warn = 0; Errors = @() }
     }
     if (-not $OnWindows) { return & $skip 'the machine PATH audit is Windows only' }
     if (-not $RepoPath) { return & $skip 'PC-AI checkout not found' }
-    $script = Join-Path $RepoPath 'Tools/SystemScripts/Machine/Test-MachinePath.ps1'
-    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { return & $skip 'Test-MachinePath.ps1 not found in the PC-AI checkout' }
-    $pwsh = (Get-Process -Id $PID).Path
-    $r = Invoke-PcaiToolingCommand -FilePath $pwsh -TimeoutSeconds $TimeoutSeconds -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $script, '-Format', 'Json', '-NoHash')
-    if ($r.TimedOut) { return & $skip "audit timed out after $TimeoutSeconds s" }
-    try { $audit = $r.Stdout | ConvertFrom-Json -ErrorAction Stop } catch { $audit = $null }
-    if (-not $audit -or -not $audit.PSObject.Properties['Counts']) { return & $skip "audit output unreadable (exit $($r.ExitCode))" }
-    $errors = @($audit.Findings | Where-Object Severity -eq 'Error' | ForEach-Object { [pscustomobject]@{ Code = $_.Code; Scope = $_.Scope; Subject = $_.Subject } })
-    return [pscustomobject]@{
-        Checked = $true; Reason = $null; ExitCode = $r.ExitCode; Error = [int]$audit.Counts.Error; Warn = [int]$audit.Counts.Warn; Errors = $errors
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('pcai-path-audit-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+    $null = New-Item -ItemType Directory -Path $work -Force
+    try {
+        $script = Export-PcaiMachinePathAudit -RepoPath $RepoPath -Ref $Ref -Destination $work
+        if (-not $script) { return & $skip "Test-MachinePath.ps1 not found at $Ref" }
+        $pwsh = (Get-Process -Id $PID).Path
+        $r = Invoke-PcaiToolingCommand -FilePath $pwsh -TimeoutSeconds $TimeoutSeconds -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $script, '-Format', 'Json', '-NoHash')
+        if ($r.TimedOut) { return & $skip "audit timed out after $TimeoutSeconds s" }
+        try { $audit = $r.Stdout | ConvertFrom-Json -ErrorAction Stop } catch { $audit = $null }
+        if (-not $audit -or -not $audit.PSObject.Properties['Counts']) { return & $skip "audit output unreadable (exit $($r.ExitCode))" }
+        $errors = @($audit.Findings | Where-Object Severity -eq 'Error' | ForEach-Object { [pscustomobject]@{ Code = $_.Code; Scope = $_.Scope; Subject = $_.Subject } })
+        return [pscustomobject]@{
+            Checked = $true; Reason = $null; Ref = $Ref; ExitCode = $r.ExitCode; Error = [int]$audit.Counts.Error; Warn = [int]$audit.Counts.Warn; Errors = $errors
+        }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -1038,6 +1074,9 @@ function Format-PcaiToolingSummary {    [CmdletBinding()]
     $mp = $Status.PSObject.Properties['machinePath']
     if ($mp -and $mp.Value -and $mp.Value.Error -gt 0) {
         $text += "; machine PATH audit errors [$(@($mp.Value.Errors | ForEach-Object Code | Sort-Object -Unique) -join ', ')] - see docs/MACHINE_PATH_POLICY.md"
+    } elseif ($mp -and $mp.Value -and -not $mp.Value.Checked -and $mp.Value.Reason -notin @('skipped: quick', 'skipped: the machine PATH audit is Windows only')) {
+        # A skip on a full Windows pass means the audit did not run; say so rather than look like a clean PATH.
+        $text += "; machine PATH audit $($mp.Value.Reason)"
     }
     if ($Status.quick) { $text += ' (quick: repositories not checked)' }
     return $text
@@ -1128,10 +1167,13 @@ function Invoke-PcaiToolingHealth {
     $homeLoose = Get-PcaiHomeLooseFile -HomePath $cfg.homeRoot -Allow @($cfg.homeLooseAllow) -GraceHours $cfg.homeLooseGraceHours -Threshold $cfg.homeLooseThreshold
     $agentsRepo = @($found | Where-Object Name -eq $cfg.agentsDocsRepo) | Select-Object -First 1
     $agentsDocs = Get-PcaiAgentsDocDrift -AgentsDir $cfg.agentsDocsDir -RepoPath $(if ($agentsRepo) { $agentsRepo.Path })
-    # Machine PATH audit (report only, about 3 s): runs from the PC-AI checkout fast-forwarded above, so a fixed audit
-    # ships with the repository. Skipped by -Quick to keep that pass under its budget.
-    $machinePath = if ($IsQuick) { [pscustomobject]@{ Checked = $false; Reason = 'skipped: quick'; ExitCode = $null; Error = 0; Warn = 0; Errors = @() } } else {
-        Get-PcaiMachinePathAudit -RepoPath $(if ($pcai) { $pcai.Path })
+    # Machine PATH audit (report only, about 3 s): runs the audit at the PC-AI default-branch ref this run fetched, so a
+    # dirty or stale working tree cannot hide a check that main already has. Skipped by -Quick to keep that pass short.
+    $machinePath = if ($IsQuick) { [pscustomobject]@{ Checked = $false; Reason = 'skipped: quick'; Ref = $null; ExitCode = $null; Error = 0; Warn = 0; Errors = @() } } else {
+        $auditRepo = if ($pcai) { $pcai.Path }
+        $auditState = if ($pcai) { @($repos | Where-Object Path -eq $pcai.Path) | Select-Object -First 1 }
+        $auditRef = if ($auditState -and $auditState.DefaultBranch) { "refs/remotes/origin/$($auditState.DefaultBranch)" } else { 'refs/remotes/origin/main' }
+        Get-PcaiMachinePathAudit -RepoPath $auditRepo -Ref $auditRef
     }
 
     $severity = 'ok'
@@ -1159,6 +1201,7 @@ function Invoke-PcaiToolingHealth {
         agentsDocsDiff = @($agentsDocs.Files | Where-Object State -eq 'DIFF' | ForEach-Object Name)
         # Error codes only: the warning count moves with every installed tool and must not repost the summary.
         machinePathErrors = @($machinePath.Errors | ForEach-Object Code | Sort-Object -Unique)
+        machinePathChecked = [bool]$machinePath.Checked
     }
     $status.fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($facts | ConvertTo-Json -Compress -Depth 4)))).ToLowerInvariant()
     $status.bus = 'not posted'

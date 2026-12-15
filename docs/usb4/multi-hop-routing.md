@@ -134,6 +134,61 @@ interface where it is enabled, and removing the address would not restore it, so
 apply refuses a DHCP-enabled interface. The USB4 interfaces observed on 2026-11-21
 had `Dhcp Disabled`.
 
+## Re-keying after an adapter moves
+
+A plan names each adapter by ifIndex, GUID and MAC. The /30 and the host routes do not depend on
+them: they derive from the two host names. When Windows re-enumerates an adapter (the ifIndex
+moved, or a hub-port change produced a new GUID, MAC and alias), `pcai-tb route-rekey` rewrites
+only this host's block instead of asking for a fresh observation of every host:
+
+```powershell
+pcai-tb register --compact > live.json      # dry run: adapters plus the peer each handshake verified
+pcai-tb route-rekey --previous recorded-plan.json --input live.json --compact
+```
+
+Without `--input` the command runs that dry-run discovery itself. It is keyed on the verified
+peer, never on a MAC:
+
+| Outcome | Meaning | Re-keyed |
+|---|---|---|
+| `unchanged` | The planned adapter still carries the planned peer | no change needed |
+| `rekeyed` | Exactly one live adapter carries the planned peer, under a new index, GUID, MAC or alias | yes |
+| `peer_changed` | The planned adapter is present but a different host answers behind it | no, the peer is named |
+| `peer_unverified` | The planned identity is present at a new index and no handshake verified a peer | no |
+| `ambiguous` | Several adapters carry the planned peer and none is the planned one | no |
+| `adapter_gone` | Neither the planned identity nor the planned peer is live | no |
+| `address_missing` | One live adapter carries the planned peer, but the recorded plan relied on the derived /30 being on the old adapter and the new one does not hold it as a /30 | no, the address is named |
+
+A live adapter's GUID and MAC come from the `--input` file and are spliced into the guard and
+rollback commands, so a malformed value (not a GUID, not a unicast MAC, empty or zero) is an error
+that names the ifIndex and prints no plan. When adapters exchange or chain identities, every
+identity and ifIndex is rewritten in one pass, and a forwarding action's target follows its ifIndex.
+The journal id is found through the canonical host name, so a plan recorded under a registry alias
+still gets a fresh id. The new id also hashes a re-key tag, the recorded plan's time and every move,
+so an ifIndex-only move on a host that sits on every edge, re-keyed at the recorded instant, still
+gets an id of its own; a re-keyed plan whose id would equal the recorded one is an error.
+
+Three inputs are refused with an error and no report, because each would re-key from state that
+was never observed for this host:
+
+- a register report whose `ComputerName` is not this host (canonical names, so a registry alias
+  of the host is accepted). Two hosts facing the same peer both verify it, so another host's report
+  would move this host's block onto that host's adapter. Without `--input`, the same check catches
+  `--computer` naming a host other than the one discovery ran on;
+- a plan that was itself re-keyed for another host. It keeps both endpoints of its edges but only
+  its own host's block, so the peer's address guard and actions are not in it;
+- a plan that names this host on an edge but carries no host block for it.
+
+The report carries a plan only when every local endpoint is `unchanged` or `rekeyed` and at least
+one moved; otherwise the exit code is 3. The plan holds this host's block, the edges and paths it
+takes part in, and a `rekey` record of each move. It is valid for 120 seconds from the run, so its
+guard still checks the live MAC and GUID before any change, and the other hosts' blocks are not
+re-issued (their adapters were not observed again). Peer names compare by canonical name through
+the fleet inventory's aliases (for example `minisforum` and `minisforum-ms01`); a registry name the
+inventory lacks is compared exactly and reported in `warnings`. The differential tests rebuild the
+recorded hub chain with the moved adapter and require the re-keyed block to equal a fresh plan's.
+[Tests](../../Native/pcai_core/pcai_tb_cli/src/rekey.rs),
+[CLI controls](../../Native/pcai_core/pcai_tb_cli/tests/registry_cli.rs).
 ## Limits
 
 - IPv4 only. IPv6 ULA host routes over link-local next hops are not planned.

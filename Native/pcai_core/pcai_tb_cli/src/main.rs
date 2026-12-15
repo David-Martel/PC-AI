@@ -35,6 +35,7 @@ SUBCOMMANDS:
   topology-plan   Project fresh bilateral USB4 observations into separate segments; never changes networking
   stream-preflight Observe local Linux USB4STREAM surfaces without opening a stream device
   route-plan      Plan /30 addressing, host routes and transit forwarding across USB4 hops and hubs; emits commands, never applies
+  route-rekey     Re-key this host's block of a recorded route plan after an adapter moved, keyed on the verified peer; read-only (--previous plan.json [--input register-report.json])
   switch          Inspect SFP+ switch custody, USB4 router trees, shared 10.* routes (--apply provisions routes)
   verify-custody  Enforce SFP+ switch, USB4 veth symmetry, and metric hierarchy invariants (exits non-zero on violation)
   observe         Capture non-payload switch/bridge/FDB/VLAN telemetry (--apply writes latest.json)
@@ -280,6 +281,78 @@ fn read_topology_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) ->
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// `route-rekey`: re-key this host's block of a recorded route plan after an adapter moved.
+/// Read-only: it prints a `pcai.usb4-route-rekey/v1` report, with the re-keyed plan when every
+/// local endpoint resolves. Exit code 3 when an endpoint cannot be re-keyed.
+async fn run_route_rekey(parsed: &ParsedCliArgs) -> Result<()> {
+    use pcai_tb::rekey::{ensure_report_host, live_adapters_from_report, rekey_plan, PeerNames};
+    if parsed.apply || parsed.policy.is_some() || parsed.peer.is_some() || parsed.adapter.is_some() {
+        anyhow::bail!(
+            "route-rekey is read-only; only --previous, --input, --computer, --registry and --compact are accepted"
+        );
+    }
+    let previous_path = parsed.previous.as_deref().ok_or_else(|| {
+        anyhow::anyhow!("route-rekey requires --previous (the recorded pcai.usb4-route-plan/v1 file)")
+    })?;
+    let previous: pcai_tb::route_plan::RoutePlan = read_topology_json(previous_path)?;
+    // Live state: a saved `register` report, or a fresh dry-run discovery on this host.
+    let report: pcai_tb::configure::ThunderboltRegistrationReport = match parsed.input.as_deref() {
+        Some(path) => read_topology_json(path)?,
+        None => {
+            register_local_thunderbolt_fabric_scoped(
+                false,
+                parsed.mtu_bytes,
+                parsed.metric,
+                false,
+                None,
+                None,
+                &[],
+                parsed.registry.as_deref(),
+            )
+            .await?
+        }
+    };
+    let mut names = match pcai_tb::inventory::resolve_inventory_path_from_process(None)
+        .ok()
+        .and_then(|path| pcai_tb::inventory::load_inventory(&path).ok())
+    {
+        Some(inventory) => PeerNames::from_inventory(&inventory),
+        None => PeerNames::new(),
+    };
+    for name in pcai_tb::identity::known_fleet_peer_names(parsed.registry.as_deref(), "")? {
+        if !names.is_known(&name) {
+            names.insert(&name, &[]);
+        }
+    }
+    let host = parsed
+        .computer
+        .clone()
+        .unwrap_or_else(pcai_tb::identity::local_hostname);
+    // The live adapters must be this host's: a saved report from another host that faces the
+    // same peer, or `--computer` naming a host other than the one discovery just ran on, would
+    // re-key this host's block onto another machine's adapter.
+    ensure_report_host(&report.computer_name, &host, &names)?;
+    let now = chrono::Utc::now();
+    let result = rekey_plan(
+        &previous,
+        &host,
+        &live_adapters_from_report(&report),
+        &names,
+        now,
+        now + chrono::Duration::seconds(120),
+    )?;
+    emit_json(&result, parsed.compact)?;
+    let resolved = result.plan.is_some()
+        || result
+            .endpoints
+            .iter()
+            .all(|e| matches!(e.outcome, pcai_tb::rekey::EndpointOutcome::Unchanged));
+    if !resolved || result.endpoints.is_empty() {
+        std::process::exit(3);
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -403,8 +476,13 @@ async fn main() -> Result<()> {
         emit_json(&plan, parsed.compact)?;
         return Ok(());
     }
+    if parsed.subcommand == "route-rekey" {
+        return run_route_rekey(&parsed).await;
+    }
     if parsed.input.is_some() || parsed.previous.is_some() || parsed.policy.is_some() {
-        anyhow::bail!("--input, --previous and --policy are only supported by topology-plan and route-plan");
+        anyhow::bail!(
+            "--input, --previous and --policy are only supported by topology-plan, route-plan and route-rekey"
+        );
     }
 
     match parsed.subcommand.as_str() {

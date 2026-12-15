@@ -1,0 +1,110 @@
+{
+  "ComputerName": "dtm-p1gen9",
+  "OsFamily": "windows",
+  "Architecture": "x86_64",
+  "ApplyMode": false,
+  "OverallSuccess": true,
+  "FailedActionCount": 0,
+  "RolledBack": false,
+  "RollbackActions": [],
+  "LocalIdentity": {
+    "ComputerName": "dtm-p1gen9",
+    "InputName": "DTM-P1GEN9",
+    "OsFamily": "windows",
+    "IsKnownFleetPeer": true,
+    "NodeTokenHextets": "c546:83ee:7cdf",
+    "DeterministicLinkLocal": "fe80::db8:c546:83ee:7cdf",
+    "DeterministicUla": "2001:db8:7032:d700::c546:83ee:7cdf",
+    "ShortLinkLocal": "fe80::db8:9",
+    "ShortUla": "2001:db8:7032::9",
+    "PrimaryLinkLocal": "fe80::db8:9",
+    "PrimaryUla": "2001:db8:7032::9",
+    "AllLinkLocalAddresses": [
+      "fe80::db8:9",
+      "fe80::db8:c546:83ee:7cdf"
+    ],
+    "AllUlaAddresses": [
+      "2001:db8:7032::9",
+      "2001:db8:7032:d700::c546:83ee:7cdf"
+    ],
+    "TbHostAlias": "dtm-p1gen9-tb",
+    "SshPort": 22,
+    "SshUser": "admin",
+    "WinRmPort": 5985,
+    "LanAddresses": [
+      "192.0.2.10"
+    ],
+    "DefaultShares": [
+      "C$"
+    ],
+    "PeerComputerName": "dtm-super-nuc",
+    "PairwiseIpv4": {
+      "PairKey": "dtm-p1gen9<->dtm-super-nuc",
+      "SubnetPrefix": "198.51.100.20/30",
+      "PrefixLength": 30,
+      "LocalIpv4Address": "198.51.100.21",
+      "PeerIpv4Address": "198.51.100.22"
+    },
+    "RegistryPath": "registry.json"
+  },
+  "Adapters": [
+    {
+      "InterfaceIndex": 41,
+      "InterfaceAlias": "Ethernet 22",
+      "InterfaceDescription": "USB4(TM) P2P Network Adapter #6",
+      "AdapterGuid": "{A0000000-0000-4000-8000-000000000999}",
+      "MacAddress": "02-00-00-09-00-99",
+      "OperationalStatus": "Up",
+      "SpeedKnown": true,
+      "TransmitLinkSpeedBps": 20000000000,
+      "ReceiveLinkSpeedBps": 20000000000,
+      "LinkSpeedGbps": 20.0,
+      "Ipv4MtuBytes": 62000,
+      "Ipv6MtuBytes": 62000,
+      "MetricKnown": true,
+      "Ipv4Metric": 3,
+      "Ipv6Metric": 3,
+      "XdomainPeerDeviceName": null,
+      "XdomainPeerUniqueId": null,
+      "ExternalOwner": null,
+      "Addresses": [],
+      "Neighbors": []
+    }
+  ],
+  "DiscoveredPeers": [
+    {
+      "LocalComputer": "dtm-p1gen9",
+      "PeerName": "dtm-super-nuc",
+      "IsKnownFleetPeer": true,
+      "InterfaceIndex": 41,
+      "InterfaceAlias": "Ethernet 22",
+      "InterfaceDescription": "USB4(TM) P2P Network Adapter #6",
+      "LinkSpeedGbps": 20.0,
+      "CandidateAddress": "fe80::1%41",
+      "AddressFamily": "IPv6",
+      "ScopeType": "IPv6LinkLocal",
+      "DiscoverySource": "NeighborTable",
+      "NeighborState": "Reachable",
+      "LinkLayerAddress": "02-00-00-0B-00-19",
+      "SshOpen": true,
+      "SshBanner": "SSH-2.0-OpenSSH_for_Windows_10.4 Win32-OpenSSH-GitHub",
+      "WinRmOpen": true,
+      "NtlmComputerName": "DTM-SUPER-NUC",
+      "NtlmDnsName": "dtm-super-nuc",
+      "VerifiedHandshake": true,
+      "HandshakeMethod": "NTLM-TargetInfo-AVPair",
+      "ProbeLatencyUs": 58907,
+      "PreferredTransportAddress": "fe80::1%41",
+      "ExpectedPeerUla": "2001:db8:7032::50",
+      "ExpectedPeerLinkLocal": "fe80::db8:50",
+      "PairwiseIpv4": {
+        "PairKey": "dtm-p1gen9<->dtm-super-nuc",
+        "SubnetPrefix": "198.51.100.20/30",
+        "PrefixLength": 30,
+        "LocalIpv4Address": "198.51.100.21",
+        "PeerIpv4Address": "198.51.100.22"
+      }
+    }
+  ],
+  "Actions": []
+}

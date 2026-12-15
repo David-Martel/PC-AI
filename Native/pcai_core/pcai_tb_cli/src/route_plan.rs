@@ -74,6 +74,9 @@ pub struct RoutePlan {
     pub hosts: Vec<HostRoutePlan>,
     pub blocked: Vec<String>,
     pub warnings: Vec<String>,
+    /// Present only on a plan derived by [`crate::rekey::rekey_plan`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rekey: Option<crate::rekey::RekeyProvenance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -304,7 +307,7 @@ fn retire_key(key: &str) -> String {
 }
 
 /// Bounds a pasted apply command by the original planner's UTC observation window.
-fn apply_clock_guard(evaluated_at_utc: DateTime<Utc>, expires_at_utc: DateTime<Utc>) -> String {
+pub(crate) fn apply_clock_guard(evaluated_at_utc: DateTime<Utc>, expires_at_utc: DateTime<Utc>) -> String {
     let start = evaluated_at_utc.to_rfc3339();
     let expiry = expires_at_utc.to_rfc3339();
     format!(
@@ -467,6 +470,7 @@ pub fn build_route_plan(
         .min()
         .unwrap_or(evaluated_at_utc);
     let mut plan = RoutePlan {
+        rekey: None,
         schema: ROUTE_PLAN_SCHEMA.into(),
         evaluated_at_utc,
         expires_at_utc: oldest + chrono::Duration::seconds(i64::from(observation.ttl_seconds)),

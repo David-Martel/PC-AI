@@ -1793,7 +1793,7 @@ Describe 'PC-AI.Reliability' {
         It 'raises when process enumeration fails instead of reporting no orphans' {
             if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because 'no CIM'; return }
             # A real CIM failure is a NON-terminating error, which -ErrorAction SilentlyContinue used to swallow.
-            Mock -ModuleName PC-AI.Reliability Get-CimInstance { Write-Error -Message 'WMI repository is broken' -ErrorId 'HRESULT 0x80041010' -Category InvalidOperation }
+            Mock -ModuleName PC-AI.Reliability Get-CimInstance { Write-Error -Message 'WMI repository is broken' -ErrorId 'HRESULT 0x80041010' -Category InvalidOperation -ErrorAction Continue }
             { InModuleScope PC-AI.Reliability { Get-FleetProcessData } } | Should -Throw '*WMI*'
         }
 
@@ -1805,9 +1805,9 @@ Describe 'PC-AI.Reliability' {
 
         It 'raises when the connection query fails, and still counts a port with no connections as zero' {
             if (-not (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because 'no NetTCPIP'; return }
-            Mock -ModuleName PC-AI.Reliability Get-NetTCPConnection { Write-Error -Message 'CIM query failed' -ErrorId 'HRESULT 0x80041003,Get-NetTCPConnection' -Category InvalidOperation }
+            Mock -ModuleName PC-AI.Reliability Get-NetTCPConnection { Write-Error -Message 'CIM query failed' -ErrorId 'HRESULT 0x80041003,Get-NetTCPConnection' -Category InvalidOperation -ErrorAction Continue }
             { InModuleScope PC-AI.Reliability { Get-FleetTcpListenerConnectionCount -Port 5300 } } | Should -Throw '*CIM query failed*'
-            Mock -ModuleName PC-AI.Reliability Get-NetTCPConnection { Write-Error -Message 'No matching MSFT_NetTCPConnection objects found' -ErrorId 'CmdletizationQuery_NotFound_LocalPort,Get-NetTCPConnection' -Category ObjectNotFound }
+            Mock -ModuleName PC-AI.Reliability Get-NetTCPConnection { Write-Error -Message 'No matching MSFT_NetTCPConnection objects found' -ErrorId 'CmdletizationQuery_NotFound_LocalPort,Get-NetTCPConnection' -Category ObjectNotFound -ErrorAction Continue }
             InModuleScope PC-AI.Reliability { Get-FleetTcpListenerConnectionCount -Port 5300 } | Should -Be 0
         }
     }

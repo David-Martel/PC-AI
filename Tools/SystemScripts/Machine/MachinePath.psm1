@@ -51,12 +51,12 @@ function Get-MachinePathContext {
     if (-not $CargoHome) {
         $CargoHome = [Environment]::GetEnvironmentVariable('CARGO_HOME', 'User')
         if (-not $CargoHome) { $CargoHome = [Environment]::GetEnvironmentVariable('CARGO_HOME', 'Machine') }
-        if (-not $CargoHome) { $CargoHome = Join-Path $UserHome '.cargo' }
+        if (-not $CargoHome) { $CargoHome = [IO.Path]::Combine($UserHome, '.cargo') }
     }
     [pscustomobject]@{
         UserHome     = $UserHome
         CargoHome    = $CargoHome.TrimEnd('\')
-        LocalAppData = Join-Path $UserHome 'AppData\Local'
+        LocalAppData = [IO.Path]::Combine($UserHome, 'AppData\Local')
         SystemRoot   = $env:SystemRoot
     }
 }
@@ -91,7 +91,7 @@ function Read-MachinePathPolicy {
         HostOverrideReason  = $(if ($override -and $override.PSObject.Properties['reason']) { [string]$override.reason } else { '' })
         RequiredUserEntries = & $expandList $raw.requiredUserEntries
         # When CARGO_HOME is the default ~/.cargo, its bin directory is the canonical one and must not be forbidden.
-        ForbiddenEntries    = @(& $expandList $raw.forbiddenEntries | Where-Object { $_.TrimEnd('\') -ine (Join-Path $Context.CargoHome 'bin') })
+        ForbiddenEntries    = @(& $expandList $raw.forbiddenEntries | Where-Object { $_.TrimEnd('\') -ine [IO.Path]::Combine($Context.CargoHome, 'bin') })
         ForbiddenReasons    = $reasons
         ForbiddenPatterns   = @($(if ($raw.PSObject.Properties['forbiddenPatterns']) { $raw.forbiddenPatterns }))
         ForbiddenPatternReason = $(if ($raw.PSObject.Properties['forbiddenPatternReason']) { [string]$raw.forbiddenPatternReason } else { 'Matches a forbidden pattern.' })
@@ -151,7 +151,7 @@ function Resolve-MachinePathEntry {
     $e = $Entry.Trim().Trim('"')
     $e = [regex]::Replace($e, '%(USERPROFILE|HOME)%', { $Context.UserHome }, 'IgnoreCase')
     $e = [regex]::Replace($e, '%LOCALAPPDATA%', { $Context.LocalAppData }, 'IgnoreCase')
-    $e = [regex]::Replace($e, '%APPDATA%', { Join-Path $Context.UserHome 'AppData\Roaming' }, 'IgnoreCase')
+    $e = [regex]::Replace($e, '%APPDATA%', { [IO.Path]::Combine($Context.UserHome, 'AppData\Roaming') }, 'IgnoreCase')
     $e = [Environment]::ExpandEnvironmentVariables($e)
     $e = $e.Replace('/', '\')
     if ($e.Length -gt 3) { $e = $e.TrimEnd('\') }
@@ -430,7 +430,7 @@ function Test-MachinePathWrappers {
             if ($rels.Count -gt 0) {
                 $breaks = @()
                 if ($AgentHome) {
-                    $breaks = @($rels | Where-Object { (Test-Path -LiteralPath (Join-Path $Context.UserHome $_)) -and -not (Test-Path -LiteralPath (Join-Path $AgentHome $_)) })
+                    $breaks = @($rels | Where-Object { (Test-Path -LiteralPath ([IO.Path]::Combine($Context.UserHome, $_))) -and -not (Test-Path -LiteralPath ([IO.Path]::Combine($AgentHome, $_))) })
                 }
                 if ($breaks.Count -gt 0) {
                     $findings.Add((New-MachinePathFinding Warn 'PATH-WRAPPER-ENVREL' '' $item.FullName ("Resolves under USERPROFILE or HOME, which an agent home redirects; these exist only in the real profile: " + ($breaks -join ', '))))

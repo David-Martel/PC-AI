@@ -336,6 +336,22 @@ function Invoke-OllamaNativeChat {
     }
 }
 
+function Get-PcaiNativeDashboardSnapshot {
+    <# .SYNOPSIS
+        Reads the available native dashboard through one mockable boundary.
+    .NOTES
+        Tests/Unit/EnrichedSystemPromptMetrics.Tests.ps1 replaces this boundary to drive
+        Get-EnrichedSystemPrompt with literal dashboard JSON, without loading PcaiNative.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    if ([PcaiNative.PcaiCore]::IsAvailable) {
+        return [PcaiNative.PcaiCore]::GetDashboardSnapshotJson()
+    }
+}
+
 function Get-EnrichedSystemPrompt {
     <#
     .SYNOPSIS
@@ -382,8 +398,8 @@ function Get-EnrichedSystemPrompt {
     # Inject Telemetry using high-performance Native Dashboard call
     $telemetryBlock = ""
     try {
-        if ([PcaiNative.PcaiCore]::IsAvailable) {
-            $snapshot = [PcaiNative.PcaiCore]::GetDashboardSnapshotJson()
+        $snapshot = Get-PcaiNativeDashboardSnapshot
+        if ($snapshot) {
             if ($snapshot) {
                 $summaryLines = $null
                 try {

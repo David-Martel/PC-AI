@@ -61,7 +61,9 @@ function Measure-ClippyFindings {
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'cargo is not on PATH' }
     Push-Location (Join-Path $Root 'Native/pcai_core')
     try {
-        $out = & cargo clippy --workspace --all-targets --no-deps --message-format=json `
+        # --color never: the stderr lines read below are matched as text, and a caller's CARGO_TERM_COLOR=always (set
+        # workflow-wide in ci.yml) wraps them in ANSI escapes that no `^\s*error` pattern matches.
+        $out = & cargo clippy --color never --workspace --all-targets --no-deps --message-format=json `
             -- --cap-lints warn -A clippy::type_complexity 2>&1
         $exit = $LASTEXITCODE
     } finally { Pop-Location }
@@ -120,7 +122,10 @@ function Measure-RustTests {
     $savedNextest = $env:CARGO_USE_NEXTEST
     try {
         $env:CARGO_USE_NEXTEST = '0'
-        $out = & cargo test --workspace --no-fail-fast --message-format=json --no-default-features --features server,ffi 2>&1
+        # --color never: the `Running`/`Doc-tests` headers below are matched as text. ci.yml sets CARGO_TERM_COLOR=always
+        # for the whole workflow, which wrapped every header in ANSI escapes, so none matched and every measurement
+        # failed with "0 target header(s)".
+        $out = & cargo test --color never --workspace --no-fail-fast --message-format=json --no-default-features --features server,ffi 2>&1
         $exit = $LASTEXITCODE
     } finally {
         Pop-Location

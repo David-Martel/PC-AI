@@ -7,8 +7,8 @@
 #
 # These tests never load a real native library: Add-Type, the managed load boundary, is mocked, and the paths the
 # producer publishes before that boundary are the observable behaviour. This file is separate from
-# PcaiNativeInitializationContracts.Tests.ps1 because that fixture needs an isolated child process and a
-# PCAI_NATIVE_BUNDLE_ROOT contract the producer does not implement.
+# PcaiNativeInitializationContracts.Tests.ps1 because that fixture defines inert PcaiNative types and so must run in an
+# isolated child process.
 
 # Evaluated at discovery so -Skip can use it: another file in the same session may have loaded the real wrapper.
 $script:AssemblyAlreadyLoaded = [bool]([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'PcaiNative' })

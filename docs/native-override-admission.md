@@ -39,7 +39,15 @@ the production initializer with a discovery tripwire; they do not establish ABI,
 required-export completeness, throughput, or physical USB4 readiness.
 
 Native libraries already loaded by a process cannot be safely replaced through
-this initializer. Use a fresh process to qualify a new artifact. Current managed
+this initializer. Use a fresh process to qualify a new artifact. The initializer
+enforces this: when the resolver reports a bound core other than the selected
+one, it refuses the selection with a warning that names both files. That holds
+also when a different core is selected after a successful initialization, through
+`Test-PcaiNativeAvailable` or `Get-PcaiNativeStatus`. Every refused
+attempt restores `PCAI_CORE_LIB_PATH` and PATH and clears the version and digest,
+so it cannot pin the next call to the refused core. The digest is published only
+for an admitted core. The [initialization contracts](../Tests/Unit/PcaiNativeInitializationContracts.Tests.ps1)
+cover these refusals and idempotent reinitialization in a host-isolated child process. Current managed
 integration tests also require separate review of process-wide environment
 mutation and parallel execution; these focused subprocess controls do not certify
 the entire test suite.

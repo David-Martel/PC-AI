@@ -12,13 +12,15 @@ and with nobody logged on (hosts reached only over SSH have no interactive sessi
 session 0 with no console window. S4U needs "Log on as a batch job"; without it the installer
 falls back to an interactive-token task that runs only while the user is logged on.
   \PC-AI\LinkHealth      logon (+45 s), USB4 arrival/removal, network connect/disconnect,
-                         resume, and every 30 minutes. Runs Invoke-PcaiLinkHealth.ps1 (Observe).
+                         resume, and every 30 minutes. Runs Invoke-PcaiLinkHealth.ps1 (Observe)
+                         with -ExitZeroOnWarning.
   \PC-AI\ToolingHealth   logon (+2 min), network connect, and every 4 hours, when
                          Invoke-PcaiToolingHealth.ps1 is installed next to this script's checks.
+                         Passes -ExitZeroOnWarning so warn findings do not read as 0x2 failures.
 Windows, -System (elevated; the owner's opt-in step):
   \PC-AI\LinkHealthSystem  boot (+1 min) plus the same events, as SYSTEM, running the check in
-                           Apply mode from an admin-owned copy. It still changes nothing unless
-                           the admin-owned auto-apply policy enables it.
+                           Apply mode with -ExitZeroOnWarning from an admin-owned copy. It still
+                           changes nothing unless the admin-owned auto-apply policy enables it.
 Linux, per user (systemd --user; needs linger for boot-time runs):
   pcai-link-health.timer + .service, pcai-link-health-monitor.service (ip monitor), and
   pcai-tooling-health.timer + .service.
@@ -386,7 +388,7 @@ function Get-PcaiTaskSpec {
     }
     if ('ToolingHealth' -in $Components) {
         $specs.Add([pscustomobject]@{ Name = 'ToolingHealth'; Xml = New-PcaiTaskXml -Principal User -UserId $UserId -LogonType $LogonType -Command $Pwsh `
-                    -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiToolingHealth.ps1')`" -Trigger Event" `
+                    -Arguments "$common `"$(Join-Path $BinDir 'Invoke-PcaiToolingHealth.ps1')`" -Trigger Event -ExitZeroOnWarning" `
                     -Description 'PC-AI profile and tooling health: profile chain, tool shims, fast-forward of clean default-branch checkouts, stale worktree and PR report.' `
                     -LogonDelay 'PT2M' -EventQuery $script:PcaiToolingEventQuery -EventDelay 'PT1M' -RepeatInterval 'PT4H' -ExecutionTimeLimit 'PT15M' -Priority 6 })
     }

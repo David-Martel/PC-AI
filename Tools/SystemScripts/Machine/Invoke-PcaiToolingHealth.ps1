@@ -29,6 +29,12 @@ evaluates (trailing-edge debounce, as LinkHealth does). Default 60, at most 300;
 Report what would be fast-forwarded without merging.
 .PARAMETER DryRun
 Collect and print cached repository state without fetching, merging, writing status, or posting.
+.PARAMETER ExitZeroOnWarning
+Exit 0 when the severity is warn. The default exit code 2 ("the check ran and found something to
+report") suits a command line, but Task Scheduler and fleet sweeps show 0x2 as a failed run on
+every run while a repository, shim or profile warning persists, even though the real signal is
+already in status.json and on agent-bus. The Windows scheduled-task registration passes this
+switch. Severity fail and unhandled errors still exit 1.
 .EXAMPLE
 pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -Quick -DryRun
 #>
@@ -43,6 +49,7 @@ param(
     [switch]$NoBus,
     [switch]$ForceNotify,
     [switch]$DryRun,
+    [switch]$ExitZeroOnWarning,
     [switch]$PassThru,
     [Alias('h')][switch]$Help,
     # PowerShell cannot alias `--help`; it arrives here and is honored below (AGENTS.md: -h, --help).
@@ -778,6 +785,23 @@ function Invoke-PcaiFastForward {
         })
     return [pscustomobject]@{ Action = 'FastForwardMisapplied'; Note = "this run's merge moved a ref other than $($State.Branch) and did not reset it automatically: $($notes -join ' | ')" }
 }
+function Get-PcaiToolingHealthExitCode {
+    <#
+    .SYNOPSIS
+    Process exit code for a finished run: 0 ok, 2 warn (0 with -ExitZeroOnWarning), 1 fail/other.
+    #>
+    [CmdletBinding()]
+    param([string]$Severity, [switch]$ExitZeroOnWarning)
+    switch ($Severity) {
+        'ok' { return 0 }
+        'warn' {
+            if ($ExitZeroOnWarning) { return 0 }
+            return 2
+        }
+        default { return 1 }
+    }
+}
+
 function Format-PcaiToolingSummary {    [CmdletBinding()]
     param([Parameter(Mandatory)]$Status)
     $p = $Status.profile
@@ -946,5 +970,5 @@ if ($MyInvocation.InvocationName -ne '.') {
     @($result | Where-Object { $_ -is [string] }) | ForEach-Object { Write-Host $_ }
     if ($PassThru -and $statusObject) { $statusObject }
     if (-not $statusObject) { exit 0 }
-    exit $(switch ($statusObject.severity) { 'ok' { 0 } 'warn' { 2 } default { 1 } })
+    exit (Get-PcaiToolingHealthExitCode -Severity $statusObject.severity -ExitZeroOnWarning:$ExitZeroOnWarning)
 }

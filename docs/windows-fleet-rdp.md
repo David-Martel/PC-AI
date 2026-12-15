@@ -5,8 +5,8 @@ passwordless Microsoft account (MSA). A normal Remote Desktop connection to that
 passes NLA and then fails at the remote logon screen with Winlogon result 1326. Restricted
 Admin mode avoids the failure where the host still holds a cached MSA verifier. The
 break-glass path differs by host: dtm-super-nuc keeps its local `fleet-rdp` account, and
-dtm-work is retiring its `fleet-rdp` account in favour of `david` plus the Google Credential
-Provider for Windows (GCPW) account; see [Account policy](#account-policy).
+dtm-work is retiring its `fleet-rdp` account in favour of `david` plus Google Credential
+Provider for Windows (GCPW) sign-in; see [Account policy](#account-policy).
 
 The [MachineCredentials module](../Tools/SystemScripts/Machine/MachineCredentials.psm1)
 diagnoses those paths over SSH: host readiness, the cached MSA verifier, Restricted Admin
@@ -120,8 +120,8 @@ this document does not recommend changing them:
   `fleet-rdp` account on dtm-super-nuc stays; no others are added.
 
 On 2026-12-15 the owner set a further rule for dtm-work: one account, `david`, as on the
-other dtm-* hosts. That retires dtm-work's `fleet-rdp` account. A read-only audit of its
-profile that day found nothing that exists only there:
+other dtm-* hosts. dtm-work's `fleet-rdp` account is therefore being retired. A read-only
+audit of its profile that day found nothing that exists only there:
 
 - Its Dropbox (dtmventures team) and OneDrive (the same personal account as `david`'s
   OneDrive) sync roots held about 1.23 million files, all but 25 of them online-only.
@@ -130,16 +130,17 @@ profile that day found nothing that exists only there:
 - Its Edge bookmarks all appear in `david`'s Edge profile.
 - It held no `.ssh` folder, repositories or scripts.
 
-The removal unregisters both sync roots before the profile is deleted, so no delete
-reaches either cloud.
+The planned removal unregisters both sync roots before the profile is deleted, so that
+no delete can reach either cloud.
 
-Break-glass Remote Desktop into dtm-work is now:
+Without `fleet-rdp`, break-glass Remote Desktop into dtm-work is:
 
 1. `david` with `mstsc /restrictedAdmin`, while dtm-work keeps its cached MSA verifier
    (see [Fleet status](#fleet-status-2026-12-10)).
-2. The GCPW-associated local account, which the owner keeps for Remote Desktop sign-in
-   (owner decision, 2026-12-15). This document has not verified that path, and the
-   tooling here does not check it.
+2. `david` signing in through GCPW, which the owner keeps installed for Remote Desktop
+   sign-in (owner decision, 2026-12-15). On that date no Google identity was yet
+   associated with a Windows account (`HKLM\SOFTWARE\Google\GCPW\Users` was absent), so
+   this path is unverified, and the tooling here does not check it.
 
 `Test-MachineRdpReadiness` needs no change. A host with no `fleet-rdp` account gets a
 `FleetRdpAccount` pass ("No local fleet-rdp account; the MSA path applies"); see
@@ -163,7 +164,7 @@ per host and never in a loop.
 
 | Host | Cached verifier | Remote console path |
 |---|---|---|
-| dtm-work | present | MSA with `/restrictedAdmin`, or the GCPW account (fleet-rdp retired 2026-12-15) |
+| dtm-work | present | MSA with `/restrictedAdmin`, or GCPW sign-in (fleet-rdp being retired, 2026-12-15) |
 | dtm-super-nuc | present | MSA with `/restrictedAdmin`, or the existing fleet-rdp account |
 | dtm-carbon | present | MSA with `/restrictedAdmin` |
 | dtm-p1gen9 | absent | Parsec, or AMT KVM where the hardware has AMT |
@@ -218,7 +219,7 @@ RCM 1149 logs.
 
 | Evidence | Classification | Meaning and action |
 |---|---|---|
-| RCM 1149, then Winlogon 2 result 1326 (LiveId 6116 0x80043573 "This is a password-less account." when logged) | `OnlineRejectedPasswordless` | NLA passed and the online check refused the passwordless MSA. Connect with `/restrictedAdmin`, or use the host's break-glass account (fleet-rdp on dtm-super-nuc, GCPW on dtm-work). |
+| RCM 1149, then Winlogon 2 result 1326 (LiveId 6116 0x80043573 "This is a password-less account." when logged) | `OnlineRejectedPasswordless` | NLA passed and the online check refused the passwordless MSA. Connect with `/restrictedAdmin`, or use the host's break-glass account (fleet-rdp on dtm-super-nuc, GCPW sign-in on dtm-work). |
 | No RCM 1149, Security 4625 | `NlaFailed` | Wrong password, or no cached verifier on this host. Run `Test-MachineMsaCachedVerifier`. Where the verifier is absent, use Parsec or AMT KVM, or the host's break-glass account. |
 | Winlogon 2 result 0, LSM 21/22 | `Success` | Signed in. |
 | LSM 40 with reason 5 and no logon | `SessionDisconnected` | Another connection replaced the session. Windows client editions allow one remote session. |

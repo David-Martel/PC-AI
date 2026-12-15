@@ -273,6 +273,30 @@ namespace PcaiNative {
         { Initialize-PcaiNative -WarningAction Stop } | Should -Throw
         Assert-RefusedAttempt -ExpectedOverride $null
     }
+    # Why: assemblies cannot be unloaded. When a PcaiNative wrapper from another file is already loaded, Add-Type is
+    # skipped and its types answer every call, so admitting the selected pair would report a wrapper that is not running.
+    It 'refuses the selected wrapper when a PcaiNative wrapper from <Source> is already loaded, and names both' -TestCases @(
+        @{ Source = 'another directory'; Location = 'elsewhere' },
+        @{ Source = 'memory'; Location = '' }
+    ) {
+        param($Source, $Location)
+        $loadedFrom = if ($Location) { Join-Path (Join-Path $TestDrive $Location) 'PcaiNative.dll' } else { '' }
+        Mock Get-PcaiNativeLoadedWrapperAssembly { [pscustomobject]@{ Location = $loadedFrom } }
+        Initialize-PcaiNative -WarningVariable warnings -WarningAction SilentlyContinue | Should -BeFalse
+        $message = $warnings -join "`n"
+        $message | Should -BeLike "*$(Join-Path $script:bundle 'PcaiNative.dll')*"
+        if ($loadedFrom) { $message | Should -BeLike "*$loadedFrom*" } else { $message | Should -BeLike '*memory*' }
+        Assert-RefusedAttempt -ExpectedOverride $null
+        Should -Invoke Add-Type -Times 0 -Exactly
+        [PcaiNative.InitializationFixture]::AvailabilityCalls | Should -Be 0
+    }
+    It 'admits the pair without another managed load when the selected wrapper itself is already loaded' {
+        $selectedWrapper = Join-Path $script:bundle 'PcaiNative.dll'
+        Mock Get-PcaiNativeLoadedWrapperAssembly { [pscustomobject]@{ Location = $selectedWrapper } }
+        Initialize-PcaiNative | Should -BeTrue
+        $script:PcaiNativeWrapperPath | Should -BeExactly $selectedWrapper
+        Should -Invoke Add-Type -Times 0 -Exactly
+    }
     It 'does not prepend a second exact PATH segment when the selected bundle is already present' {
         $separator=[IO.Path]::PathSeparator
         $env:PATH="$script:bundle$separator$($script:savedEnvironment.PATH)"
@@ -536,7 +560,7 @@ Describe 'Native initialization child isolation and source-bound admission' -Tag
         $manifest=Test-ModuleManifest -Path $script:pesterManifest -ErrorAction Stop
         if($manifest.Guid -ne $script:pester[0].Guid -or $manifest.Version -ne $script:pester[0].Version){throw 'Parent Pester manifest mismatch.'}
         # Exact count: a child that discovers fewer contracts must not pass as "all passed".
-        $script:expectedContracts=44
+        $script:expectedContracts=47
     }
     It 'admits the producer contracts only from a successful, host-isolated, source-stable child' {
         $outputRoot=if($EvidenceRoot){$EvidenceRoot}else{Join-Path $TestDrive 'native-initialization-child'}

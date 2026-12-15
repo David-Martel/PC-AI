@@ -503,7 +503,8 @@ function Test-MachineRdpNla {
     the connection sequence up to activation, which signs in and can take over that session.
     The real attempts are pinned to the certificate the control saw unless -CertSha256 is given. Verdicts: Accepted,
     Rejected, Refused (the host would not start NLA, or does not advertise Restricted Admin; no credential was sent),
-    Inconclusive (the control was not rejected or the attempt errored) and Unreachable. Each run adds one failed logon
+    Inconclusive (the control was not rejected, was rejected because the account is locked or disabled, or saw no
+    certificate to pin; or the attempt errored, including a timeout or reset with no answer) and Unreachable. Each run adds one failed logon
     (the control) to the host's Security log; see the lockout note in docs/windows-fleet-rdp.md. Needs PowerShell 7.
     Plain acceptance proves NLA only: a passwordless MSA still fails Winlogon without Restricted Admin (result 1326).
     .EXAMPLE
@@ -517,7 +518,7 @@ function Test-MachineRdpNla {
         # Hosts to test with this profile's account; defaults to the profile's host.
         [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*$')][string[]]$ComputerName,
         [ValidateSet('Plain', 'RestrictedAdmin')][string[]]$Mode = @('Plain', 'RestrictedAdmin'),
-        [ValidatePattern('^[0-9A-Fa-f:]{64,95}$')][string]$CertSha256,
+        [ValidatePattern('^([0-9A-Fa-f]{64}|([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})$')][string]$CertSha256,
         [ValidateRange(1, 65535)][int]$Port = 3389,
         [ValidateRange(1, 120)][int]$TimeoutSeconds = 15
     )
@@ -538,9 +539,13 @@ function Test-MachineRdpNla {
             $controlMode = if ($Mode -contains 'Plain') { 'Plain' } else { 'RestrictedAdmin' }
             $controlResult = Invoke-MachineRdpNlaProbe @common -Credential $control -RestrictedAdmin:($controlMode -eq 'RestrictedAdmin') -CertSha256 $CertSha256
             $pin = if ($CertSha256) { $CertSha256 } else { $controlResult.CertSha256 }
+            # The vault password goes out only after a wrong-password rejection that says nothing about the account
+            # itself (a locked or disabled account rejects every password), and only to a pinned certificate.
+            $sendReal = $controlResult.Outcome -eq 'Rejected' -and -not [string]::IsNullOrWhiteSpace($pin) -and
+                $controlResult.ServerStatus -notin @('STATUS_ACCOUNT_LOCKED_OUT', 'STATUS_ACCOUNT_DISABLED')
             foreach ($m in $Mode) {
                 $attempt = $null
-                if ($controlResult.Outcome -eq 'Rejected') {
+                if ($sendReal) {
                     $attempt = Invoke-MachineRdpNlaProbe @common -Credential $credential -RestrictedAdmin:($m -eq 'RestrictedAdmin') -CertSha256 $pin
                 }
                 $shown = if ($attempt) { $attempt } else { $controlResult }
@@ -558,7 +563,7 @@ function Test-MachineRdpNla {
                 }
             }
         }
-    } finally { $credential = $null; $control = $null; $wrong.Dispose() }
+    } finally { $credential.Password.Dispose(); $credential = $null; $control = $null; $wrong.Dispose() }
 }
 
 function Set-MachineRdpRestrictedAdmin {

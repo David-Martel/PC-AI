@@ -162,10 +162,19 @@ same user is left alone. The code is [RdpNlaProbe.cs](../Tools/SystemScripts/Mac
 which needs PowerShell 7 for .NET `NegotiateAuthentication`.
 
 - **Negative control.** A wrong-password control runs first and must be rejected. If it is
-  not, the result is `Inconclusive` and the vault password is not sent. Each run adds one
-  failed logon to the host's Security log; see the lockout note above.
+  not, the result is `Inconclusive` and the vault password is not sent. The vault password is
+  also withheld when the rejection is `STATUS_ACCOUNT_LOCKED_OUT` or `STATUS_ACCOUNT_DISABLED`,
+  because those reject every password. Each run adds one failed logon to the host's Security
+  log; see the lockout note above.
+- **What counts as a rejection.** The errorCode the server sends counts as a rejection. A
+  CredSSP v3 or later server always sends one (MS-CSSP 3.1.5), and Windows 11 sends
+  `STATUS_LOGON_FAILURE`. A clean close counts as a rejection only from a CredSSP v2 server. A
+  read timeout, a reset or a truncated answer is `Error`, so the verdict is `Inconclusive` and
+  the vault password is not sent.
 - **Certificate pin.** The real attempts go only to the certificate the control reached,
-  unless `-CertSha256` pins one. A mismatch stops before any credential is sent.
+  unless `-CertSha256` (64 hex digits, or 32 colon-separated pairs) pins one. With no
+  certificate to pin, the vault password is not sent. A mismatch stops before any credential
+  is sent. The server's key-binding answer must also be encrypted, not only signed.
 - **Refused.** A host that will not start NLA, or that does not advertise Restricted Admin
   when it is required, is reported `Refused` at negotiation. No credential is sent.
 - **What it proves.** A plain `Accepted` proves NLA only. A passwordless MSA still fails at
@@ -180,7 +189,8 @@ interactive logon therefore runs, and it can take over the signed-in user's sess
 wrong-password control returned `Rejected` (`STATUS_LOGON_FAILURE`). The owner's RDP session
 kept its ID, state and logon time. `Get-MachineRdpLogonTrace` showed the control as
 `NlaFailed` (Security 4625, logon type 3) and each accepted run as `ConnectionProbe` (RCM 261
-only).
+only). The same day, the review fixes for timeouts and resets produced the same result: the
+control came back as an errorCode, not a close.
 
 ## Manifest (`rdp-credentials.json`)
 

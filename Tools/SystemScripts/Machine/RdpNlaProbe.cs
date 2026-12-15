@@ -21,6 +21,7 @@ using System.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading;
 
 namespace PcaiMachine
 {
@@ -29,7 +30,8 @@ namespace PcaiMachine
         // Last stage reached: Connect, Negotiate, Tls, CredSsp, Done.
         public string Stage = "Connect";
         // Accepted: the server accepted the credential and proved it holds the matching key.
-        // Rejected: the server refused the credential (ServerErrorCode, or it closed after AUTHENTICATE).
+        // Rejected: the server refused the credential: an errorCode it sent or, from a CredSSP v2 server only, a clean
+        //   close (zero bytes) where its answer to AUTHENTICATE should start. Timeouts, resets and partial frames are Error.
         // Refused: the server would not start NLA (or Restricted Admin) at negotiation; no credential was sent.
         // Unreachable: no TCP connection. Error: anything else (Detail says what).
         public string Outcome = "Error";
@@ -50,6 +52,13 @@ namespace PcaiMachine
         public byte[] PubKeyAuth;
         public uint? ErrorCode;
         public byte[] ClientNonce;
+    }
+
+    // The peer closed the connection cleanly where the next frame should have started: a read returned 0 bytes before
+    // any byte of the frame arrived. A close in the middle of a frame is a plain EndOfStreamException.
+    public sealed class ConnectionClosedException : EndOfStreamException
+    {
+        public ConnectionClosedException() : base("The server closed the connection.") { }
     }
 
     public static class RdpNla
@@ -215,12 +224,17 @@ namespace PcaiMachine
             }
         }
 
-        static void ReadExact(Stream s, byte[] buffer, int offset, int count)
+        static void ReadExact(Stream s, byte[] buffer, int offset, int count, bool frameStart = false)
         {
+            int wanted = count;
             while (count > 0)
             {
                 int n = s.Read(buffer, offset, count);
-                if (n <= 0) throw new EndOfStreamException("The server closed the connection.");
+                if (n <= 0)
+                {
+                    if (frameStart && count == wanted) throw new ConnectionClosedException();
+                    throw new EndOfStreamException("The server closed the connection in the middle of a frame.");
+                }
                 offset += n; count -= n;
             }
         }
@@ -237,10 +251,10 @@ namespace PcaiMachine
             return pdu;
         }
 
-        static byte[] ReadDer(Stream s)
+        public static byte[] ReadDer(Stream s)
         {
             var head = new byte[2];
-            ReadExact(s, head, 0, 2);
+            ReadExact(s, head, 0, 2, true);
             if (head[0] != 0x30) throw new InvalidDataException("The server did not send a TSRequest.");
             int length, lengthBytes = 0;
             if ((head[1] & 0x80) == 0) length = head[1];
@@ -267,6 +281,32 @@ namespace PcaiMachine
 
         static void Send(Stream s, byte[] data) { s.Write(data, 0, data.Length); s.Flush(); }
 
+        // Reads the server's answer to NTLM AUTHENTICATE. Returns it, or returns null after setting result.Outcome and
+        // Detail when no answer arrived. Only a clean close from a CredSSP v2 server counts as a refusal: v3 and later
+        // send an errorCode (MS-CSSP 3.1.5), and a timeout, reset or truncated frame says nothing about the credential.
+        // Test-MachineRdpNla sends the real credential only after the wrong-password control is Rejected, so a
+        // transport failure must never read as Rejected.
+        public static TsRequest ReadAuthenticateAnswer(Stream s, int serverCredSspVersion, RdpNlaResult result)
+        {
+            try { return DecodeTsRequest(ReadDer(s)); }
+            catch (ConnectionClosedException) when (serverCredSspVersion < 3)
+            {
+                result.Outcome = "Rejected";
+                result.Detail = "The CredSSP v" + serverCredSspVersion + " server closed the connection after the NTLM AUTHENTICATE message.";
+            }
+            catch (ConnectionClosedException)
+            {
+                result.Outcome = "Error";
+                result.Detail = "The CredSSP v" + serverCredSspVersion + " server closed the connection after NTLM AUTHENTICATE without an errorCode; not counted as a rejection.";
+            }
+            catch (IOException e)
+            {
+                result.Outcome = "Error";
+                result.Detail = "No complete answer to NTLM AUTHENTICATE (" + e.GetType().Name + ": " + e.Message + "); not counted as a rejection.";
+            }
+            return null;
+        }
+
         public static RdpNlaResult Probe(string host, int port, string userName, string domain, SecureString password,
             bool restrictedAdmin, int timeoutMilliseconds, string expectedCertSha256)
         {
@@ -275,10 +315,12 @@ namespace PcaiMachine
             {
                 try
                 {
-                    if (!tcp.ConnectAsync(host, port).Wait(timeoutMilliseconds))
-                    {
-                        result.Outcome = "Unreachable"; result.Detail = "TCP " + port + " did not answer in time."; return result;
-                    }
+                    using (var cts = new CancellationTokenSource(timeoutMilliseconds))
+                        tcp.ConnectAsync(host, port, cts.Token).AsTask().GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    result.Outcome = "Unreachable"; result.Detail = "TCP " + port + " did not answer in time."; return result;
                 }
                 catch (Exception)
                 {
@@ -287,6 +329,7 @@ namespace PcaiMachine
                 tcp.ReceiveTimeout = timeoutMilliseconds;
                 tcp.SendTimeout = timeoutMilliseconds;
                 NetworkStream network = tcp.GetStream();
+                X509Certificate2 serverCert = null;
                 try
                 {
                     result.Stage = "Negotiate";
@@ -307,12 +350,11 @@ namespace PcaiMachine
                     }
 
                     result.Stage = "Tls";
-                    X509Certificate2 serverCert = null;
                     using (var tls = new SslStream(network, false, (sender, cert, chain, errors) =>
                     {
                         // Remote Desktop certificates are self-signed. CredSSP binds the key to the NTLM session below,
                         // and expectedCertSha256 pins it before any credential leaves this host.
-                        if (cert != null) serverCert = new X509Certificate2(cert);
+                        if (cert != null) { serverCert?.Dispose(); serverCert = new X509Certificate2(cert); }
                         return true;
                     }))
                     {
@@ -368,14 +410,8 @@ namespace PcaiMachine
                             }
                             Send(tls, EncodeTsRequest(CredSspVersion, authenticate, sealedKey.WrittenSpan.ToArray(), nonce));
 
-                            TsRequest answer;
-                            try { answer = DecodeTsRequest(ReadDer(tls)); }
-                            catch (Exception e) when (e is EndOfStreamException || e is IOException)
-                            {
-                                result.Outcome = "Rejected";
-                                result.Detail = "The server closed the connection after the NTLM AUTHENTICATE message.";
-                                return result;
-                            }
+                            TsRequest answer = ReadAuthenticateAnswer(tls, challenge.Version, result);
+                            if (answer == null) return result;
                             if (answer.ErrorCode.HasValue)
                             {
                                 result.ServerErrorCode = answer.ErrorCode;
@@ -385,9 +421,9 @@ namespace PcaiMachine
                             }
                             if (answer.PubKeyAuth == null) { result.Detail = "The server answered without pubKeyAuth."; return result; }
                             var opened = new ArrayBufferWriter<byte>();
-                            if (auth.Unwrap(answer.PubKeyAuth, opened, out bool wasEncrypted) != NegotiateAuthenticationStatusCode.Completed)
+                            if (auth.Unwrap(answer.PubKeyAuth, opened, out bool wasEncrypted) != NegotiateAuthenticationStatusCode.Completed || !wasEncrypted)
                             {
-                                result.Detail = "The server's pubKeyAuth did not decrypt."; return result;
+                                result.Detail = "The server's pubKeyAuth did not decrypt, or was not sealed (MS-CSSP requires an encrypted binding)."; return result;
                             }
                             byte[] expected;
                             if (hashed) expected = ServerBindingHash(nonce, publicKey);
@@ -410,6 +446,7 @@ namespace PcaiMachine
                     result.Detail = e.GetType().Name + " at " + result.Stage + ": " + e.Message;
                     return result;
                 }
+                finally { serverCert?.Dispose(); }
             }
         }
     }

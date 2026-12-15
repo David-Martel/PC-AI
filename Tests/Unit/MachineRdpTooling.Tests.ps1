@@ -738,6 +738,39 @@ Describe 'MachineCredentials fleet RDP tooling' {
             Should -Invoke -ModuleName MachineCredentials Invoke-MachineRdpNlaProbe -Times 1 -Exactly
         }
 
+        # Protects: a rejected control releases the vault password only when it says something about the password:
+        #   not when the account itself is locked or disabled (every password fails), and not when the control saw no
+        #   certificate to pin the real attempt to.
+        # Detects: the vault password sent unpinned, or more failed logons piled onto a locked account.
+        # Needs: Pester 5; CredSSP call site mocked (PR #603 review, gemini P1/P2).
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Test-MachineRdpNla
+        It 'sends no vault password when the control <Name>' -ForEach @(
+            @{ Name = 'saw no certificate'; Cert = $null; Status = 'STATUS_LOGON_FAILURE' }
+            @{ Name = 'hit a locked account'; Cert = ('AB' * 32); Status = 'STATUS_ACCOUNT_LOCKED_OUT' }
+            @{ Name = 'hit a disabled account'; Cert = ('AB' * 32); Status = 'STATUS_ACCOUNT_DISABLED' }
+        ) {
+            $script:ControlFixture = [pscustomobject]@{ Outcome = 'Rejected'; RestrictedAdminSupported = $true; CertSha256 = $Cert; ServerStatus = $Status; Detail = 'fixture' }
+            Mock -ModuleName MachineCredentials Invoke-MachineRdpNlaProbe { $script:ControlFixture }
+            $r = @(Test-MachineRdpNla -Profile 'dtm-work-msa')
+            $r.Verdict | Should -Be @('Inconclusive', 'Inconclusive')
+            $r.Attempt | Should -Be @('NotRun', 'NotRun')
+            Should -Invoke -ModuleName MachineCredentials Invoke-MachineRdpNlaProbe -Times 1 -Exactly
+        }
+
+        # Protects: -CertSha256 accepts a SHA-256 as 64 hex digits or 32 colon-separated pairs, and nothing else.
+        # Detects: a loose pattern that lets a truncated or padded hash through as a pin no certificate can match.
+        # Needs: Pester 5; vault mocked.
+        # Breadcrumb: Tools/SystemScripts/Machine/MachineCredentials.psm1 Test-MachineRdpNla -CertSha256
+        It 'accepts -CertSha256 <Shape>' -ForEach @(
+            @{ Shape = 'as 64 hex digits'; Value = ('ab' * 32); Valid = $true }
+            @{ Shape = 'as colon-separated pairs'; Value = ((, 'AB') * 32 -join ':'); Valid = $true }
+            @{ Shape = 'not as 66 hex digits'; Value = ('ab' * 33); Valid = $false }
+            @{ Shape = 'not as stray colons'; Value = (('ab' * 32) + ':::'); Valid = $false }
+        ) {
+            $call = { Test-MachineRdpNla -Profile 'dtm-work-msa' -Mode Plain -CertSha256 $Value }
+            if ($Valid) { $call | Should -Not -Throw } else { $call | Should -Throw -ErrorId 'ParameterArgumentValidationError*' }
+        }
+
         # Protects: a host that will not start NLA (or Restricted Admin) is Refused, and an unreachable one Unreachable.
         # Detects: negotiation and network failures reported as a wrong password.
         # Needs: Pester 5; CredSSP call site mocked.
@@ -803,6 +836,68 @@ namespace PcaiMachineTests {
                     [pscustomobject]@{ Result = $result; Received = $served.Result }
                 } finally { $listener.Stop() }
             }
+            # Reads an AUTHENTICATE answer over a real loopback socket after the server side does $ServerAction.
+            function Read-AnswerOverLoopback([scriptblock]$ServerAction, [int]$Version) {
+                $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+                $listener.Start()
+                $client = [Net.Sockets.TcpClient]::new()
+                try {
+                    $client.Connect([Net.IPAddress]::Loopback, $listener.LocalEndpoint.Port)
+                    $server = $listener.AcceptTcpClient()
+                    & $ServerAction $server
+                    $stream = $client.GetStream()
+                    $stream.ReadTimeout = 300
+                    $result = [PcaiMachine.RdpNlaResult]::new()
+                    $answer = [PcaiMachine.RdpNla]::ReadAuthenticateAnswer($stream, $Version, $result)
+                    [pscustomobject]@{ Answer = $answer; Result = $result }
+                } finally { $client.Dispose(); if ($server) { $server.Dispose() }; $listener.Stop() }
+            }
+        }
+
+        # Protects: only a clean close from a CredSSP v2 server reads as a refusal. A CredSSP v3+ server sends an
+        #   errorCode, so its close is Error, and a truncated frame is Error at any version.
+        # Detects: a transport failure classed as Rejected. Test-MachineRdpNla sends the vault password after a Rejected
+        #   control, so that would release the real credential on a stalled or broken control (PR #603 review, P0).
+        # Needs: PowerShell 7; no network.
+        # Breadcrumb: Tools/SystemScripts/Machine/RdpNlaProbe.cs ReadAuthenticateAnswer, ReadExact
+        It 'classifies <Name> from a CredSSP v<Version> server as <Outcome>' -ForEach @(
+            @{ Name = 'a clean close'; Bytes = @(); Version = 2; Outcome = 'Rejected' }
+            @{ Name = 'a clean close'; Bytes = @(); Version = 6; Outcome = 'Error' }
+            @{ Name = 'a truncated frame'; Bytes = @(0x30, 0x10, 0x01); Version = 2; Outcome = 'Error' }
+            @{ Name = 'a truncated header'; Bytes = @(0x30); Version = 2; Outcome = 'Error' }
+        ) {
+            $result = [PcaiMachine.RdpNlaResult]::new()
+            $answer = [PcaiMachine.RdpNla]::ReadAuthenticateAnswer([IO.MemoryStream]::new([byte[]]$Bytes), $Version, $result)
+            $answer | Should -BeNullOrEmpty
+            $result.Outcome | Should -BeExactly $Outcome
+        }
+
+        # Protects: a read timeout or connection reset after AUTHENTICATE is Error, even from a CredSSP v2 server.
+        # Detects: the IOException from a socket timeout (SocketError.TimedOut) or a reset read as a credential refusal.
+        # Needs: PowerShell 7; loopback TCP sockets in this process.
+        # Breadcrumb: Tools/SystemScripts/Machine/RdpNlaProbe.cs ReadAuthenticateAnswer
+        It 'reports Error, not Rejected, when the server <Name>' -ForEach @(
+            @{ Name = 'stalls past the read timeout'; Action = { param($s) } }
+            @{ Name = 'resets the connection'; Action = { param($s) $s.Client.LingerState = [Net.Sockets.LingerOption]::new($true, 0); $s.Client.Close() } }
+        ) {
+            $run = Read-AnswerOverLoopback -ServerAction $Action -Version 2
+            $run.Answer | Should -BeNullOrEmpty
+            $run.Result.Outcome | Should -BeExactly 'Error'
+            $run.Result.Detail | Should -BeLike '*IOException*not counted as a rejection*'
+        }
+
+        # Protects: the positive control for the cases above: a complete answer is returned as the decoded TSRequest
+        #   and leaves the result alone, so the caller can read its errorCode or pubKeyAuth.
+        # Detects: a reader that never returns an answer, which would make every case above pass vacuously.
+        # Needs: PowerShell 7; loopback TCP sockets in this process.
+        # Breadcrumb: Tools/SystemScripts/Machine/RdpNlaProbe.cs ReadAuthenticateAnswer
+        It 'returns a complete answer from the server' {
+            $frame = [PcaiMachine.RdpNla]::EncodeTsRequest(6, [byte[]](1..8), $null, $null)
+            $run = Read-AnswerOverLoopback -ServerAction ({ param($s) $s.GetStream().Write($frame, 0, $frame.Length) }.GetNewClosure()) -Version 6
+            $run.Answer.Version | Should -Be 6
+            [Convert]::ToHexString($run.Answer.NegoToken) | Should -BeExactly '0102030405060708'
+            $run.Result.Outcome | Should -BeExactly 'Error'
+            $run.Result.Detail | Should -BeNullOrEmpty
         }
 
         # Protects: the X.224 Connection Request asks for TLS + CredSSP and sets RESTRICTED_ADMIN_MODE_REQUIRED only in

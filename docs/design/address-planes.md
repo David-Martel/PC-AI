@@ -88,9 +88,12 @@ flowchart LR
 | USB4 fabric | PC-AI | Tiers 0 to 2 and the IPv4 pool below | Yes, only inside what its registry or journal owns |
 | Host-local | Docker, WSL2, Hyper-V, Windows (Teredo) | Docker's default pools (see section 5), Docker-generated ULAs, `2001::/32` Teredo | Never |
 
-The manual second ULA `/64` on a LAN adapter that the owner noted is a LAN-side canary plane. PC-AI's registry declares a
-bridged-LAN canary prefix (`ipamAllocations.bridgedLanCanaryUlaPrefix`) that `pcai-tb vnv` inspects, but this review could
-not confirm whether PC-AI or the MS01 switch tooling puts it on the adapter. See [OQ-1](#13-open-questions).
+The manual second ULA `/64` on a LAN adapter that the owner noted is a LAN-side canary plane. A search of the private
+working trees for its real prefix found it in the sentinel-spark (formerly vigil-spark) network documents
+(`docs/network/fleet-control-plane-proposal.md`, the `ms01-network-switch` work the namespace design cites) and in the local
+MS01 network review, and **not** in `unifi`, `headscale-ops` or the PC-AI tree. So the MS01 switch tooling is its documented
+owner; PC-AI only declares and inspects it (`ipamAllocations.bridgedLanCanaryUlaPrefix`, `pcai-tb vnv`). Which tool writes
+it onto the adapter is still unconfirmed. See [OQ-1](#13-open-questions).
 
 ## 3. Conflict matrix
 
@@ -167,6 +170,10 @@ removes it, so a failed adoption leaves the link working.
 * The fabric `/48` is generated **once**, by an explicit `pcai-tb fabric init` (never automatically), from the OS CSPRNG
   with `fd` and 40 random bits, and stored in the peer registry with a `fabricId` (random 128-bit) and a generation counter.
   It replaces the shared, non-random built-in `/48` (F2). The fixed default stays only as the legacy recognition value.
+* The fabric `/48` is **separate from the LAN's site `/48`**. The earlier decision carved the routed point-to-point subnet
+  and the bridged LAN canary `/64` out of one site `/48`; that makes every site-wide overlap check ambiguous (the fabric
+  would be "overlapping" the LAN's own prefix) and lets a LAN-side renumbering reach the fabric. Cutover moves the fabric
+  out; the canary stays with the LAN tooling.
 * Per-edge addresses follow the enrolled derivation (`edge_policy::derive_edge`: sorted controller UUIDs to a 16-bit
   subnet, node ID to the host part), kept fail-closed on subnet collision. Subnet `0000` is reserved for node addresses;
   edge subnets are `0001`-`ffff`.
@@ -361,8 +368,9 @@ shared ledger; the S1 agent owns its own branch.
 
 For the owner or a reviewer; each names what it blocks.
 
-* **OQ-1** Who sets the manual second ULA `/64` on the LAN adapter: PC-AI's canary tooling, the MS01 switch tooling, or the
-  `unifi` toolset? Blocks the LAN-plane row of section 2.
+* **OQ-1** Which tool writes the manual second ULA `/64` onto the LAN adapter: the sentinel-spark MS01 switch tooling (its
+  documented owner, see section 2), PC-AI's canary tooling, or a hand edit? Not the `unifi` or `headscale-ops` trees.
+  Blocks the LAN-plane row of section 2. The sentinel-spark maintainers are asked on the thread.
 * **OQ-2** Should git history be rewritten to drop the real values that this change removes, or is the working tree enough?
 * **OQ-3** Do Docker networks on the NUC, the work host and MS01 allocate from `172.31.0.0/16` today? A reviewer with access
   runs `docker network ls` and `docker network inspect` there. Blocks how loud the pool warning must be.

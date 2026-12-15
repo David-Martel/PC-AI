@@ -98,8 +98,6 @@ function Read-MachinePathPolicy {
         RequiredUserEnv     = $(if ($raw.PSObject.Properties['requiredUserEnv']) { $raw.requiredUserEnv } else { [pscustomobject]@{} })
         ManagedBinDirs      = & $expandList $raw.managedBinDirs
         LengthWarn          = [int]$raw.lengthWarn
-        # 0 (key absent) disables the user-scope error and leaves only the warning.
-        UserLengthError     = $(if ($raw.PSObject.Properties['userLengthError']) { [int]$raw.userLengthError } else { 0 })
         LengthError         = [int]$raw.lengthError
         RequiredPathExt     = @($raw.requiredPathExt)
         IntentionalShadows  = $shadows
@@ -189,13 +187,18 @@ function Test-MachinePathEntries {
 
     foreach ($s in $scopes) {
         $raw = ($s.Entries -join ';')
-        if ($s.Name -eq 'User' -and $Policy.UserLengthError -gt 0 -and $raw.Length -gt $Policy.UserLengthError) {
-            # Measured 2026-12-15 on OpenSSH 10.4p1: sshd sessions on dtm-super-nuc (2434 characters) and dtm-p1gen9 (2063)
-            # received none of the user PATH's own entries while every other user variable arrived; hosts at 927 and 1145
-            # characters got all of them.
-            $findings.Add((New-MachinePathFinding Error 'PATH-LEN-USER' $s.Name '' "User PATH is $($raw.Length) characters, over $($Policy.UserLengthError): sshd and service sessions drop the whole user PATH, so every tool on it is missing there. Shorten it, or put what those sessions need on the machine PATH (hostOverrides.machineAdditions)."))
-        } elseif ($raw.Length -gt $Policy.LengthWarn) {
+        if ($raw.Length -gt $Policy.LengthWarn) {
             $findings.Add((New-MachinePathFinding Warn 'PATH-LEN' $s.Name '' "PATH is $($raw.Length) characters; older tools truncate near $($Policy.LengthWarn)."))
+        }
+        if ($s.Name -eq 'Machine' -and $s.Kind -eq 'ExpandString') {
+            # Win32-OpenSSH up to 10.4.0.0p1 joins the machine and user PATH using the size of the unexpanded machine value. A
+            # shorter expansion leaves a NUL before the user PATH, so ssh sessions get only the machine PATH. Measured
+            # 2026-12-15: dtm-p1gen9 lost a 2063-character user PATH with %SystemRoot% in the machine PATH and kept it whole
+            # once those entries were literal; dtm-p1gen7 and dtm-work, with literal machine PATHs, never lost theirs.
+            $expanded = [Environment]::ExpandEnvironmentVariables($raw)
+            if ($expanded.Length -lt $raw.Length) {
+                $findings.Add((New-MachinePathFinding Error 'PATH-SHRINK' $s.Name '' "Machine PATH expands from $($raw.Length) to $($expanded.Length) characters. Win32-OpenSSH up to 10.4.0.0p1 then drops the whole user PATH from every ssh session (PowerShell/Win32-OpenSSH#2474, fixed in PowerShell/openssh-portable#888 and #890). Repair-MachinePath.ps1 -IncludeMachine writes system variables that expand shorter as literal paths; fix any other variable by hand. The literal paths can stay after a fixed sshd ships: they cost nothing."))
+            }
         }
         $hasVar = $false
         foreach ($entry in $s.Entries) {
@@ -454,12 +457,33 @@ function Test-MachinePathWrappers {
     $findings
 }
 
+function ConvertTo-MachineLiteralEntry {
+    <#
+    .SYNOPSIS
+        Pure: a machine PATH entry with its system variables written out when that makes it shorter, else the entry unchanged.
+    .DESCRIPTION
+        The repair for PATH-SHRINK (Win32-OpenSSH#2474): once no machine entry expands shorter than its text, the machine
+        PATH as a whole cannot. Only system-wide variables are written out, so no one user's value lands in the machine PATH,
+        and the result expands to exactly what the entry did.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Entry)
+    $systemVariables = @('SystemRoot', 'windir', 'SystemDrive', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles',
+        'CommonProgramFiles(x86)', 'CommonProgramW6432', 'ProgramData', 'ALLUSERSPROFILE')
+    $names = @([regex]::Matches($Entry, '%([^%;]+)%') | ForEach-Object { $_.Groups[1].Value })
+    if (-not $names -or ($names | Where-Object { $systemVariables -notcontains $_ })) { return $Entry }
+    $expanded = [Environment]::ExpandEnvironmentVariables($Entry)
+    if ($expanded -match '%[^%;]+%' -or $expanded.Length -ge $Entry.Length) { return $Entry }   # an unset variable, or no shrink
+    $expanded
+}
+
 function Get-MachinePathPlan {
     <#
     .SYNOPSIS
         Pure: desired user and machine PATH from the current entries and the policy.
     .OUTPUTS
-        UserEntries, MachineEntries (strings to write) and Removed (entry, scope, reason).
+        UserEntries, MachineEntries (strings to write), Removed (entry, scope, reason) and Literalized (machine entries whose
+        system variables are written out, from and to).
     #>
     [CmdletBinding()]
     param(
@@ -494,11 +518,17 @@ function Get-MachinePathPlan {
             if (-not (& $DirectoryExists $resolved)) { $removed.Add([pscustomobject]@{ Scope = $scope; Entry = $entry; Reason = 'dead' }); continue }
             if ($headResolved.Contains($resolved)) { continue }   # moved to the head block, not removed
             if (-not $seen.Add($resolved)) { $removed.Add([pscustomobject]@{ Scope = $scope; Entry = $entry; Reason = 'duplicate' }); continue }
-            # Machine entries keep their original text (system-managed, may use %SystemRoot%); user entries become absolute.
-            $out.Add($(if ($scope -eq 'Machine') { $entry } else { $resolved }))
+            # User entries become absolute. Machine entries keep their text (system-managed, may use %ProgramFiles%) unless a
+            # system variable in them expands shorter, which breaks ssh sessions (PATH-SHRINK); those are written out.
+            if ($scope -eq 'Machine') {
+                $text = ConvertTo-MachineLiteralEntry -Entry $entry
+                if ($text -cne $entry) { $literalized.Add([pscustomobject]@{ From = $entry; To = $text }) }
+                $out.Add($text)
+            } else { $out.Add($resolved) }
         }
         , $out
     }
+    $literalized = [System.Collections.Generic.List[object]]::new()
     $machine = & $build 'Machine' $MachineEntries @()
     $user = & $build 'User' $UserEntries $Policy.UserPathHead
     # Required entries that the (possibly empty, e.g. keepOrder) head block did not place are appended, never reordered. Without this a
@@ -508,7 +538,7 @@ function Get-MachinePathPlan {
         $r = Resolve-MachinePathEntry -Entry $req -Context $Context
         if ((& $DirectoryExists $r) -and $userResolved -notcontains $r.ToLowerInvariant()) { $user.Add($r); $userResolved += $r.ToLowerInvariant() }
     }
-    [pscustomobject]@{ UserEntries = @($user); MachineEntries = @($machine); Removed = @($removed) }
+    [pscustomobject]@{ UserEntries = @($user); MachineEntries = @($machine); Removed = @($removed); Literalized = @($literalized) }
 }
 
 function Backup-MachinePath {
@@ -902,5 +932,5 @@ function Compare-MachineResolutionBaseline {
 
 Export-ModuleMember -Function Get-MachineFirstRemainingCandidate, Test-MachineReplacementWins, Get-MachineExtensionlessSibling, Get-MachineBashShimTarget, Get-GitGuardWrapperText, Test-MachineTextReference, Test-MachineShimReplacement, Get-MachineTaskActionText, Get-MachineBuildJobCap, Get-MachineReferenceCorpus, Get-MachineEffectivePathDirectories, Get-MachinePathRevertCommand, Get-MachineFileHash, ConvertTo-MachineLongPath, New-MachinePathFinding, Get-MachinePathContext, Expand-MachinePathToken, Read-MachinePathPolicy,
     Get-MachinePathRegistry, Resolve-MachinePathEntry, Test-MachinePathEntries, Get-MachineCommandIndex, Resolve-MachineCommand,
-    Test-MachinePathShadows, Test-MachinePathExtensionless, Get-MachineVariantFile, Test-MachinePathWrappers, Get-MachinePathPlan, Backup-MachinePath,
+    Test-MachinePathShadows, Test-MachinePathExtensionless, Get-MachineVariantFile, Test-MachinePathWrappers, ConvertTo-MachineLiteralEntry, Get-MachinePathPlan, Backup-MachinePath,
     Send-MachineEnvironmentChange, Set-MachinePathValue, Get-MachineResolutionBaseline, Compare-MachineResolutionBaseline

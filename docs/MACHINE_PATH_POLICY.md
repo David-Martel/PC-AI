@@ -66,14 +66,32 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
   policy selection, build limits and report labels. dtm-work uses `keepOrder` and a machine-PATH addition because
   its services never see the user PATH (it keeps `~/bin` and `~/.local/bin` in the machine PATH on purpose) and
   its `python.cmd` and `npm.cmd` wrappers are deliberate. (Its sshd sessions do get its 927-character user PATH, measured
-  2026-12-15.) dtm-super-nuc adds the cargo bin to the machine PATH; see the next rule. A directory present in both scopes is
-  informational, not a defect.
-* **The user PATH stays at or under `userLengthError` (2047) characters.** Over it, sshd and service sessions get none of
-  its entries while every other user variable arrives. Measured 2026-12-15 on OpenSSH 10.4p1: dtm-super-nuc (2434
-  characters) and dtm-p1gen9 (2063) lost it, so ssh builds on dtm-super-nuc found no sccache and no `bw`; dtm-p1gen7 (1145)
-  and dtm-work (927) got every entry. The audit reports `PATH-LEN-USER` as an Error (exit 2). The fix is to shorten the user PATH, or put what those
-  sessions need on the machine PATH through `hostOverrides.machineAdditions`. The machine PATH keeps the `PATH-LEN` warning
-  at `lengthWarn`.
+  2026-12-15.) A directory present in both scopes is informational, not a defect.
+* **No machine PATH entry may expand shorter than its text.** Win32-OpenSSH up to 10.4.0.0p1 joins the machine and user
+  PATH using the size of the unexpanded machine value
+  ([PowerShell/Win32-OpenSSH#2474](https://github.com/PowerShell/Win32-OpenSSH/issues/2474), fixed in
+  [openssh-portable#888](https://github.com/PowerShell/openssh-portable/pull/888) after that release). When `%SystemRoot%`
+  (12 characters) expands to `C:\WINDOWS` (10), a NUL is left before the user PATH, and every ssh session gets only the
+  machine PATH while every other user variable arrives. The audit reports `PATH-SHRINK` as an Error (exit 2), and
+  `Repair-MachinePath.ps1 -IncludeMachine` writes the system variables in such entries (`SystemRoot`, `windir`,
+  `SystemDrive`, the `ProgramFiles` family, `ProgramData`, `ALLUSERSPROFILE`) as literal paths that expand to the same
+  directories; any other variable is left for a person to fix. Measured 2026-12-15 on OpenSSH 10.4p1:
+  * dtm-p1gen9 and dtm-super-nuc had `%SystemRoot%` entries in a REG_EXPAND_SZ machine PATH, and their ssh sessions lost
+    the user PATH (no `bw`, `sccache` or `cargo`). dtm-p1gen7 and dtm-work have literal machine PATHs and kept theirs;
+    dtm-p1gen7's is 2466 characters.
+  * On dtm-p1gen9, length made no difference: the same user PATH as REG_SZ (2063 characters) and an 8.3-shortened one
+    (1657) were both still lost. With only the machine PATH's `%SystemRoot%` entries written out, all 42 entries of the
+    original 2063-character user PATH arrived.
+
+  PC-AI #611 misread this as a 2047-character user PATH limit; its `PATH-LEN-USER` error and dtm-super-nuc's cargo-bin
+  machine addition are gone. Both scopes keep the `PATH-LEN` warning at `lengthWarn`. Once a Win32-OpenSSH release that
+  contains #888 is installed, the literal entries remain harmless.
+
+  Installers and Windows updates can add `%SystemRoot%`-style entries again, so a single repair is not enough: the audit has
+  to run again later. **Nothing runs it on a schedule today.** On 2026-12-15 no scheduled task on dtm-p1gen9, dtm-p1gen7,
+  dtm-work or dtm-super-nuc ran `Test-MachinePath.ps1` or `Sync-MachineEnvironment.ps1` (which runs the audit), directly or
+  through `\Fleet\FleetHygiene` or `\PC-AI\ToolingHealth`. Until an existing scheduled health run calls it, run the audit
+  after installing software or a Windows feature update.
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

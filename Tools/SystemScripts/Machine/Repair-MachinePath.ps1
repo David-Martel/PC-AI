@@ -119,6 +119,8 @@ $userChanged = ($plan.UserEntries -join ';') -ne $user.Raw
 $machineChanged = $IncludeMachine -and (($plan.MachineEntries -join ';') -ne $machine.Raw)
 "PATH plan: user {0} -> {1} entries ({2} -> {3} chars); machine {4} -> {5}{6}" -f $user.Entries.Count, $plan.UserEntries.Count, $user.Raw.Length, ($plan.UserEntries -join ';').Length, $machine.Entries.Count, $plan.MachineEntries.Count, $(if (-not $IncludeMachine) { ' (not applied without -IncludeMachine)' } else { '' })
 foreach ($r in $plan.Removed | Where-Object { $_.Scope -eq 'User' -or $IncludeMachine }) { "  remove [{0}] {1} ({2})" -f $r.Scope, $r.Entry, $r.Reason }
+# PATH-SHRINK repair (Win32-OpenSSH#2474): system variables that expand shorter are written out so ssh sessions keep the user PATH.
+foreach ($l in $plan.Literalized) { "  literal [Machine] {0} -> {1}{2}" -f $l.From, $l.To, $(if (-not $IncludeMachine) { ' (needs -IncludeMachine)' } else { '' }) }
 $cargoMissing = @($policy.RequiredUserEntries | Where-Object { $_ -and ($plan.UserEntries -notcontains $_) -and (Test-Path -LiteralPath $_) })
 foreach ($c in $cargoMissing) { "  note: required entry not placed: $c" }
 

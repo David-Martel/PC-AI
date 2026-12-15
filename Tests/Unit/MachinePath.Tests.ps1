@@ -48,13 +48,16 @@ Describe 'Resolve-MachinePathEntry' {
         $pol.ForbiddenEntries | Should -Not -Contain "$cargo\bin"
         Resolve-MachinePathEntry -Entry "$cargo\bin" -Context $ctx | Should -Be "$cargo\bin"
     }
-    It 'adds the cargo bin to the machine PATH on dtm-super-nuc, whose sshd sessions lost the user PATH' {
-        $pol = Read-MachinePathPolicy -Path (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json') -Context $script:Ctx -HostName 'dtm-super-nuc'
-        $pol.MachineAdditions | Should -Be @('T:\Cargo\bin')
-        $pol.HostOverrideReason | Should -Match 'sshd'
+    It 'puts no user directory on the machine PATH of dtm-super-nuc' {
+        # Why: #611 added ~/.cargo/bin to dtm-super-nuc's machine PATH because its ssh sessions lost the user PATH. The cause
+        # was Win32-OpenSSH#2474 (see the PATH-SHRINK tests), not the user PATH, so the extra machine entry, which every
+        # elevated process then searches, is no longer needed.
+        $policyPath = Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json'
+        $pol = Read-MachinePathPolicy -Path $policyPath -Context $script:Ctx -HostName 'dtm-super-nuc'
+        $pol.MachineAdditions | Should -BeNullOrEmpty
         $pol.UserPathHead | Should -Not -BeNullOrEmpty -Because 'no keepOrder: the normal head block still applies'
-        # Positive control: a host without an override gets no machine additions.
-        (Read-MachinePathPolicy -Path (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\machine-path.policy.json') -Context $script:Ctx -HostName 'some-other-host').MachineAdditions | Should -BeNullOrEmpty
+        # Positive control: dtm-work's override, which serves its services and predates #611, still loads.
+        (Read-MachinePathPolicy -Path $policyPath -Context $script:Ctx -HostName 'dtm-work').MachineAdditions | Should -Be @('T:\Cargo\bin')
     }
     It 'strips quotes and a trailing backslash but keeps a drive root' {
         Resolve-MachinePathEntry -Entry '"C:\Tools\"' -Context $script:Ctx | Should -Be 'C:\Tools'
@@ -84,29 +87,52 @@ Describe 'Test-MachinePathEntries' {
         $f = Test-MachinePathEntries -UserEntries @('C:\Tools') -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
         ($f | Where-Object Code -eq 'PATH-MISSING').Subject | Should -Contain 'T:\Cargo\bin'
     }
-    It 'reports an error when the user PATH is longer than userLengthError' {
-        # Why: on dtm-super-nuc (2026-12-15) a 2434-character user PATH reached sshd sessions as nothing at all, so
-        # RUSTC_WRAPPER=sccache found no sccache; a warning about "older tools" understated it.
-        $script:Policy.UserLengthError | Should -Be 2047 -Because 'the threshold comes from the shipped policy'
+    It 'reports a long user PATH as a warning only' {
+        # Why: #611 made a user PATH over 2047 characters an Error, on the belief that sshd drops it. That was wrong: on
+        # dtm-p1gen9 (2026-12-15) the same 2063-character user PATH reached ssh sessions whole once the machine PATH
+        # stopped shrinking on expansion, and an 1657-character one was still lost while it shrank. Length is a warning.
         $long = @($script:Policy.RequiredUserEntries) + @(1..60 | ForEach-Object { "C:\Tools\some-longer-directory-name-$_" })
-        ($long -join ';').Length | Should -BeGreaterThan 2047
+        ($long -join ';').Length | Should -BeGreaterThan $script:Policy.LengthWarn
         $f = Test-MachinePathEntries -UserEntries $long -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
-        ($f | Where-Object Code -eq 'PATH-LEN-USER').Severity | Should -Be 'Error'
-        @($f | Where-Object Code -eq 'PATH-LEN') | Should -BeNullOrEmpty -Because 'one finding per scope'
+        ($f | Where-Object Code -eq 'PATH-LEN').Severity | Should -Be 'Warn'
+        @($f | Where-Object Severity -eq 'Error') | Should -BeNullOrEmpty
     }
-    It 'accepts a user PATH of exactly userLengthError characters (boundary)' {
+    It 'accepts a user PATH of exactly lengthWarn characters (boundary)' {
         $head = @($script:Policy.RequiredUserEntries) -join ';'
-        $pad = 'C:\' + ('p' * (2047 - $head.Length - 1 - 3))
+        $pad = 'C:\' + ('p' * ($script:Policy.LengthWarn - $head.Length - 1 - 3))
         $entries = @($script:Policy.RequiredUserEntries) + @($pad)
-        ($entries -join ';').Length | Should -Be 2047
+        ($entries -join ';').Length | Should -Be $script:Policy.LengthWarn
         $f = Test-MachinePathEntries -UserEntries $entries -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
-        @($f | Where-Object Code -in 'PATH-LEN-USER', 'PATH-LEN') | Should -BeNullOrEmpty
+        @($f | Where-Object Code -eq 'PATH-LEN') | Should -BeNullOrEmpty
     }
-    It 'keeps a long machine PATH a warning, not the user-scope error' {
+    It 'reports a machine PATH that expands shorter than its text as an error (Win32-OpenSSH#2474)' {
+        # Why: Win32-OpenSSH up to 10.4.0.0p1 joins the machine and user PATH using the size of the UNEXPANDED machine
+        # value. When %SystemRoot% (12 characters) expands to C:\WINDOWS (10), a NUL is left before the user PATH and every
+        # ssh session loses the whole user PATH. dtm-p1gen9 and dtm-super-nuc lost it; dtm-p1gen7 and dtm-work, whose
+        # machine PATH is literal, did not. Fixed upstream in PowerShell/openssh-portable#888 after that release.
+        [Environment]::ExpandEnvironmentVariables('%SystemRoot%').Length | Should -BeLessThan '%SystemRoot%'.Length -Because 'the fixture must shrink'
+        $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries @('%SystemRoot%\system32', '%SystemRoot%') -MachineKind ExpandString -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        $hit = @($f | Where-Object Code -eq 'PATH-SHRINK')
+        $hit.Count | Should -Be 1
+        $hit[0].Severity | Should -Be 'Error'
+        $hit[0].Scope | Should -Be 'Machine'
+        $hit[0].Message | Should -Match '2474'
+        # Positive control: the same directories written out are not flagged.
+        $literal = @('%SystemRoot%\system32', '%SystemRoot%') | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) }
+        $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries $literal -MachineKind ExpandString -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        @($f | Where-Object Code -eq 'PATH-SHRINK') | Should -BeNullOrEmpty
+    }
+    It 'does not report a machine PATH whose variables expand longer' {
+        # Why: only a shorter expansion leaves the NUL; %ProgramFiles% (14) expands to C:\Program Files (16) and is safe.
+        [Environment]::ExpandEnvironmentVariables('%ProgramFiles%').Length | Should -BeGreaterThan '%ProgramFiles%'.Length
+        $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries @('%ProgramFiles%\Git\cmd') -MachineKind ExpandString -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        @($f | Where-Object Code -eq 'PATH-SHRINK') | Should -BeNullOrEmpty
+    }
+    It 'keeps a long machine PATH a warning' {
         $long = @(1..60 | ForEach-Object { "C:\Tools\some-longer-directory-name-$_" })
         $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries $long -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
         ($f | Where-Object Code -eq 'PATH-LEN').Scope | Should -Be 'Machine'
-        @($f | Where-Object Code -eq 'PATH-LEN-USER') | Should -BeNullOrEmpty
+        @($f | Where-Object Severity -eq 'Error') | Should -BeNullOrEmpty
     }
     It 'is quiet for a clean PATH (positive control for the checks above)' {
         $clean = @($script:Policy.RequiredUserEntries) + @('C:\Tools')
@@ -144,10 +170,35 @@ Describe 'Get-MachinePathPlan' {
     }
     It 'keeps a directory that is in both scopes and leaves the machine text untouched' {
         # Why: dtm-work keeps ~/bin in the machine PATH on purpose (services and sshd never see the user PATH); only same-scope duplicates go.
-        $plan = Get-MachinePathPlan -UserEntries @('C:\Windows\System32\OpenSSH', 'C:\Tools', 'C:\Tools') -MachineEntries @('%SystemRoot%\System32\OpenSSH\') -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
-        $plan.MachineEntries | Should -Contain '%SystemRoot%\System32\OpenSSH\'
-        $plan.UserEntries | Should -Contain 'C:\Windows\System32\OpenSSH'
+        # The machine entry uses %ProgramFiles%, which expands longer, so it keeps its text (see the PATH-SHRINK plan test).
+        $pf = [Environment]::ExpandEnvironmentVariables('%ProgramFiles%')
+        $plan = Get-MachinePathPlan -UserEntries @("$pf\OpenSSH", 'C:\Tools', 'C:\Tools') -MachineEntries @('%ProgramFiles%\OpenSSH\') -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+        $plan.MachineEntries | Should -Contain '%ProgramFiles%\OpenSSH\'
+        $plan.UserEntries | Should -Contain "$pf\OpenSSH"
         ($plan.Removed | Where-Object { $_.Scope -eq 'User' }).Entry | Should -Be @('C:\Tools')
+        @($plan.Literalized) | Should -BeNullOrEmpty
+    }
+    It 'writes machine entries whose system variables expand shorter as literal paths' {
+        # Why: this is the repair for PATH-SHRINK (Win32-OpenSSH#2474). Only system-wide variables are written out, so no
+        # one user's value lands in the machine PATH; each rewritten entry must name the same directory as before.
+        $old = $env:PCAI_MP_SHORT
+        try {
+            $env:PCAI_MP_SHORT = 'C:'
+            $machine = @('%SystemRoot%\system32', '%SYSTEMROOT%\System32\OpenSSH\', '%ProgramFiles%\Git\cmd', '%PCAI_MP_SHORT%\Tools', 'C:\Literal')
+            $plan = Get-MachinePathPlan -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries $machine -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+            $sr = [Environment]::ExpandEnvironmentVariables('%SystemRoot%')
+            $plan.MachineEntries | Should -Be @("$sr\system32", "$sr\System32\OpenSSH\", '%ProgramFiles%\Git\cmd', '%PCAI_MP_SHORT%\Tools', 'C:\Literal')
+            @($plan.Literalized).Count | Should -Be 2
+            for ($i = 0; $i -lt $machine.Count; $i++) {
+                [Environment]::ExpandEnvironmentVariables($plan.MachineEntries[$i]) | Should -Be ([Environment]::ExpandEnvironmentVariables($machine[$i]))
+            }
+            # The non-system variable is left for the owner, so the audit still reports it.
+            $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries $plan.MachineEntries -MachineKind ExpandString -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+            @($f | Where-Object Code -eq 'PATH-SHRINK').Count | Should -Be 1
+            # Without it, the planned machine PATH no longer shrinks.
+            $f = Test-MachinePathEntries -UserEntries @($script:Policy.RequiredUserEntries) -MachineEntries @($plan.MachineEntries | Where-Object { $_ -notlike '%PCAI_MP_SHORT%*' }) -MachineKind ExpandString -Policy $script:Policy -Context $script:Ctx -DirectoryExists $script:AllExist
+            @($f | Where-Object Code -eq 'PATH-SHRINK') | Should -BeNullOrEmpty
+        } finally { $env:PCAI_MP_SHORT = $old }
     }
 }
 

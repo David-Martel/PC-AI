@@ -29,7 +29,8 @@ pub unsafe extern "C" fn pcai_get_disk_usage(root_path: *const c_char, top_n: u3
         return DiskUsageStats::error(PcaiStatus::NullPointer);
     }
 
-    let path_str = match CStr::from_ptr(root_path).to_str() {
+    // SAFETY: `root_path` was checked non-null above; FFI caller guarantees it is a valid NUL-terminated C string.
+    let path_str = match unsafe { CStr::from_ptr(root_path) }.to_str() {
         Ok(s) => s,
         Err(_) => return DiskUsageStats::error(PcaiStatus::InvalidUtf8),
     };
@@ -51,7 +52,8 @@ pub unsafe extern "C" fn pcai_get_disk_usage_json(root_path: *const c_char, top_
         return PcaiStringBuffer::error(PcaiStatus::NullPointer);
     }
 
-    let path_str = match CStr::from_ptr(root_path).to_str() {
+    // SAFETY: `root_path` was checked non-null above; FFI caller guarantees it is a valid NUL-terminated C string.
+    let path_str = match unsafe { CStr::from_ptr(root_path) }.to_str() {
         Ok(s) => s,
         Err(_) => return PcaiStringBuffer::error(PcaiStatus::InvalidUtf8),
     };
@@ -84,7 +86,8 @@ pub unsafe extern "C" fn pcai_get_disk_usage_compact(root_path: *const c_char, t
         return PcaiByteBuffer::error(PcaiStatus::NullPointer);
     }
 
-    let path_str = match CStr::from_ptr(root_path).to_str() {
+    // SAFETY: `root_path` was checked non-null above; FFI caller guarantees it is a valid NUL-terminated C string.
+    let path_str = match unsafe { CStr::from_ptr(root_path) }.to_str() {
         Ok(s) => s,
         Err(_) => return PcaiByteBuffer::error(PcaiStatus::InvalidUtf8),
     };
@@ -113,7 +116,8 @@ pub unsafe extern "C" fn pcai_get_top_processes_json(top_n: u32, sort_by: *const
     let sort_key = if sort_by.is_null() {
         "memory"
     } else {
-        CStr::from_ptr(sort_by).to_str().unwrap_or("memory")
+        // SAFETY: `sort_by` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
+        unsafe { CStr::from_ptr(sort_by) }.to_str().unwrap_or("memory")
     };
 
     let start = Instant::now();
@@ -147,7 +151,8 @@ pub unsafe extern "C" fn pcai_get_top_processes_compact(top_n: u32, sort_by: *co
     let sort_key = if sort_by.is_null() {
         "memory"
     } else {
-        CStr::from_ptr(sort_by).to_str().unwrap_or("memory")
+        // SAFETY: `sort_by` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
+        unsafe { CStr::from_ptr(sort_by) }.to_str().unwrap_or("memory")
     };
 
     let start = Instant::now();

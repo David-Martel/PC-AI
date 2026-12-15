@@ -96,6 +96,7 @@ pub fn parse_path_ffi(path_ptr: *const c_char) -> Result<PathBuf, PcaiStatus> {
         return Ok(PathBuf::from("."));
     }
 
+    // SAFETY: `path_ptr` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let c_str = unsafe { CStr::from_ptr(path_ptr) };
     let path_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
 
@@ -146,6 +147,7 @@ pub extern "C" fn pcai_normalize_path(path: *const c_char, style: PathStyle) -> 
     let path_str = if path.is_null() {
         "."
     } else {
+        // SAFETY: `path` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
         match unsafe { CStr::from_ptr(path) }.to_str() {
             Ok(s) => s,
             Err(_) => return PcaiStringBuffer::error(PcaiStatus::InvalidUtf8),

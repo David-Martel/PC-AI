@@ -163,6 +163,9 @@ pub fn collect_linux_snapshot(include_disconnected: bool) -> Result<PlatformThun
     let mut neighbor_map = collect_linux_neighbors_by_ifindex();
     let mut addr_map: HashMap<String, Vec<AdapterAddressEntry>> = HashMap::new();
 
+    // SAFETY: `libc::getifaddrs` allocates a linked list of `ifaddrs` structs on success (0).
+    // Each node, `ifa_name`, `ifa_addr`, and `ifa_netmask` pointer is null-checked before dereference,
+    // sockaddr casts are gated on `sa_family`, and `libc::freeifaddrs` frees `ifap` once after traversal.
     unsafe {
         let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut ifap) == 0 {

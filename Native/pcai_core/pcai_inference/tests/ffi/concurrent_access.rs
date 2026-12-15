@@ -39,6 +39,7 @@ fn test_concurrent_init_calls() {
                 #[cfg(feature = "llamacpp")]
                 {
                     let backend = CString::new("llamacpp").expect("CString should accept valid test input");
+                    // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
                     let _ = unsafe { pcai_init(backend.as_ptr()) };
                 }
 
@@ -46,6 +47,7 @@ fn test_concurrent_init_calls() {
                 {
                     let backend =
                         CString::new(format!("test_{}", _i)).expect("CString should accept formatted test input");
+                    // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
                     let _ = unsafe { pcai_init(backend.as_ptr()) };
                 }
             })
@@ -66,6 +68,7 @@ fn test_concurrent_error_access() {
 
     // Cause an error
     let invalid = CString::new("invalid").expect("CString should accept valid test input");
+    // SAFETY: `invalid` is a live NUL-terminated `CString` for the duration of this call.
     let _ = unsafe { pcai_init(invalid.as_ptr()) };
 
     let handles: Vec<_> = (0..10)
@@ -99,6 +102,7 @@ fn test_rapid_init_shutdown_cycling() {
                     #[cfg(feature = "llamacpp")]
                     {
                         let backend = CString::new("llamacpp").expect("CString should accept valid test input");
+                        // SAFETY: `backend` is a live NUL-terminated `CString` for the duration of this call.
                         let _ = unsafe { pcai_init(backend.as_ptr()) };
                     }
 

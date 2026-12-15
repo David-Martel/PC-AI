@@ -29,6 +29,7 @@ fn parse_required_path(ptr: *const c_char) -> Result<PathBuf, PcaiStatus> {
     if ptr.is_null() {
         return Err(PcaiStatus::NullPointer);
     }
+    // SAFETY: `ptr` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let raw = unsafe { c_str_to_rust(ptr) }.ok_or(PcaiStatus::InvalidUtf8)?;
     if raw.is_empty() {
         return Err(PcaiStatus::InvalidArgument);
@@ -40,6 +41,7 @@ fn parse_optional_path(ptr: *const c_char) -> Result<Option<PathBuf>, PcaiStatus
     if ptr.is_null() {
         return Ok(None);
     }
+    // SAFETY: `ptr` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let raw = unsafe { c_str_to_rust(ptr) }.ok_or(PcaiStatus::InvalidUtf8)?;
     if raw.is_empty() {
         return Ok(None);

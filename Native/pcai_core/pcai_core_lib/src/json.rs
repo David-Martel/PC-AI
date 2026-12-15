@@ -25,6 +25,7 @@ pub extern "C" fn pcai_extract_json(input: *const c_char) -> *mut c_char {
     if input.is_null() {
         return std::ptr::null_mut();
     }
+    // SAFETY: `input` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let c_str = unsafe { CStr::from_ptr(input) };
     let text = match c_str.to_str() {
         Ok(s) => s,
@@ -43,6 +44,7 @@ pub extern "C" fn pcai_is_valid_json(input: *const c_char) -> bool {
     if input.is_null() {
         return false;
     }
+    // SAFETY: `input` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let c_str = unsafe { CStr::from_ptr(input) };
     let text = match c_str.to_str() {
         Ok(s) => s,

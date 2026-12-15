@@ -30,6 +30,8 @@ pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
         data4: [0x90, 0x1F, 0x00, 0xC0, 0x4F, 0xB9, 0x51, 0xED],
     }; */
 
+    // SAFETY: `SetupDiGetClassDevsW` returns `INVALID_HANDLE_VALUE` or a valid `HDEVINFO`; `dev_info_data`
+    // has `cbSize` set, all queried properties pass valid handles, and `SetupDiDestroyDeviceInfoList` frees `h_dev_info`.
     unsafe {
         // Use DIGCF_ALLCLASSES to see all devices, then filter for USB enumerator.
         // This catches disabled and child devices that DIGCF_DEVICEINTERFACE might miss.
@@ -121,16 +123,20 @@ pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
 unsafe fn get_device_property(h_dev_info: HDEVINFO, dev_info_data: *mut SP_DEVINFO_DATA, property: u32) -> String {
     let mut buffer = [0u16; 512];
     let mut required_size = 0;
-    if SetupDiGetDeviceRegistryPropertyW(
-        h_dev_info,
-        dev_info_data,
-        property,
-        null_mut(),
-        buffer.as_mut_ptr() as *mut u8,
-        (buffer.len() * 2) as u32,
-        &mut required_size,
-    ) != 0
-    {
+    // SAFETY: Caller guarantees `h_dev_info` and `dev_info_data` are valid; `buffer` has `buffer.len() * 2`
+    // writable bytes and `required_size` is a valid out-pointer.
+    let ok = unsafe {
+        SetupDiGetDeviceRegistryPropertyW(
+            h_dev_info,
+            dev_info_data,
+            property,
+            null_mut(),
+            buffer.as_mut_ptr() as *mut u8,
+            (buffer.len() * 2) as u32,
+            &mut required_size,
+        )
+    };
+    if ok != 0 {
         let len = (0..buffer.len()).find(|&i| buffer[i] == 0).unwrap_or(buffer.len());
         String::from_utf16_lossy(&buffer[..len])
     } else {

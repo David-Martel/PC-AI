@@ -151,13 +151,19 @@ removes it, so a failed adoption leaves the link working.
   1. **Controller (root router) UUID observed from both ends.** Linux reads local and remote `unique_id` from sysfs and
      the two ends agree without exchanging anything, because each end's remote UUID is the other's local one. It is
      hardware-bound, so it survives an OS reinstall. Windows cannot read it today (F8); S2 starts with a spike to find the
-     PnP property that carries it. Until then a Linux-to-Windows pair cannot use this source on the Windows end.
+     PnP property that carries it (candidates: properties of the `USB4Device`, `USB4HostRouter` and `USB4NET` devices). The
+     spike must **cross-verify** a candidate against the UUID a live Linux peer reads from sysfs before it is promoted:
+     `DEVPKEY_Device_ContainerId` is a Windows-generated GUID, not the wire-level XDomain `unique_id`. Until then a
+     Linux-to-Windows pair cannot use this source on the Windows end.
   2. **Enrolled `node_id`**: the random UUID that the enrolled policy already holds per node (`EdgePolicy.node_id`), the
      same on Windows and Linux. It must reach the other end: by enrollment, or by the exchange below.
-  3. **One exchange over Tier 0.** Each end sends a salted, app-specific node ID, `HMAC-SHA-256(machine-id or MachineGuid,
-     "pcai.usb4.node-id/v2")`, never the raw machine ID (systemd's `machine-id(5)` asks that it not be exposed). The
-     exchange rides the existing SSH banner handshake on the link-local address; a peer whose host key is not pinned is
-     TOFU and the result is marked `provisional`. A node with neither source stays at Tier 0.
+  3. **One exchange over Tier 0, authenticated.** Each end reports a salted, app-specific node ID,
+     `HMAC-SHA-256(machine-id or MachineGuid, "pcai.usb4.node-id/v2")`, never the raw machine ID (systemd's `machine-id(5)`
+     asks that it not be exposed). It travels over an **authenticated SSH exec** on the link-local address
+     (`ssh -o BatchMode=yes fe80::...%<if> pcai-tb identity --json`): no new listener, host key verified, and it needs
+     existing SSH access. It does **not** ride the SSH version banner: the banner is unauthenticated and pre-key-exchange,
+     RFC 4253 limits it to 255 bytes, and Windows OpenSSH cannot cleanly customise it. A pair with no SSH access, and no
+     readable controller UUID or enrolled ID, stays at Tier 0.
   4. **Host name** (today's behaviour) only for links that already exist, marked `legacy`; never chosen for a new link.
   A reinstall changes sources 2 and 3 (new machine ID) but not source 1; every source change is a re-derivation, handled
   as a migration with the dual-prefix journal (section 10).
@@ -211,24 +217,30 @@ Facts that bound the choice:
 | `100.64.0.0/10` | Tailscale; carrier-grade NAT. | Never. |
 | `192.168.0.0/16` | Home routers, hotspots, Docker's last pool. | Avoid. |
 | `169.254.0.0/16` | Link-local (Tier 0 only); routers must not forward it. | Not for routed `/30`s. |
-| `198.18.0.0/15` | RFC 2544 benchmarking; not used on real networks, but some tools take it for fake-IP DNS. | Best remaining candidate, guard-checked. |
+| `198.18.0.0/15` | RFC 2544 and RFC 6890 benchmarking (not forwardable); some firewalls and bogon filters drop it, and proxy and DNS tools (Clash, Mihomo, sing-box, WARP in fake-IP mode) claim it. | Candidate only after a live probe; not assumed clean. |
 
 Docker's own protection is partial. Its address allocator skips a candidate that overlaps an *on-link* route or interface
 address **present at allocation time** (`daemon/libnetwork/netutils/utils_linux.go`), and its comment says other
 overlaps are the operator's job. So a Docker network created while a USB4 link is unplugged, or created for a *transit*
 `/30` that is reached through a gateway rather than on-link, can take the fabric's range, and the link then comes back into
-a conflict. Docker allocates the `172.31` pool last (the order is above), so the risk grows with the number of networks;
-this host has two. The claim from the analysis that the fleet's CI-runner pools create Docker networks on the NUC, the
-work host and MS01 was **not verified** here; reviewers who can run `docker network ls` on those hosts are asked to
-([OQ-3](#13-open-questions)). A Docker daemon inside a VM never sees the host's routes at all.
+a conflict. Docker allocates the `172.31` pool last (the order is above), so the risk grows with the number of networks. Measured
+(this host by the design author; the other two by the gemini review, not re-measured): this host has two user networks
+in the first Docker pools; MS01 configures its Docker address space outside `172.x` (in `10.0.0.0/8`); the NUC's WSL CI
+distribution holds four sequential `/16`s from the start of the default pools, far below `172.31`. So the conflict is
+**latent, not live**: nothing is at `172.31` yet, which is why a warning on the pool and a refusal on a live overlap is the
+right strength ([OQ-3](#13-open-questions)). The NUC case matters beyond the pool: a Docker daemon in a WSL2 or Hyper-V NAT
+distribution allocates networks that Windows `Get-NetRoute` never sees, so a Windows-side check must also read the
+`vEthernet (WSL)` and `vEthernet (Default Switch)` adapters (often a `/20` in `172.17` to `172.31`), and a claims writer
+inside the distribution closes the rest of the gap (section 8).
 
 Proposal:
 
 * **Existing installs keep `172.31.240.0/20`** and recognise it as PC-AI's; nothing renumbers silently.
-* **New fabrics** choose a `/20` at `fabric init`: the first free `/20` from an ordered candidate list that starts with a
-  carve-out of `198.18.0.0/15`, checked against the live routing table, interface addresses, the Docker daemon's
-  configured and default pools, Tailscale's `100.64.0.0/10`, and every claims file (G5). The result is stored; it is not
-  recomputed on another host, because the answer depends on local state.
+* **New fabrics have no built-in pool.** `fabric init` probes the live routing table, interface addresses (including the
+  WSL and Hyper-V adapters), the Docker daemon's configured and default pools, Tailscale's `100.64.0.0/10`, known
+  fake-IP ranges and every claims file (G5), then picks the first free `/20` from an ordered candidate list. `198.18.0.0/15`
+  is a candidate only if the probe finds it unused and bogon-safe. The result is stored; it is not recomputed on another
+  host, because the answer depends on local state.
 * **Never-met pairs** get Tier 0 and Tier 1 IPv6 only. A routed IPv4 `/30` needs a registry (an agreed pool); without one
   the derived `/30` is limited to legacy links.
 * A changed built-in default is a migration (section 10), not a silent change.
@@ -285,10 +297,17 @@ An optional, advisory declaration, so toolsets that share a host can avoid each 
   `Administrators` full control, `Users` read; a reader that finds a different owner or a writable-by-Users ACL ignores the
   file and warns (the default `%ProgramData%` ACL lets any user create subdirectories, so the ACL must be set explicitly).
   Linux: directory `root:root 0755`, files `root:root 0644`; a reader ignores files not owned by root.
-* **Contents**: tool and version, a `generation` counter, `generatedAt` and `expiresAt`, and a list of planes. Each plane
+* **Contents**: tool and version, a `generation` counter with a `writerInstanceId`, an optional `hostId`, `generatedAt` and
+  `expiresAt`, and a list of planes. `generation` is only compared within one `writerInstanceId`, so a legitimate reinstall
+  that restarts the counter at 1 (new writer instance) is not mistaken for a rollback. `hostId` is a salted hash of the
+  machine ID (never the raw one); a file whose `hostId` does not match the reader's host, such as one copied from another
+  machine, is ignored with a warning. Each plane
   has an `id`, a `role` (`owner` or `observer`), an address `family`, a `prefix`, a `scope` (`link`, `node`, `fabric`,
   `site`, `tailnet`), an optional `interface`, route `metric`, and `advertises` (prefixes the tool exports to others; PC-AI
   exports none). Draft schema: [address-plane-claims.schema.json](address-plane-claims.schema.json).
+* **Virtual machines.** A claims reader on Windows cannot see networks that a Docker daemon creates inside a WSL2 or
+  Hyper-V distribution. It reads the `vEthernet` adapters; a writer inside the distribution may publish its own claims file,
+  which the Windows reader sees only through a shared path the owner chooses. Neither is required.
 * **Where the schema lives.** One home, vendored by pin elsewhere. This proposal puts the draft here while it is reviewed
   and moves it at S3 to whichever repository the reviewers prefer ([OQ-5](#13-open-questions)); each tool vendors the pinned
   copy and tests against it, so there is no import-time dependency between repositories.
@@ -308,7 +327,7 @@ and **not** yet present.
 | G1 | A routed fabric link sends no router advertisement, runs no DHCP or DHCPv6 client and accepts no RA. Linux: IPv6 method `manual`, never `shared`. Windows: `Advertising Disabled`, `RouterDiscovery`, `ManagedAddressConfiguration` and `OtherStatefulConfiguration` `Disabled`, DHCP off. Linux also sets `accept_ra=0` explicitly and reads it back. | A second RA source on the LAN or a rogue RA on the fabric changes every host's default route. | Linux: `nm_edge` `strict_profile_settings_reject_drift`. Windows plan contract test that no action category enables advertising or router discovery (new). Acceptance side on both platforms (new). | Linux exists; Windows and acceptance S1/S2 |
 | G2 | No default route is ever installed by PC-AI. | A default on the fabric adapter out-competes the LAN's. | Linux: `refuses_routes_controller_and_secondary_profiles`. Windows and `route-plan`: every planned route has prefix length at least `/128` (IPv6) or `/30` (IPv4), which also excludes split defaults (`0.0.0.0/1` with `128.0.0.0/1`, `::/1` with `8000::/1`) and PowerShell enum or abbreviated spellings of the same actions (new). | Linux exists; plan test S1 |
 | G3 | Installed routes are more specific than any other plane's. | Longest-prefix match is the real arbiter between planes; metrics are not. | Same plan test as G2 plus a fixture that adds a LAN `/64` and a tailnet `/48` and asserts the plan's routes are longer than both (new). | S1 |
-| G4 | The fabric interface metric differs from a live Tailscale interface's metric. | Equal metrics make a tie-break depend on enumeration order. | Fixture with a Tailscale-like adapter at metric 5; the plan must choose another (new). | S1 |
+| G4 | The fabric's effective metric is **strictly lower** (preferred) than a live Tailscale interface's, where effective is interface plus route metric on Windows, unless a reviewed policy says otherwise. | A merely different metric would let a worse one lose every tie to Tailscale; equal ones make a tie depend on enumeration order. Longest-prefix match still decides first. | Fixture with a Tailscale-like adapter at metric 5: equal and higher choices are rejected, a lower one accepted (new). | S1 |
 | G5 | Refuse any prefix that overlaps the tailnet `/48` and `100.64.0.0/10`, a router-assigned or on-link prefix, a live Docker network, Docker's default or configured pools (warn for pools, refuse for live networks), a live route in **any** routing table (Linux policy tables such as Tailscale's, not only `main`; the IPv6 `default` is `::/0`), or another tool's claim. The check runs at the granularity of the planned prefixes, not the site `/48`, and the owned set is every fabric adapter on the host, not only the one being configured; otherwise a second USB4 adapter or the LAN canary `/64` under the same site prefix is refused as a conflict. | Overlap is how two planes silently collide, and a check that is too coarse refuses the host's own links. | Parameterised refusal cases, each with a **positive control** that a non-overlapping prefix is accepted, so the check cannot pass vacuously (new). Builds on `ipv4_cidr_overlaps` / `ipv6_cidr_overlaps` (exist). | S1 |
 | G6 | Ownership decisions use parsed CIDR containment, never a string prefix. | F5. | Table test with `172.31.24.0/24`, `172.31.25.0/24` (not owned) and `172.31.240.0/30` (owned) (new). | S1 |
 | G7 | A `transparent-bridge` link is observed, never addressed. | The LAN plane owns it. | Registry test that a bridge link produces no address, route or RA action (new). | S1 |
@@ -356,7 +375,7 @@ branch `claude/address-planes-s1`; this section is its definition, and a change 
 | --- | --- | --- | --- |
 | **S0** | This design and the claims schema draft. Scrub the real addresses from the old design file. | Change code or other docs. | Reviewed on the bus thread. |
 | **S1** | Scrub real fleet values from tests, fixtures and docs; non-default test prefix with one pin test (G12); guards G1 to G8 with tests and positive controls; make the `/30` pool a consumed registry parameter with a Docker-pool warning (F4); fix F5; make `Endpoint-Helpers.ps1` use the validated `Get-PcaiOwnedUlaPrefix` path; mirror the guards in Pester. | Add tiers, change a default, extend the host-name derivation (F1). | Failing-before and passing-after shown for each guard. |
-| **S2** | Converge the two derivations (F1): Tier 1 and Tier 2 through one function; node-ID sources including the Windows controller-UUID spike (F8); RFC 7217 host parts; `fabric init` and authenticated adoption (G10); Linux `/128`; `RouterDiscovery`/DHCP off on Windows; journal-based ownership. | Renumber a live link. | Dual-prefix run on two disposable hosts, one Windows and one Linux. |
+| **S2** | Converge the two derivations (F1): Tier 1 and Tier 2 through one function; node-ID sources including the Windows controller-UUID spike (F8); RFC 7217 host parts; `fabric init` and authenticated adoption (G10); Linux `/128`; `RouterDiscovery`/DHCP off on Windows; journal-based ownership; a cross-OS check that a `/128` with an on-link `/128` peer route resolves neighbours in Windows to Windows and Windows to Linux pairs (bare on-link route against a `via fe80::` next hop). | Renumber a live link. | Dual-prefix run on two disposable hosts, one Windows and one Linux. |
 | **S3** | Claims schema and reader/writer in Rust; ACL checks (G11); optional headscale-ops deny-list and `unifi` readers behind their own reviews. | Make any tool require another. | Reader refuses a forged file; absence is not an error. |
 | **S4** | Cutover and a new built-in pool default, scheduled by the owner. | Run without a rollback journal. | Both prefixes recognised, legacy withdrawn on the owner's go. |
 
@@ -368,22 +387,26 @@ shared ledger; the S1 agent owns its own branch.
 
 For the owner or a reviewer; each names what it blocks.
 
-* **OQ-1** Which tool writes the manual second ULA `/64` onto the LAN adapter: the sentinel-spark MS01 switch tooling (its
-  documented owner, see section 2), PC-AI's canary tooling, or a hand edit? Not the `unifi` or `headscale-ops` trees.
-  Blocks the LAN-plane row of section 2. The sentinel-spark maintainers are asked on the thread.
+* **OQ-1** *Answered by review.* A systemd-networkd drop-in named for the vigil ULA canary on MS01 writes the static `/64`
+  address on its LAN adapter (reported by the gemini review from the live host, not re-measured here), alongside the
+  firewall rules for a retired laptop's canary. So the owner is the MS01 switch tooling, not `unifi`, `headscale-ops` or
+  PC-AI. Confirm with the sentinel-spark maintainers (asked on the thread); the fabric `/48` stays separate either way.
 * **OQ-2** Should git history be rewritten to drop the real values that this change removes, or is the working tree enough?
-* **OQ-3** Do Docker networks on the NUC, the work host and MS01 allocate from `172.31.0.0/16` today? A reviewer with access
-  runs `docker network ls` and `docker network inspect` there. Blocks how loud the pool warning must be.
+* **OQ-3** *Answered for MS01 and the NUC by review* (section 5): neither allocates from `172.31.0.0/16` today. Still open:
+  the work host, and the NUC's Docker networks after more runners are added.
 * **OQ-4** How many network adapters does Windows create for each peer behind a USB4 hub, and does each report a
   readable UUID? Needs hardware. Blocks the Windows column of Tier 1 source 1.
-* **OQ-5** Which repository is the neutral home for the claims schema: this one, `agent-hub`, or another?
-* **OQ-6** Linux `/64` on-link or `/128` host? Windows already uses `/128`. Changing Linux breaks `validate_profile`, which
-  pins `/64`. A `/127` (RFC 6164) suits router-to-router links but not hosts that also hold a node address. Duplicate
+* **OQ-5** Which repository is the neutral home for the claims schema? The review prefers `sentinel-utils` (already a
+  shared contract repository), or this repository as reference owner with SHA-pinned copies elsewhere, and advises against
+  `agent-hub`. Owner decision.
+* **OQ-6** *Direction set by review, pending the S2 neighbour-discovery test:* `/128` host address plus a `/128` peer route
+  on both platforms. Linux `/64` on-link or `/128` host? Windows already uses `/128`. Changing Linux breaks `validate_profile`,
+  which pins `/64`. A `/127` (RFC 6164) suits router-to-router links but not hosts that also hold a node address. Duplicate
   address detection runs on a manual address either way, so S2 measures the plug-in delay before deciding on `DadTransmits`.
-* **OQ-7** Is `198.18.0.0/15` an acceptable default carve-out given fake-IP DNS tools, or should the default stay empty and
-  require `fabric init` to choose?
-* **OQ-8** Does the exchange (Tier 1 source 3) belong in the SSH banner handshake or in a new, tiny, link-local-only probe?
-  Reusing SSH adds no new listener but needs SSH on the far end.
+* **OQ-7** *Resolved in this revision:* no built-in default for new fabrics; `fabric init` probes (section 5), and
+  `198.18.0.0/15` is only a candidate.
+* **OQ-8** *Resolved in this revision:* the exchange is an authenticated SSH exec, never the banner (Tier 1 source 3). Pairs
+  without SSH access get Tier 0 and, where controller UUIDs are readable, Tier 1.
 
 ## Related
 
@@ -403,4 +426,6 @@ For the owner or a reviewer; each names what it blocks.
 * Neighbouring toolsets (private repositories, referenced by path only): `headscale-ops` `inventory/route-policy.yml`,
   `src/headscale_ops/checks/routes.py`, `tools/route-policy/validate_routes.py`; `unifi` `IPv6/configure_ula_addresses.txt`.
 * Standards: RFC 4193 (ULA), RFC 7217 (stable opaque interface identifiers), RFC 6724 (address selection), RFC 3927 (IPv4
-  link-local), RFC 9637 (documentation prefix `3fff::/20`).
+  link-local), RFC 9637 (documentation prefix `3fff::/20`), RFC 8200 section 4.5 (no in-flight fragmentation, ICMPv6 Packet Too Big),
+  RFC 8305 (Happy Eyeballs v2), RFC 6164 (`/127` point-to-point links), RFC 6890 (special-purpose registries including
+  `198.18.0.0/15`), RFC 4253 section 4.2 (SSH version string), and `draft-ietf-6man-rfc6724-update` (ULA precedence).

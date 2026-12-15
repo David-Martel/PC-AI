@@ -5,21 +5,36 @@
   "description": "Advisory, deny-only declaration of the address space one tool owns or observes on a host. One file per tool, written only by that tool. A reader must always check the live routing table as well, ignore a file it cannot trust, and never treat a claim as permission. Draft: see docs/design/address-planes.md section 8.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "tool", "generation", "generatedAt", "planes"],
+  "required": [
+    "schema",
+    "tool",
+    "generation",
+    "writerInstanceId",
+    "generatedAt",
+    "planes"
+  ],
   "properties": {
-    "schema": { "const": "address-planes.claims/v1" },
+    "schema": {
+      "const": "address-planes.claims/v1"
+    },
     "tool": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{1,40}$",
       "description": "Stable tool id, equal to the file name stem, for example pc-ai."
     },
-    "toolVersion": { "type": "string", "maxLength": 64 },
+    "toolVersion": {
+      "type": "string",
+      "maxLength": 64
+    },
     "generation": {
       "type": "integer",
       "minimum": 1,
-      "description": "Increases on every rewrite; a reader keeps the highest it has seen and ignores a lower one."
+      "description": "Increases on every rewrite. A reader compares it only within one writerInstanceId, so a reinstall that restarts the counter is not a rollback."
     },
-    "generatedAt": { "type": "string", "format": "date-time" },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
     "expiresAt": {
       "type": "string",
       "format": "date-time",
@@ -28,7 +43,19 @@
     "planes": {
       "type": "array",
       "maxItems": 256,
-      "items": { "$ref": "#/$defs/plane" }
+      "items": {
+        "$ref": "#/$defs/plane"
+      }
+    },
+    "writerInstanceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f-]{8,64}$",
+      "description": "Random id created when the tool first writes; generation is compared only within it."
+    },
+    "hostId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16,64}$",
+      "description": "Salted hash of the machine id, never the raw id. A reader ignores a file whose hostId is not its own."
     }
   },
   "$defs": {
@@ -41,29 +68,65 @@
     "plane": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "role", "family", "prefix", "scope"],
+      "required": [
+        "id",
+        "role",
+        "family",
+        "prefix",
+        "scope"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
         "role": {
-          "enum": ["owner", "observer"],
+          "enum": [
+            "owner",
+            "observer"
+          ],
           "description": "owner: this tool configures the prefix. observer: this tool only reads it and asks others to avoid it."
         },
-        "family": { "enum": ["ipv4", "ipv6"] },
-        "prefix": { "$ref": "#/$defs/cidr" },
-        "scope": { "enum": ["link", "node", "fabric", "site", "tailnet"] },
+        "family": {
+          "enum": [
+            "ipv4",
+            "ipv6"
+          ]
+        },
+        "prefix": {
+          "$ref": "#/$defs/cidr"
+        },
+        "scope": {
+          "enum": [
+            "link",
+            "node",
+            "fabric",
+            "site",
+            "tailnet"
+          ]
+        },
         "interface": {
           "type": "string",
           "maxLength": 64,
           "description": "Optional adapter alias or name; interface names are presentation, not identity."
         },
-        "metric": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "metric": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "advertises": {
           "type": "array",
           "maxItems": 64,
-          "items": { "$ref": "#/$defs/cidr" },
+          "items": {
+            "$ref": "#/$defs/cidr"
+          },
           "description": "Prefixes this tool exports to other hosts. PC-AI exports none."
         },
-        "note": { "type": "string", "maxLength": 200 }
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        }
       }
     }
   }

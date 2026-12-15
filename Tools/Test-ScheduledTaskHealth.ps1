@@ -299,7 +299,8 @@ function Get-LauncherInfo {
         if ($null -eq $action) { continue }
         $names = $action.PSObject.Properties.Name
         if ($names -notcontains 'Execute' -or [string]::IsNullOrWhiteSpace($action.Execute)) { continue }
-        $leaf = [IO.Path]::GetFileName(([string]$action.Execute).Trim('"'))
+        # Split on both '/' and '\' so Windows task action paths resolve portably when fixtures run on Linux.
+        $leaf = (([string]$action.Execute).Trim('"') -split '[/\\]')[-1]
         $argText = if ($names -contains 'Arguments' -and $action.Arguments) { [string]$action.Arguments } else { '' }
         if ($leaf -ieq 'dtm-task-run.exe') {
             $head = ($argText -split '\s--(?:\s|$)', 2)[0]

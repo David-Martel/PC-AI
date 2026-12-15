@@ -1335,6 +1335,22 @@ Describe 'Invoke-QualityGate treats a rustc build failure as a build failure, no
         $r.Failed | Should -Be 0
     }
 
+    # Protects: the measurement when the caller forces colour. Detects: cargo's `Running` headers arriving wrapped in
+    # ANSI escapes, so none matched and every Rust measurement failed with "0 target header(s)". ci.yml sets
+    # CARGO_TERM_COLOR=always for the whole workflow, which is how this broke the hosted Windows run 49470631873.
+    # Needs: real cargo; the same clean crate as above, with only the environment variable changed.
+    It 'counts and attributes Rust tests when the caller sets CARGO_TERM_COLOR=always' {
+        if (-not $script:HasCargo) { Set-ItResult -Skipped -Because 'cargo or clippy is not available on this runner'; return }
+        $clean = New-ScratchCrate (Join-Path $TestDrive 'crate-clean-colour') $script:CleanLib
+        $savedColour = $env:CARGO_TERM_COLOR
+        try {
+            $env:CARGO_TERM_COLOR = 'always'
+            $r = Use-ScratchCargoEnv { Measure-RustTests -Root $clean }
+        } finally { $env:CARGO_TERM_COLOR = $savedColour }
+        $r.Passed | Should -Be 1
+        $r.Failed | Should -Be 0
+    }
+
     It 'the whole gate fails when base and head fail to build the same way (a matching baseline must not pass)' -Skip:(-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
         if (-not $script:HasCargo) { Set-ItResult -Skipped -Because 'cargo or clippy is not available on this runner'; return }
         $fx = New-ScratchCrate (Join-Path $TestDrive 'qg-rust-broken') $script:BrokenLib
@@ -1395,6 +1411,9 @@ Describe 'Invoke-QualityGate: any failed build is a build failure, and lints are
         $script:FinishedFalse = '{"reason":"build-finished","success":false}'
         $script:FinishedTrue = '{"reason":"build-finished","success":true}'
         $script:CouldNotCompile = 'error: could not compile `a` (lib) due to 1 previous error'
+        # Measure-ClippyFindings enters Root/Native/pcai_core before calling the fake cargo. TestDrive content is
+        # scoped to the Describe that created it, so the qg workspace made in an earlier Describe is gone by now.
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'qg/Native/pcai_core') -Force | Out-Null
     }
     AfterEach { Remove-Item -Path Function:\cargo -ErrorAction SilentlyContinue }
 
@@ -1403,6 +1422,8 @@ Describe 'Invoke-QualityGate: any failed build is a build failure, and lints are
         Measure-ClippyFindings -Root (Join-Path $TestDrive 'qg') | Should -Be 1
         ($script:CargoArgs -join ' ') | Should -Match '--cap-lints warn'
         ($script:CargoArgs -join ' ') | Should -Not -Match '-D warnings'
+        # The stderr error lines are matched as text, so a caller's CARGO_TERM_COLOR=always must not colour them.
+        ($script:CargoArgs -join ' ') | Should -Match '--color never'
     }
 
     It 'rejects a lint plus a failed custom build command in stderr, and quotes the stderr in the message' {

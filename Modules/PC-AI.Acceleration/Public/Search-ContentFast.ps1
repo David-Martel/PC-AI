@@ -270,11 +270,11 @@ function Search-WithRipgrepAdvanced {
 
     # --no-config: ripgrep reads RIPGREP_CONFIG_PATH before these arguments, so a user's defaults (--smart-case,
     # --max-columns, --max-count) would change what this function returns. Its parameters alone decide the search.
-    # Ignore rules outside the searched tree must not hide results either: --no-ignore-parent drops ignore files in
-    # directories above Path (a ~/.rgignore with *.log hid every log under the user profile), --no-ignore-global drops git's
-    # core.excludesFile, and --no-ignore-dot drops ripgrep's own .ignore/.rgignore files. The searched tree's .gitignore
-    # still applies unless -NoIgnore is given.
-    $args = @('--no-config', '--no-ignore-parent', '--no-ignore-global', '--no-ignore-dot')
+    # Per-user ignore files must not hide results either. --no-ignore-dot drops ripgrep's .ignore/.rgignore files, wherever
+    # they sit (a ~/.rgignore with *.log hid every log under the user profile), and --no-ignore-global drops git's
+    # core.excludesFile. The repository's .gitignore files still apply, including one above Path when Path is inside the
+    # repository, so a search matches what git tracks; -NoIgnore turns them off too.
+    $args = @('--no-config', '--no-ignore-dot', '--no-ignore-global')
 
     # File patterns
     foreach ($fp in $FilePattern) {

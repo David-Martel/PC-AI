@@ -98,6 +98,8 @@ function Read-MachinePathPolicy {
         RequiredUserEnv     = $(if ($raw.PSObject.Properties['requiredUserEnv']) { $raw.requiredUserEnv } else { [pscustomobject]@{} })
         ManagedBinDirs      = & $expandList $raw.managedBinDirs
         LengthWarn          = [int]$raw.lengthWarn
+        # 0 (key absent) disables the user-scope error and leaves only the warning.
+        UserLengthError     = $(if ($raw.PSObject.Properties['userLengthError']) { [int]$raw.userLengthError } else { 0 })
         LengthError         = [int]$raw.lengthError
         RequiredPathExt     = @($raw.requiredPathExt)
         IntentionalShadows  = $shadows
@@ -187,7 +189,12 @@ function Test-MachinePathEntries {
 
     foreach ($s in $scopes) {
         $raw = ($s.Entries -join ';')
-        if ($raw.Length -gt $Policy.LengthWarn) {
+        if ($s.Name -eq 'User' -and $Policy.UserLengthError -gt 0 -and $raw.Length -gt $Policy.UserLengthError) {
+            # Measured 2026-12-15 on OpenSSH 10.4p1: sshd sessions on dtm-super-nuc (2434 characters) and dtm-p1gen9 (2063)
+            # received none of the user PATH's own entries while every other user variable arrived; hosts at 927 and 1145
+            # characters got all of them.
+            $findings.Add((New-MachinePathFinding Error 'PATH-LEN-USER' $s.Name '' "User PATH is $($raw.Length) characters, over $($Policy.UserLengthError): sshd and service sessions drop the whole user PATH, so every tool on it is missing there. Shorten it, or put what those sessions need on the machine PATH (hostOverrides.machineAdditions)."))
+        } elseif ($raw.Length -gt $Policy.LengthWarn) {
             $findings.Add((New-MachinePathFinding Warn 'PATH-LEN' $s.Name '' "PATH is $($raw.Length) characters; older tools truncate near $($Policy.LengthWarn)."))
         }
         $hasVar = $false

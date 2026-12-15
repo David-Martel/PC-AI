@@ -4,9 +4,9 @@
     Runs the checks that .github/workflows/ci.yml runs, on this machine, with the local accelerators.
 
 .DESCRIPTION
-    GitHub-hosted runners are disabled for this account and the Windows CI jobs have no
-    self-hosted runner, so the quickest honest signal before a push is a local run of the same
-    commands. This script is a thin orchestrator: every step calls the script or command that
+    ci.yml runs on GitHub-hosted Windows runners for code pull requests (not a required check), but
+    a hosted run takes minutes to start, so the quickest honest signal before a push is a local run of the
+    same commands. This script is a thin orchestrator: every step calls the script or command that
     ci.yml calls, and Tests/Unit/Invoke-PcaiCi.Tests.ps1 fails when ci.yml and this list drift.
 
     Tiers:

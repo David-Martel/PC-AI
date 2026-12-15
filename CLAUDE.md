@@ -465,22 +465,23 @@ self-hosted Linux runner (label `pc-ai-local`) that runs only the Pester files a
 (`Tests/linux-ci-pester.txt`), the portable contracts and the Rust workspace. It changes no test and claims no Windows
 coverage; see CI-CD-GUIDE.md, "Linux self-hosted gate".
 
-**CI/CD Workflows (`.github/workflows/`):** state as of 2026-11-22 from `gh workflow list --all`. The state is
+**CI/CD Workflows (`.github/workflows/`):** state as of 2026-12-15 from `gh workflow list --all`. The state is
 repository settings on GitHub, so `Tools/validate-doc-accuracy.ps1` checks only that each workflow file has a row and
 each row has a file, not the State column. Re-check with `gh workflow list --all` before relying on it. Describing a
-disabled workflow as a gate is the drift this table exists to prevent: `ci.yml` runs every job on `windows-latest` and
-the repo has no Windows runner, so `linux-ci.yml` is the gate that runs.
+disabled workflow as a gate is the drift this table exists to prevent. `linux-ci.yml` (`ci-gate`) is the merge gate.
+`ci.yml` runs its Windows jobs on GitHub-hosted `windows-latest` runners for code pull requests and main pushes. It is
+not a required check.
 
 | Workflow file | Trigger | State |
 |----------|---------|-------|
-| `ci.yml` | PR/push to main — unified gate: security, lint, Rust+PS test, build | disabled_manually |
-| `changelog.yml` | Push to main (not `CHANGELOG.md`) or manual — regenerate CHANGELOG.md via git-cliff | disabled_manually |
-| `evaluation-smoke.yml` | Manual — LLM evaluation harness against a mock server | disabled_manually |
+| `ci.yml` | PR/push to main touching code (paths in the file) or manual — hosted Windows suite: security, lint, Rust+PS test, build; not required | active |
+| `changelog.yml` | Manual — regenerate CHANGELOG.md via git-cliff | active |
+| `evaluation-smoke.yml` | Manual — LLM evaluation harness against a mock server | active |
 | `maintenance.yml` | Weekly Monday 06:00 UTC or manual — security scan, dep health, PS 5.1 + MSRV compat | disabled_manually |
-| `nvidia-validation.yml` | PR/push touching the GPU stack, or manual — NVIDIA stack validation | disabled_manually |
+| `nvidia-validation.yml` | PR/push touching the GPU stack, or manual — NVIDIA stack validation | active |
 | `release-cuda.yml` | Tag push (`v*`) or manual — builds 4 CUDA/CPU release ZIPs | disabled_manually |
-| `release.yml` | Tag push (`v*`) — PowerShell module release package | disabled_manually |
-| `rust-guidelines.yml` | Manual Windows format, locked clippy and tests, pinned audit, policy scan | disabled_manually |
+| `release.yml` | Tag push (`v*`) or manual — PowerShell module release package | active |
+| `rust-guidelines.yml` | Manual Windows format, locked clippy and tests, pinned audit, policy scan | active |
 | `functiongemma-runtime.yml` | PR/push touching `Deploy/rust-functiongemma-runtime` or the Deploy Cargo files — runtime build and HTTP contract tests | active |
 | `gitops-contracts.yml` | Reusable (`workflow_call`) or manual — GitOps monitor fixture contracts; called by `linux-ci.yml` | active |
 | `linux-ci.yml` | PR/push to main or manual — Linux self-hosted gate: portable contracts, Pester subset, Rust fmt/clippy/test, GitOps contracts | active |
@@ -623,7 +624,7 @@ Test-Path "$env:USERPROFILE\Desktop\Hardware-Diagnostics-Report.txt"
 
 ### Git Hooks (lefthook)
 
-Pre-commit hooks are managed via `lefthook.yml`. Install: `lefthook install`. On staged Rust files the hooks run `cargo fmt --all --check` (`pcai-rust-fmt`, rooted at `Native/pcai_core/`) plus an ast-grep scan and a TODO-expect check. They do **not** run clippy. In CI, clippy runs in `linux-ci.yml` (job `rust-linux`: `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`); the older clippy paths (`rust-guidelines.yml`, `nvidia-validation.yml`, and `ci.yml` via `Build.ps1 -Component lint`) are in disabled workflows (see the table above). See `.qa-gate.conf` for why the git-guard Rust gate is off in this repo.
+Pre-commit hooks are managed via `lefthook.yml`. Install: `lefthook install`. On staged Rust files the hooks run `cargo fmt --all --check` (`pcai-rust-fmt`, rooted at `Native/pcai_core/`) plus an ast-grep scan and a TODO-expect check. They do **not** run clippy. In CI, clippy runs in `linux-ci.yml` (job `rust-linux`: `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`); the Windows clippy paths are `ci.yml` (via `Build.ps1 -Component lint`, on code pull requests), `nvidia-validation.yml` (GPU-stack pull requests) and the manual `rust-guidelines.yml` (see the table above). See `.qa-gate.conf` for why the git-guard Rust gate is off in this repo.
 
 ### PowerShell Requirements
 

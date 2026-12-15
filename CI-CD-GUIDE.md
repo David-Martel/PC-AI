@@ -9,10 +9,10 @@ the source of truth: this guide is rebuilt from `.github/workflows/*.yml`, and `
 `workflows`) fails when a workflow file is missing from this guide or when the guide names a workflow that does not exist.
 
 **Which workflows run.** Workflow state is a repository setting on GitHub, not something the files record. As of
-2026-11-22 (`gh workflow list --all`) these nine are `disabled_manually`: `changelog`, `ci`, `evaluation-smoke`,
-`jules-review`, `maintenance`, `nvidia-validation`, `release-cuda`, `release` and `rust-guidelines`. The other ten are
-active. The disabled `ci.yml` was the broad gate; every job in it runs on `windows-latest` and the repository has no
-Windows runner. `linux-ci.yml` is the gate that runs today, on the default branch `main` (there is no `develop` branch).
+2026-12-15 (`gh workflow list --all`) two are `disabled_manually`: `maintenance` and `release-cuda`. The other sixteen
+are active. `linux-ci.yml` is the merge gate, on the default branch `main` (there is no `develop` branch). `ci.yml` runs
+the Windows suite on GitHub-hosted `windows-latest` runners for pull requests and main pushes that touch code. It is not
+a required check.
 The validator cannot see enabled state offline, so re-check with `gh workflow list --all` before relying on the table.
 
 ## Pipeline Architecture
@@ -29,6 +29,10 @@ The validator cannot see enabled state offline, so re-check with `gh workflow li
    rust-linux                                usb4-route-verification
    gitops-contracts  (calls gitops-contracts.yml)
    ci-gate           (hosted runner, needs the four above)
+
+ path-filtered, GitHub-hosted Windows, not required
+ ci.yml   security-scan, rust-fmt, powershell-lint, rust-check, rust-test, powershell-test,
+          build-llamacpp, integration-tests, dotnet-build, deploy-runtime, gate
 ```
 
 `tooling-automation` and [Evaluation Smoke](#evaluation-smoke-manual) run on demand.
@@ -50,14 +54,14 @@ NVIDIA Stack Validation also runs for GPU changes and accepts manual dispatch.
 | `.github/workflows/usb4-peer-ssh-access.yml` | PR (path-filtered), manual | active |
 | `.github/workflows/usb4-route-verification.yml` | PR and push, path-filtered | active |
 | `.github/workflows/tooling-automation.yml` | Manual with toggles | active |
-| `.github/workflows/ci.yml` | Manual full Windows validation | disabled_manually |
-| `.github/workflows/rust-guidelines.yml` | Manual Windows Rust verification | disabled_manually |
+| `.github/workflows/ci.yml` | PR and push to `main` touching code (path-filtered), manual | active (2026-12-15) |
+| `.github/workflows/rust-guidelines.yml` | Manual Windows Rust verification | active (2026-12-15) |
 | `.github/workflows/nvidia-validation.yml` | PR and push touching the GPU stack, manual | active (2026-12-07) |
 | `.github/workflows/maintenance.yml` | Monday 06:00 UTC, manual | disabled_manually |
 | `.github/workflows/evaluation-smoke.yml` | Manual | active (2026-12-07) |
-| `.github/workflows/release.yml` | Tags `v*`, manual verification | disabled_manually |
+| `.github/workflows/release.yml` | Tags `v*`, manual verification | active (2026-12-15) |
 | `.github/workflows/release-cuda.yml` | Tags `v*`, manual | disabled_manually |
-| `.github/workflows/changelog.yml` | Manual preview at the selected ref | disabled_manually |
+| `.github/workflows/changelog.yml` | Manual preview at the selected ref | active (2026-12-15) |
 
 Contract workflows run Linux legs on the `pc-ai-local` self-hosted runner when `PCAI_LINUX_RUNNER_ENABLED` is `true`
 for trusted (non-fork) pull requests, and on `ubuntu-latest` otherwise; their Windows legs use `windows-latest`.
@@ -75,6 +79,18 @@ this policy (with synthetic positive controls) and runs in `linux-ci.yml` via `T
 
 The gate. Jobs `portable-contracts`, `pester-lint`, `rust-linux`, `gitops-contracts` and `ci-gate`. See "Linux
 self-hosted gate" below for what each checks and what it does not cover.
+
+#### `ci.yml` (CI, hosted Windows)
+
+Jobs `security-scan`, `rust-fmt`, `powershell-lint`, `rust-check`, `rust-test`, `powershell-test`, `build-llamacpp`,
+`integration-tests`, `dotnet-build`, `deploy-runtime` and `gate`, all on GitHub-hosted `windows-latest` runners with
+read-only token access and credential-free checkouts. It runs for pull requests and pushes to `main` that touch code
+(the `paths` lists in the file: Rust, PowerShell, .NET, config, tests and tools; docs-only changes do not start it), and
+by manual dispatch. It is **not** a required check; `linux-ci.yml` stays the merge gate. Until 2026-12-15 it was
+manual-only (#489), when the repository was thought to have no Windows runner. It now runs automatically under the
+owner's direction that every capable system serve CI. A pull request's re-push cancels its superseded run; push and
+dispatch runs are keyed by commit and never cancelled. `Tests/Unit/WindowsCiDispatch.Tests.ps1` pins the trigger,
+concurrency, timeout and token policy.
 
 #### `gitops-contracts.yml` (GitOps monitor contracts)
 
@@ -123,13 +139,11 @@ Dispatch it with `gh workflow run evaluation-smoke.yml --ref main`. The
 This fixture returns `Paris` for the positive control and HTTP 500 for the negative control. The job requires
 one passing case in the first report and one recorded case error in the second. Evaluation artifacts use one-day retention.
 
-### Previously disabled workflows
+### Manual, scheduled and release workflows
 
-The workflow inventory records which jobs are active. Check GitHub for the current state.
+The workflow inventory records which are active (`maintenance.yml` and `release-cuda.yml` are disabled). Check GitHub for
+the current state.
 
-- **`ci.yml`** (CI): jobs `security-scan`, `rust-fmt`, `powershell-lint`, `rust-check`, `rust-test`, `powershell-test`,
-  `build-llamacpp`, `integration-tests`, `dotnet-build`, `deploy-runtime` and `gate`, all on `windows-latest`. Stays
-  disabled until a Windows runner for this repository exists.
 - **[Rust Guidelines](.github/workflows/rust-guidelines.yml)** runs the Windows format check, locked clippy and unit tests,
   pinned Cargo advisory audit and production-source policy scan. After enabling the workflow, dispatch it with
   `gh workflow run rust-guidelines.yml --ref main`. One verification runs at a time with a 45-minute job limit.
@@ -177,9 +191,8 @@ serve them. The CI failover monitor in sentinel-utils (`tools/merge-autopilot/RE
 variable to the ms01 label set (`minisforum-ms01` added) while ms01 can serve CI, because its sccache Redis and runner
 caches are warm, and sets it back to the role labels when ms01 is offline, or saturated while another host is idle.
 With the monitor stopped nothing breaks: delete the variable, or set it to the role labels by hand, to return to
-any-runner routing. It exists because the main `CI` workflow is disabled:
-every job in it runs on `windows-latest` and PC-AI has no Windows runner, so it cannot run on an available runner.
-`CI` stays disabled until a Windows runner for this repo exists.
+any-runner routing. It is the merge gate. The Windows suite in `ci.yml` runs on GitHub-hosted runners and is not
+required.
 
 | Job | What it checks | Source of the check |
 |---|---|---|
@@ -371,7 +384,8 @@ gh pr create --title "Add new hardware detection" --body "Description of changes
 
 - `linux-ci.yml` runs on every pull request: portable contracts, the Pester subset, Rust fmt/clippy/tests and GitOps contracts
 - Path-filtered contract workflows run when their paths change (see the Workflow Inventory)
-- Disabled workflows do not run; run their checks locally when your change touches that area
+- `ci.yml` runs the hosted Windows suite when a pull request touches code; it is not required
+- Disabled workflows (`maintenance.yml`, `release-cuda.yml`) do not run; run their checks locally when your change touches that area
 
 ### 7. Merge
 
@@ -397,7 +411,7 @@ gh pr merge --squash
    git push origin v1.1.0
    ```
 
-3. **GitHub Actions (when `release.yml` and `release-cuda.yml` are enabled; both are `disabled_manually` as of 2026-11-22):**
+3. **GitHub Actions (`release.yml` is active; `release-cuda.yml` is `disabled_manually` as of 2026-12-15):**
    - Runs the test suite
    - Builds the release package
    - Generates release notes

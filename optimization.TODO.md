@@ -328,14 +328,14 @@ Validation note:
 - [x] Replace the native `content-search` pre-collect + Rayon pattern with a
   direct `ignore` parallel-visitor pipeline and a byte-oriented no-context fast
   path.
-- [ ] Apply the same per-thread batching / reservation pattern to native
+- [x] Apply the same per-thread batching / reservation pattern to native
   `file-search` and directory-manifest collectors so they stop taking a shared
-  mutex on every matched file or manifest entry.
+  mutex on every matched file or manifest entry. — done: `Native/pcai_core/pcai_core_lib/src/search/files.rs` uses `ignore::ParallelVisitor` with thread-local buffers flushed once per worker on `Drop` plus atomic CAS `reserve_result_slot` (eliminating `files_matched` over-counting and manifest TOCTOU `max_results` races), and `walker.rs` wires `WalkerConfig::max_depth` into `WalkBuilder::max_depth` for true subtree pruning.
 - [ ] Benchmark native vs `fd` / `rg` / PowerShell by workload shape before
   changing preferred backends.
-- [ ] Finish removing mutex-heavy result collection in the remaining Rust
+- [x] Finish removing mutex-heavy result collection in the remaining Rust
   search/manifest hot paths by using thread-local buffers plus bounded merge
-  steps. — duplicate of optimization.TODO.md:327
+  steps. — duplicate of item above; completed in `files.rs` and `walker.rs`.
 
 #### Stage 4: Media-Agent Optimization
 

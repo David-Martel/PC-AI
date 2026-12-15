@@ -10,6 +10,9 @@ pub struct WalkerConfig<'a> {
     pub exclude_patterns: Vec<&'a str>,
     pub git_ignore: bool,
     pub hidden: bool,
+    /// Optional maximum traversal depth passed directly to `ignore::WalkBuilder::max_depth`.
+    /// `None` means unlimited depth; `Some(1)` yields the root (depth 0) and immediate children (depth 1).
+    pub max_depth: Option<usize>,
 }
 
 impl Default for WalkerConfig<'_> {
@@ -20,8 +23,32 @@ impl Default for WalkerConfig<'_> {
             exclude_patterns: Vec::new(),
             git_ignore: true,
             hidden: false,
+            max_depth: None,
         }
     }
+}
+
+/// Builds an `ignore::WalkBuilder` configured from [`WalkerConfig`].
+///
+/// Callers that use [`ignore::ParallelVisitor`] directly can invoke this helper
+/// to share identical traversal and `max_depth` pruning behavior with [`run_walker`].
+pub fn build_walker(config: &WalkerConfig<'_>) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(config.root_path);
+    builder
+        .hidden(!config.hidden)
+        .git_ignore(config.git_ignore)
+        .git_global(config.git_ignore)
+        .git_exclude(config.git_ignore)
+        .max_depth(config.max_depth);
+
+    for pat in &config.include_patterns {
+        builder.add_custom_ignore_filename(pat); // Simplified; likely need overrides builder for includes
+    }
+
+    // Note: 'ignore' crate handles includes/excludes via Overrides usually, ensuring we set this up right.
+    // For now, standard gitignore behavior is the baseline.
+
+    builder
 }
 
 /// A generic parallel walker that executes a callback for each file.
@@ -30,22 +57,7 @@ where
     F: Fn(&ignore::DirEntry) -> WalkState + Send + Sync + Clone + 'static,
 {
     let stats = Arc::new(WalkerStats::default());
-
-    let mut builder = WalkBuilder::new(config.root_path);
-    builder
-        .hidden(!config.hidden)
-        .git_ignore(config.git_ignore)
-        .git_global(config.git_ignore)
-        .git_exclude(config.git_ignore);
-
-    for pat in config.include_patterns {
-        builder.add_custom_ignore_filename(pat); // Simplified; likely need overrides builder for includes
-    }
-
-    // Note: 'ignore' crate handles includes/excludes via Overrides usually, ensuring we set this up right.
-    // For now, standard gitignore behavior is the baseline.
-
-    let walker = builder.build_parallel();
+    let walker = build_walker(&config).build_parallel();
 
     let stats_clone = stats.clone();
     walker.run(move || {
@@ -76,4 +88,64 @@ where
 pub struct WalkerStats {
     pub files_scanned: AtomicU64,
     pub errors: AtomicU64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_walker_max_depth_prunes_deep_subtrees() {
+        let dir = TempDir::new().expect("temp dir");
+        let sub = dir.path().join("sub");
+        let deep = sub.join("deep");
+        fs::create_dir_all(&deep).expect("create nested dirs");
+        for i in 0..100 {
+            fs::write(deep.join(format!("deep_{i:03}.txt")), "x").expect("write deep file");
+        }
+
+        // max_depth = Some(1) yields only root (depth 0) and sub (depth 1); deep/ and its 100 files are pruned.
+        let shallow_stats = run_walker(
+            WalkerConfig {
+                root_path: dir.path(),
+                include_patterns: vec![],
+                exclude_patterns: vec![],
+                git_ignore: false,
+                hidden: false,
+                max_depth: Some(1),
+            },
+            |_| WalkState::Continue,
+        );
+        assert_eq!(shallow_stats.files_scanned.load(Ordering::Relaxed), 2);
+
+        // max_depth = Some(2) yields root, sub, and deep (3 entries); the 100 depth-3 files are pruned.
+        let depth2_stats = run_walker(
+            WalkerConfig {
+                root_path: dir.path(),
+                include_patterns: vec![],
+                exclude_patterns: vec![],
+                git_ignore: false,
+                hidden: false,
+                max_depth: Some(2),
+            },
+            |_| WalkState::Continue,
+        );
+        assert_eq!(depth2_stats.files_scanned.load(Ordering::Relaxed), 3);
+
+        // max_depth = None visits all 103 entries (root + sub + deep + 100 files).
+        let full_stats = run_walker(
+            WalkerConfig {
+                root_path: dir.path(),
+                include_patterns: vec![],
+                exclude_patterns: vec![],
+                git_ignore: false,
+                hidden: false,
+                max_depth: None,
+            },
+            |_| WalkState::Continue,
+        );
+        assert_eq!(full_stats.files_scanned.load(Ordering::Relaxed), 103);
+    }
 }

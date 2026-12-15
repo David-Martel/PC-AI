@@ -34,10 +34,13 @@ impl Default for WalkerConfig<'_> {
 /// to share identical traversal and `max_depth` pruning behavior with [`run_walker`].
 pub fn build_walker(config: &WalkerConfig<'_>) -> WalkBuilder {
     let mut builder = WalkBuilder::new(config.root_path);
+    // `.ignore` files and git's global excludes file are per-user settings: a `~/.ignore` with `*.log` must not hide
+    // results. A repository's .gitignore and .git/info/exclude still apply when `git_ignore` is set.
     builder
         .hidden(!config.hidden)
+        .ignore(false)
         .git_ignore(config.git_ignore)
-        .git_global(config.git_ignore)
+        .git_global(false)
         .git_exclude(config.git_ignore)
         .max_depth(config.max_depth);
 
@@ -147,5 +150,52 @@ mod tests {
             |_| WalkState::Continue,
         );
         assert_eq!(full_stats.files_scanned.load(Ordering::Relaxed), 103);
+    }
+
+    fn names_seen(root: &std::path::Path, git_ignore: bool) -> Vec<String> {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        run_walker(
+            WalkerConfig {
+                root_path: root,
+                include_patterns: vec![],
+                exclude_patterns: vec![],
+                git_ignore,
+                hidden: true,
+                max_depth: None,
+            },
+            move |entry| {
+                sink.lock()
+                    .expect("names lock")
+                    .push(entry.file_name().to_string_lossy().into_owned());
+                WalkState::Continue
+            },
+        );
+        let mut names = seen.lock().expect("names lock").clone();
+        names.sort();
+        names
+    }
+
+    // Why: `.ignore` files and git's global excludes file are per-user settings. A `~/.ignore` with `*.log` must not
+    // hide logs from file search, while a repository's own .gitignore still applies when git_ignore is requested,
+    // also from a subdirectory below it.
+    #[test]
+    fn test_walker_ignores_user_dot_ignore_files_but_keeps_repository_gitignore() {
+        let dir = TempDir::new().expect("temp dir");
+        fs::write(dir.path().join(".ignore"), "*.log\n").expect("write parent .ignore");
+        let logs = dir.path().join("logs");
+        fs::create_dir_all(&logs).expect("create logs dir");
+        fs::write(logs.join(".ignore"), "*.log\n").expect("write local .ignore");
+        fs::write(logs.join("app.log"), "x").expect("write app.log");
+        assert!(names_seen(&logs, true).contains(&"app.log".to_string()));
+
+        let repo = dir.path().join("repo");
+        let sub = repo.join("sub");
+        fs::create_dir_all(repo.join(".git")).expect("create .git");
+        fs::create_dir_all(&sub).expect("create sub");
+        fs::write(repo.join(".gitignore"), "secret.log\n").expect("write .gitignore");
+        fs::write(sub.join("secret.log"), "x").expect("write secret.log");
+        assert!(!names_seen(&sub, true).contains(&"secret.log".to_string()));
+        assert!(names_seen(&sub, false).contains(&"secret.log".to_string()));
     }
 }

@@ -200,7 +200,10 @@ fn find_duplicates_impl(config: &DuplicateConfig) -> DuplicateResult {
 
     let walker = WalkBuilder::new(&config.root_path)
         .hidden(false) // Include hidden files
+        .ignore(false) // Don't let per-user .ignore files hide files
         .git_ignore(false) // Don't use .gitignore
+        .git_global(false) // Nor git's global excludes file
+        .git_exclude(false) // Nor .git/info/exclude
         .threads(num_cpus::get())
         .build();
 
@@ -417,5 +420,28 @@ mod tests {
         assert!(stats.status.is_success());
         assert!(stats.files_scanned >= 5);
         assert_eq!(stats.duplicate_groups, 1);
+    }
+
+    // Why: a per-user `.ignore` above the scanned folder hid files from native duplicate detection.
+    #[test]
+    fn test_find_duplicates_ignores_user_dot_ignore_files() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        fs::write(dir.path().join(".ignore"), "*.txt\n").expect("failed to write parent .ignore");
+        let scanned = dir.path().join("scanned");
+        fs::create_dir_all(&scanned).expect("failed to create scanned dir");
+        fs::write(scanned.join(".ignore"), "*.txt\n").expect("failed to write local .ignore");
+        fs::write(scanned.join("a.txt"), "duplicate content").expect("failed to write a.txt");
+        fs::write(scanned.join("b.txt"), "duplicate content").expect("failed to write b.txt");
+
+        let config = DuplicateConfig {
+            root_path: scanned.clone(),
+            min_size: 0,
+            include_matcher: None,
+            exclude_matcher: None,
+        };
+
+        let result = find_duplicates_impl(&config);
+        assert_eq!(result.status, "Success");
+        assert_eq!(result.duplicate_groups, 1);
     }
 }

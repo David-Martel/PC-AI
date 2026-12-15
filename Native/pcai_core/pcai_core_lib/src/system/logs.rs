@@ -203,7 +203,11 @@ pub fn search_logs(options: &LogSearchOptions) -> (LogSearchStats, LogSearchJson
     // Collect files to search
     let files_to_search: Vec<_> = WalkBuilder::new(&options.root_path)
         .hidden(false)
+        // Per-user `.ignore` files and git excludes must not hide logs from a log search.
+        .ignore(false)
         .git_ignore(false)
+        .git_global(false)
+        .git_exclude(false)
         .build()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|ft| ft.is_file()).unwrap_or(false))
@@ -442,5 +446,30 @@ mod tests {
         let (stats, _json) = search_logs(&options);
         assert_eq!(stats.status, PcaiStatus::Success);
         assert_eq!(stats.total_matches, 3);
+    }
+
+    // Why: a per-user `.ignore` with `*.log` above the searched folder hid every log from native log search.
+    #[test]
+    fn test_search_logs_ignores_user_dot_ignore_files() {
+        let dir = tempdir().expect("failed to create temp dir");
+        std::fs::write(dir.path().join(".ignore"), "*.log\n").expect("failed to write parent .ignore");
+        let logs = dir.path().join("logs");
+        std::fs::create_dir_all(&logs).expect("failed to create logs dir");
+        std::fs::write(logs.join(".ignore"), "*.log\n").expect("failed to write local .ignore");
+        std::fs::write(logs.join("app.log"), "ERROR behind an ignore file\n").expect("failed to write app.log");
+
+        let options = LogSearchOptions {
+            pattern: "ERROR".to_string(),
+            root_path: logs.to_string_lossy().to_string(),
+            file_pattern: Some("*.log".to_string()),
+            case_sensitive: true,
+            context_lines: 0,
+            max_matches: 100,
+            max_files: 10,
+        };
+
+        let (stats, _json) = search_logs(&options);
+        assert_eq!(stats.status, PcaiStatus::Success);
+        assert_eq!(stats.files_with_matches, 1);
     }
 }

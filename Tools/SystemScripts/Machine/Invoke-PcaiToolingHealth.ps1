@@ -18,6 +18,16 @@ interactive shell. It checks:
   repoReportOnlyPaths stay in the report for their deployment owner.
   Linked worktrees, stale local branches and your open pull requests are listed for action.
   Nothing is deleted.
+- Home top level (report only, also under -Quick and -DryRun): files directly in the home folder
+  that look like one-off agent output (scripts, logs, bundles, archives, or a 1-3 character name
+  with no extension such as a mis-redirected `2` or `x`) and are older than homeLooseGraceHours.
+  More than homeLooseThreshold of them raises severity to warn. Only names are reported, never
+  contents, and nothing is moved or deleted. Scratch scripts belong in a session scratch
+  directory, not in the home top level; reusable ones get harvested into shared tooling.
+- ~/.agents documents: each ~/.agents/*.md that is not a symbolic link and has a same-named file
+  in docs/reference of the dtm-claude checkout (its origin/main as of the last fetch) is compared
+  by SHA-256 after normalizing CRLF to LF and reported SAME or DIFF. A DIFF raises severity to
+  warn. Nothing is copied.
 
 Writes status.json and posts a compact summary to agent-bus when the result changes.
 .PARAMETER Quick
@@ -223,6 +233,12 @@ function Read-PcaiToolingConfig {
         profileLoadBudgetSec = 5
         busEnabled           = $true
         busThread            = 'machine-hygiene'
+        homeRoot             = $HOME
+        homeLooseAllow       = @()
+        homeLooseThreshold   = 10
+        homeLooseGraceHours  = 24
+        agentsDocsDir        = (Join-Path $HOME '.agents')
+        agentsDocsRepo       = 'dtm-claude'
     }
     if ($Path -and (Test-Path -LiteralPath $Path)) {
         $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
@@ -785,6 +801,152 @@ function Invoke-PcaiFastForward {
         })
     return [pscustomobject]@{ Action = 'FastForwardMisapplied'; Note = "this run's merge moved a ref other than $($State.Branch) and did not reset it automatically: $($notes -join ' | ')" }
 }
+$script:PcaiHomeLooseExtensions = @('.ps1', '.psm1', '.sh', '.py', '.bat', '.cmd', '.js', '.log', '.out', '.err', '.tmp', '.jsonl', '.patch', '.bundle', '.tar', '.tgz', '.gz', '.zst', '.zip')
+# Instruction and tool-config files that legitimately live in the home folder.
+$script:PcaiHomeLooseBuiltInAllow = @('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CODEX.md', 'RTK.md', 'rustfmt.toml', 'lefthook.yml', 'package.json', 'package-lock.json', 'FlexASIO.toml', 'profile.ps1')
+
+function Get-PcaiHomeLooseFile {
+    <#
+    .SYNOPSIS
+    Counts one-off files left directly in the home folder. Read only; one directory listing.
+    .DESCRIPTION
+    Agents left scripts, logs, bundles and archives at the top level of the home folder on every
+    fleet host (2026-12-14: about 600 files across five hosts). A file is "loose" when it is
+    directly in the home folder, is not a dotfile or a Windows profile file (NTUSER*), is not
+    allowlisted, was last written more than GraceHours ago, and has a scratch-like extension or no
+    extension and a name of at most three characters (mis-redirected shell output such as `2`,
+    `x`, `nul`). Only names are returned. Nothing is read, moved or deleted.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$HomePath,
+        [string[]]$Allow = @(),
+        [ValidateRange(0, 8760)][double]$GraceHours = 24,
+        [ValidateRange(0, 1000000)][int]$Threshold = 10
+    )
+    $allowed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($script:PcaiHomeLooseBuiltInAllow) + @($Allow)) { if ($name) { [void]$allowed.Add($name) } }
+    $extensions = [Collections.Generic.HashSet[string]]::new([string[]]$script:PcaiHomeLooseExtensions, [StringComparer]::OrdinalIgnoreCase)
+    $now = [DateTime]::UtcNow
+    $names = [Collections.Generic.List[string]]::new()
+    $newest = $null
+    $error_ = $null
+    $checked = $false
+    try {
+        foreach ($file in [IO.DirectoryInfo]::new($HomePath).EnumerateFiles()) {
+            $name = $file.Name
+            if ($name.StartsWith('.') -or $name.StartsWith('ntuser', [StringComparison]::OrdinalIgnoreCase) -or $allowed.Contains($name)) { continue }
+            $extension = $file.Extension
+            if (-not ($extensions.Contains($extension) -or ($extension -eq '' -and $name.Length -le 3))) { continue }
+            $age = ($now - $file.LastWriteTimeUtc).TotalHours
+            if ($age -le $GraceHours) { continue }
+            $names.Add($name)
+            if ($null -eq $newest -or $age -lt $newest) { $newest = $age }
+        }
+        $checked = $true
+    } catch {
+        $error_ = $_.Exception.GetType().Name
+    }
+    $sorted = @($names | Sort-Object { $_.ToLowerInvariant() })
+    return [pscustomobject]@{
+        Checked        = $checked
+        Path           = $HomePath
+        Count          = $sorted.Count
+        Threshold      = $Threshold
+        GraceHours     = $GraceHours
+        Samples        = @($sorted | Select-Object -First 20)
+        NewestAgeHours = $(if ($null -ne $newest) { [math]::Round($newest, 1) } else { $null })
+        Error          = $error_
+    }
+}
+
+function Read-PcaiGitBlob {
+    <# Reads one blob as raw bytes. Text decoding would corrupt non-ASCII documents before hashing. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepoPath, [Parameter(Mandatory)][string]$Spec, [ValidateRange(1, 120)][int]$TimeoutSeconds = 15)
+    $psi = [Diagnostics.ProcessStartInfo]::new('git')
+    foreach ($a in @('-C', $RepoPath, '--no-pager', 'cat-file', 'blob', $Spec)) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.Environment['GIT_TERMINAL_PROMPT'] = '0'
+    $psi.Environment['GIT_OPTIONAL_LOCKS'] = '0'
+    foreach ($name in @('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES')) { [void]$psi.Environment.Remove($name) }
+    $process = $null
+    try {
+        $process = [Diagnostics.Process]::Start($psi)
+        $buffer = [IO.MemoryStream]::new()
+        $copy = $process.StandardOutput.BaseStream.CopyToAsync($buffer)
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (-not ($copy.Wait($TimeoutSeconds * 1000) -and $errors.Wait(1000) -and $process.WaitForExit(1000))) {
+            try { $process.Kill($true) } catch { Write-Verbose "could not stop git: $_" }
+            return $null
+        }
+        if ($process.ExitCode -ne 0) { return $null }
+        return , $buffer.ToArray()
+    } catch {
+        return $null
+    } finally {
+        if ($process) { $process.Dispose() }
+    }
+}
+
+function Get-PcaiLfNormalizedHash {
+    <# SHA-256 of the bytes with CRLF folded to LF. Latin-1 maps bytes 1:1, so no byte is altered but the line endings. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
+    $latin1 = [Text.Encoding]::Latin1
+    $folded = $latin1.GetBytes($latin1.GetString($Bytes).Replace("`r`n", "`n"))
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($folded)).ToLowerInvariant()
+}
+
+function Get-PcaiAgentsDocDrift {
+    <#
+    .SYNOPSIS
+    Compares ~/.agents/*.md with the copies published in a checkout's docs/reference. Read only.
+    .DESCRIPTION
+    A copy that has a same-named file at <Ref>:<SourcePath> is SAME or DIFF by SHA-256 after CRLF
+    folding. Symbolic links (QA_TOOLING.md and GIT_COMMIT_SAFETY.md point into git-guard) and
+    files with no published counterpart are not compared. The ref is read as it stands: this
+    function never fetches and never copies anything. A missing directory, checkout or ref is a
+    skip with a reason, not a failure.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$AgentsDir,
+        [string]$RepoPath,
+        [string]$Ref = 'refs/remotes/origin/main',
+        [string]$SourcePath = 'docs/reference'
+    )
+    $skip = {
+        param([string]$Reason)
+        [pscustomobject]@{ Checked = $false; Reason = "skipped: $Reason"; Repo = $RepoPath; Ref = $Ref; Files = @(); DiffCount = 0 }
+    }
+    if (-not $RepoPath) { return & $skip 'dtm-claude checkout not found' }
+    if (-not $AgentsDir -or -not (Test-Path -LiteralPath $AgentsDir -PathType Container)) { return & $skip 'agents directory not found' }
+    $listing = Invoke-PcaiToolingCommand -FilePath 'git' -TimeoutSeconds 15 -ArgumentList @('-C', $RepoPath, '-c', 'core.quotepath=off', 'ls-tree', '-z', '--name-only', $Ref, "$SourcePath/")
+    if ($listing.ExitCode -ne 0) { return & $skip "$Ref not found in the checkout" }
+    $published = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($entry in ($listing.Stdout -split "`0")) { if ($entry.StartsWith("$SourcePath/")) { [void]$published.Add($entry.Substring($SourcePath.Length + 1)) } }
+    $files = [Collections.Generic.List[object]]::new()
+    foreach ($copy in @(Get-ChildItem -LiteralPath $AgentsDir -Filter '*.md' -File -Force | Sort-Object Name)) {
+        if (($copy.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $published.Contains($copy.Name)) { continue }
+        $state = 'UNREADABLE'
+        $source = Read-PcaiGitBlob -RepoPath $RepoPath -Spec "${Ref}:$SourcePath/$($copy.Name)"
+        if ($null -ne $source) {
+            try {
+                $state = if ((Get-PcaiLfNormalizedHash -Bytes $source) -eq (Get-PcaiLfNormalizedHash -Bytes ([IO.File]::ReadAllBytes($copy.FullName)))) { 'SAME' } else { 'DIFF' }
+            } catch { Write-Verbose "could not read $($copy.Name): $($_.Exception.GetType().Name)" }
+        }
+        $files.Add([pscustomobject]@{ Name = $copy.Name; State = $state })
+    }
+    return [pscustomobject]@{
+        Checked = $true; Reason = $null; Repo = $RepoPath; Ref = $Ref; Files = $files.ToArray()
+        DiffCount = @($files | Where-Object State -eq 'DIFF').Count
+    }
+}
+
 function Get-PcaiToolingHealthExitCode {
     <#
     .SYNOPSIS
@@ -829,6 +991,15 @@ function Format-PcaiToolingSummary {    [CmdletBinding()]
     $text += "; repos $($repos.Count): fast-forwarded [$($ff -join ', ')]"
     if ($wouldFf) { $text += ", would fast-forward [$($wouldFf -join ', ')]" }
     $text += ", needs owner [$($off -join ', ')]; worktrees needing action $wt; stale branches $stale; my open PRs $prs"
+    $loose = $Status.PSObject.Properties['homeLoose']
+    if ($loose -and $loose.Value -and $loose.Value.Count -gt 0) {
+        $text += "; home loose files $($loose.Value.Count) (> $($loose.Value.Threshold))"
+        if ($loose.Value.Count -gt $loose.Value.Threshold) { $text += ' - keep scratch scripts in a session scratch directory, not the home top level' }
+    }
+    $agents = $Status.PSObject.Properties['agentsDocs']
+    if ($agents -and $agents.Value -and $agents.Value.DiffCount -gt 0) {
+        $text += "; .agents doc drift [$(@($agents.Value.Files | Where-Object State -eq 'DIFF' | ForEach-Object Name) -join ', ')]"
+    }
     if ($Status.quick) { $text += ' (quick: repositories not checked)' }
     return $text
 }
@@ -913,17 +1084,24 @@ function Invoke-PcaiToolingHealth {
         }
     }
 
+    # Home-folder hygiene: one directory listing and a few local blob reads, so they also run under
+    # -Quick and -DryRun. Report only.
+    $homeLoose = Get-PcaiHomeLooseFile -HomePath $cfg.homeRoot -Allow @($cfg.homeLooseAllow) -GraceHours $cfg.homeLooseGraceHours -Threshold $cfg.homeLooseThreshold
+    $agentsRepo = @($found | Where-Object Name -eq $cfg.agentsDocsRepo) | Select-Object -First 1
+    $agentsDocs = Get-PcaiAgentsDocDrift -AgentsDir $cfg.agentsDocsDir -RepoPath $(if ($agentsRepo) { $agentsRepo.Path })
+
     $severity = 'ok'
     if (@($chain | Where-Object { $_.Exists -and $_.ParseErrors }).Count -or @($tools | Where-Object { -not $_.Ok -and $_.Name -in @('git', 'pwsh') }).Count) { $severity = 'fail' }
     elseif (($load -and ($load.ExitCode -ne 0 -or $load.Seconds -gt $cfg.profileLoadBudgetSec)) -or $shimMatches -eq $false -or
         @($chain | Where-Object { $_.Required -and -not $_.Exists }).Count -or
+        $homeLoose.Count -gt $homeLoose.Threshold -or $agentsDocs.DiffCount -gt 0 -or
         @($tools | Where-Object { -not $_.Ok }).Count -or @($repos | Where-Object Action -in @('FastForwardFailed', 'FetchFailed', 'InspectFailed', 'Diverged', 'RolledBack', 'FastForwardMisapplied')).Count) { $severity = 'warn' }
 
     $status = [ordered]@{
         schema = $script:PcaiToolingSchema; host = $hostName; evaluatedAtUtc = [DateTime]::UtcNow.ToString('o'); trigger = $RunTrigger
         quick = [bool]$IsQuick; dryRun = [bool]$IsDryRun; severity = $severity
         profile = [ordered]@{ Chain = $chain; ShimMatchesSource = $shimMatches; ShimDrift = $shimDrift; Load = $load }
-        tools = $tools; repos = $repos; pullRequests = $prs; elapsedSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); debounceWaitSeconds = $debounceWait
+        tools = $tools; repos = $repos; pullRequests = $prs; homeLoose = $homeLoose; agentsDocs = $agentsDocs; elapsedSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); debounceWaitSeconds = $debounceWait
     }
     $summary = Format-PcaiToolingSummary -Status ([pscustomobject]$status)
     $status.summary = $summary
@@ -932,6 +1110,9 @@ function Invoke-PcaiToolingHealth {
         tools = @($tools | ForEach-Object { "$($_.Name)|$($_.Path)|$($_.Ok)" })
         repos = @($repos | ForEach-Object { "$($_.Path)|$($_.Branch)|$($_.Action)|$(@($_.Worktrees | Where-Object NeedsAction).Count)|$(@($_.StaleBranches).Count)" })
         prs = @($prs | ForEach-Object { @($_.Items) | ForEach-Object number })
+        # The bucket, not the count: a count that wobbles by one file must not repost the summary.
+        homeLooseOver = [bool]($homeLoose.Count -gt $homeLoose.Threshold)
+        agentsDocsDiff = @($agentsDocs.Files | Where-Object State -eq 'DIFF' | ForEach-Object Name)
     }
     $status.fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($facts | ConvertTo-Json -Compress -Depth 4)))).ToLowerInvariant()
     $status.bus = 'not posted'

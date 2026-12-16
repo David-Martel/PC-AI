@@ -102,6 +102,13 @@ function Get-PcaiHealthFile {
     }
     if ('ToolingHealth' -in $Components) {
         $files.Add([pscustomobject]@{ Component = 'ToolingHealth'; Source = Join-Path $Root 'Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1'; Name = 'Invoke-PcaiToolingHealth.ps1' })
+        if ($IsWindows) {
+            # The machine PATH audit ToolingHealth repeats (docs/MACHINE_PATH_POLICY.md). It runs from this hashed
+            # copy, beside the script, so the scheduled run executes only what the installer deployed.
+            foreach ($name in @('Test-MachinePath.ps1', 'MachinePath.psm1', 'machine-path.policy.json')) {
+                $files.Add([pscustomobject]@{ Component = 'ToolingHealth'; Source = Join-Path $Root "Tools/SystemScripts/Machine/$name"; Name = $name })
+            }
+        }
     }
     return $files.ToArray()
 }

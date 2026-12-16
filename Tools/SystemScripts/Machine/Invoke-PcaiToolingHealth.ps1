@@ -28,6 +28,10 @@ interactive shell. It checks:
   in docs/reference of the dtm-claude checkout (its origin/main as of the last fetch) is compared
   by SHA-256 after normalizing CRLF to LF and reported SAME or DIFF. A DIFF raises severity to
   warn. Nothing is copied.
+- Machine PATH (Windows, report only, skipped by -Quick and -DryRun): runs the Test-MachinePath.ps1 that
+  Install-PcaiLinkHealthTrigger.ps1 installed beside this script (with MachinePath.psm1 and its policy) in the
+  hashed health-bin directory. Any Error finding (for example PATH-SHRINK, which makes sshd drop the user PATH)
+  raises severity to warn; warnings are counted only. Nothing is repaired: see docs/MACHINE_PATH_POLICY.md.
 
 Writes status.json and posts a compact summary to agent-bus when the result changes.
 .PARAMETER Quick
@@ -947,6 +951,50 @@ function Get-PcaiAgentsDocDrift {
     }
 }
 
+function Get-PcaiMachinePathAudit {
+    <#
+    .SYNOPSIS
+    Runs the machine PATH audit installed beside this script and returns its counts and Error findings. Read only.
+    .DESCRIPTION
+    Test-MachinePath.ps1 (docs/MACHINE_PATH_POLICY.md) runs in a child pwsh because it exits with its status
+    (0 clean, 1 warnings, 2 errors). Installers and Windows updates can put back a machine PATH that makes
+    sshd drop the user PATH (PATH-SHRINK, Win32-OpenSSH#2474), so the scheduled run repeats the audit; it
+    never repairs. The audit is the copy Install-PcaiLinkHealthTrigger.ps1 put in the same content-addressed
+    health-bin directory as this script (a checkout run uses the repository copy beside it), so the task runs
+    only what the installer deployed: no repository discovery, no git, no extraction. A missing audit, a
+    non-Windows host, a timeout, unreadable output or any other failure is a skip with a reason, never an
+    error that ends the run.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$AuditScript = (Join-Path $PSScriptRoot 'Test-MachinePath.ps1'),
+        [bool]$OnWindows = $IsWindows,
+        [ValidateRange(5, 300)][int]$TimeoutSeconds = 60
+    )
+    $skip = {
+        param([string]$Reason)
+        [pscustomobject]@{ Checked = $false; Reason = "skipped: $Reason"; ExitCode = $null; Error = 0; Warn = 0; Errors = @() }
+    }
+    if (-not $OnWindows) { return & $skip 'the machine PATH audit is Windows only' }
+    try {
+        if (-not $AuditScript -or -not (Test-Path -LiteralPath $AuditScript -PathType Leaf)) {
+            return & $skip 'Test-MachinePath.ps1 is not installed beside this script; re-run Install-PcaiLinkHealthTrigger.ps1'
+        }
+        $pwsh = (Get-Process -Id $PID).Path
+        $r = Invoke-PcaiToolingCommand -FilePath $pwsh -TimeoutSeconds $TimeoutSeconds -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $AuditScript, '-Format', 'Json', '-NoHash')
+        if ($r.TimedOut) { return & $skip "audit timed out after $TimeoutSeconds s" }
+        try { $audit = $r.Stdout | ConvertFrom-Json -ErrorAction Stop } catch { $audit = $null }
+        if (-not $audit -or -not $audit.PSObject.Properties['Counts']) { return & $skip "audit output unreadable (exit $($r.ExitCode))" }
+        $errors = @($audit.Findings | Where-Object Severity -eq 'Error' | ForEach-Object { [pscustomobject]@{ Code = $_.Code; Scope = $_.Scope; Subject = $_.Subject } })
+        return [pscustomobject]@{
+            Checked = $true; Reason = $null; ExitCode = $r.ExitCode; Error = [int]$audit.Counts.Error; Warn = [int]$audit.Counts.Warn; Errors = $errors
+        }
+    } catch {
+        # Under ErrorActionPreference=Stop a failure here would end the whole health run; the audit is optional.
+        return & $skip "audit failed: $($_.Exception.Message)"
+    }
+}
+
 function Get-PcaiToolingHealthExitCode {
     <#
     .SYNOPSIS
@@ -999,6 +1047,13 @@ function Format-PcaiToolingSummary {    [CmdletBinding()]
     $agents = $Status.PSObject.Properties['agentsDocs']
     if ($agents -and $agents.Value -and $agents.Value.DiffCount -gt 0) {
         $text += "; .agents doc drift [$(@($agents.Value.Files | Where-Object State -eq 'DIFF' | ForEach-Object Name) -join ', ')]"
+    }
+    $mp = $Status.PSObject.Properties['machinePath']
+    if ($mp -and $mp.Value -and $mp.Value.Error -gt 0) {
+        $text += "; machine PATH audit errors [$(@($mp.Value.Errors | ForEach-Object Code | Sort-Object -Unique) -join ', ')] - see docs/MACHINE_PATH_POLICY.md"
+    } elseif ($mp -and $mp.Value -and -not $mp.Value.Checked -and $mp.Value.Reason -notin @('skipped: quick', 'skipped: dry run', 'skipped: the machine PATH audit is Windows only')) {
+        # A skip on a full Windows pass means the audit did not run; say so rather than look like a clean PATH.
+        $text += "; machine PATH audit $($mp.Value.Reason)"
     }
     if ($Status.quick) { $text += ' (quick: repositories not checked)' }
     return $text
@@ -1089,19 +1144,26 @@ function Invoke-PcaiToolingHealth {
     $homeLoose = Get-PcaiHomeLooseFile -HomePath $cfg.homeRoot -Allow @($cfg.homeLooseAllow) -GraceHours $cfg.homeLooseGraceHours -Threshold $cfg.homeLooseThreshold
     $agentsRepo = @($found | Where-Object Name -eq $cfg.agentsDocsRepo) | Select-Object -First 1
     $agentsDocs = Get-PcaiAgentsDocDrift -AgentsDir $cfg.agentsDocsDir -RepoPath $(if ($agentsRepo) { $agentsRepo.Path })
+    # Machine PATH audit (report only, about 3 s): runs the copy installed beside this script. It executes a child
+    # script, so -DryRun (which runs and writes nothing) and -Quick (kept short) both skip it.
+    $machinePath = if ($IsDryRun -or $IsQuick) {
+        [pscustomobject]@{ Checked = $false; Reason = "skipped: $(if ($IsDryRun) { 'dry run' } else { 'quick' })"; ExitCode = $null; Error = 0; Warn = 0; Errors = @() }
+    } else {
+        Get-PcaiMachinePathAudit
+    }
 
     $severity = 'ok'
     if (@($chain | Where-Object { $_.Exists -and $_.ParseErrors }).Count -or @($tools | Where-Object { -not $_.Ok -and $_.Name -in @('git', 'pwsh') }).Count) { $severity = 'fail' }
     elseif (($load -and ($load.ExitCode -ne 0 -or $load.Seconds -gt $cfg.profileLoadBudgetSec)) -or $shimMatches -eq $false -or
         @($chain | Where-Object { $_.Required -and -not $_.Exists }).Count -or
-        $homeLoose.Count -gt $homeLoose.Threshold -or $agentsDocs.DiffCount -gt 0 -or
+        $homeLoose.Count -gt $homeLoose.Threshold -or $agentsDocs.DiffCount -gt 0 -or $machinePath.Error -gt 0 -or
         @($tools | Where-Object { -not $_.Ok }).Count -or @($repos | Where-Object Action -in @('FastForwardFailed', 'FetchFailed', 'InspectFailed', 'Diverged', 'RolledBack', 'FastForwardMisapplied')).Count) { $severity = 'warn' }
 
     $status = [ordered]@{
         schema = $script:PcaiToolingSchema; host = $hostName; evaluatedAtUtc = [DateTime]::UtcNow.ToString('o'); trigger = $RunTrigger
         quick = [bool]$IsQuick; dryRun = [bool]$IsDryRun; severity = $severity
         profile = [ordered]@{ Chain = $chain; ShimMatchesSource = $shimMatches; ShimDrift = $shimDrift; Load = $load }
-        tools = $tools; repos = $repos; pullRequests = $prs; homeLoose = $homeLoose; agentsDocs = $agentsDocs; elapsedSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); debounceWaitSeconds = $debounceWait
+        tools = $tools; repos = $repos; pullRequests = $prs; homeLoose = $homeLoose; agentsDocs = $agentsDocs; machinePath = $machinePath; elapsedSeconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); debounceWaitSeconds = $debounceWait
     }
     $summary = Format-PcaiToolingSummary -Status ([pscustomobject]$status)
     $status.summary = $summary
@@ -1113,6 +1175,9 @@ function Invoke-PcaiToolingHealth {
         # The bucket, not the count: a count that wobbles by one file must not repost the summary.
         homeLooseOver = [bool]($homeLoose.Count -gt $homeLoose.Threshold)
         agentsDocsDiff = @($agentsDocs.Files | Where-Object State -eq 'DIFF' | ForEach-Object Name)
+        # Error codes only: the warning count moves with every installed tool and must not repost the summary.
+        machinePathErrors = @($machinePath.Errors | ForEach-Object Code | Sort-Object -Unique)
+        machinePathChecked = [bool]$machinePath.Checked
     }
     $status.fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($facts | ConvertTo-Json -Compress -Depth 4)))).ToLowerInvariant()
     $status.bus = 'not posted'

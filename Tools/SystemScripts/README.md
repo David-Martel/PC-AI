@@ -99,8 +99,26 @@ profile or a scheduled-task environment, not in the repository.
 | `PCAI_REMOTE_SERVER` | `HomeRootArchive` remote-command scripts (`-Server`) | the remote server address |
 | `PCAI_ALLOWED_CLIENTS`, `PCAI_WINRM_CLIENTS` | `tcp-listener-server.ps1`, `setup-server-winrm.ps1` | comma-separated client addresses or ranges to allow |
 
+`Machine/Repair-NucUsb4Storage.ps1` runs as a SYSTEM task, where a per-user variable is not visible, so it reads the
+peer name, both /30 addresses and the peer's USB4 MAC from `%ProgramData%\pcai-usb4\nuc-storage-peer.json` (`-ConfigPath`).
+It stops with a message naming `Machine/nuc-storage-peer.example.json` when the file is missing. `-DryRun` (also `--DryRun`
+and `-WhatIfOnly`) changes nothing and writes no log file; `-h` and `--help` print usage. After adding the local address it
+waits (`-AddressReadySeconds`, default 15) until Windows reports the address as Preferred, so the SMB probe does not run
+against an address still in duplicate address detection. Tests: `Tests/Unit/RepairNucUsb4Storage.Tests.ps1`.
+
 The peer registry has its own lookup order; see
 [the registry location](Networking/README.md) for `PCAI_TB_REGISTRY`.
+
+## GPU preference helper
+
+`Machine/Configure-GpuAcceleration.ps1` sets the per-user DirectX preference (`GpuPreference=2;`, High performance) for Ollama,
+FFmpeg/FFprobe (the WinGet link and its target) and `pcai-tb.exe`, so they run on the discrete GPU of a hybrid-graphics laptop. It
+leaves OBS unchanged unless `-ObsPreference` says otherwise. `-DryRun` (also `--DryRun` and `-WhatIf`) writes no registry key, value
+or state file; `-h` and `--help` print usage. Every name it writes is recorded in `%LOCALAPPDATA%\PC-AI\gpu-preference-managed.json`
+(`-StatePath`), so `-Rollback` can remove the entry for a file behind a WinGet link even after the link no longer resolves; a rollback
+never creates the registry key and touches only the candidates, the recorded names and the OBS entry. Tests use a throwaway registry
+key: `Tests/Unit/ConfigureGpuAcceleration.Tests.ps1`. The companion environment values (`CUDA_MODULE_LOADING`, `OLLAMA_*`) come from
+`Machine/Sync-MachineEnvironment.ps1`.
 
 ## Bitwarden session reuse
 

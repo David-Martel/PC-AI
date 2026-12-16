@@ -96,3 +96,6 @@ NvidiaMaintenanceSnapshot.Tests.ps1
 # Static guard against UTF-8 BOM writers in Modules\ (source parsing only). The behavioural writer tests in the same
 # file are tagged Windows, so the Portable filter runs only the guard and its positive control.
 Utf8NoBomWriters.Tests.ps1
+
+# Deploy/ FunctionGemma members must inherit shared crates from [workspace.dependencies]; reads Cargo.toml text only.
+FunctionGemmaWorkspaceDependencies.Tests.ps1

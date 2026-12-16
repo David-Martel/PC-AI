@@ -192,6 +192,19 @@ and scripts.
 
 It logs to `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
 
+**Source and peer file.** The script is tracked at
+[`Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1`](../../Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1)
+and tested by [`Tests/Unit/RepairNucUsb4Storage.Tests.ps1`](../../Tests/Unit/RepairNucUsb4Storage.Tests.ps1)
+(mocked adapters, addresses and constraints; nothing on the host is touched, and the dry-run and address-readiness cases are covered). It holds no address
+literal. The peer name, the two /30 addresses and the peer's USB4 MAC come from
+`%ProgramData%\pcai-usb4\nuc-storage-peer.json`, which is admin-writable; start from
+[`nuc-storage-peer.example.json`](../../Tools/SystemScripts/Machine/nuc-storage-peer.example.json).
+To move the host from the untracked `~/.machine` copy: create that file with the real values, run
+`Repair-NucUsb4Storage.ps1 -DryRun` once and compare its log lines with the current state, then
+copy the tracked script over the installed one (keep a backup) or repoint the task at the repo copy.
+After adding the address it waits (default 15 s, `-AddressReadySeconds`) for Windows to report it as Preferred before
+probing SMB, because an address still in duplicate address detection cannot be bound. `-DryRun` writes no log file.
+
 **What was tested and what was not.**
 - One test pointed the constraint at an APIPA-only adapter (`Ethernet 20`) and
   dropped the session. The share stayed reachable, still over USB4. A

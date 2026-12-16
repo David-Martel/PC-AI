@@ -41,13 +41,11 @@ candle-flash-attn = { path = "vendor/candle-flash-attn-0.9.2" }
 candle-core-09 = { package = "candle-core", path = "../vendor/candle-core-0.9.2" }
 candle-core-11 = { package = "candle-core", path = "../vendor/candle-core-0.11.0" }
 
-# NOTE: not one of the three members currently uses `workspace = true` for any
-# dependency -- every crate declares its own versions -- so this table is inert.
-# It is kept because it records the intended shared versions, but do not read it
-# as something Cargo is enforcing today. Either the members adopt
-# `dep.workspace = true` or this table should go; leaving policy that looks
-# applied but is not is the same trap that hid the crate lint policy for months.
-# Tracked in TODO.md.
+# Shared dependency versions. Every member declares these as `dep.workspace = true`
+# (adding only its own features, `optional` and nothing else), so one version per crate is
+# enforced here rather than repeated three times. Keep features in this table to the set
+# every member needs: workspace features are additive and a member cannot remove one, so
+# for example `cuda` on candle here would switch CUDA on for the CPU-only CI builds.
 [workspace.dependencies]
 anyhow = "1.0.100"
 axum = "0.7"
@@ -60,13 +58,14 @@ minijinja = "3"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 hf-hub = "0.3"
 safetensors = "0.4"
-candle-core = { version = "0.9.2", features = ["cuda"] }
-candle-nn = { version = "0.9.2", features = ["cuda"] }
-candle-transformers = { version = "0.9.2", features = ["cuda"] }
+candle-core = "0.9.2"
+candle-nn = "0.9.2"
+candle-transformers = "0.9.2"
 clap = { version = "4.5.23", features = ["derive"] }
 itertools = "0.14.0"
 rand = "0.10.2"
 memmap2 = "0.9.5"
+mimalloc = "0.1"
 reqwest = { version = "0.13", features = ["json"] }
-rust-functiongemma-train = { path = "rust-functiongemma-train" }
 sysinfo = "0.40"
+rust-functiongemma-core = { path = "rust-functiongemma-core", default-features = false }

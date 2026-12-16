@@ -272,3 +272,259 @@ pub unsafe extern "C" fn pcai_replace_in_files(
 
     PcaiStringBuffer::from_string(&json)
 }
+
+#[cfg(test)]
+pub(crate) mod walk_fixtures;
+
+#[cfg(test)]
+mod tests {
+    //! Why these tests exist: `pcai_replace_in_files` rewrites every file its `walkdir` walk yields, and drops
+    //! every walk error, so the walk decides what gets modified. They pin the link and unreadable-entry rules
+    //! the rewrite relies on, so a `walkdir` upgrade that changed them fails here instead of rewriting files
+    //! the caller never meant to touch. Each test names the harm a change would cause.
+    use super::walk_fixtures::{dir_symlink, file_symlink, make_unreadable, ready};
+    use super::*;
+    use crate::string::pcai_free_string_buffer;
+    use std::ffi::CString;
+    use tempfile::TempDir;
+
+    const NEEDLE: &str = "needle";
+    const REPLACED: &str = "replaced";
+
+    fn write(path: &Path, text: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent directory");
+        }
+        fs::write(path, text).expect("write fixture file");
+    }
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).expect("read fixture file")
+    }
+
+    /// Calls the real FFI entry point and returns its JSON result.
+    fn replace_in_tree(root: &Path, file_pattern: &str) -> serde_json::Value {
+        let root = CString::new(root.to_str().expect("UTF-8 path")).expect("no NUL");
+        let file_pattern = CString::new(file_pattern).expect("no NUL");
+        let needle = CString::new(NEEDLE).expect("no NUL");
+        let replacement = CString::new(REPLACED).expect("no NUL");
+        // SAFETY: every pointer is a live, NUL-terminated CString that outlives the call.
+        let mut buffer = unsafe {
+            pcai_replace_in_files(
+                root.as_ptr(),
+                file_pattern.as_ptr(),
+                needle.as_ptr(),
+                replacement.as_ptr(),
+                false,
+                false,
+            )
+        };
+        assert!(buffer.is_valid(), "the call must return a JSON buffer");
+        // SAFETY: `is_valid` guarantees `data` is a non-null NUL-terminated string owned by `buffer`.
+        let json = unsafe { CStr::from_ptr(buffer.data) }
+            .to_str()
+            .expect("UTF-8 JSON")
+            .to_owned();
+        pcai_free_string_buffer(&mut buffer);
+        serde_json::from_str(&json).expect("the result is JSON")
+    }
+
+    fn scanned(result: &serde_json::Value) -> u64 {
+        result["files_scanned"].as_u64().expect("files_scanned is a number")
+    }
+
+    /// Harm if this changes: files are skipped, or files outside the pattern are rewritten.
+    #[test]
+    fn rewrites_matching_files_at_every_depth_and_nothing_else() {
+        let tmp = TempDir::new().expect("temp dir");
+        let root = tmp.path();
+        write(&root.join("a.txt"), NEEDLE);
+        write(&root.join("sub/b.txt"), NEEDLE);
+        write(&root.join("sub/deep/c.txt"), NEEDLE);
+        write(&root.join("sub/keep.log"), NEEDLE);
+
+        let result = replace_in_tree(root, "*.txt");
+
+        assert_eq!(result["status"], "success");
+        assert_eq!(scanned(&result), 3);
+        assert_eq!(result["files_changed"], 3);
+        assert_eq!(result["matches_replaced"], 3);
+        assert_eq!(read(&root.join("sub/deep/c.txt")), REPLACED);
+        assert_eq!(
+            read(&root.join("sub/keep.log")),
+            NEEDLE,
+            "a non-matching name is not rewritten"
+        );
+    }
+
+    /// The rewrite totals are sums, so the order the walk yields entries in must not matter. Harm if it did:
+    /// counts that change from run to run. Files are created in a deliberately scrambled order across several
+    /// directories, and the totals are checked twice.
+    #[test]
+    fn totals_do_not_depend_on_walk_order() {
+        let tmp = TempDir::new().expect("temp dir");
+        let root = tmp.path();
+        for dir in ["z", "m", "a", "a/nested", "z/nested"] {
+            for file in ["2.txt", "1.txt", "10.txt"] {
+                write(&root.join(dir).join(file), NEEDLE);
+            }
+        }
+
+        let first = replace_in_tree(root, "*.txt");
+        assert_eq!(scanned(&first), 15);
+        assert_eq!(first["matches_replaced"], 15);
+
+        // Put the needle back in every file and run again: the same files, so the same totals.
+        for dir in ["z", "m", "a", "a/nested", "z/nested"] {
+            for file in ["2.txt", "1.txt", "10.txt"] {
+                write(&root.join(dir).join(file), NEEDLE);
+            }
+        }
+        let second = replace_in_tree(root, "*.txt");
+        assert_eq!(scanned(&second), 15);
+        assert_eq!(second["matches_replaced"], 15);
+    }
+
+    /// Harm if this changes: a link inside the tree makes the rewrite modify a file outside the tree.
+    #[test]
+    fn a_file_symlink_is_neither_followed_nor_counted() {
+        let tmp = TempDir::new().expect("temp dir");
+        let outside = tmp.path().join("outside.txt");
+        write(&outside, NEEDLE);
+        let root = tmp.path().join("root");
+        write(&root.join("real.txt"), NEEDLE);
+        if ready(file_symlink(&outside, &root.join("link.txt")), "a_file_symlink").is_none() {
+            return;
+        }
+
+        let result = replace_in_tree(&root, "*.txt");
+
+        assert_eq!(scanned(&result), 1, "only the real file is scanned");
+        assert_eq!(read(&outside), NEEDLE, "the link target outside the tree is untouched");
+        assert_eq!(read(&root.join("real.txt")), REPLACED);
+    }
+
+    /// Harm if this changes: a link to another directory pulls that whole directory into the rewrite.
+    #[test]
+    fn a_directory_symlink_is_not_descended() {
+        let tmp = TempDir::new().expect("temp dir");
+        let outside = tmp.path().join("outside");
+        write(&outside.join("target.txt"), NEEDLE);
+        let root = tmp.path().join("root");
+        write(&root.join("real.txt"), NEEDLE);
+        if ready(dir_symlink(&outside, &root.join("link")), "a_directory_symlink").is_none() {
+            return;
+        }
+
+        let result = replace_in_tree(&root, "*.txt");
+
+        assert_eq!(scanned(&result), 1);
+        assert_eq!(read(&outside.join("target.txt")), NEEDLE);
+    }
+
+    /// Harm if this changes: a link back to an ancestor loops, or rewrites the same files again.
+    #[test]
+    fn a_symlink_loop_terminates_and_counts_each_file_once() {
+        let tmp = TempDir::new().expect("temp dir");
+        let root = tmp.path().join("root");
+        write(&root.join("sub/real.txt"), NEEDLE);
+        if ready(dir_symlink(&root, &root.join("sub/back")), "a_symlink_loop").is_none() {
+            return;
+        }
+
+        let result = replace_in_tree(&root, "*.txt");
+
+        assert_eq!(scanned(&result), 1);
+        assert_eq!(result["matches_replaced"], 1);
+    }
+
+    /// A junction is the Windows link that needs no privilege and that `std` reports as a symlink. Harm if the
+    /// walk descended it: the same outside rewrite as a directory symlink, on the hosts that create junctions.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_not_descended() {
+        use super::walk_fixtures::junction;
+        let tmp = TempDir::new().expect("temp dir");
+        let outside = tmp.path().join("outside");
+        write(&outside.join("target.txt"), NEEDLE);
+        let root = tmp.path().join("root");
+        write(&root.join("real.txt"), NEEDLE);
+        if ready(junction(&outside, &root.join("junction")), "a_junction").is_none() {
+            return;
+        }
+
+        let result = replace_in_tree(&root, "*.txt");
+
+        assert_eq!(scanned(&result), 1);
+        assert_eq!(read(&outside.join("target.txt")), NEEDLE);
+    }
+
+    /// The root itself may be a link (a checkout reached through a link is common). Pin what happens so a
+    /// release that stops following a root link cannot turn every such rewrite into a silent no-op.
+    #[test]
+    fn a_root_that_is_a_directory_symlink_is_walked() {
+        let tmp = TempDir::new().expect("temp dir");
+        let real = tmp.path().join("real");
+        write(&real.join("a.txt"), NEEDLE);
+        write(&real.join("sub/b.txt"), NEEDLE);
+        let link = tmp.path().join("link");
+        if ready(dir_symlink(&real, &link), "a_root_that_is_a_directory_symlink").is_none() {
+            return;
+        }
+
+        let result = replace_in_tree(&link, "*.txt");
+
+        assert_eq!(scanned(&result), 2, "the files behind a root link are found");
+        assert_eq!(read(&real.join("sub/b.txt")), REPLACED);
+    }
+
+    /// Harm if this changes: one unreadable directory aborts the walk (nothing rewritten) or makes the walk
+    /// touch what it could not list. The walk drops the error today, so the readable siblings must still be
+    /// rewritten and the unreadable directory's files must be left alone.
+    #[test]
+    fn an_unreadable_directory_does_not_stop_its_readable_siblings() {
+        let tmp = TempDir::new().expect("temp dir");
+        let root = tmp.path().join("root");
+        write(&root.join("open/a.txt"), NEEDLE);
+        write(&root.join("a_first.txt"), NEEDLE);
+        write(&root.join("z_last.txt"), NEEDLE);
+        write(&root.join("locked/hidden.txt"), NEEDLE);
+        let Some(locked_guard) = ready(make_unreadable(&root.join("locked")), "an_unreadable_directory") else {
+            return;
+        };
+
+        let result = replace_in_tree(&root, "*.txt");
+
+        assert_eq!(scanned(&result), 3, "the three readable files are scanned");
+        assert_eq!(read(&root.join("open/a.txt")), REPLACED);
+        assert_eq!(read(&root.join("a_first.txt")), REPLACED);
+        assert_eq!(read(&root.join("z_last.txt")), REPLACED);
+        drop(locked_guard);
+        assert_eq!(
+            read(&root.join("locked/hidden.txt")),
+            NEEDLE,
+            "a file inside the unreadable directory is not rewritten"
+        );
+    }
+
+    /// Harm if this changes: files under a path longer than the classic Windows limit (260 characters) drop out
+    /// of the walk, so the rewrite silently skips them. The root is canonicalised, which gives the `\\?\` form
+    /// on Windows, the form the library's own path handling produces.
+    #[test]
+    fn files_below_a_path_longer_than_max_path_are_found() {
+        let tmp = TempDir::new().expect("temp dir");
+        let root = tmp.path().canonicalize().expect("canonical root");
+        let mut deep = root.clone();
+        for _ in 0..8 {
+            deep.push("d".repeat(40));
+        }
+        assert!(deep.as_os_str().len() > 300, "the fixture must exceed MAX_PATH");
+        write(&deep.join("far.txt"), NEEDLE);
+        write(&root.join("near.txt"), NEEDLE);
+
+        let result = replace_in_tree(&root, "*.txt");
+
+        assert_eq!(scanned(&result), 2);
+        assert_eq!(read(&deep.join("far.txt")), REPLACED);
+    }
+}

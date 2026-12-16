@@ -154,6 +154,17 @@ pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -
   ref is read as the last fetch left it; this check fetches nothing of its own and copies nothing.
   Without a dtm-claude checkout, `~/.agents` or the ref, `agentsDocs.Reason` says `skipped: ...`
   and the severity is unaffected.
+- **Machine PATH (report only, Windows).** A full pass runs the
+  [Test-MachinePath.ps1](../../../Tools/SystemScripts/Machine/Test-MachinePath.ps1) beside the running script
+  with `-Format Json -NoHash` in a child `pwsh` (about 3 s). The installer's Windows ToolingHealth
+  payload carries it with `MachinePath.psm1` and `machine-path.policy.json`, so the task runs the hashed
+  health-bin copy and nothing from a checkout. It stores `machinePath` (`Checked`, `Error`, `Warn`, the Error
+  findings' `Code`, `Scope` and `Subject`). Any Error finding, such as `PATH-SHRINK` (a machine PATH entry that
+  expands shorter, which makes sshd drop the user PATH), raises the severity to `warn` and the summary names the
+  codes; warnings are only counted, and only the error codes enter the fingerprint. It repairs nothing: see
+  [MACHINE_PATH_POLICY.md](../../../docs/MACHINE_PATH_POLICY.md). An audit that is not installed, times out,
+  prints unreadable output or fails sets `machinePath.Reason` to `skipped: ...`, which the summary names without
+  raising the severity; `-Quick`, `-DryRun` and non-Windows hosts skip it silently.
 
 `-Quick` checks only the profile chain and the shims and does not run `--help`; it took about
 1 s inside the script on dtm-p1gen9, where `gh`, `rclone` and `pwsh` each need 1.5-2 s just to

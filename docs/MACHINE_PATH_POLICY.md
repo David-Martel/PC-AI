@@ -88,10 +88,22 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
   contains #888 is installed, the literal entries remain harmless.
 
   Installers and Windows updates can add `%SystemRoot%`-style entries again, so a single repair is not enough: the audit has
-  to run again later. **Nothing runs it on a schedule today.** On 2026-12-15 no scheduled task on dtm-p1gen9, dtm-p1gen7,
-  dtm-work or dtm-super-nuc ran `Test-MachinePath.ps1` or `Sync-MachineEnvironment.ps1` (which runs the audit), directly or
-  through `\Fleet\FleetHygiene` or `\PC-AI\ToolingHealth`. Until an existing scheduled health run calls it, run the audit
-  after installing software or a Windows feature update.
+  to run again later. [Invoke-PcaiToolingHealth.ps1](../Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1)
+  repeats the audit on every full pass; `-Quick` and `-DryRun` skip it. `Get-PcaiMachinePathAudit` runs
+  `Test-MachinePath.ps1 -Format Json -NoHash` from the directory of the running script. The task runs a copy that
+  [Install-PcaiLinkHealthTrigger.ps1](../Tools/SystemScripts/Networking/Install-PcaiLinkHealthTrigger.ps1) placed in
+  `%LOCALAPPDATA%\PC-AI\health-bin\<hash>`, and on Windows that payload also carries `Test-MachinePath.ps1`,
+  `MachinePath.psm1` and `machine-path.policy.json`. So the audit is covered by the same SHA-256 manifest as the
+  script, and the scheduled run executes nothing from a repository checkout. (On 2026-12-15 the PC-AI checkout on all
+  four Windows hosts was dirty or stashed and 9-31 commits behind; a checkout copy would have lacked `PATH-SHRINK`.)
+  The check only reports: an Error finding such as `PATH-SHRINK` raises the run to `warn` and names the code in the bus
+  summary, a skipped or failed audit is named in the summary, and warnings are counted in `status.json` without
+  changing the severity. The repair stays a manual `Repair-MachinePath.ps1 -IncludeMachine`.
+
+  The `\PC-AI\ToolingHealth` task is registered on every fleet Windows host (checked
+  2026-12-15). A host repeats the audit only after the installer has been run again from a source that contains this
+  check; until then its summary says the audit is not installed. Before this, no scheduled task on those hosts ran the
+  audit, directly or through `\Fleet\FleetHygiene` (one host only).
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

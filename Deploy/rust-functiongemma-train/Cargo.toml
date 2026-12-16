@@ -4,19 +4,19 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-anyhow = "1.0.100"
-candle-core = "0.9.2"
-candle-nn = "0.9.2"
-candle-transformers = "0.9.2"
-rust-functiongemma-core = { path = "../rust-functiongemma-core", default-features = false }
-clap = { version = "4.5.23", features = ["derive"] }
-serde = { version = "1.0.217", features = ["derive"] }
-serde_json = "1.0.149"
-itertools = "0.14.0"
-tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
-rand = "0.10.2"
-memmap2 = "0.9.5"
-mimalloc = "0.1"
+anyhow.workspace = true
+candle-core.workspace = true
+candle-nn.workspace = true
+candle-transformers.workspace = true
+rust-functiongemma-core.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+itertools.workspace = true
+tokenizers.workspace = true
+rand.workspace = true
+memmap2.workspace = true
+mimalloc.workspace = true
 
 [features]
 default = ["cuda", "flash-attn"]

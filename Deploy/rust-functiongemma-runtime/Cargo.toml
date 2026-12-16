@@ -8,27 +8,27 @@ name = "rust_functiongemma_runtime"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyhow = "1.0.100"
-axum = "0.7"
-tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "sync", "time"] }
+anyhow.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
 tokio-stream = "0.1"
 futures = "0.3"
-serde = { version = "1.0.217", features = ["derive"] }
-serde_json = "1.0.149"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-clap = { version = "4.5.23", features = ["derive"] }
-sysinfo = "0.40"
-mimalloc = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+sysinfo.workspace = true
+mimalloc.workspace = true
 
 # Optional model/runtime dependencies (enable with --features model)
-minijinja = { version = "3", optional = true }
-tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"], optional = true }
-hf-hub = { version = "0.3", optional = true }
-safetensors = { version = "0.4", optional = true }
-candle-core = { version = "0.9.2", optional = true }
-candle-nn = { version = "0.9.2", optional = true }
-rust-functiongemma-core = { path = "../rust-functiongemma-core", optional = true, default-features = false }
+minijinja = { workspace = true, optional = true }
+tokenizers = { workspace = true, optional = true }
+hf-hub = { workspace = true, optional = true }
+safetensors = { workspace = true, optional = true }
+candle-core = { workspace = true, optional = true }
+candle-nn = { workspace = true, optional = true }
+rust-functiongemma-core = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -51,4 +51,4 @@ cuda = [
 ]
 
 [dev-dependencies]
-reqwest = { version = "0.13", features = ["json"] }
+reqwest.workspace = true

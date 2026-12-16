@@ -156,7 +156,7 @@ pwsh -NoProfile -File Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1 -
   and the severity is unaffected.
 - **Machine PATH (report only, Windows).** A full pass runs the
   [Test-MachinePath.ps1](../../../Tools/SystemScripts/Machine/Test-MachinePath.ps1) beside the running script
-  with `-Format Json -NoHash` in a child `pwsh` (about 3 s on dtm-p1gen9). The installer's Windows ToolingHealth
+  with `-Format Json -NoHash` in a child `pwsh` (about 3 s). The installer's Windows ToolingHealth
   payload carries it with `MachinePath.psm1` and `machine-path.policy.json`, so the task runs the hashed
   health-bin copy and nothing from a checkout. It stores `machinePath` (`Checked`, `Error`, `Warn`, the Error
   findings' `Code`, `Scope` and `Subject`). Any Error finding, such as `PATH-SHRINK` (a machine PATH entry that

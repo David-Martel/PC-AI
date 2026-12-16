@@ -100,10 +100,10 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
   summary, a skipped or failed audit is named in the summary, and warnings are counted in `status.json` without
   changing the severity. The repair stays a manual `Repair-MachinePath.ps1 -IncludeMachine`.
 
-  The `\PC-AI\ToolingHealth` task is registered on dtm-p1gen9, dtm-p1gen7, dtm-work and dtm-super-nuc (checked
+  The `\PC-AI\ToolingHealth` task is registered on every fleet Windows host (checked
   2026-12-15). A host repeats the audit only after the installer has been run again from a source that contains this
   check; until then its summary says the audit is not installed. Before this, no scheduled task on those hosts ran the
-  audit, directly or through `\Fleet\FleetHygiene` (gen9 only).
+  audit, directly or through `\Fleet\FleetHygiene` (one host only).
 * **Poppler runs from its staged directory.** `Sync-MachineEnvironment.ps1` appends a staged Poppler directory to the user PATH
   if no planned user PATH or current machine PATH directory already contains `pdftotext.exe`, `pdftoppm.exe`,
   `poppler.dll`, and `lcms2.dll`. The newest qualifying versioned directory under `~/bin/pdf-tools/` takes precedence over

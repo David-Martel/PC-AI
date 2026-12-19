@@ -492,6 +492,15 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
                 $res.EquivalenceVerified | Should -BeTrue
             }
 
+            # Hard-linked regular files must stay included in the manifest baseline (LinkType='HardLink').
+            $hlDir = Join-Path $tmpDir 'hardlink-fixture'
+            New-Item -ItemType Directory -Path $hlDir -Force | Out-Null
+            $hlSrc = Join-Path $hlDir 'orig.txt'
+            Set-Content -LiteralPath $hlSrc -Value 'hardlink-payload' -Encoding UTF8 -NoNewline
+            New-Item -ItemType HardLink -Path (Join-Path $hlDir 'link.txt') -Target $hlSrc | Out-Null
+            $hlRes = Get-ToolingCaseBenchmarks -Case ([PSCustomObject]@{ Id = 'directory-manifest'; Path = $hlDir }) -Defaults $defaults -RepoRoot $hlDir -Capabilities ([PSCustomObject]@{}) -TokenSample 'x'
+            $hlRes.EquivalenceVerified | Should -BeTrue
+
             # Negative control: empty native file-search must throw in preflight.
             $global:PcaiBenchStubMode = 'empty'
             { Get-ToolingCaseBenchmarks -Case ([PSCustomObject]@{ Id = 'file-search'; Path = $tmpDir }) -Defaults $defaults -RepoRoot $tmpDir -Capabilities ([PSCustomObject]@{}) -TokenSample 'x' } | Should -Throw

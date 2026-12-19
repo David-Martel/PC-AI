@@ -633,8 +633,8 @@ function Get-ToolingCaseBenchmarks {
                     $items = $items | Select-Object -First $maxResults
                 }
                 $entries = @($items)
-                $files = @($entries | Where-Object { -not $_.PSIsContainer -and -not $_.LinkType })
-                $directories = @($entries | Where-Object { $_.PSIsContainer -and -not $_.LinkType })
+                $files = @($entries | Where-Object { -not $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
+                $directories = @($entries | Where-Object { $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
                 [PSCustomObject]@{
                     EntriesReturned = $entries.Count
                     FileCount       = $files.Count
@@ -664,8 +664,8 @@ function Get-ToolingCaseBenchmarks {
                     $items = $items | Select-Object -First $maxResults
                 }
                 $entries = @($items)
-                $files = @($entries | Where-Object { -not $_.PSIsContainer -and -not $_.LinkType })
-                $directories = @($entries | Where-Object { $_.PSIsContainer -and -not $_.LinkType })
+                $files = @($entries | Where-Object { -not $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
+                $directories = @($entries | Where-Object { $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
                 [PSCustomObject]@{
                     EntriesReturned = $entries.Count
                     FileCount       = $files.Count

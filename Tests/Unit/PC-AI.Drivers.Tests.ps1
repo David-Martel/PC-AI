@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Unit tests for PC-AI.Drivers module
 
@@ -1286,6 +1286,44 @@ Describe "Get-NetworkDiscoverySnapshot" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
             $eth.NeighborCount | Should -Be 1
         }
     }
+
+    Context "Multicast neighbor filtering" {
+        It "Filters 230.x-239.x multicast neighbor addresses such as SSDP 239.255.255.250" {
+            Mock Get-CimInstance {
+                param($ClassName, $Namespace)
+                switch ($ClassName) {
+                    'Win32_NetworkAdapter' {
+                        @([PSCustomObject]@{
+                            Index = 1; Name = 'Ethernet Adapter'; NetConnectionID = 'Ethernet'
+                            Description = 'Ethernet'; PhysicalAdapter = $true; NetEnabled = $true
+                            MACAddress = '00-11-22-33-44-55'; Speed = 1000000000; PNPDeviceID = 'PCI\VEN_1'
+                        })
+                    }
+                    'Win32_NetworkAdapterConfiguration' {
+                        @([PSCustomObject]@{
+                            Index = 1; IPAddress = @('192.0.2.2'); DefaultIPGateway = $null
+                            DNSServerSearchOrder = $null; DHCPEnabled = $true; DHCPServer = $null
+                        })
+                    }
+                    'MSFT_NetIPInterface' {
+                        @([PSCustomObject]@{ InterfaceAlias = 'Ethernet'; AddressFamily = 2; InterfaceMetric = 25; NlMtu = 1500 })
+                    }
+                    'MSFT_NetNeighbor' {
+                        @(
+                            [PSCustomObject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '192.0.2.3'; LinkLayerAddress = '11-22-33-44-55-66'; State = 'Reachable' },
+                            [PSCustomObject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '239.255.255.250'; LinkLayerAddress = '01-00-5E-7F-FF-FA'; State = 'Permanent' },
+                            [PSCustomObject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '224.0.0.251'; LinkLayerAddress = '01-00-5E-00-00-FB'; State = 'Permanent' }
+                        )
+                    }
+                    default { return @() }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            $snap = Get-NetworkDiscoverySnapshot
+            $eth = $snap.Adapters | Where-Object Name -eq 'Ethernet Adapter'
+            $eth.NeighborCount | Should -Be 1
+        }
+    }
 }
 
 # ─── Find-ThunderboltPeer ────────────────────────────────────────────────────
@@ -1464,6 +1502,27 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
             $res.ApipaRouteConflicts.Count | Should -Be 1
             $res.ApipaRouteConflicts[0].ConflictingInterfaceAlias | Should -Be 'vEthernet (WSL)'
             $res.ApipaRouteConflicts[0].ConflictingInterfaceIndex | Should -Be 15
+        }
+
+        It "Skips redundant TCP probes for unresolved hostname candidates within one shared DNS deadline" {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res = Find-ThunderboltPeer -ComputerNameCandidates @('nonexistent-1.invalid', 'nonexistent-2.invalid') -TcpTimeoutMs 1500
+            $sw.Stop()
+            $hostRes = @($res.NameResolution | Where-Object { $_.Target -like '*.invalid' })
+            $hostRes.Count | Should -Be 2
+            foreach ($nr in $hostRes) {
+                $nr.Resolved | Should -BeFalse
+            }
+            $hostCands = @($res.WinRmCandidates | Where-Object { $_.Target -like '*.invalid' })
+            $hostCands.Count | Should -Be 2
+            foreach ($cand in $hostCands) {
+                $cand.TcpReachable | Should -BeFalse
+                $cand.SshReachable | Should -BeFalse
+                $cand.SmbReachable | Should -BeFalse
+                $cand.ThunderboltShareChannel | Should -BeFalse
+            }
+            # Sequential DNS (2 x 1500ms) + TCP (4 x 1500ms) would exceed 6s; shared deadline + skip must stay well under.
+            $sw.ElapsedMilliseconds | Should -BeLessThan 4000
         }
     }
 }

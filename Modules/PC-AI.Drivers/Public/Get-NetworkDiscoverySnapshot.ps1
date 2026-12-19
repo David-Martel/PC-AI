@@ -52,7 +52,7 @@ function Get-NetworkDiscoverySnapshot {
             if (-not $neighbor.IPAddress) { continue }
             if ($neighbor.State -in @(0, '0', 'Unreachable', 'Invalid')) { continue }
             if ($neighbor.IPAddress -in @('255.255.255.255', '169.254.255.255')) { continue }
-            if ($neighbor.IPAddress -match '^(22[4-9]|23\\d)\\.' -or $neighbor.IPAddress -like 'ff*') { continue }
+            if ($neighbor.IPAddress -match '^(22[4-9]|23\d)\.' -or $neighbor.IPAddress -like 'ff*') { continue }
             if ($neighbor.LinkLayerAddress -in @('00-00-00-00-00-00', '00:00:00:00:00:00', 'FF-FF-FF-FF-FF-FF', 'ff-ff-ff-ff-ff-ff', 'ff:ff:ff:ff:ff:ff')) { continue }
             if (-not $neighbors.ContainsKey($neighbor.InterfaceAlias)) {
                 $neighbors[$neighbor.InterfaceAlias] = @()

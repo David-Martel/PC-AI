@@ -345,10 +345,11 @@ pub(crate) mod walk_fixtures;
 
 #[cfg(test)]
 mod tests {
-    //! Why these tests exist: `pcai_replace_in_files` rewrites every file its `walkdir` walk yields, and drops
-    //! every walk error, so the walk decides what gets modified. They pin the link and unreadable-entry rules
-    //! the rewrite relies on, so a `walkdir` upgrade that changed them fails here instead of rewriting files
-    //! the caller never meant to touch. Each test names the harm a change would cause.
+    //! Why these tests exist: `pcai_replace_in_files` rewrites every file its `walkdir` walk yields. Since #621 it
+    //! reports walk errors (`status: "error"` for an unreadable root, `status: "partial"` with `walk_errors` below
+    //! the root), and these tests pin the link and unreadable-entry rules the rewrite relies on, so a `walkdir`
+    //! upgrade that changed them fails here instead of rewriting files the caller never meant to touch. Each test
+    //! names the harm a change would cause.
     use super::walk_fixtures::{dir_symlink, file_symlink, make_unreadable, ready};
     use super::*;
     use crate::string::pcai_free_string_buffer;
@@ -546,8 +547,8 @@ mod tests {
     }
 
     /// Harm if this changes: one unreadable directory aborts the walk (nothing rewritten) or makes the walk
-    /// touch what it could not list. The walk drops the error today, so the readable siblings must still be
-    /// rewritten and the unreadable directory's files must be left alone.
+    /// touch what it could not list. Since #621 the walk reports the error (`status: "partial"` with `walk_errors`),
+    /// while the readable siblings must still be rewritten and the unreadable directory's files must be left alone.
     #[test]
     fn an_unreadable_directory_does_not_stop_its_readable_siblings() {
         let tmp = TempDir::new().expect("temp dir");

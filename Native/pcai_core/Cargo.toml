@@ -120,15 +120,15 @@ panic = "abort"    # Smaller binary, faster panics
 debug = "line-tables-only"
 
 [workspace.lints.rust]
-# Enforced: verified clean at -D warnings on 2026-09-07.
+# Enforced: verified clean at -D warnings.
 ambiguous_negative_literals = "warn"
+redundant_imports = "warn"
 redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
 unsafe_op_in_unsafe_fn = "warn"
 unused_lifetimes = "warn"
-# Deferred backlog -- see TODO.md 1b. Measured counts, not guesses.
-missing_debug_implementations = "allow"  # 32 sites
-redundant_imports = "allow"              # 18 sites
-trivial_numeric_casts = "allow"          # 2 sites
+# Deferred backlog -- see TODO.md 1b. Measured counts (2026-12-19, default workspace --all-targets).
+missing_debug_implementations = "allow"  # 82 sites
 
 [workspace.lints.clippy]
 # Enforced groups: verified clean at -D warnings on 2026-09-07.
@@ -140,13 +140,13 @@ suspicious = { level = "warn", priority = -1 }
 # Deferred groups -- see TODO.md 1b.
 cargo = { level = "allow", priority = -1 }     # 25 sites (publish metadata; crates are unpublished)
 pedantic = { level = "allow", priority = -1 }  # ~800 sites
-# Deferred individual lints, with measured counts.
-allow_attributes_without_reason = "allow"  # 6 sites
-clone_on_ref_ptr = "allow"                 # 21 sites
+# Deferred individual lints, with measured counts (2026-12-19, default workspace --all-targets).
+allow_attributes_without_reason = "allow"  # 74 sites
+clone_on_ref_ptr = "allow"                 # 63 sites
 empty_drop = "warn"
-map_err_ignore = "allow"                   # 17 sites
+map_err_ignore = "allow"                   # 69 sites
 undocumented_unsafe_blocks = "warn"
-unused_result_ok = "allow"                 # 1 site
+unused_result_ok = "warn"
 
 [patch.crates-io]
 #candle-kernels = { path = "vendor/candle-kernels-0.9.2" }

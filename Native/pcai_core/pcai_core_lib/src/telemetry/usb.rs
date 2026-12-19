@@ -37,7 +37,7 @@ pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
         // This catches disabled and child devices that DIGCF_DEVICEINTERFACE might miss.
         let h_dev_info = SetupDiGetClassDevsW(null_mut(), null_mut(), null_mut(), DIGCF_PRESENT | DIGCF_ALLCLASSES);
 
-        if h_dev_info as isize == INVALID_HANDLE_VALUE as isize {
+        if h_dev_info == INVALID_HANDLE_VALUE as isize {
             return devices;
         }
 

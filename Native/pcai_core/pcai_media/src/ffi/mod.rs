@@ -2733,7 +2733,6 @@ mod tests {
             std::io::ErrorKind::InvalidData
         );
     }
-    use std::ffi::CString;
 
     // ── Error code enum values ────────────────────────────────────────────
 
@@ -4143,7 +4142,7 @@ mod tests {
     /// Run `body` with the process umask set to `mask`, then restore it.  The
     /// umask is process-wide, so callers hold `serialize_global_state()`.
     #[cfg(unix)]
-    fn with_umask<T>(mask: u32, body: impl FnOnce() -> T) -> T {
+    fn with_umask<T>(mask: libc::mode_t, body: impl FnOnce() -> T) -> T {
         struct Restore(libc::mode_t);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -4152,7 +4151,7 @@ mod tests {
             }
         }
         // SAFETY: as above.
-        let _restore = Restore(unsafe { libc::umask(mask as libc::mode_t) });
+        let _restore = Restore(unsafe { libc::umask(mask) });
         body()
     }
 
@@ -4430,7 +4429,7 @@ mod tests {
         let (egid, root) = unsafe { (libc::getegid(), libc::geteuid() == 0) };
         // SAFETY: Passing `size = 0` and a null pointer to `getgroups` queries only the supplementary group count.
         let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
-        let mut groups = vec![0 as libc::gid_t; usize::try_from(count).unwrap_or(0)];
+        let mut groups: Vec<libc::gid_t> = vec![0; usize::try_from(count).unwrap_or(0)];
         // SAFETY: `groups` has writable capacity for `groups.len()` `gid_t` entries matching the passed length.
         let count = unsafe { libc::getgroups(i32::try_from(groups.len()).unwrap_or(0), groups.as_mut_ptr()) };
         groups.truncate(usize::try_from(count).unwrap_or(0));

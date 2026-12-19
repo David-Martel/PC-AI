@@ -409,7 +409,7 @@ content-search case. **Check CPU load before trusting a run** (`(Get-CimInstance
 Win32_Processor).LoadPercentage`): on 2026-09-27 a run during concurrent Rust builds (94-100% CPU)
 made `network-discovery` look 18x slower (9 s -> 161 s); idle, its dominant CIM query takes ~2 s.
 
-Config: `Config/pcai-tooling-benchmarks.json` — 15 benchmark cases across startup, search, cache, and network categories.
+Config: `Config/pcai-tooling-benchmarks.json` — 19 benchmark cases across startup, search, cache, interop, and network categories.
 
 ### Output Sections
 

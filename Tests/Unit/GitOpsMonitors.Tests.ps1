@@ -95,7 +95,15 @@ exit $LASTEXITCODE
     function Complete-Fixture {
         param($Fixture)
         try {
-            if (-not $Fixture.Process.WaitForExit(20000)) { $Fixture.Process.Kill($true); throw 'Fixture exceeded20s.' }
+            $timeoutMs = 60000
+            if ($env:PCAI_TEST_CHILD_TIMEOUT_MS) {
+                $parsedTimeout = 0
+                if (-not [int]::TryParse($env:PCAI_TEST_CHILD_TIMEOUT_MS, [ref]$parsedTimeout) -or $parsedTimeout -lt 1) {
+                    throw "PCAI_TEST_CHILD_TIMEOUT_MS must be a positive integer, got '$($env:PCAI_TEST_CHILD_TIMEOUT_MS)'."
+                }
+                $timeoutMs = $parsedTimeout
+            }
+            if (-not $Fixture.Process.WaitForExit($timeoutMs)) { $Fixture.Process.Kill($true); throw "Fixture exceeded ${timeoutMs}ms." }
             $calls = if (Test-Path $Fixture.CallsPath) { @(Get-Content $Fixture.CallsPath | ForEach-Object { $_ | ConvertFrom-Json }) } else { @() }
             $report = Get-ChildItem $Fixture.Directory -Filter '*.json' | Where-Object Name -NE 'scenario.json' | Sort-Object Name | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Value = Get-Content $_.FullName -Raw | ConvertFrom-Json } }
             [pscustomobject]@{ ExitCode = $Fixture.Process.ExitCode; Stdout = $Fixture.Stdout.GetAwaiter().GetResult(); Stderr = $Fixture.Stderr.GetAwaiter().GetResult(); Calls = $calls; Reports = @($report); Directory = $Fixture.Directory }

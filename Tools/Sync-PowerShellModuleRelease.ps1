@@ -195,7 +195,7 @@ if ($shouldBuild) {
     }
 }
 
-if (-not $isDryRun -and -not (Test-Path -LiteralPath $ReleaseManifestPath)) {
+if (-not ($isDryRun -and $shouldBuild) -and -not (Test-Path -LiteralPath $ReleaseManifestPath)) {
     throw "Release manifest not found: $ReleaseManifestPath"
 }
 
@@ -233,7 +233,7 @@ foreach ($destinationRoot in $resolvedDestinations) {
 
     $releaseTime = Get-PathTreeLastWriteTimeUtc -Path $ReleaseModuleRoot
     $destinationTime = Get-PathTreeLastWriteTimeUtc -Path $destinationPath
-    $needsSync = $shouldBuild -or ($releaseTime -eq [datetime]::MinValue) -or ($destinationTime -lt $releaseTime)
+    $needsSync = ($isDryRun -and $shouldBuild) -or ($destinationTime -lt $releaseTime)
 
     $updated = $false
     if ($isDryRun) {
@@ -264,7 +264,7 @@ foreach ($destinationRoot in $resolvedDestinations) {
     Trigger           = $Trigger
     Commit            = $commit
     DryRun            = $isDryRun
-    WritesPerformed   = [bool]($buildResult -or @($syncResults | Where-Object Updated).Count -gt 0)
+    WritesPerformed   = [bool](($shouldBuild -and -not $isDryRun) -or @($syncResults | Where-Object Updated).Count -gt 0)
     BuiltRelease      = [bool]($shouldBuild -and -not $isDryRun)
     WouldBuildRelease = [bool]$shouldBuild
     BuildResult       = $buildResult

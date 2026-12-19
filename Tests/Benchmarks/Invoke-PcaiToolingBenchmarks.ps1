@@ -123,7 +123,8 @@ function Assert-FileSearchParity {
         [AllowEmptyCollection()][object[]]$AcceleratedItems,
         [AllowEmptyCollection()][object[]]$BaselineItems,
         [string]$Pattern,
-        [int]$MaxResults = 0
+        [int]$MaxResults = 0,
+        [bool]$CaseInsensitivePath = $IsWindows
     )
     if ($null -eq $NativeResult -or -not $NativeResult.IsSuccess) {
         throw 'File search native benchmark returned null or unsuccessful result'
@@ -167,7 +168,13 @@ function Assert-FileSearchParity {
         }
         return $false
     }
-    $norm = { param($items) (@($items | ForEach-Object { [System.IO.Path]::GetFullPath($_).ToLowerInvariant() } | Sort-Object -Unique) -join '|') }
+    $norm = {
+        param($items)
+        (@($items | ForEach-Object {
+            $full = [System.IO.Path]::GetFullPath($_)
+            if ($CaseInsensitivePath) { $full.ToLowerInvariant() } else { $full }
+        } | Sort-Object -Unique) -join '|')
+    }
     $natSet = & $norm $natPaths
     $accSet = & $norm $accPaths
     $baseSet = & $norm $basePaths
@@ -184,7 +191,8 @@ function Assert-ContentSearchParity {
         [AllowEmptyCollection()][object[]]$BaselineItems,
         [string]$Pattern,
         [switch]$CaseSensitive,
-        [int]$MaxResults = 0
+        [int]$MaxResults = 0,
+        [bool]$CaseInsensitivePath = $IsWindows
     )
     if ($null -eq $NativeResult -or -not $NativeResult.IsSuccess) {
         throw 'Content search native benchmark returned null or unsuccessful result'
@@ -227,7 +235,9 @@ function Assert-ContentSearchParity {
     $norm = {
         param($items)
         (@($items | ForEach-Object {
-            [System.IO.Path]::GetFullPath([string]$_.Path).ToLowerInvariant() + ':' + [int]$_.LineNumber
+            $full = [System.IO.Path]::GetFullPath([string]$_.Path)
+            $key = if ($CaseInsensitivePath) { $full.ToLowerInvariant() } else { $full }
+            $key + ':' + [int]$_.LineNumber
         } | Sort-Object -Unique) -join '|')
     }
     $natSet = & $norm $natMatches

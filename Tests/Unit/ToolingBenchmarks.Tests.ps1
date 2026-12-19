@@ -512,6 +512,44 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         }
     }
 
+    It "preserves case-distinct path identity in parity checks on case-sensitive filesystems" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        foreach ($fnName in @('Assert-FileSearchParity', 'Assert-ContentSearchParity')) {
+            $fnAst = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+            $fnAst | Should -Not -BeNullOrEmpty
+            . ([scriptblock]::Create($fnAst.Extent.Text))
+        }
+
+        $root = [IO.Path]::GetTempPath()
+        $lower = Join-Path $root 'alpha.ps1'
+        $upper = Join-Path $root 'Alpha.ps1'
+
+        # File search: missing alpha.ps1 while retaining Alpha.ps1 must fail on case-sensitive FS.
+        $natFiles = [PSCustomObject]@{ IsSuccess = $true; Files = @([PSCustomObject]@{ Path = $lower }, [PSCustomObject]@{ Path = $upper }) }
+        { Assert-FileSearchParity -NativeResult $natFiles -AcceleratedItems @($upper) -BaselineItems @($lower, $upper) -Pattern '*.ps1' -CaseInsensitivePath:$false } |
+            Should -Throw -ExpectedMessage '*set mismatch*'
+        Assert-FileSearchParity -NativeResult $natFiles -AcceleratedItems @($lower, $upper) -BaselineItems @($lower, $upper) -Pattern '*.ps1' -CaseInsensitivePath:$false |
+            Should -BeTrue
+
+        # Content search: same case-distinct path check.
+        $natHits = [PSCustomObject]@{
+            IsSuccess = $true
+            Matches   = @(
+                [PSCustomObject]@{ Path = $lower; LineNumber = 1; Line = 'function A {}' },
+                [PSCustomObject]@{ Path = $upper; LineNumber = 1; Line = 'function A {}' }
+            )
+        }
+        $accMissingLower = @([PSCustomObject]@{ Path = $upper; LineNumber = 1; Line = 'function A {}' })
+        { Assert-ContentSearchParity -NativeResult $natHits -AcceleratedItems $accMissingLower -BaselineItems $natHits.Matches -Pattern 'function' -CaseInsensitivePath:$false } |
+            Should -Throw -ExpectedMessage '*set mismatch*'
+        Assert-ContentSearchParity -NativeResult $natHits -AcceleratedItems $natHits.Matches -BaselineItems $natHits.Matches -Pattern 'function' -CaseInsensitivePath:$false |
+            Should -BeTrue
+    }
+
     It "honors -MaxResults in Find-FilesFast without returning extra entries" {
         $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('pcai-find-max-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null

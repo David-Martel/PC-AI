@@ -190,6 +190,7 @@ pub async fn probe_ssh_banner(addr_str: &str, port: u16, timeout_ms: u64) -> (bo
     let Ok(Ok(mut stream)) = timeout(connect_rem, TcpStream::connect(sockaddr)).await else {
         return (false, None, start.elapsed().as_micros() as u64);
     };
+    let _ = stream.set_nodelay(true);
 
     // Read until '\n' (RFC 4253 §4.2 banner line), EOF, cap, or shared deadline expiry.
     let mut buf = Vec::with_capacity(MAX_SSH_BANNER_BYTES);
@@ -241,6 +242,7 @@ pub async fn probe_winrm_ntlm_identity(
     let Ok(Ok(mut stream)) = timeout(connect_rem, TcpStream::connect(sockaddr)).await else {
         return (false, None, start.elapsed().as_micros() as u64);
     };
+    let _ = stream.set_nodelay(true);
 
     let host_hdr = if addr_str.contains(':') {
         let base = addr_str.split('%').next().unwrap_or(addr_str);
@@ -325,6 +327,10 @@ pub struct DiscoveredThunderboltPeer {
     pub verified_handshake: bool,
     pub handshake_method: String,
     pub probe_latency_us: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_probe_latency_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winrm_probe_latency_us: Option<u64>,
     pub preferred_transport_address: String,
     pub expected_peer_ula: Option<String>,
     pub expected_peer_link_local: Option<String>,
@@ -529,12 +535,34 @@ fn gather_candidates_for_adapter(
     Ok(items)
 }
 
+#[cfg(test)]
 pub(crate) async fn probe_work_batch(
     work_items: Vec<CandidateWorkItem>,
     known_entries: Arc<Vec<crate::identity::PeerRegistryEntry>>,
     local_canon: &str,
     timeout_ms: u64,
     include_unreachable: bool,
+    registry_path: Option<&Path>,
+) -> Vec<DiscoveredThunderboltPeer> {
+    probe_work_batch_with_options(
+        work_items,
+        known_entries,
+        local_canon,
+        timeout_ms,
+        include_unreachable,
+        false,
+        registry_path,
+    )
+    .await
+}
+
+pub(crate) async fn probe_work_batch_with_options(
+    work_items: Vec<CandidateWorkItem>,
+    known_entries: Arc<Vec<crate::identity::PeerRegistryEntry>>,
+    local_canon: &str,
+    timeout_ms: u64,
+    include_unreachable: bool,
+    fast_identify: bool,
     registry_path: Option<&Path>,
 ) -> Vec<DiscoveredThunderboltPeer> {
     let mut join_set = tokio::task::JoinSet::new();
@@ -547,18 +575,45 @@ pub(crate) async fn probe_work_batch(
 
         join_set.spawn(async move {
             let probe_start = Instant::now();
-            let (ssh_res, winrm_res) = tokio::join!(
-                probe_ssh_banner(&item.connect_target, item.ssh_port, timeout_ms),
-                probe_winrm_ntlm_identity(&item.connect_target, item.winrm_port, timeout_ms)
-            );
-
-            let (mut ssh_open, mut ssh_banner, _) = ssh_res;
-            let (winrm_open, ntlm_id, _) = winrm_res;
+            let (mut ssh_open, mut ssh_banner, ssh_us_opt, winrm_open, ntlm_id, winrm_us_opt) = if fast_identify {
+                // Race WinRM NTLM Type-2 (~5-20ms) against SSH banner (~90-165ms on Windows sshd):
+                // return immediately once WinRM produces a verified identity, while still awaiting
+                // SSH whenever WinRM is closed or lacks an identity (e.g. Linux peers).
+                let ssh_fut = probe_ssh_banner(&item.connect_target, item.ssh_port, timeout_ms);
+                let winrm_fut = probe_winrm_ntlm_identity(&item.connect_target, item.winrm_port, timeout_ms);
+                tokio::pin!(ssh_fut);
+                tokio::pin!(winrm_fut);
+                tokio::select! {
+                    (w_open, w_id, w_us) = &mut winrm_fut => {
+                        let has_verified_ntlm = w_id
+                            .as_ref()
+                            .and_then(|id| id.best_hostname())
+                            .map(|raw| canonicalize_peer_name(&raw, &known_clone))
+                            .is_some_and(|p| !p.eq_ignore_ascii_case(&local_clone));
+                        if has_verified_ntlm {
+                            (false, None, None, w_open, w_id, Some(w_us))
+                        } else {
+                            let (s_open, s_banner, s_us) = ssh_fut.await;
+                            (s_open, s_banner, Some(s_us), w_open, w_id, Some(w_us))
+                        }
+                    }
+                    (s_open, s_banner, s_us) = &mut ssh_fut => {
+                        let (w_open, w_id, w_us) = winrm_fut.await;
+                        (s_open, s_banner, Some(s_us), w_open, w_id, Some(w_us))
+                    }
+                }
+            } else {
+                let ((s_open, s_banner, s_us), (w_open, w_id, w_us)) = tokio::join!(
+                    probe_ssh_banner(&item.connect_target, item.ssh_port, timeout_ms),
+                    probe_winrm_ntlm_identity(&item.connect_target, item.winrm_port, timeout_ms)
+                );
+                (s_open, s_banner, Some(s_us), w_open, w_id, Some(w_us))
+            };
 
             // RFC 1122 single-packet ARP hold-queue eviction race: on Windows with a cold
             // neighbor, firing SSH and WinRM SYNs concurrently lets WinRM's SYN evict SSH's
             // SYN. Once WinRM succeeds, the neighbor's ARP/NDP entry is warm; retry SSH once.
-            if winrm_open && !ssh_open {
+            if !fast_identify && winrm_open && !ssh_open {
                 let (retry_open, retry_banner, _) =
                     probe_ssh_banner(&item.connect_target, item.ssh_port, timeout_ms).await;
                 ssh_open = retry_open;
@@ -659,6 +714,8 @@ pub(crate) async fn probe_work_batch(
                 verified_handshake: verified,
                 handshake_method,
                 probe_latency_us: total_us,
+                ssh_probe_latency_us: ssh_us_opt,
+                winrm_probe_latency_us: winrm_us_opt,
                 preferred_transport_address: preferred_transport,
                 expected_peer_ula: expected_ula,
                 expected_peer_link_local: expected_lla,
@@ -682,12 +739,30 @@ pub async fn discover_thunderbolt_peers(
     include_unreachable: bool,
     registry_path: Option<&Path>,
 ) -> Result<Vec<DiscoveredThunderboltPeer>> {
+    discover_thunderbolt_peers_with_options(
+        include_disconnected,
+        timeout_ms,
+        include_unreachable,
+        false,
+        registry_path,
+    )
+    .await
+}
+
+pub async fn discover_thunderbolt_peers_with_options(
+    include_disconnected: bool,
+    timeout_ms: u64,
+    include_unreachable: bool,
+    fast_identify: bool,
+    registry_path: Option<&Path>,
+) -> Result<Vec<DiscoveredThunderboltPeer>> {
     let snapshot = collect_platform_snapshot(include_disconnected)?;
     discover_peers_on_adapters(
         &snapshot.adapters,
         include_disconnected,
         timeout_ms,
         include_unreachable,
+        fast_identify,
         registry_path,
         |_| true,
     )
@@ -700,7 +775,7 @@ pub(crate) async fn discover_repair_peers(
     timeout_ms: u64,
     registry_path: Option<&Path>,
 ) -> Result<Vec<DiscoveredThunderboltPeer>> {
-    discover_peers_on_adapters(adapters, false, timeout_ms, false, registry_path, |item| {
+    discover_peers_on_adapters(adapters, false, timeout_ms, false, false, registry_path, |item| {
         repair_probe_has_interface_scope(&item.connect_target, item.interface_index)
     })
     .await
@@ -711,6 +786,7 @@ async fn discover_peers_on_adapters(
     include_disconnected: bool,
     timeout_ms: u64,
     include_unreachable: bool,
+    fast_identify: bool,
     registry_path: Option<&Path>,
     accept_candidate: impl Fn(&CandidateWorkItem) -> bool,
 ) -> Result<Vec<DiscoveredThunderboltPeer>> {
@@ -738,12 +814,13 @@ async fn discover_peers_on_adapters(
         }
     }
 
-    let mut results = probe_work_batch(
+    let mut results = probe_work_batch_with_options(
         tier1_neighbor_items,
         Arc::clone(&known_entries),
         &local_canon,
         timeout_ms,
         include_unreachable,
+        fast_identify,
         registry_path,
     )
     .await;
@@ -760,12 +837,13 @@ async fn discover_peers_on_adapters(
         .collect();
 
     if !remaining_tier2.is_empty() {
-        let tier2_results = probe_work_batch(
+        let tier2_results = probe_work_batch_with_options(
             remaining_tier2,
             Arc::clone(&known_entries),
             &local_canon,
             timeout_ms,
             include_unreachable,
+            fast_identify,
             registry_path,
         )
         .await;
@@ -1238,5 +1316,96 @@ mod tests {
         crafted[40..42].copy_from_slice(&16u16.to_le_bytes());
         crafted[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(parse_ntlm_challenge_bytes(&crafted).is_none());
+    }
+
+    // Protects: `--fast` handshake racing returns verified NTLM identity immediately without
+    // waiting for a slow SSH banner, while full mode waits for both and reports per-protocol timing.
+    #[tokio::test]
+    async fn test_fast_identify_returns_before_slow_ssh_banner() {
+        let ssh_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ssh_port = ssh_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut sock, _)) = ssh_listener.accept().await {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        let _ = sock.write_all(b"SSH-2.0-OpenSSH_9.9-slow\r\n").await;
+                    });
+                }
+            }
+        });
+
+        let winrm_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let winrm_port = winrm_listener.local_addr().unwrap().port();
+        let challenge_b64 = base64::engine::general_purpose::STANDARD
+            .encode(build_ntlm_type2_challenge_bytes("DTM-FAST", "dtm-fast.example.invalid"));
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                if let Ok((mut sock, _)) = winrm_listener.accept().await {
+                    let b64 = challenge_b64.clone();
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 1024];
+                        let _ = sock.read(&mut buf).await;
+                        let resp = format!(
+                            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Negotiate {b64}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    });
+                }
+            }
+        });
+
+        let candidate = CandidateWorkItem {
+            interface_index: 77,
+            interface_alias: "Ethernet 7".to_string(),
+            interface_description: "USB4".to_string(),
+            link_speed_gbps: 20.0,
+            connect_target: "127.0.0.1".to_string(),
+            address_family: "IPv4".to_string(),
+            scope_type: "IPv4Slash30".to_string(),
+            source: "ActiveSlash30Peer".to_string(),
+            neighbor_state: "Slash30Peer".to_string(),
+            mac: None,
+            expected_peer_hint: None,
+            ssh_port,
+            winrm_port,
+        };
+        let known = Arc::new(Vec::new());
+
+        let t_fast = Instant::now();
+        let fast_res = probe_work_batch_with_options(
+            vec![candidate.clone()],
+            Arc::clone(&known),
+            "dtm-local",
+            1500,
+            false,
+            true,
+            None,
+        )
+        .await;
+        let fast_elapsed = t_fast.elapsed();
+        assert_eq!(fast_res.len(), 1);
+        assert!(fast_res[0].verified_handshake);
+        assert_eq!(fast_res[0].handshake_method, "NTLM-TargetInfo-AVPair");
+        assert!(fast_res[0].winrm_probe_latency_us.is_some());
+        assert!(fast_res[0].ssh_probe_latency_us.is_none());
+        assert!(
+            fast_elapsed < Duration::from_millis(350),
+            "fast_identify should return before 500ms SSH delay, took {fast_elapsed:?}"
+        );
+
+        let t_full = Instant::now();
+        let full_res =
+            probe_work_batch_with_options(vec![candidate], known, "dtm-local", 1500, false, false, None).await;
+        let full_elapsed = t_full.elapsed();
+        assert_eq!(full_res.len(), 1);
+        assert!(full_res[0].verified_handshake);
+        assert!(full_res[0].ssh_open);
+        assert!(full_res[0].ssh_probe_latency_us.is_some());
+        assert!(full_res[0].winrm_probe_latency_us.is_some());
+        assert!(
+            full_elapsed >= Duration::from_millis(450),
+            "full mode must wait for the 500ms SSH banner (positive control), took {full_elapsed:?}"
+        );
     }
 }

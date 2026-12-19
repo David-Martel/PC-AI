@@ -2646,6 +2646,8 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             verified_handshake: true,
             handshake_method: "WinRM-NTLM-Type2+SSH".to_string(),
             probe_latency_us: 4500,
+            ssh_probe_latency_us: None,
+            winrm_probe_latency_us: None,
             preferred_transport_address: default_ula("5"),
             expected_peer_ula: Some(default_ula("5")),
             expected_peer_link_local: Some("fe80::5e:53:2".to_string()),

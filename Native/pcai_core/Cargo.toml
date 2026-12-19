@@ -52,9 +52,6 @@ serde_json = "1.0.149"
 # Windows API bindings
 windows-sys = "0.101"
 
-# UTF-16 strings for Windows APIs
-widestring = "1.1"
-
 # System information (cross-platform)
 sysinfo = "0.40"
 
@@ -101,7 +98,6 @@ tower-http = { version = "0.7", features = ["trace", "cors"] }
 llm = { git = "https://github.com/rustformers/llama-rs.git", rev = "b11ffb14fde039f068c808df8dcbd1257a01b8db", default-features = false, features = ["models"] }
 mistralrs = "0.8.1"
 mistralrs-core = "0.8.1"
-rand = "0.10.2"
 ollama-rs = { version = "0.3.7", features = ["stream"] }
 schemars = "1.2.2"
 url = "2.5"

@@ -16,6 +16,9 @@ use walkdir::WalkDir;
 
 pub mod ops;
 
+#[cfg(test)]
+mod replace_walk_errors_tests;
+
 #[derive(Debug, Serialize, Deserialize)]
 struct ReplaceResult {
     status: String,
@@ -23,8 +26,15 @@ struct ReplaceResult {
     files_changed: usize,
     matches_replaced: usize,
     elapsed_ms: u64,
+    /// Entries the directory walk could not read. Absent when zero, so a clean walk keeps its original shape.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    walk_errors: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl ReplaceResult {
@@ -35,7 +45,31 @@ impl ReplaceResult {
             files_changed,
             matches_replaced,
             elapsed_ms,
+            walk_errors: 0,
             error: None,
+        }
+    }
+
+    /// The reachable files were processed, but the walk could not read `walk_errors` entries, so files may exist
+    /// that were never looked at. `first_error` names the first one.
+    fn partial(
+        files_scanned: usize,
+        files_changed: usize,
+        matches_replaced: usize,
+        elapsed_ms: u64,
+        walk_errors: usize,
+        first_error: String,
+    ) -> Self {
+        Self {
+            status: "partial".to_string(),
+            files_scanned,
+            files_changed,
+            matches_replaced,
+            elapsed_ms,
+            walk_errors,
+            error: Some(format!(
+                "{walk_errors} entries could not be read and were skipped; first: {first_error}"
+            )),
         }
     }
 
@@ -46,6 +80,7 @@ impl ReplaceResult {
             files_changed: 0,
             matches_replaced: 0,
             elapsed_ms: 0,
+            walk_errors: 0,
             error: Some(msg),
         }
     }
@@ -185,6 +220,14 @@ pub unsafe extern "C" fn pcai_replace_in_file(
 #[no_mangle]
 /// Replace text in multiple files matching a pattern.
 ///
+/// Returns a JSON result whose `status` is one of:
+///
+/// - `success`: the whole tree was walked.
+/// - `partial`: files below the root were rewritten, but `walk_errors` entries (for example a directory the
+///   account cannot list) could not be read, so matching files may exist that were never looked at. `error` names
+///   the first one.
+/// - `error`: nothing was rewritten, for example because `root_path` does not exist or cannot be listed.
+///
 /// # Safety
 ///
 /// `root_path`, `file_pattern`, `content_pattern`, and `replacement` must be valid, null-terminated C strings.
@@ -235,17 +278,31 @@ pub unsafe extern "C" fn pcai_replace_in_files(
         }
     };
 
+    // The walk finishes before any file is rewritten, so a root that cannot be walked changes nothing. Errors below
+    // the root are counted and reported rather than dropped: the caller must be able to tell "nothing matched"
+    // from "part of the tree was never looked at".
     let mut files = Vec::new();
-    for entry in WalkDir::new(root_str)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
-        if entry.file_type().is_file() {
-            if let Some(name) = entry.file_name().to_str() {
-                if matches_pattern(name, file_pat) {
-                    files.push(entry.path().to_path_buf());
+    let mut walk_errors = 0usize;
+    let mut first_walk_error: Option<String> = None;
+    for entry in WalkDir::new(root_str).follow_links(false) {
+        match entry {
+            Ok(entry) => {
+                if entry.file_type().is_file() {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if matches_pattern(name, file_pat) {
+                            files.push(entry.path().to_path_buf());
+                        }
+                    }
                 }
+            }
+            Err(err) if err.depth() == 0 => {
+                let result = ReplaceResult::error(format!("Cannot walk root path '{root_str}': {err}"));
+                let json = serde_json::to_string(&result).unwrap_or_default();
+                return PcaiStringBuffer::from_string(&json);
+            }
+            Err(err) => {
+                walk_errors += 1;
+                first_walk_error.get_or_insert_with(|| err.to_string());
             }
         }
     }
@@ -265,7 +322,17 @@ pub unsafe extern "C" fn pcai_replace_in_files(
     let matches_replaced = results.iter().map(|(_, count)| count).sum();
     let elapsed_ms = start.elapsed().as_millis() as u64;
 
-    let result = ReplaceResult::success(files_scanned, files_changed, matches_replaced, elapsed_ms);
+    let result = match first_walk_error {
+        None => ReplaceResult::success(files_scanned, files_changed, matches_replaced, elapsed_ms),
+        Some(first) => ReplaceResult::partial(
+            files_scanned,
+            files_changed,
+            matches_replaced,
+            elapsed_ms,
+            walk_errors,
+            first,
+        ),
+    };
 
     let json = serde_json::to_string(&result)
         .unwrap_or_else(|_| r#"{"status":"error","error":"JSON serialization failed"}"#.to_string());

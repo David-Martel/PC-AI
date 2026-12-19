@@ -282,6 +282,10 @@ Describe 'Invoke-PcaiToolingHealth side effects' -Tag 'Unit', 'Portable' {
         Mock Test-PcaiToolShim { , @([pscustomobject]@{ Name = 'git'; Path = 'git'; Length = 1; Ok = $true; Help = 'usage'; Shadowed = @() }) }
         Mock Get-PcaiOpenPullRequest { , @() }
         Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 0; Stdout = ''; Stderr = ''; TimedOut = $false; Seconds = 0 } }
+        # Unit tests never read this host's PATH: the machine PATH audit is stubbed as clean, and launching the real
+        # audit (the only caller that passes -NoHash) fails the test.
+        Mock Get-PcaiMachinePathAudit { [pscustomobject]@{ Checked = $true; Reason = $null; ExitCode = 0; Error = 0; Warn = 0; Errors = @() } }
+        Mock Invoke-PcaiToolingCommand { throw 'a unit test launched the live machine PATH audit' } -ParameterFilter { $ArgumentList -contains '-NoHash' }
     }
     # Protects: report-only preflight uses cached refs and keeps writes and live probes disabled.
     # Detects: DryRun starting discovery fetch, profile loading, report writes, checkout changes or publication.
@@ -319,6 +323,8 @@ Describe 'Invoke-PcaiToolingHealth side effects' -Tag 'Unit', 'Portable' {
         $status.repos[0].Action | Should -Be 'Changed'
         # A -NoBus run must not leave a debounce stamp that would hold back the scheduled pass.
         Test-Path -LiteralPath (Join-Path $root 'last-run.txt') | Should -BeFalse
+        Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly
+        Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains '-NoHash' }
         Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains 'merge' }
     }
     It 'fast-forwards to the sampled commit when nothing changed' {
@@ -1042,6 +1048,10 @@ Describe 'Debounce delays a run instead of dropping it' -Tag 'Unit', 'Portable' 
         Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.1; ExitCode = 0; TimedOut = $false; FirstError = $null } }
         Mock Test-PcaiToolShim { , @() }
         Mock Get-PcaiOpenPullRequest { , @() }
+        # Unit tests never read this host's PATH: the machine PATH audit is stubbed as clean, and launching the real
+        # audit (the only caller that passes -NoHash) fails the test.
+        Mock Get-PcaiMachinePathAudit { [pscustomobject]@{ Checked = $true; Reason = $null; ExitCode = 0; Error = 0; Warn = 0; Errors = @() } }
+        Mock Invoke-PcaiToolingCommand { throw 'a unit test launched the live machine PATH audit' } -ParameterFilter { $ArgumentList -contains '-NoHash' }
         $script:root = Join-Path $TestDrive ('debounce-' + [guid]::NewGuid().ToString('n'))
         $null = New-Item -ItemType Directory -Path $script:root
         [IO.File]::WriteAllText((Join-Path $script:root 'config.json'), '{ "busEnabled": false }')
@@ -1067,6 +1077,8 @@ Describe 'Debounce delays a run instead of dropping it' -Tag 'Unit', 'Portable' 
         [IO.File]::WriteAllText((Join-Path $script:root 'last-run.txt'), [DateTime]::UtcNow.ToString('o'))
         $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $script:root -MinInterval 60) | Where-Object { $_ -isnot [string] }
         $status.debounceWaitSeconds | Should -Be 0
+        Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly
+        Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains '-NoHash' }
     }
     It 'treats an unreadable stamp as no stamp rather than failing the run' {
         [IO.File]::WriteAllText((Join-Path $script:root 'last-run.txt'), 'not a date')
@@ -1289,6 +1301,10 @@ Describe 'Home top-level loose files are counted by name and never touched' -Tag
             Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.5; ExitCode = 0; TimedOut = $false; FirstError = $null } }
             Mock Test-PcaiToolShim { , @([pscustomobject]@{ Name = 'git'; Path = 'git'; Length = 1; Ok = $true; Help = 'usage'; Shadowed = @() }) }
             Mock Get-PcaiOpenPullRequest { , @() }
+            # Unit tests never read this host's PATH: the machine PATH audit is stubbed as clean, and launching the real
+            # audit (the only caller that passes -NoHash) fails the test.
+            Mock Get-PcaiMachinePathAudit { [pscustomobject]@{ Checked = $true; Reason = $null; ExitCode = 0; Error = 0; Warn = 0; Errors = @() } }
+            Mock Invoke-PcaiToolingCommand { throw 'a unit test launched the live machine PATH audit' } -ParameterFilter { $ArgumentList -contains '-NoHash' }
             function Write-Policy {
                 param([string]$Name, [int]$Threshold)
                 $root = (New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive $Name)).FullName
@@ -1317,6 +1333,8 @@ Describe 'Home top-level loose files are counted by name and never touched' -Tag
             $status.severity | Should -Be 'ok'
             $status.summary | Should -Match 'home loose files 3 \(> 10\)'
             $status.summary | Should -Not -Match 'session scratch directory'
+            Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly
+            Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains '-NoHash' }
         }
         It 'omits the clause entirely when nothing is loose' {
             $empty = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'empty-home')).FullName
@@ -1430,6 +1448,10 @@ Describe '~/.agents documents are compared with the published copies and never c
             Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.5; ExitCode = 0; TimedOut = $false; FirstError = $null } }
             Mock Test-PcaiToolShim { , @([pscustomobject]@{ Name = 'git'; Path = 'git'; Length = 1; Ok = $true; Help = 'usage'; Shadowed = @() }) }
             Mock Get-PcaiOpenPullRequest { , @() }
+            # Unit tests never read this host's PATH: the machine PATH audit is stubbed as clean, and launching the real
+            # audit (the only caller that passes -NoHash) fails the test.
+            Mock Get-PcaiMachinePathAudit { [pscustomobject]@{ Checked = $true; Reason = $null; ExitCode = 0; Error = 0; Warn = 0; Errors = @() } }
+            Mock Invoke-PcaiToolingCommand { throw 'a unit test launched the live machine PATH audit' } -ParameterFilter { $ArgumentList -contains '-NoHash' }
             $script:cleanHome = (New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive 'clean-home')).FullName
             $script:root = (New-Item -ItemType Directory -Force -Path (Join-Path $TestDrive "root-$([guid]::NewGuid().ToString('N'))")).FullName
             @{ homeRoot = $script:cleanHome; agentsDocsDir = $script:agents; busEnabled = $false } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $script:root 'config.json')
@@ -1442,6 +1464,8 @@ Describe '~/.agents documents are compared with the published copies and never c
             $status.agentsDocs.DiffCount | Should -Be 1
             $status.severity | Should -Be 'warn'
             $status.summary | Should -Match '\.agents doc drift \[CHANGED\.md\]'
+            Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly
+            Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $ArgumentList -contains '-NoHash' }
 
             $fixed = Join-Path $script:agents 'CHANGED.md'
             $edited = [IO.File]::ReadAllBytes($fixed)
@@ -1458,6 +1482,158 @@ Describe '~/.agents documents are compared with the published copies and never c
             $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $script:root -SkipBus -IsDryRun) | Where-Object { $_ -isnot [string] }
             $status.agentsDocs.Reason | Should -Be 'skipped: dtm-claude checkout not found'
             $status.severity | Should -Be 'ok'
+        }
+    }
+}
+
+Describe 'The machine PATH audit is repeated by the scheduled run and only reports' -Tag 'Unit', 'Portable' {
+    # Why: installers and Windows updates can put back a machine PATH entry that expands shorter than its text, which
+    # makes Win32-OpenSSH 10.4p1 drop the whole user PATH from ssh sessions (PATH-SHRINK, docs/MACHINE_PATH_POLICY.md).
+    # Before this check nothing re-ran the audit on any host, so a regression would only show up as missing tools.
+    BeforeAll {
+        # The real function, captured before any Mock replaces it, so a full-run test can call it with the Windows gate
+        # open and still reach its catch on every OS.
+        $script:realAudit = (Get-Command Get-PcaiMachinePathAudit -CommandType Function).ScriptBlock
+        $script:fakeScript = Join-Path $TestDrive 'bin/Test-MachinePath.ps1'
+        $null = New-Item -ItemType File -Force -Path $script:fakeScript
+        function New-AuditJson {
+            param([int]$Errors = 0, [int]$Warnings = 0)
+            $findings = @(@(1..$Errors | Where-Object { $Errors }) | ForEach-Object { [pscustomobject]@{ Severity = 'Error'; Code = 'PATH-SHRINK'; Scope = 'Machine'; Subject = ''; Message = 'm' } }) +
+                @(@(1..$Warnings | Where-Object { $Warnings }) | ForEach-Object { [pscustomobject]@{ Severity = 'Warn'; Code = 'PATH-LEN'; Scope = 'User'; Subject = ''; Message = 'm' } })
+            [pscustomobject]@{ Counts = [pscustomobject]@{ Error = $Errors; Warn = $Warnings; Info = 0 }; Findings = $findings } | ConvertTo-Json -Depth 4
+        }
+        function New-Audit {
+            param([int]$Errors = 0, [int]$Warn = 0, [bool]$Checked = $true, [string]$Reason = $null)
+            [pscustomobject]@{
+                Checked = $Checked; Reason = $Reason; ExitCode = 0; Error = $Errors; Warn = $Warn
+                Errors = @(@(1..$Errors | Where-Object { $Errors }) | ForEach-Object { [pscustomobject]@{ Code = 'PATH-SHRINK'; Scope = 'Machine'; Subject = '' } })
+            }
+        }
+    }
+
+    Context 'Get-PcaiMachinePathAudit' {
+        It 'runs the given audit script and returns the error codes from its JSON' {
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 2; Stdout = (New-AuditJson -Errors 1 -Warnings 3); Stderr = ''; TimedOut = $false; Seconds = 3 } }
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
+            $a.Checked | Should -BeTrue
+            $a.Error | Should -Be 1
+            $a.Warn | Should -Be 3
+            @($a.Errors).Code | Should -Be @('PATH-SHRINK')
+            Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter {
+                $ArgumentList -contains $script:fakeScript -and $ArgumentList -contains 'Json' -and $ArgumentList -contains '-NoHash'
+            }
+        }
+        It 'defaults to the Test-MachinePath.ps1 beside this script, never a discovered repository' {
+            # In health-bin the installer puts the audit beside Invoke-PcaiToolingHealth.ps1; in the repository it is
+            # the sibling in Tools/SystemScripts/Machine. Either way it is the directory of the running script.
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 0; Stdout = (New-AuditJson); Stderr = ''; TimedOut = $false; Seconds = 1 } }
+            Mock Find-PcaiToolingRepo { throw 'the audit must not discover repositories' }
+            $expected = Join-Path $repoRoot 'Tools/SystemScripts/Machine/Test-MachinePath.ps1'
+            (Get-PcaiMachinePathAudit -OnWindows $true).Checked | Should -BeTrue
+            Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains $expected }
+            Should -Invoke Invoke-PcaiToolingCommand -Times 0 -Exactly -ParameterFilter { $FilePath -eq 'git' }
+        }
+        It 'counts warnings without listing them as errors' {
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 1; Stdout = (New-AuditJson -Warnings 9); Stderr = ''; TimedOut = $false; Seconds = 3 } }
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
+            $a.Checked | Should -BeTrue
+            $a.Error | Should -Be 0
+            @($a.Errors) | Should -BeNullOrEmpty
+        }
+        It 'skips with a reason, without running anything, off Windows or when the audit is not installed' {
+            Mock Invoke-PcaiToolingCommand { throw 'the audit must not run' }
+            (Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $false).Reason | Should -Match 'Windows only'
+            (Get-PcaiMachinePathAudit -AuditScript (Join-Path $TestDrive 'none/Test-MachinePath.ps1') -OnWindows $true).Reason |
+                Should -Match 'not installed beside this script; re-run Install-PcaiLinkHealthTrigger.ps1'
+        }
+        It 'skips unreadable output and a timeout instead of failing the run' {
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 1; Stdout = 'not json'; Stderr = 'boom'; TimedOut = $false; Seconds = 1 } }
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
+            $a.Checked | Should -BeFalse
+            $a.Reason | Should -Match 'unreadable'
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = $null; Stdout = ''; Stderr = ''; TimedOut = $true; Seconds = 60 } }
+            (Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true).Reason | Should -Match 'timed out'
+        }
+        It 'returns a skip instead of throwing when running the audit fails under ErrorActionPreference Stop' {
+            # Why: the script runs with ErrorActionPreference = 'Stop'; an uncaught failure here ended the whole run.
+            Mock Invoke-PcaiToolingCommand { throw 'process start failed' }
+            $ErrorActionPreference = 'Stop'
+            $a = Get-PcaiMachinePathAudit -AuditScript $script:fakeScript -OnWindows $true
+            $a.Checked | Should -BeFalse
+            $a.Reason | Should -Be 'skipped: audit failed: process start failed'
+        }
+    }
+
+    Context 'Invoke-PcaiToolingHealth' {
+        BeforeEach {
+            Mock Find-PcaiToolingRepo { , @([pscustomobject]@{ Path = (Join-Path $TestDrive 'PC-AI'); Slug = 'David-Martel/PC-AI'; Name = 'PC-AI' }) }
+            Mock Invoke-PcaiParallel { , @() }
+            Mock Get-PcaiProfileChain { , @() }
+            Mock Measure-PcaiProfileLoad { [pscustomobject]@{ Seconds = 0.5; ExitCode = 0; TimedOut = $false; FirstError = $null } }
+            Mock Test-PcaiToolShim { , @([pscustomobject]@{ Name = 'git'; Path = 'git'; Length = 1; Ok = $true; Help = 'usage'; Shadowed = @() }) }
+            Mock Get-PcaiOpenPullRequest { , @() }
+            Mock Get-PcaiAgentsDocDrift { [pscustomobject]@{ Checked = $false; Reason = 'skipped: test'; Files = @(); DiffCount = 0 } }
+            Mock Get-PcaiHomeLooseFile { [pscustomobject]@{ Count = 0; Threshold = 5; Files = @() } }
+            Mock Invoke-PcaiToolingCommand { [pscustomobject]@{ ExitCode = 0; Stdout = ''; Stderr = ''; TimedOut = $false; Seconds = 0 } }
+        }
+        It 'raises severity to warn and names the code when the audit reports an error' {
+            Mock Get-PcaiMachinePathAudit { New-Audit -Errors 1 -Warn 4 }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-error') -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.severity | Should -Be 'warn'
+            $status.machinePath.Error | Should -Be 1
+            $status.summary | Should -Match 'machine PATH audit errors \[PATH-SHRINK\]'
+            Should -Invoke Get-PcaiMachinePathAudit -Times 1 -Exactly
+        }
+        It 'stays ok on audit warnings alone (positive control for the error case)' {
+            Mock Get-PcaiMachinePathAudit { New-Audit -Warn 9 }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-warn') -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.severity | Should -Be 'ok'
+            $status.summary | Should -Not -Match 'machine PATH'
+        }
+        It 'keeps the fingerprint when only the warning count changes, and changes it when an error appears' {
+            Mock Get-PcaiMachinePathAudit { New-Audit -Warn 3 }
+            $a = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-a') -SkipBus) | Where-Object { $_ -isnot [string] }
+            Mock Get-PcaiMachinePathAudit { New-Audit -Warn 11 }
+            $b = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-b') -SkipBus) | Where-Object { $_ -isnot [string] }
+            Mock Get-PcaiMachinePathAudit { New-Audit -Errors 1 -Warn 11 }
+            $c = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'fp-c') -SkipBus) | Where-Object { $_ -isnot [string] }
+            $b.fingerprint | Should -Be $a.fingerprint
+            $c.fingerprint | Should -Not -Be $b.fingerprint
+        }
+        It 'names a skipped audit in the summary on a full pass without raising severity' {
+            Mock Get-PcaiMachinePathAudit { New-Audit -Checked $false -Reason 'skipped: Test-MachinePath.ps1 is not installed beside this script; re-run Install-PcaiLinkHealthTrigger.ps1' }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-skip') -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.severity | Should -Be 'ok'
+            $status.summary | Should -Match 'machine PATH audit skipped: Test-MachinePath.ps1 is not installed'
+        }
+        It 'finishes the run when the audit fails, with ErrorActionPreference Stop' {
+            # The real Get-PcaiMachinePathAudit, with the Windows gate open so this runs on Linux too, and a failing
+            # process boundary for the audit call only. Without the catch the run would end here.
+            Mock Get-PcaiMachinePathAudit { & $script:realAudit -AuditScript $script:fakeScript -OnWindows $true }
+            Mock Invoke-PcaiToolingCommand { throw 'process start failed' } -ParameterFilter { $ArgumentList -contains '-NoHash' }
+            $ErrorActionPreference = 'Stop'
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-throw') -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.machinePath.Checked | Should -BeFalse
+            $status.machinePath.Reason | Should -Match 'audit failed: process start failed'
+            $status.severity | Should -Be 'ok'
+            Should -Invoke Invoke-PcaiToolingCommand -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains '-NoHash' }
+        }
+        It 'neither runs nor writes anything for the audit under -DryRun' {
+            # Why: a dry run executes and writes nothing (the side-effects test above); the audit runs a child script.
+            Mock Get-PcaiMachinePathAudit { throw 'dry run must not run the audit' }
+            $root = Join-Path $TestDrive 'mp-dry'
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root $root -IsDryRun) | Where-Object { $_ -isnot [string] }
+            $status.machinePath.Reason | Should -Be 'skipped: dry run'
+            $status.summary | Should -Not -Match 'machine PATH'
+            Should -Invoke Get-PcaiMachinePathAudit -Times 0 -Exactly
+            Test-Path -LiteralPath $root | Should -BeFalse
+        }
+        It 'does not run the audit under -Quick' {
+            Mock Get-PcaiMachinePathAudit { throw 'quick must not run the audit' }
+            $status = @(Invoke-PcaiToolingHealth -RunTrigger Manual -Root (Join-Path $TestDrive 'mp-quick') -IsQuick -SkipBus) | Where-Object { $_ -isnot [string] }
+            $status.machinePath.Reason | Should -Be 'skipped: quick'
+            $status.summary | Should -Not -Match 'machine PATH'
+            Should -Invoke Get-PcaiMachinePathAudit -Times 0 -Exactly
         }
     }
 }

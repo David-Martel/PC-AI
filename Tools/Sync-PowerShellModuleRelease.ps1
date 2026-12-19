@@ -1,5 +1,14 @@
 #Requires -Version 7.0
 
+<#
+.SYNOPSIS
+Builds, validates, and mirrors the unified PC-AI PowerShell release bundle.
+.DESCRIPTION
+Packages the PC-AI module via New-PcaiPowerShellRelease.ps1, validates it with
+Test-PcaiReleaseModule.ps1, and mirrors it to destination module roots.
+Use -DryRun or -WhatIf to preview the plan without building, validating, or
+writing files. Help is available via -Help, -h, and --help.
+#>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
@@ -12,11 +21,27 @@ param(
     [string]$BuildMode = 'Auto',
     [switch]$SkipValidation,
     [string]$Trigger = 'manual',
-    [switch]$Quiet
+    [switch]$Quiet,
+    [switch]$DryRun,
+    [Alias('h', '-help')][switch]$Help,
+    [Parameter(ValueFromRemainingArguments)][string[]]$RemainingArguments
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ($RemainingArguments) {
+    foreach ($argument in $RemainingArguments) {
+        if ($argument -eq '--help') { $Help = $true }
+        else { throw "Unsupported argument: $argument" }
+    }
+}
+if ($Help) {
+    Microsoft.PowerShell.Core\Get-Help -Name $PSCommandPath -Detailed
+    return
+}
+
+$isDryRun = $DryRun.IsPresent -or [bool]$WhatIfPreference
 
 . (Join-Path $PSScriptRoot 'PcaiModuleBootstrap.ps1')
 
@@ -162,16 +187,20 @@ if ($shouldBuild) {
         throw "Release script not found: $ReleaseScriptPath"
     }
 
-    Write-ReleaseSyncMessage "Refreshing $ModuleName release bundle ($Trigger)" 'Cyan'
-    $buildResult = & $ReleaseScriptPath -Clean
+    if ($isDryRun) {
+        Write-ReleaseSyncMessage "DryRun: would refresh $ModuleName release bundle ($Trigger)" 'Cyan'
+    } else {
+        Write-ReleaseSyncMessage "Refreshing $ModuleName release bundle ($Trigger)" 'Cyan'
+        $buildResult = & $ReleaseScriptPath -Clean
+    }
 }
 
-if (-not (Test-Path -LiteralPath $ReleaseManifestPath)) {
+if (-not $isDryRun -and -not (Test-Path -LiteralPath $ReleaseManifestPath)) {
     throw "Release manifest not found: $ReleaseManifestPath"
 }
 
 $validationResult = $null
-if (-not $SkipValidation -and (Test-Path -LiteralPath $ValidationScriptPath)) {
+if (-not $isDryRun -and -not $SkipValidation -and (Test-Path -LiteralPath $ValidationScriptPath)) {
     Write-ReleaseSyncMessage "Validating $ModuleName release bundle" 'Cyan'
     $validationResult = & $ValidationScriptPath -ReleaseModulePath $ReleaseManifestPath
     if (-not $validationResult.Passed) {
@@ -204,11 +233,19 @@ foreach ($destinationRoot in $resolvedDestinations) {
 
     $releaseTime = Get-PathTreeLastWriteTimeUtc -Path $ReleaseModuleRoot
     $destinationTime = Get-PathTreeLastWriteTimeUtc -Path $destinationPath
-    $needsSync = $destinationTime -lt $releaseTime
+    $needsSync = $shouldBuild -or ($releaseTime -eq [datetime]::MinValue) -or ($destinationTime -lt $releaseTime)
 
-    if ($needsSync -and $PSCmdlet.ShouldProcess($destinationPath, "Mirror $ModuleName release bundle")) {
+    $updated = $false
+    if ($isDryRun) {
+        if ($needsSync) {
+            Write-ReleaseSyncMessage "DryRun: would mirror release to $destinationPath" 'Cyan'
+        } else {
+            Write-ReleaseSyncMessage "Destination already current: $destinationPath"
+        }
+    } elseif ($needsSync -and $PSCmdlet.ShouldProcess($destinationPath, "Mirror $ModuleName release bundle")) {
         Write-ReleaseSyncMessage "Mirroring release to $destinationPath" 'Green'
         $null = Invoke-RobocopyMirror -SourcePath $ReleaseModuleRoot -DestinationPath $destinationPath
+        $updated = $true
     } elseif (-not $needsSync) {
         Write-ReleaseSyncMessage "Destination already current: $destinationPath"
     }
@@ -216,18 +253,22 @@ foreach ($destinationRoot in $resolvedDestinations) {
     $syncResults.Add([pscustomobject]@{
         DestinationRoot = $destinationRootFull
         DestinationPath = $destinationPath
-        Updated = $needsSync
+        Updated         = $updated
+        WouldUpdate     = [bool]$needsSync
     })
 }
 
 [pscustomobject]@{
-    RepoRoot = $RepoRoot
-    ModuleName = $ModuleName
-    Trigger = $Trigger
-    Commit = $commit
-    BuiltRelease = [bool]$shouldBuild
-    BuildResult = $buildResult
-    ValidationResult = $validationResult
+    RepoRoot          = $RepoRoot
+    ModuleName        = $ModuleName
+    Trigger           = $Trigger
+    Commit            = $commit
+    DryRun            = $isDryRun
+    WritesPerformed   = [bool]($buildResult -or @($syncResults | Where-Object Updated).Count -gt 0)
+    BuiltRelease      = [bool]($shouldBuild -and -not $isDryRun)
+    WouldBuildRelease = [bool]$shouldBuild
+    BuildResult       = $buildResult
+    ValidationResult  = $validationResult
     ReleaseModuleRoot = $ReleaseModuleRoot
-    SyncResults = $syncResults.ToArray()
+    SyncResults       = $syncResults.ToArray()
 }

@@ -37,13 +37,6 @@ BeforeAll {
     $script:ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:BenchmarkScript = Join-Path $script:ProjectRoot 'Tests\Benchmarks\Invoke-PcaiToolingBenchmarks.ps1'
     $script:BenchmarkConfig = Join-Path $script:ProjectRoot 'Config\pcai-tooling-benchmarks.json'
-    # Compute runtime pcai-perf availability in Run scope using the exact Get-PcaiPerfToolPath
-    # probe that process-snapshot calls, keeping Pester 5 Discovery/Run scope isolated.
-    $accelMod = Import-Module (Join-Path $script:ProjectRoot 'Modules\PC-AI.Acceleration\PC-AI.Acceleration.psd1') -Force -PassThru
-    $script:HasPcaiPerfInAccel = [bool](& $accelMod {
-        $p = Get-PcaiPerfToolPath
-        $p -and (Test-Path -LiteralPath $p -PathType Leaf)
-    })
 }
 
 Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration', 'Portable' {
@@ -313,11 +306,37 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
             Remove-Item -Path Function:\global:Measure-CommandPerformance -ErrorAction SilentlyContinue
         }
     }
+    It "does not fail in Get-PcaiPerfToolPath when USERPROFILE is unset" {
+        $helperPath = Join-Path $script:ProjectRoot 'Modules\PC-AI.Acceleration\Private\Get-PcaiPerfToolPath.ps1'
+        $savedUserProfile = $env:USERPROFILE
+        $savedPcaiRoot = $env:PCAI_ROOT
+        try {
+            $env:USERPROFILE = $null
+            $env:PCAI_ROOT = $null
+            function Get-RustToolPath { param([string]$ToolName) return $null }
+            . $helperPath
+            { Get-PcaiPerfToolPath } | Should -Not -Throw
+        }
+        finally {
+            $env:USERPROFILE = $savedUserProfile
+            $env:PCAI_ROOT = $savedPcaiRoot
+        }
+    }
 }
 
 # These benchmark cases invoke the native pcai_core_lib.dll (direct-core-probe, content-search).
 # Intentionally tagged Windows (not Portable) — require a built DLL to run.
 Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', 'Acceleration', 'Windows' -Skip:(-not $script:HasNativeCore) {
+    BeforeAll {
+        # Compute runtime pcai-perf availability in Run scope using the exact Get-PcaiPerfToolPath
+        # probe that process-snapshot calls, keeping Pester 5 Discovery/Run scope isolated and
+        # avoiding loading PC-AI.Acceleration in Portable/Linux runs.
+        $accelMod = Import-Module (Join-Path $script:ProjectRoot 'Modules\PC-AI.Acceleration\PC-AI.Acceleration.psd1') -Force -PassThru
+        $script:HasPcaiPerfInAccel = [bool](& $accelMod {
+            $p = Get-PcaiPerfToolPath
+            $p -and (Test-Path -LiteralPath $p -PathType Leaf)
+        })
+    }
     It "records memory metrics for the direct Rust probe case" {
         $result = & $script:BenchmarkScript -CaseId 'direct-core-probe' -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json

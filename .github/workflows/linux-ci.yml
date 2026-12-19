@@ -1,7 +1,8 @@
 name: CI (Linux self-hosted)
 
-# Why this exists: the main CI workflow is disabled. Linux remains the primary gate: workflow lint, portable contracts,
-# Linux-compatible Pester, PSScriptAnalyzer and native Rust checks use the persistent repo-scoped role labels
+# Why this exists: hosted Windows checks run in ci.yml on code changes (#489), while Linux remains the primary merge
+# gate (`ci-gate`): workflow lint, portable contracts, Linux-compatible Pester, PSScriptAnalyzer and native Rust checks
+# use the persistent repo-scoped role labels
 # [self-hosted, Linux, X64, pc-ai-local]. Trusted calls also run GitOps fixture contracts on hosted Windows.
 # That Windows job covers stubbed contracts only; devices, live services and the other Windows surfaces below
 # remain outside this gate. Runner selection uses role labels rather than a fixed host name: each job reads
@@ -88,6 +89,7 @@ jobs:
           ./Tests/Portable/Test-ModuleManifestHook.ps1
           ./Tools/Test-PcaiModuleManifests.ps1
           ./Tests/Portable/Test-BenchmarkRunner.ps1
+          ./Tests/Portable/Test-GitEolHygiene.ps1
 
       - name: Install .NET SDK for managed admission fixtures
         uses: actions/setup-dotnet@v6

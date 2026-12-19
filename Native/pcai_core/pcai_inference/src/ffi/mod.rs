@@ -1388,9 +1388,9 @@ mod tests {
     #[test]
     fn test_c_str_from_ptr_rejects_invalid_utf8() {
         // 0xFF is not valid UTF-8; the trailing 0 terminates the C string.
-        let raw: [c_char; 3] = [-1i8 as c_char, 0x41 as c_char, 0];
+        let raw: [u8; 3] = [0xFF, 0x41, 0];
         // SAFETY: `raw` is a valid NUL-terminated byte array on the stack for the duration of this call.
-        let result = unsafe { c_str_from_ptr(raw.as_ptr()) };
+        let result = unsafe { c_str_from_ptr(raw.as_ptr().cast::<c_char>()) };
         assert!(
             result.is_err(),
             "invalid UTF-8 must be rejected rather than silently lossy-converted"

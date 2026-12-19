@@ -468,7 +468,6 @@ fn dur_ms(d: Duration) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     /// Constructing a collector with zero capacity should not panic and should
     /// produce a zero-token telemetry when finished immediately.

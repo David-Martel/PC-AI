@@ -7,10 +7,7 @@
 //! the lock for everyone. The `extern "C"` functions are one-line delegates to
 //! `init_global_state().async_engine`, which is exactly what these tests exercise.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use super::*;
 use crate::backends::FinishReason;

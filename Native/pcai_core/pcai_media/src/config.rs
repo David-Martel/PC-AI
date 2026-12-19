@@ -630,7 +630,6 @@ impl NvidiaSmiGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device};
 
     /// Default config should carry the documented 7B model ID.
     #[test]
@@ -835,7 +834,7 @@ mod tests {
         assert_eq!(loaded.use_speculative_decoding, original.use_speculative_decoding);
         assert_eq!(loaded.speculative_draft_layers, original.speculative_draft_layers);
         assert_eq!(loaded.speculative_lookahead, original.speculative_lookahead);
-        std::fs::remove_file(&tmp).ok();
+        let _ = std::fs::remove_file(&tmp);
     }
 
     /// `use_speculative_decoding = true` with valid draft layers must round-trip correctly.

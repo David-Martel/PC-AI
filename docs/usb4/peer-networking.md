@@ -351,7 +351,9 @@ Run the portable controller and installer controls first, then qualify:
 Measure bidirectional payload throughput and CPU before tuning MTU, parallelism
 or SMB. Nominal 20 Gbps link reporting is not payload throughput. Preserve the
 current MTU until the actual peer and upstream path are qualified. USB4 Ethernet
-and SMB multichannel do not establish RDMA or SMB Direct capability.
+and SMB multichannel do not establish RDMA or SMB Direct capability. The
+[throughput and RDMA assessment](throughput-and-rdma-assessment.md) gives the
+commands to check each and the measured fleet state.
 
 The legacy [native registration command](../../Native/pcai_core/pcai_tb_cli/src/configure.rs)
 can set IPv4 and IPv6 interface MTUs on Windows. If registration fails, it

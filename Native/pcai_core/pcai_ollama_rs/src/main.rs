@@ -590,7 +590,24 @@ async fn run_chat_with_tools(
         messages.push(msg);
 
         for call in tool_calls {
-            let result = invoke_pcai_tool(repo_root, &tool_invoker_path, tools_path, &call.name, &call.arguments)?;
+            let repo_root_owned = repo_root.to_path_buf();
+            let tool_invoker_owned = tool_invoker_path.clone();
+            let tools_path_owned = tools_path.to_path_buf();
+            let tool_name = call.name.clone();
+            let tool_args = call.arguments.clone();
+            // Offload synchronous PowerShell execution so sibling tasks, loopback HTTP
+            // fixtures, and timeout futures keep running on the Tokio runtime.
+            let result = tokio::task::spawn_blocking(move || {
+                invoke_pcai_tool(
+                    &repo_root_owned,
+                    &tool_invoker_owned,
+                    &tools_path_owned,
+                    &tool_name,
+                    &tool_args,
+                )
+            })
+            .await
+            .context("pcai tool worker task panicked")??;
             messages.push(ChatMessage {
                 tool_call_id: call.id.clone(),
                 tool_name: Some(call.name.clone()),
@@ -776,6 +793,7 @@ fn invoke_pcai_tool(
     fs::write(&args_file, serde_json::to_vec(arguments)?).with_context(|| format!("write {}", args_file.display()))?;
 
     let output = Command::new("pwsh")
+        .arg("-NoLogo")
         .arg("-NoProfile")
         .arg("-File")
         .arg(tool_invoker_path)
@@ -1000,8 +1018,12 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
             "enableTools": true, "maxToolRounds": 2
         }))
         .unwrap();
+        // Under heavy CI contention on 4-core containers (minisforum-ms01 PR #624/#626),
+        // cold nested pwsh launches reached 43.8 s, 45.7 s, and 91.7 s. With tool execution
+        // moved to spawn_blocking, this generous bound accommodates load spikes without
+        // blocking the runtime or losing cancellation responsiveness.
         let result = timeout(
-            Duration::from_secs(20),
+            Duration::from_secs(120),
             run_chat_with_tools(
                 &client,
                 &config,
@@ -1037,6 +1059,99 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
                 {"id": "id-first", "index": 0, "name": "fixture", "arguments": {"value": "first"}, "result": "first"},
                 {"id": "id-second", "index": 1, "name": "fixture", "arguments": {"value": "second"}, "result": "second"}
             ])
+        );
+    }
+
+    // Protects: blocking PowerShell tool execution does not stall the Tokio event loop.
+    // Detects: calling synchronous Command::output() directly inside async run_chat_with_tools
+    // (on a current_thread runtime a sibling ticker records 0 ticks while the tool sleeps).
+    // Needs: loopback HTTP, pwsh and a private temporary directory with a sleeping echo script.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (run_chat_with_tools)
+    #[tokio::test(flavor = "current_thread")]
+    async fn run_chat_with_tools_does_not_block_current_thread_runtime() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(
+            root.join("slow_echo.ps1"),
+            r#"
+param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)
+$ErrorActionPreference = 'Stop'
+Start-Sleep -Milliseconds 400
+@{ ok = $true; result = 'ok' } | ConvertTo-Json -Compress
+"#,
+        )
+        .unwrap();
+        let tools: Vec<ToolInfo> = serde_json::from_value(json!([
+            {"type": "function", "function": {
+                "name": "slow_fixture", "description": "Sleep then echo", "parameters": {"type": "object"}
+            }}
+        ]))
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": false, "message": {
+                    "role": "assistant", "content": "", "tool_calls": [
+                        {"id": "id-slow", "function": {"index": 0, "name": "slow_fixture", "arguments": {}}}
+                    ]
+                }}),
+            )
+            .await;
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": true, "message": {
+                    "role": "assistant", "content": "done"
+                }}),
+            )
+            .await
+        });
+
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let ticker_ticks = Arc::clone(&ticks);
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                ticker_ticks.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+
+        let mut config = RootConfig::default();
+        config.ollama.tool_invoker_path = "slow_echo.ps1".into();
+        let request = serde_json::from_value(json!({
+            "messages": [{"role": "user", "content": "fixture"}],
+            "enableTools": true, "maxToolRounds": 2
+        }))
+        .unwrap();
+
+        let result = timeout(
+            Duration::from_secs(60),
+            run_chat_with_tools(
+                &client,
+                &config,
+                root,
+                request,
+                "fixture".into(),
+                &root.join("tools.json"),
+                tools,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        ticker.abort();
+        let _ = timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+        assert_eq!(result.content, "done");
+        assert!(
+            ticks.load(Ordering::Relaxed) >= 3,
+            "expected sibling task to tick during blocking tool execution, got {}",
+            ticks.load(Ordering::Relaxed)
         );
     }
 

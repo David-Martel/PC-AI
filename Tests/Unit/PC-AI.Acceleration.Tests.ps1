@@ -65,3 +65,29 @@ Describe "Get-UnifiedHardwareReportJson" -Tag 'Unit', 'Acceleration', 'Fast', 'P
         }
     }
 }
+
+Describe "PC-AI.Acceleration single-parse import contract" -Tag 'Unit', 'Acceleration', 'Fast', 'Portable' {
+    It "exports all public functions and caches ModuleRoot" {
+        $mod = Get-Module 'PC-AI.Acceleration'
+        $mod | Should -Not -BeNullOrEmpty
+        $expectedRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.Acceleration')).Path
+        (& $mod { $script:ModuleRoot }) | Should -BeExactly $expectedRoot
+        $exported = @($mod.ExportedFunctions.Keys)
+        $exported.Count | Should -Be 27
+        foreach ($fn in @('Find-FilesFast', 'Search-ContentFast', 'Get-PcaiCapabilities', 'New-ProcessLassoOverlay', 'Measure-CommandPerformance')) {
+            $exported | Should -Contain $fn
+        }
+    }
+
+    It "resolves Get-PcaiPerfToolPath both inside the module and when dot-sourced standalone" {
+        $mod = Get-Module 'PC-AI.Acceleration'
+        { & $mod { Get-PcaiPerfToolPath } } | Should -Not -Throw
+
+        $helperPath = Join-Path $PSScriptRoot '..\..\Modules\PC-AI.Acceleration\Private\Get-PcaiPerfToolPath.ps1'
+        {
+            function Get-RustToolPath { param([string]$ToolName) return $null }
+            . $helperPath
+            $null = Get-PcaiPerfToolPath
+        } | Should -Not -Throw
+    }
+}

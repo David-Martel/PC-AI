@@ -555,8 +555,9 @@ Describe "Get-HardwareDiagnostics" {
 
 ### Regular Maintenance
 
+- **After each merged PR:** Confirm `delete_branch_on_merge` removed the remote branch, then run `git fetch --prune`, remove the local branch and linked worktree once clean and contained in `main`, and prune orphaned `branch.<name>.*` tracking sections in `.git/config` (`git worktree prune` cleans stale worktree metadata).
 - **Weekly:** Review dependency and security reports (`maintenance.yml` produces them only while it is enabled)
-- **Monthly:** Update dependencies
+- **Monthly:** Update dependencies and verify fleet checkouts / bare custody mirrors match `origin/main` without `i/crlf` or `i/mixed` blobs under `attr/text` (`git ls-files --eol`).
 - **Quarterly:** Security audit
 - **Annually:** Major version planning
 

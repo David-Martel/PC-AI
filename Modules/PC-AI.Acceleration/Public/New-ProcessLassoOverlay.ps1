@@ -26,12 +26,13 @@ function New-ProcessLassoOverlay {
     )
 
     if (-not $PSBoundParameters.ContainsKey('ProfilePath')) {
+        $startRoot = if ($script:ModuleRoot) { $script:ModuleRoot } else { Split-Path -Parent $PSScriptRoot }
         $profileRoot = if (Get-Command Resolve-PcaiRepoRoot -ErrorAction SilentlyContinue) {
-            Resolve-PcaiRepoRoot -StartPath $PSScriptRoot
+            Resolve-PcaiRepoRoot -StartPath $startRoot
         } elseif ($env:PCAI_ROOT) {
             $env:PCAI_ROOT
         } else {
-            [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            [IO.Path]::GetFullPath((Join-Path $startRoot '../..'))
         }
         $ProfilePath = Join-Path $profileRoot 'Config/process-lasso.ai-dev-workstation.json'
     }

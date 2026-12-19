@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeDiscovery {
@@ -7,8 +7,19 @@ BeforeDiscovery {
     # nothing in CI filters on it, so the block ran anyway and asserted three
     # backends where a runner without the DLL can only produce 'powershell'.
     # Compute real availability here so -Skip: can act on it at discovery time.
-    $script:NativeCoreDll = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'bin\pcai_core_lib.dll'
+    $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $script:NativeCoreDll = Join-Path $script:RepoRoot 'bin\pcai_core_lib.dll'
     $script:HasNativeCore = Test-Path $script:NativeCoreDll
+    $script:PcaiPerfCandidates = @(
+        (Join-Path $script:RepoRoot 'Modules\PC-AI.Acceleration\bin\pcai-perf.exe'),
+        (Join-Path $script:RepoRoot 'Native\pcai_core\target\release\pcai-perf.exe'),
+        $(if ($env:PCAI_ROOT) { Join-Path $env:PCAI_ROOT 'bin\pcai-perf.exe' }),
+        $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'PC_AI\bin\pcai-perf.exe' })
+    ) | Where-Object { $_ }
+    $script:HasPcaiPerf = [bool](
+        (Get-Command pcai-perf -ErrorAction SilentlyContinue) -or
+        ($script:PcaiPerfCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
+    )
 }
 
 BeforeAll {
@@ -18,7 +29,7 @@ BeforeAll {
 }
 
 Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration', 'Portable' {
-    It "registers the extended interop benchmark cases in config" {
+    It "registers the extended interop benchmark cases in the right suites" {
         $config = Get-Content -Path $script:BenchmarkConfig -Raw -Encoding UTF8 | ConvertFrom-Json
         $caseIds = @($config.cases | ForEach-Object id)
 
@@ -26,7 +37,180 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         $caseIds | Should -Contain 'perf-worker-hash-list'
         $caseIds | Should -Contain 'chat-tui-startup'
         $caseIds | Should -Contain 'service-host-provider-show'
+        @($config.suites.quick) | Should -Contain 'process-snapshot'
+        @($config.suites.default) | Should -Contain 'process-snapshot'
+        @($config.suites.default) | Should -Not -Contain 'perf-worker-hash-list'
         @($config.suites.'system-integration') | Should -Contain 'process-snapshot'
+        @($config.suites.'system-integration') | Should -Contain 'perf-worker-hash-list'
+        @($config.suites.'system-integration') | Should -Contain 'chat-tui-startup'
+        @($config.suites.'system-integration') | Should -Contain 'service-host-provider-show'
+    }
+
+    It "fails explicitly when required binaries for built-tool benchmark cases are missing" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $tempRepo = Join-Path ([IO.Path]::GetTempPath()) ("pcai-missing-tools-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tempRepo -Force | Out-Null
+        try {
+            $script:MissingCaseResult = $null
+            $helperNames = @('Get-ConfigValue', 'Resolve-BenchmarkCommandSpec', 'Resolve-BenchmarkPcaiPerfPath', 'Get-ToolingCaseBenchmarks')
+            foreach ($fnName in $helperNames) {
+                $fnAst = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+                $fnAst | Should -Not -BeNullOrEmpty
+                . ([scriptblock]::Create($fnAst.Extent.Text))
+            }
+            $script:AccelerationModule = $null
+            $script:CommonModule = $null
+            $script:CliModule = $null
+            function Invoke-AccelerationModuleCommand { param($ScriptBlock, $ArgumentList = @()) return $null }
+
+            foreach ($caseId in @('perf-worker-hash-list', 'chat-tui-startup', 'service-host-provider-show')) {
+                $case = [PSCustomObject]@{ id = $caseId; name = $caseId; category = 'Test'; path = '.' }
+                {
+                    Get-ToolingCaseBenchmarks -Case $case -Defaults ([PSCustomObject]@{}) -RepoRoot $tempRepo -Capabilities ([PSCustomObject]@{ BackendCoverage = @() }) -TokenSample 'fixture'
+                } | Should -Throw -ExpectedMessage "*requires a built*"
+            }
+        }
+        finally {
+            Remove-Item -LiteralPath $tempRepo -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "rejects nonzero child exits in direct-cli, chat-tui-startup, and service-host-provider-show closures" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("pcai-exit-check-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+        try {
+            $pwshExe = (Get-Process -Id $PID).Path
+            $okScript = Join-Path $tempDir 'exit-ok.ps1'
+            $failScript = Join-Path $tempDir 'exit-fail.ps1'
+            Set-Content -LiteralPath $okScript -Value 'exit 0' -Encoding UTF8
+            Set-Content -LiteralPath $failScript -Value 'exit 17' -Encoding UTF8
+            $okSpec = [PSCustomObject]@{ Command = $pwshExe; BaseArgs = @('-NoLogo', '-NoProfile', '-File', $okScript) }
+            $failSpec = [PSCustomObject]@{ Command = $pwshExe; BaseArgs = @('-NoLogo', '-NoProfile', '-File', $failScript) }
+            $hashDataset = [PSCustomObject]@{ Paths = @() }
+
+            $closureSpecs = @(
+                @{ Pattern = 'pcai-perf direct-cli child failed'; Name = 'direct-cli' },
+                @{ Pattern = 'PcaiChatTui benchmark child failed'; Name = 'chat-tui-startup' },
+                @{ Pattern = 'PcaiServiceHost benchmark child failed'; Name = 'service-host-provider-show' }
+            )
+
+            foreach ($spec in $closureSpecs) {
+                $blocks = @($ast.FindAll({
+                    param($n)
+                    $n -is [Management.Automation.Language.ScriptBlockAst] -and
+                        $n.Extent.Text -match [regex]::Escape($spec.Pattern)
+                }, $true) | Sort-Object { $_.Extent.Text.Length })
+                $blocks.Count | Should -BeGreaterThan 0 -Because "expected child exit check in $($spec.Name)"
+                $raw = $blocks[0].Extent.Text
+                $block = [scriptblock]::Create($raw.Substring(1, $raw.Length - 2))
+
+                if ($spec.Name -eq 'direct-cli') {
+                    $perfToolPath = $pwshExe
+                    $hashDataset = [PSCustomObject]@{ Paths = @('-NoLogo', '-NoProfile', '-Command', 'exit 0') }
+                    { & $block } | Should -Throw -ExpectedMessage "*$($spec.Pattern)*"
+                } else {
+                    $commandSpec = $okSpec
+                    { & $block } | Should -Not -Throw -Because "zero-exit positive control must pass for $($spec.Name)"
+                    $commandSpec = $failSpec
+                    { & $block } | Should -Throw -ExpectedMessage "*$($spec.Pattern)*"
+                }
+            }
+        }
+        finally {
+            Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It "rejects null responses from Invoke-PcaiPerfWorkerRequest in worker closures" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $workerCheckBlocks = @($ast.FindAll({
+            param($n)
+            $n -is [Management.Automation.Language.ScriptBlockAst] -and
+                $n.Extent.Text -match 'Invoke-PcaiPerfWorkerRequest' -and
+                $n.Extent.Text -match 'pcai-perf worker returned no result' -and
+                $n.Extent.Text -notmatch 'accelerationModule' -and
+                $n.Extent.Text -notmatch 'Add-BenchmarkMeasurement'
+        }, $true))
+
+        # Probe + worker-warm + worker-cold
+        $workerCheckBlocks.Count | Should -Be 3
+
+        $script:WorkerMockReturn = $null
+        function Stop-PcaiPerfWorker {}
+        function Invoke-PcaiPerfWorkerRequest { param($ToolPath, $Command, $Payload) return $script:WorkerMockReturn }
+
+        foreach ($blockAst in $workerCheckBlocks) {
+            $raw = $blockAst.Extent.Text
+            $sb = [scriptblock]::Create($raw.Substring(1, $raw.Length - 2))
+            $script:WorkerMockReturn = $null
+            { & $sb 'fake-perf' @('a.txt') } | Should -Throw -ExpectedMessage '*pcai-perf worker returned no result*'
+            $script:WorkerMockReturn = [PSCustomObject]@{ hashes = @() }
+            { & $sb 'fake-perf' @('a.txt') } | Should -Not -Throw
+        }
+    }
+
+    It "omits native and accelerated rows from process-snapshot when those backends are unavailable" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $tempRepo = Join-Path ([IO.Path]::GetTempPath()) ("pcai-proc-snap-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tempRepo -Force | Out-Null
+        try {
+            foreach ($fnName in @('Get-ConfigValue', 'Add-BenchmarkMeasurement', 'Invoke-BackendBenchmark', 'Get-ToolingCaseBenchmarks')) {
+                $fnAst = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+                . ([scriptblock]::Create($fnAst.Extent.Text))
+            }
+            $mockMod = New-Module -Name 'MockPcaiAccelSnap' -ScriptBlock {
+                function Get-PcaiPerfToolPath { return $null }
+                function Get-ProcessesParallel { param($Top, $SortBy) return @([PSCustomObject]@{ Id = 1 }) }
+                function Measure-CommandPerformance {
+                    param($Command, $Iterations, $Warmup, $Name, $Shell)
+                    & $Command
+                    [PSCustomObject]@{
+                        Iterations = $Iterations; Mean = 1; Median = 1; Min = 1; Max = 1; StdDev = 0; Tool = 'mock'
+                        WorkingSetDeltaMeanBytes = 0; WorkingSetDeltaMaxBytes = 0
+                        PrivateMemoryDeltaMeanBytes = 0; PrivateMemoryDeltaMaxBytes = 0
+                        ManagedMemoryDeltaMeanBytes = 0; ManagedMemoryDeltaMaxBytes = 0
+                        ManagedAllocatedMeanBytes = 0; ManagedAllocatedMaxBytes = 0
+                    }
+                }
+                Export-ModuleMember -Function Get-PcaiPerfToolPath, Get-ProcessesParallel, Measure-CommandPerformance
+            }
+            $script:AccelerationModule = $mockMod
+            $script:CommonModule = $null
+            $script:CliModule = $null
+            function Invoke-AccelerationModuleCommand {
+                param($ScriptBlock, $ArgumentList = @())
+                [PSCustomObject]@{ HasNative = $false; HasPcaiPerf = $false }
+            }
+            function Get-ModuleFunctionCommand {
+                param($Module, $CommandName)
+                return $Module.ExportedFunctions[$CommandName]
+            }
+
+            $case = [PSCustomObject]@{ id = 'process-snapshot'; name = 'Process Snapshot'; category = 'Interop'; path = '.'; iterations = 1; warmup = 0 }
+            $result = Get-ToolingCaseBenchmarks -Case $case -Defaults ([PSCustomObject]@{}) -RepoRoot $tempRepo -Capabilities ([PSCustomObject]@{ BackendCoverage = @() }) -TokenSample 'fixture'
+            @($result.Results | Select-Object -ExpandProperty Backend) | Should -Be @('powershell')
+        }
+        finally {
+            Remove-Module -Name 'MockPcaiAccelSnap' -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $tempRepo -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 
     It "uses the repo-imported acceleration module instead of a shadowed session function" {
@@ -131,27 +315,24 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
         $row.MeanMs | Should -BeGreaterThan 0
     }
 
-    It "emits process-snapshot rows for accelerated, native, and powershell paths" {
+    It "emits process-snapshot rows for available backends only" {
         $result = & $script:BenchmarkScript -CaseId 'process-snapshot' -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $rows = @($report.Results | Where-Object CaseId -eq 'process-snapshot')
 
-        @($rows | Select-Object -ExpandProperty Backend | Sort-Object) | Should -Be @('accelerated', 'native', 'powershell')
+        $expected = @('native', 'powershell')
+        if ($script:HasPcaiPerf) { $expected = @('accelerated', 'native', 'powershell') }
+        @($rows | Select-Object -ExpandProperty Backend | Sort-Object) | Should -Be $expected
         foreach ($row in $rows) {
             $row.MeanMs | Should -BeGreaterThan 0
             $row.ManagedAllocatedMeanBytes | Should -Not -BeNullOrEmpty
         }
     }
 
-    It "emits perf-worker-hash-list rows when pcai-perf is available" {
+    It "emits perf-worker-hash-list rows when pcai-perf is available" -Skip:(-not $script:HasPcaiPerf) {
         $result = & $script:BenchmarkScript -CaseId 'perf-worker-hash-list' -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $rows = @($report.Results | Where-Object CaseId -eq 'perf-worker-hash-list')
-
-        if ($rows.Count -eq 0) {
-            Set-ItResult -Skipped -Because 'pcai-perf is not available in this environment'
-            return
-        }
 
         $backends = @($rows | Select-Object -ExpandProperty Backend | Sort-Object)
         $backends | Should -Contain 'direct-cli'

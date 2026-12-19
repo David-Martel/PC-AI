@@ -683,37 +683,58 @@ function Get-ToolingCaseBenchmarks {
             }
         }
         'process-snapshot' {
-            $nativeBlock = {
-                & $accelerationModule {
-                    $previous = [System.Environment]::GetEnvironmentVariable('PCAI_PREFER_RUST_CLI', 'Process')
-                    try {
-                        [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', '0', 'Process')
-                        Get-ProcessesFast -Top 15 -SortBy cpu | Out-Null
-                    }
-                    finally {
-                        [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', $previous, 'Process')
-                    }
+            $snapshotAvailability = Invoke-AccelerationModuleCommand -ScriptBlock {
+                if (Get-Command Initialize-PcaiNative -ErrorAction SilentlyContinue) {
+                    $null = Initialize-PcaiNative
                 }
-            }.GetNewClosure()
-            Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
-                Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'native' -Command $nativeBlock -Iterations $iterations -Warmup $warmup
-            )
+                $nativeType = ([System.Management.Automation.PSTypeName]'PcaiNative.PerformanceModule').Type
+                $coreType = ([System.Management.Automation.PSTypeName]'PcaiNative.PcaiCore').Type
+                $perfPath = if (Get-Command Get-PcaiPerfToolPath -ErrorAction SilentlyContinue) {
+                    Get-PcaiPerfToolPath
+                } else {
+                    $null
+                }
+                [PSCustomObject]@{
+                    HasNative   = [bool]($nativeType -and $coreType -and [PcaiNative.PcaiCore]::IsAvailable)
+                    HasPcaiPerf = [bool]($perfPath -and (Test-Path -LiteralPath $perfPath -PathType Leaf))
+                }
+            }
 
-            $acceleratedBlock = {
-                & $accelerationModule {
-                    $previous = [System.Environment]::GetEnvironmentVariable('PCAI_PREFER_RUST_CLI', 'Process')
-                    try {
-                        [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', '1', 'Process')
-                        Get-ProcessesFast -Top 15 -SortBy cpu | Out-Null
+            if ($snapshotAvailability.HasNative) {
+                $nativeBlock = {
+                    & $accelerationModule {
+                        $previous = [System.Environment]::GetEnvironmentVariable('PCAI_PREFER_RUST_CLI', 'Process')
+                        try {
+                            [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', '0', 'Process')
+                            Get-ProcessesFast -Top 15 -SortBy cpu | Out-Null
+                        }
+                        finally {
+                            [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', $previous, 'Process')
+                        }
                     }
-                    finally {
-                        [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', $previous, 'Process')
+                }.GetNewClosure()
+                Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
+                    Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'native' -Command $nativeBlock -Iterations $iterations -Warmup $warmup
+                )
+            }
+
+            if ($snapshotAvailability.HasPcaiPerf) {
+                $acceleratedBlock = {
+                    & $accelerationModule {
+                        $previous = [System.Environment]::GetEnvironmentVariable('PCAI_PREFER_RUST_CLI', 'Process')
+                        try {
+                            [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', '1', 'Process')
+                            Get-ProcessesFast -Top 15 -SortBy cpu | Out-Null
+                        }
+                        finally {
+                            [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', $previous, 'Process')
+                        }
                     }
-                }
-            }.GetNewClosure()
-            Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
-                Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'accelerated' -Command $acceleratedBlock -Iterations $iterations -Warmup $warmup
-            )
+                }.GetNewClosure()
+                Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
+                    Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'accelerated' -Command $acceleratedBlock -Iterations $iterations -Warmup $warmup
+                )
+            }
 
             $baselineBlock = {
                 & $accelerationModule { Get-ProcessesParallel -Top 15 -SortBy cpu | Out-Null }
@@ -736,13 +757,7 @@ function Get-ToolingCaseBenchmarks {
                 $perfToolPath = Resolve-BenchmarkPcaiPerfPath -RepoRoot $RepoRoot
             }
             if (-not $perfToolPath) {
-                return [PSCustomObject]@{
-                    Case        = $Case
-                    Path        = $resolvedPath
-                    CoverageKey = $null
-                    Coverage    = $null
-                    Results     = @()
-                }
+                throw "Benchmark case '$($Case.Id)' requires a built pcai-perf binary (none found)."
             }
 
             $hashDataset = New-BenchmarkHashDataset -RepoRoot $RepoRoot
@@ -752,10 +767,13 @@ function Get-ToolingCaseBenchmarks {
                     Invoke-AccelerationModuleCommand -ScriptBlock {
                         param($InnerToolPath, $InnerPaths)
                         Stop-PcaiPerfWorker
-                        Invoke-PcaiPerfWorkerRequest -ToolPath $InnerToolPath -Command 'hash-list' -Payload @{
+                        $workerResult = Invoke-PcaiPerfWorkerRequest -ToolPath $InnerToolPath -Command 'hash-list' -Payload @{
                             algorithm = 'sha256'
                             paths     = $InnerPaths
-                        } | Out-Null
+                        }
+                        if ($null -eq $workerResult) {
+                            throw 'pcai-perf worker returned no result.'
+                        }
                     } -ArgumentList @($perfToolPath, $hashDataset.Paths)
                 }
                 catch {
@@ -767,10 +785,13 @@ function Get-ToolingCaseBenchmarks {
                     $workerWarmBlock = {
                         & $accelerationModule {
                             param($InnerToolPath, $InnerPaths)
-                            Invoke-PcaiPerfWorkerRequest -ToolPath $InnerToolPath -Command 'hash-list' -Payload @{
+                            $workerResult = Invoke-PcaiPerfWorkerRequest -ToolPath $InnerToolPath -Command 'hash-list' -Payload @{
                                 algorithm = 'sha256'
                                 paths     = $InnerPaths
-                            } | Out-Null
+                            }
+                            if ($null -eq $workerResult) {
+                                throw 'pcai-perf worker returned no result.'
+                            }
                         } $perfToolPath $hashDataset.Paths
                     }.GetNewClosure()
                     Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
@@ -781,10 +802,13 @@ function Get-ToolingCaseBenchmarks {
                         & $accelerationModule {
                             param($InnerToolPath, $InnerPaths)
                             Stop-PcaiPerfWorker
-                            Invoke-PcaiPerfWorkerRequest -ToolPath $InnerToolPath -Command 'hash-list' -Payload @{
+                            $workerResult = Invoke-PcaiPerfWorkerRequest -ToolPath $InnerToolPath -Command 'hash-list' -Payload @{
                                 algorithm = 'sha256'
                                 paths     = $InnerPaths
-                            } | Out-Null
+                            }
+                            if ($null -eq $workerResult) {
+                                throw 'pcai-perf worker returned no result.'
+                            }
                         } $perfToolPath $hashDataset.Paths
                     }.GetNewClosure()
                     Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
@@ -793,7 +817,9 @@ function Get-ToolingCaseBenchmarks {
                 }
 
                 $directCliBlock = {
+                    $global:LASTEXITCODE = 0
                     & $perfToolPath 'hash-list' '--algorithm' 'sha256' @($hashDataset.Paths) | Out-Null
+                    if ($LASTEXITCODE -ne 0) { throw "pcai-perf direct-cli child failed: $LASTEXITCODE" }
                 }.GetNewClosure()
                 Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
                     Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'direct-cli' -Command $directCliBlock -Iterations $iterations -Warmup $warmup
@@ -852,17 +878,13 @@ function Get-ToolingCaseBenchmarks {
                 (Join-Path $RepoRoot '.pcai\build\artifacts\pcai-chattui\PcaiChatTui.dll')
             )
             if (-not $commandSpec) {
-                return [PSCustomObject]@{
-                    Case        = $Case
-                    Path        = $resolvedPath
-                    CoverageKey = $null
-                    Coverage    = $null
-                    Results     = @()
-                }
+                throw "Benchmark case '$($Case.Id)' requires a built PcaiChatTui binary (none found)."
             }
 
             $scriptBlock = {
+                $global:LASTEXITCODE = 0
                 & $commandSpec.Command @($commandSpec.BaseArgs + @('--help')) | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "PcaiChatTui benchmark child failed: $LASTEXITCODE" }
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
                 Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'dotnet' -Command $scriptBlock -Iterations $iterations -Warmup $warmup
@@ -887,17 +909,13 @@ function Get-ToolingCaseBenchmarks {
                 (Join-Path $RepoRoot '.pcai\build\artifacts\pcai-servicehost\PcaiServiceHost.dll')
             )
             if (-not $commandSpec) {
-                return [PSCustomObject]@{
-                    Case        = $Case
-                    Path        = $resolvedPath
-                    CoverageKey = $null
-                    Coverage    = $null
-                    Results     = @()
-                }
+                throw "Benchmark case '$($Case.Id)' requires a built PcaiServiceHost binary (none found)."
             }
 
             $scriptBlock = {
+                $global:LASTEXITCODE = 0
                 & $commandSpec.Command @($commandSpec.BaseArgs + @('provider', 'show')) | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "PcaiServiceHost benchmark child failed: $LASTEXITCODE" }
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (
                 Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'dotnet' -Command $scriptBlock -Iterations $iterations -Warmup $warmup

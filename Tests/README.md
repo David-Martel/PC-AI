@@ -534,9 +534,9 @@ Current validated entrypoints:
 - `full-context`
 - `runtime-config`
 - `command-map`
-- `process-snapshot` (native, accelerated and PowerShell process listing)
-- `perf-worker-hash-list` (pcai-perf worker, direct CLI and `Get-FileHash`; no rows when `pcai-perf` is not built)
-- `chat-tui-startup` and `service-host-provider-show` (cold start of the built .NET tools; no rows when they are not built)
+- `process-snapshot` (native, accelerated and PowerShell process listing; emits non-baseline backends only when available)
+- `perf-worker-hash-list` (`system-integration` suite; pcai-perf worker, direct CLI and `Get-FileHash`; fails explicitly when `pcai-perf` is not built)
+- `chat-tui-startup` and `service-host-provider-show` (`system-integration` suite; cold start of the built .NET tools; fails explicitly when they are not built)
 
 Expected test execution times:
 

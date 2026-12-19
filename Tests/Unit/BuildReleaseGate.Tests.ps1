@@ -32,6 +32,7 @@ function Write-BuildPhase {}
 function Write-BuildResult {}
 function Initialize-BuildDirectories {}
 function Initialize-BuildVersion {}
+function Initialize-PcaiMachineBuildPolicy {}
 function Initialize-CargoToolsDefaults {}
 function Set-BuildAccelerationEnvironment {}
 function Set-ReleaseBuildFlags {}

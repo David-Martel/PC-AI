@@ -59,7 +59,7 @@ widestring = "1.1"
 sysinfo = "0.40"
 
 # Directory walking
-walkdir = "2.5"
+walkdir = "3.1"
 
 # Concurrency primitives
 parking_lot = "0.13"

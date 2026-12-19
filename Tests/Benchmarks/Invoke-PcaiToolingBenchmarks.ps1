@@ -92,11 +92,17 @@ function Assert-DirectoryManifestParity {
     if ($natEntries -le 0 -or $natSize -le 0) {
         throw "Directory manifest native output empty or zero-byte: entries=$natEntries size=$natSize"
     }
-    if (($natFiles + $natDirs) -ne $natEntries) {
-        throw "Directory manifest native count invariant failed: files($natFiles) + dirs($natDirs) != entries($natEntries)"
+    if (($natFiles + $natDirs) -gt $natEntries) {
+        throw "Directory manifest native count invariant failed: files($natFiles) + dirs($natDirs) > entries($natEntries)"
     }
     if ($baseEntries -le 0 -or $baseSize -le 0) {
         throw "Directory manifest baseline output empty or zero-byte: entries=$baseEntries size=$baseSize"
+    }
+    if (($baseFiles + $baseDirs) -gt $baseEntries) {
+        throw "Directory manifest baseline count invariant failed: files($baseFiles) + dirs($baseDirs) > entries($baseEntries)"
+    }
+    if ($MaxResults -gt 0 -and ($natEntries -gt $MaxResults -or $baseEntries -gt $MaxResults)) {
+        throw "Directory manifest exceeded MaxResults cap: native=$natEntries baseline=$baseEntries cap=$MaxResults"
     }
     $truncated = ($MaxResults -gt 0) -and ($natEntries -ge $MaxResults -or $baseEntries -ge $MaxResults)
     if ($truncated) {
@@ -139,6 +145,9 @@ function Assert-FileSearchParity {
     if ($natPaths.Count -eq 0 -or $accPaths.Count -eq 0 -or $basePaths.Count -eq 0) {
         throw "File search returned empty results: native=$($natPaths.Count) accelerated=$($accPaths.Count) baseline=$($basePaths.Count)"
     }
+    if ($MaxResults -gt 0 -and ($natPaths.Count -gt $MaxResults -or $accPaths.Count -gt $MaxResults -or $basePaths.Count -gt $MaxResults)) {
+        throw "File search exceeded MaxResults cap: native=$($natPaths.Count) accelerated=$($accPaths.Count) baseline=$($basePaths.Count) cap=$MaxResults"
+    }
     if ($Pattern) {
         $wildcard = [System.Management.Automation.WildcardPattern]::new($Pattern, [System.Management.Automation.WildcardOptions]::IgnoreCase)
         foreach ($pair in @(@('native', $natPaths), @('accelerated', $accPaths), @('baseline', $basePaths))) {
@@ -153,6 +162,9 @@ function Assert-FileSearchParity {
     }
     $truncated = ($MaxResults -gt 0) -and ($natPaths.Count -ge $MaxResults -or $accPaths.Count -ge $MaxResults -or $basePaths.Count -ge $MaxResults)
     if ($truncated) {
+        if ($natPaths.Count -ne $MaxResults -or $accPaths.Count -ne $MaxResults -or $basePaths.Count -ne $MaxResults) {
+            throw "File search truncated count mismatch: native=$($natPaths.Count) accelerated=$($accPaths.Count) baseline=$($basePaths.Count) expected=$MaxResults"
+        }
         return $false
     }
     $norm = { param($items) (@($items | ForEach-Object { [System.IO.Path]::GetFullPath($_).ToLowerInvariant() } | Sort-Object -Unique) -join '|') }
@@ -169,30 +181,60 @@ function Assert-ContentSearchParity {
     param(
         [AllowNull()][object]$NativeResult,
         [AllowEmptyCollection()][object[]]$AcceleratedItems,
+        [AllowEmptyCollection()][object[]]$BaselineItems,
+        [string]$Pattern,
+        [switch]$CaseSensitive,
         [int]$MaxResults = 0
     )
     if ($null -eq $NativeResult -or -not $NativeResult.IsSuccess) {
         throw 'Content search native benchmark returned null or unsuccessful result'
     }
     $natMatches = @($NativeResult.Matches | Where-Object { $null -ne $_ })
-    if ($natMatches.Count -eq 0) {
-        throw 'Content search native benchmark returned zero matches'
+    $accMatches = @($AcceleratedItems | Where-Object { $null -ne $_ })
+    $baseMatches = @($BaselineItems | Where-Object { $null -ne $_ })
+    if ($natMatches.Count -eq 0 -or $accMatches.Count -eq 0 -or $baseMatches.Count -eq 0) {
+        throw "Content search returned empty results: native=$($natMatches.Count) accelerated=$($accMatches.Count) baseline=$($baseMatches.Count)"
     }
-    foreach ($m in @($natMatches | Select-Object -First 25)) {
-        if ([string]::IsNullOrWhiteSpace([string]$m.Path) -or [int]$m.LineNumber -le 0) {
-            throw "Content search native benchmark returned malformed match entry"
+    if ($MaxResults -gt 0 -and ($natMatches.Count -gt $MaxResults -or $accMatches.Count -gt $MaxResults -or $baseMatches.Count -gt $MaxResults)) {
+        throw "Content search exceeded MaxResults cap: native=$($natMatches.Count) accelerated=$($accMatches.Count) baseline=$($baseMatches.Count) cap=$MaxResults"
+    }
+    $regexOpts = if ($CaseSensitive) { [System.Text.RegularExpressions.RegexOptions]::None } else { [System.Text.RegularExpressions.RegexOptions]::IgnoreCase }
+    foreach ($pair in @(@('native', $natMatches), @('accelerated', $accMatches), @('baseline', $baseMatches))) {
+        $label = $pair[0]
+        foreach ($m in @($pair[1] | Select-Object -First 25)) {
+            $pathProp = $m.PSObject.Properties['Path']
+            $lineNoProp = $m.PSObject.Properties['LineNumber']
+            $lineProp = $m.PSObject.Properties['Line']
+            $mPath = if ($pathProp) { [string]$pathProp.Value } else { '' }
+            $mLineNo = if ($lineNoProp -and $null -ne $lineNoProp.Value) { [int]$lineNoProp.Value } else { 0 }
+            if ([string]::IsNullOrWhiteSpace($mPath) -or $mLineNo -le 0) {
+                throw "Content search $label benchmark returned malformed match entry"
+            }
+            if ($Pattern -and $lineProp -and $null -ne $lineProp.Value) {
+                if (-not [regex]::IsMatch([string]$lineProp.Value, $Pattern, $regexOpts)) {
+                    throw "Content search $label returned non-matching line at '${mPath}:${mLineNo}' for pattern '$Pattern'"
+                }
+            }
         }
     }
-    $accCount = @($AcceleratedItems | Where-Object { $null -ne $_ }).Count
-    if ($accCount -eq 0) {
-        throw 'Content search accelerated benchmark returned zero matches'
-    }
-    $truncated = ($MaxResults -gt 0) -and ($natMatches.Count -ge $MaxResults -or $accCount -ge $MaxResults)
+    $truncated = ($MaxResults -gt 0) -and ($natMatches.Count -ge $MaxResults -or $accMatches.Count -ge $MaxResults -or $baseMatches.Count -ge $MaxResults)
     if ($truncated) {
+        if ($natMatches.Count -ne $MaxResults -or $accMatches.Count -ne $MaxResults -or $baseMatches.Count -ne $MaxResults) {
+            throw "Content search truncated count mismatch: native=$($natMatches.Count) accelerated=$($accMatches.Count) baseline=$($baseMatches.Count) expected=$MaxResults"
+        }
         return $false
     }
-    if ($natMatches.Count -ne $accCount) {
-        throw "Content search count mismatch: native=$($natMatches.Count) accelerated=$accCount"
+    $norm = {
+        param($items)
+        (@($items | ForEach-Object {
+            [System.IO.Path]::GetFullPath([string]$_.Path).ToLowerInvariant() + ':' + [int]$_.LineNumber
+        } | Sort-Object -Unique) -join '|')
+    }
+    $natSet = & $norm $natMatches
+    $accSet = & $norm $accMatches
+    $baseSet = & $norm $baseMatches
+    if ($natSet -cne $accSet -or $natSet -cne $baseSet) {
+        throw "Content search set mismatch: native=$($natMatches.Count) accelerated=$($accMatches.Count) baseline=$($baseMatches.Count)"
     }
     return $true
 }
@@ -576,18 +618,23 @@ function Get-ToolingCaseBenchmarks {
                 param($InnerPath, $InnerMaxDepth, $InnerMaxResults)
                 Invoke-PcaiNativeDirectoryManifest -Path $InnerPath -MaxDepth $InnerMaxDepth -MaxResults $InnerMaxResults -StatsOnly
             } $resolvedPath $maxDepth $maxResults
+            $rootPrefix = $resolvedPath.TrimEnd('\', '/')
             $baselineManifestCheck = & {
                 $items = if ($maxDepth -gt 0) {
-                    Get-ChildItem -LiteralPath $resolvedPath -Force -ErrorAction SilentlyContinue -Recurse -Depth $maxDepth
+                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1)
                 } else {
-                    Get-ChildItem -LiteralPath $resolvedPath -Force -ErrorAction SilentlyContinue -Recurse
+                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse
+                }
+                $items = $items | Where-Object {
+                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
                 }
                 if ($maxResults -gt 0) {
                     $items = $items | Select-Object -First $maxResults
                 }
                 $entries = @($items)
-                $files = @($entries | Where-Object { -not $_.PSIsContainer })
-                $directories = @($entries | Where-Object { $_.PSIsContainer })
+                $files = @($entries | Where-Object { -not $_.PSIsContainer -and -not $_.LinkType })
+                $directories = @($entries | Where-Object { $_.PSIsContainer -and -not $_.LinkType })
                 [PSCustomObject]@{
                     EntriesReturned = $entries.Count
                     FileCount       = $files.Count
@@ -605,16 +652,20 @@ function Get-ToolingCaseBenchmarks {
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'native' -Command $nativeBlock -Iterations $iterations -Warmup $warmup)
             $baselineBlock = {
                 $items = if ($maxDepth -gt 0) {
-                    Get-ChildItem -LiteralPath $resolvedPath -Force -ErrorAction SilentlyContinue -Recurse -Depth $maxDepth
+                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1)
                 } else {
-                    Get-ChildItem -LiteralPath $resolvedPath -Force -ErrorAction SilentlyContinue -Recurse
+                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse
+                }
+                $items = $items | Where-Object {
+                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
                 }
                 if ($maxResults -gt 0) {
                     $items = $items | Select-Object -First $maxResults
                 }
                 $entries = @($items)
-                $files = @($entries | Where-Object { -not $_.PSIsContainer })
-                $directories = @($entries | Where-Object { $_.PSIsContainer })
+                $files = @($entries | Where-Object { -not $_.PSIsContainer -and -not $_.LinkType })
+                $directories = @($entries | Where-Object { $_.PSIsContainer -and -not $_.LinkType })
                 [PSCustomObject]@{
                     EntriesReturned = $entries.Count
                     FileCount       = $files.Count
@@ -690,9 +741,12 @@ function Get-ToolingCaseBenchmarks {
                 if ($script:PcaiQueryCache -and $script:PcaiQueryCache.Entries) {
                     $script:PcaiQueryCache.Entries.Clear()
                 }
-                Search-ContentFast -Path $InnerPath -Pattern $InnerPattern -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults
+                Search-ContentFast -Path $InnerPath -Pattern $InnerPattern -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults -CaseSensitive
             } $resolvedPath $contentPattern $contentFilePattern $maxResults)
-            $contentEquiv = Assert-ContentSearchParity -NativeResult $nativeContentCheck -AcceleratedItems $accelContentCheck -MaxResults $maxResults
+            $baseContentCheck = @(Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $contentFilePattern -ErrorAction SilentlyContinue |
+                Select-String -Pattern $contentPattern -CaseSensitive |
+                Select-Object -First $(if ($maxResults -gt 0) { $maxResults } else { [int]::MaxValue }))
+            $contentEquiv = Assert-ContentSearchParity -NativeResult $nativeContentCheck -AcceleratedItems $accelContentCheck -BaselineItems $baseContentCheck -Pattern $contentPattern -CaseSensitive -MaxResults $maxResults
             $nativeBlock = {
                 & $accelerationModule {
                     param($InnerPattern, $InnerPath, $InnerFilePattern, $InnerMaxResults)
@@ -706,13 +760,13 @@ function Get-ToolingCaseBenchmarks {
                     if ($script:PcaiQueryCache -and $script:PcaiQueryCache.Entries) {
                         $script:PcaiQueryCache.Entries.Clear()
                     }
-                    Search-ContentFast -Path $InnerPath -Pattern $InnerPattern -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults | Out-Null
+                    Search-ContentFast -Path $InnerPath -Pattern $InnerPattern -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults -CaseSensitive | Out-Null
                 } $resolvedPath $contentPattern $contentFilePattern $maxResults
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'accelerated' -Command $acceleratedBlock -Iterations $iterations -Warmup $warmup)
             $baselineBlock = {
                 $items = Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $contentFilePattern -ErrorAction SilentlyContinue |
-                    Select-String -Pattern $contentPattern
+                    Select-String -Pattern $contentPattern -CaseSensitive
                 if ($maxResults -gt 0) {
                     $items = $items | Select-Object -First $maxResults
                 }

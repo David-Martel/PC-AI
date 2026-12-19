@@ -318,17 +318,23 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
             . ([scriptblock]::Create($fnAst.Extent.Text))
         }
 
-        # Directory manifest: exact match returns $true; truncated returns $false; empty/mismatch throws.
+        # Directory manifest: exact match returns $true; symlink tolerance passes; truncated returns $false; empty/over-count/over-cap/mismatch throws.
         $natGood = [PSCustomObject]@{ IsSuccess = $true; EntriesReturned = 5; FileCount = 4; DirectoryCount = 1; TotalSize = 123 }
         $baseGood = [PSCustomObject]@{ EntriesReturned = 5; FileCount = 4; DirectoryCount = 1; TotalSize = 123 }
         (Assert-DirectoryManifestParity -NativeResult $natGood -BaselineResult $baseGood -MaxResults 50) | Should -BeTrue
         (Assert-DirectoryManifestParity -NativeResult $natGood -BaselineResult $baseGood -MaxResults 5) | Should -BeFalse
+        $natSym = [PSCustomObject]@{ IsSuccess = $true; EntriesReturned = 6; FileCount = 4; DirectoryCount = 1; TotalSize = 123 }
+        $baseSym = [PSCustomObject]@{ EntriesReturned = 6; FileCount = 4; DirectoryCount = 1; TotalSize = 123 }
+        (Assert-DirectoryManifestParity -NativeResult $natSym -BaselineResult $baseSym -MaxResults 50) | Should -BeTrue
         { Assert-DirectoryManifestParity -NativeResult $null -BaselineResult $baseGood } | Should -Throw
         { Assert-DirectoryManifestParity -NativeResult ([PSCustomObject]@{ IsSuccess = $false; EntriesReturned = 5; FileCount = 4; DirectoryCount = 1; TotalSize = 123 }) -BaselineResult $baseGood } | Should -Throw
-        { Assert-DirectoryManifestParity -NativeResult ([PSCustomObject]@{ IsSuccess = $true; EntriesReturned = 5; FileCount = 3; DirectoryCount = 1; TotalSize = 123 }) -BaselineResult $baseGood } | Should -Throw
+        { Assert-DirectoryManifestParity -NativeResult ([PSCustomObject]@{ IsSuccess = $true; EntriesReturned = 5; FileCount = 4; DirectoryCount = 2; TotalSize = 123 }) -BaselineResult $baseGood } | Should -Throw
+        { Assert-DirectoryManifestParity -NativeResult $natGood -BaselineResult ([PSCustomObject]@{ EntriesReturned = 5; FileCount = 4; DirectoryCount = 2; TotalSize = 123 }) -MaxResults 50 } | Should -Throw
+        { Assert-DirectoryManifestParity -NativeResult $natGood -BaselineResult $baseGood -MaxResults 4 } | Should -Throw
+        { Assert-DirectoryManifestParity -NativeResult $natGood -BaselineResult ([PSCustomObject]@{ EntriesReturned = 4; FileCount = 3; DirectoryCount = 1; TotalSize = 100 }) -MaxResults 5 } | Should -Throw
         { Assert-DirectoryManifestParity -NativeResult $natGood -BaselineResult ([PSCustomObject]@{ EntriesReturned = 4; FileCount = 3; DirectoryCount = 1; TotalSize = 100 }) -MaxResults 50 } | Should -Throw
 
-        # File search: exact set returns $true; truncated returns $false; empty/wrong pattern/mismatch throws.
+        # File search: exact set returns $true; truncated returns $false only when all hit cap; empty/over-cap/wrong pattern/mismatch throws.
         $p1 = Join-Path ([IO.Path]::GetTempPath()) 'alpha.ps1'
         $p2 = Join-Path ([IO.Path]::GetTempPath()) 'beta.ps1'
         $natFs = [PSCustomObject]@{ IsSuccess = $true; Files = @([PSCustomObject]@{ Path = $p1 }, [PSCustomObject]@{ Path = $p2 }) }
@@ -338,16 +344,163 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         (Assert-FileSearchParity -NativeResult $natFs -AcceleratedItems $accFs -BaselineItems $baseFs -Pattern '*.ps1' -MaxResults 2) | Should -BeFalse
         { Assert-FileSearchParity -NativeResult $natFs -AcceleratedItems @() -BaselineItems $baseFs -Pattern '*.ps1' } | Should -Throw
         { Assert-FileSearchParity -NativeResult $natFs -AcceleratedItems $accFs -BaselineItems $baseFs -Pattern '*.rs' } | Should -Throw
+        { Assert-FileSearchParity -NativeResult $natFs -AcceleratedItems $accFs -BaselineItems $baseFs -Pattern '*.ps1' -MaxResults 1 } | Should -Throw
+        { Assert-FileSearchParity -NativeResult $natFs -AcceleratedItems @([PSCustomObject]@{ FullName = $p1 }) -BaselineItems $baseFs -Pattern '*.ps1' -MaxResults 2 } | Should -Throw
         { Assert-FileSearchParity -NativeResult $natFs -AcceleratedItems @([PSCustomObject]@{ FullName = $p1 }) -BaselineItems $baseFs -Pattern '*.ps1' -MaxResults 10 } | Should -Throw
 
-        # Content search: exact count returns $true; truncated returns $false; empty/malformed/mismatch throws.
-        $natCs = [PSCustomObject]@{ IsSuccess = $true; Matches = @([PSCustomObject]@{ Path = $p1; LineNumber = 1 }, [PSCustomObject]@{ Path = $p2; LineNumber = 2 }) }
-        $accCs = @([PSCustomObject]@{ Path = $p1 }, [PSCustomObject]@{ Path = $p2 })
-        (Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $accCs -MaxResults 10) | Should -BeTrue
-        (Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $accCs -MaxResults 2) | Should -BeFalse
-        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems @() } | Should -Throw
-        { Assert-ContentSearchParity -NativeResult ([PSCustomObject]@{ IsSuccess = $true; Matches = @([PSCustomObject]@{ Path = ''; LineNumber = 0 }) }) -AcceleratedItems $accCs } | Should -Throw
-        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems @([PSCustomObject]@{ Path = $p1 }) -MaxResults 10 } | Should -Throw
+        # Content search: all 3 backends checked with Pattern + -CaseSensitive; exact (Path, LineNumber) returns $true; truncated returns $false only when all hit cap.
+        $natCs = [PSCustomObject]@{ IsSuccess = $true; Matches = @(
+            [PSCustomObject]@{ Path = $p1; LineNumber = 1; Line = 'function Alpha {}' }
+            [PSCustomObject]@{ Path = $p2; LineNumber = 2; Line = 'function Beta {}' }
+        ) }
+        $accCs = @(
+            [PSCustomObject]@{ Path = $p2; LineNumber = 2; Line = 'function Beta {}' }
+            [PSCustomObject]@{ Path = $p1; LineNumber = 1; Line = 'function Alpha {}' }
+        )
+        $baseCs = @(
+            [PSCustomObject]@{ Path = $p1; LineNumber = 1; Line = 'function Alpha {}' }
+            [PSCustomObject]@{ Path = $p2; LineNumber = 2; Line = 'function Beta {}' }
+        )
+        (Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $accCs -BaselineItems $baseCs -Pattern 'function' -CaseSensitive -MaxResults 10) | Should -BeTrue
+        (Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $accCs -BaselineItems $baseCs -Pattern 'function' -CaseSensitive -MaxResults 2) | Should -BeFalse
+        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems @() -BaselineItems $baseCs -Pattern 'function' -CaseSensitive } | Should -Throw
+        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $accCs -BaselineItems @() -Pattern 'function' -CaseSensitive } | Should -Throw
+        { Assert-ContentSearchParity -NativeResult ([PSCustomObject]@{ IsSuccess = $true; Matches = @([PSCustomObject]@{ Path = ''; LineNumber = 0 }) }) -AcceleratedItems $accCs -BaselineItems $baseCs -Pattern 'function' -CaseSensitive } | Should -Throw
+        # Same count but mismatched line number throws.
+        $badLineAcc = @([PSCustomObject]@{ Path = $p1; LineNumber = 1; Line = 'function Alpha {}' }, [PSCustomObject]@{ Path = $p2; LineNumber = 9; Line = 'function Beta {}' })
+        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $badLineAcc -BaselineItems $baseCs -Pattern 'function' -CaseSensitive -MaxResults 10 } | Should -Throw
+        # Case mismatch / non-matching line text throws.
+        $badCaseAcc = @([PSCustomObject]@{ Path = $p1; LineNumber = 1; Line = 'FUNCTION Alpha {}' }, [PSCustomObject]@{ Path = $p2; LineNumber = 2; Line = 'function Beta {}' })
+        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $badCaseAcc -BaselineItems $baseCs -Pattern 'function' -CaseSensitive -MaxResults 10 } | Should -Throw
+        # Over-cap and truncated mismatch throw.
+        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems $accCs -BaselineItems $baseCs -Pattern 'function' -CaseSensitive -MaxResults 1 } | Should -Throw
+        { Assert-ContentSearchParity -NativeResult $natCs -AcceleratedItems @($accCs[0]) -BaselineItems $baseCs -Pattern 'function' -CaseSensitive -MaxResults 2 } | Should -Throw
+    }
+
+    It "wires Get-ToolingCaseBenchmarks preflight checks to reject broken backends and mark matching runs verified" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $helperNames = @(
+            'Get-ConfigValue'
+            'Get-ModuleFunctionCommand'
+            'Assert-DirectoryManifestParity'
+            'Assert-FileSearchParity'
+            'Assert-ContentSearchParity'
+            'Add-BenchmarkMeasurement'
+            'Invoke-BackendBenchmark'
+            'Get-ToolingCaseBenchmarks'
+        )
+        foreach ($fnName in $helperNames) {
+            $fnAst = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+            $fnAst | Should -Not -BeNullOrEmpty
+            . ([scriptblock]::Create($fnAst.Extent.Text))
+        }
+
+        $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ('pcai-bench-wire-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+        try {
+            $f1 = Join-Path $tmpDir 'alpha.ps1'
+            $f2 = Join-Path $tmpDir 'beta.ps1'
+            Set-Content -LiteralPath $f1 -Value "function Alpha {}`n" -Encoding UTF8 -NoNewline
+            Set-Content -LiteralPath $f2 -Value "function Beta {}`nFUNCTION SkipMe {}`n" -Encoding UTF8 -NoNewline
+
+            $accelerationModule = New-Module -Name 'PcaiAccelBenchStub' -ScriptBlock {
+                $script:PcaiQueryCache = [PSCustomObject]@{ Entries = @{} }
+                function Measure-CommandPerformance {
+                    param([object]$Command, [int]$Iterations, [int]$Warmup, [string]$Name, [string]$Shell)
+                    if ($Command -is [scriptblock]) { & $Command }
+                    [PSCustomObject]@{
+                        Tool                        = 'Measure-Command'
+                        Iterations                  = $Iterations
+                        Mean                        = 1.0
+                        Median                      = 1.0
+                        Min                         = 1.0
+                        Max                         = 1.0
+                        StdDev                      = 0.0
+                        WorkingSetDeltaMeanBytes    = 0
+                        WorkingSetDeltaMaxBytes     = 0
+                        PrivateMemoryDeltaMeanBytes = 0
+                        PrivateMemoryDeltaMaxBytes  = 0
+                        ManagedMemoryDeltaMeanBytes = 0
+                        ManagedMemoryDeltaMaxBytes  = 0
+                        ManagedAllocatedMeanBytes   = 0
+                        ManagedAllocatedMaxBytes    = 0
+                    }
+                }
+                function Invoke-PcaiNativeDirectoryManifest {
+                    param([string]$Path, [int]$MaxDepth, [int]$MaxResults, [switch]$StatsOnly)
+                    $files = @(Get-ChildItem -LiteralPath $Path -File)
+                    [PSCustomObject]@{
+                        IsSuccess       = $true
+                        EntriesReturned = $files.Count
+                        FileCount       = $files.Count
+                        DirectoryCount  = 0
+                        TotalSize       = [int64](($files | Measure-Object Length -Sum).Sum)
+                    }
+                }
+                function Invoke-PcaiNativeFileSearch {
+                    param([string]$Pattern, [string]$Path, [int]$MaxResults)
+                    if ($global:PcaiBenchStubMode -eq 'empty') {
+                        return [PSCustomObject]@{ IsSuccess = $true; Files = @() }
+                    }
+                    $files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $Pattern | ForEach-Object { [PSCustomObject]@{ Path = $_.FullName } })
+                    [PSCustomObject]@{ IsSuccess = $true; Files = $files }
+                }
+                function Find-FilesFast {
+                    param([string]$Path, [string]$Pattern, [int]$MaxResults)
+                    @(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $Pattern)
+                }
+                function Invoke-PcaiNativeContentSearch {
+                    param([string]$Pattern, [string]$Path, [string]$FilePattern, [int]$MaxResults)
+                    $hits = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $FilePattern | Select-String -Pattern $Pattern -CaseSensitive)
+                    [PSCustomObject]@{ IsSuccess = $true; Matches = @($hits | ForEach-Object { [PSCustomObject]@{ Path = $_.Path; LineNumber = $_.LineNumber; Line = $_.Line } }) }
+                }
+                function Search-ContentFast {
+                    param([string]$Path, [string]$Pattern, [string]$FilePattern, [int]$MaxResults, [switch]$CaseSensitive)
+                    $hits = if ($CaseSensitive) {
+                        @(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $FilePattern | Select-String -Pattern $Pattern -CaseSensitive)
+                    } else {
+                        @(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter $FilePattern | Select-String -Pattern $Pattern)
+                    }
+                    @($hits | ForEach-Object { [PSCustomObject]@{ Path = $_.Path; LineNumber = $_.LineNumber; Line = $_.Line } })
+                }
+                Export-ModuleMember -Function '*'
+            }
+            $script:AccelerationModule = $accelerationModule
+
+            $coverageLookup = @{
+                DirectoryManifest = [PSCustomObject]@{ Status = 'Native' }
+                FileSearch        = [PSCustomObject]@{ Status = 'Native' }
+                ContentSearch     = [PSCustomObject]@{ Status = 'Native' }
+            }
+            $defaults = [PSCustomObject]@{
+                iterations         = 1
+                warmup             = 0
+                maxDepth           = 3
+                maxResults         = 50
+                filePattern        = '*.ps1'
+                contentPattern     = 'function'
+                contentFilePattern = '*.ps1'
+            }
+
+            $global:PcaiBenchStubMode = 'match'
+            foreach ($caseId in @('directory-manifest', 'file-search', 'content-search')) {
+                $res = Get-ToolingCaseBenchmarks -Case ([PSCustomObject]@{ Id = $caseId; Path = $tmpDir }) -Defaults $defaults -RepoRoot $tmpDir -Capabilities ([PSCustomObject]@{}) -TokenSample 'x'
+                $res.EquivalenceVerified | Should -BeTrue
+            }
+
+            # Negative control: empty native file-search must throw in preflight.
+            $global:PcaiBenchStubMode = 'empty'
+            { Get-ToolingCaseBenchmarks -Case ([PSCustomObject]@{ Id = 'file-search'; Path = $tmpDir }) -Defaults $defaults -RepoRoot $tmpDir -Capabilities ([PSCustomObject]@{}) -TokenSample 'x' } | Should -Throw
+        }
+        finally {
+            Remove-Variable -Name PcaiBenchStubMode -Scope Global -ErrorAction SilentlyContinue
+            if (Get-Module 'PcaiAccelBenchStub') { Remove-Module 'PcaiAccelBenchStub' -Force }
+            Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 
     It "honors -MaxResults in Find-FilesFast without returning extra entries" {

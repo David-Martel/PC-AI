@@ -69,6 +69,134 @@ function Assert-TokenEstimateParity {
     if ($parsed -ne $reference) { throw "Token output mismatch: native=$parsed reference=$reference" }
 }
 
+function Assert-DirectoryManifestParity {
+    param(
+        [AllowNull()][object]$NativeResult,
+        [AllowNull()][object]$BaselineResult,
+        [int]$MaxResults = 0
+    )
+    if ($null -eq $NativeResult -or -not $NativeResult.IsSuccess) {
+        throw 'Directory manifest native benchmark returned null or unsuccessful result'
+    }
+    if ($null -eq $BaselineResult) {
+        throw 'Directory manifest baseline benchmark returned null result'
+    }
+    $natEntries = [int]$NativeResult.EntriesReturned
+    $natFiles = [int]$NativeResult.FileCount
+    $natDirs = [int]$NativeResult.DirectoryCount
+    $natSize = [int64]$NativeResult.TotalSize
+    $baseEntries = [int]$BaselineResult.EntriesReturned
+    $baseFiles = [int]$BaselineResult.FileCount
+    $baseDirs = [int]$BaselineResult.DirectoryCount
+    $baseSize = [int64]$BaselineResult.TotalSize
+    if ($natEntries -le 0 -or $natSize -le 0) {
+        throw "Directory manifest native output empty or zero-byte: entries=$natEntries size=$natSize"
+    }
+    if (($natFiles + $natDirs) -ne $natEntries) {
+        throw "Directory manifest native count invariant failed: files($natFiles) + dirs($natDirs) != entries($natEntries)"
+    }
+    if ($baseEntries -le 0 -or $baseSize -le 0) {
+        throw "Directory manifest baseline output empty or zero-byte: entries=$baseEntries size=$baseSize"
+    }
+    $truncated = ($MaxResults -gt 0) -and ($natEntries -ge $MaxResults -or $baseEntries -ge $MaxResults)
+    if ($truncated) {
+        if ($natEntries -ne $MaxResults -or $baseEntries -ne $MaxResults) {
+            throw "Directory manifest truncated count mismatch: native=$natEntries baseline=$baseEntries expected=$MaxResults"
+        }
+        return $false
+    }
+    if ($natEntries -ne $baseEntries -or $natFiles -ne $baseFiles -or $natDirs -ne $baseDirs -or $natSize -ne $baseSize) {
+        throw "Directory manifest parity mismatch: native=($natEntries/$natFiles/$natDirs/$natSize) baseline=($baseEntries/$baseFiles/$baseDirs/$baseSize)"
+    }
+    return $true
+}
+
+function Assert-FileSearchParity {
+    param(
+        [AllowNull()][object]$NativeResult,
+        [AllowEmptyCollection()][object[]]$AcceleratedItems,
+        [AllowEmptyCollection()][object[]]$BaselineItems,
+        [string]$Pattern,
+        [int]$MaxResults = 0
+    )
+    if ($null -eq $NativeResult -or -not $NativeResult.IsSuccess) {
+        throw 'File search native benchmark returned null or unsuccessful result'
+    }
+    $natPaths = @($NativeResult.Files | ForEach-Object { [string]$_.Path } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $accPaths = @($AcceleratedItems | ForEach-Object {
+        if ($null -eq $_) { '' }
+        elseif ($_ -is [string]) { $_ }
+        elseif ($_.PSObject.Properties['FullName'] -and $_.FullName) { [string]$_.FullName }
+        elseif ($_.PSObject.Properties['Path'] -and $_.Path) { [string]$_.Path }
+        else { '' }
+    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $basePaths = @($BaselineItems | ForEach-Object {
+        if ($null -eq $_) { '' }
+        elseif ($_ -is [string]) { $_ }
+        elseif ($_.PSObject.Properties['FullName'] -and $_.FullName) { [string]$_.FullName }
+        else { '' }
+    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($natPaths.Count -eq 0 -or $accPaths.Count -eq 0 -or $basePaths.Count -eq 0) {
+        throw "File search returned empty results: native=$($natPaths.Count) accelerated=$($accPaths.Count) baseline=$($basePaths.Count)"
+    }
+    if ($Pattern) {
+        $wildcard = [System.Management.Automation.WildcardPattern]::new($Pattern, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+        foreach ($pair in @(@('native', $natPaths), @('accelerated', $accPaths), @('baseline', $basePaths))) {
+            $label = $pair[0]
+            foreach ($p in @($pair[1] | Select-Object -First 25)) {
+                $leaf = [System.IO.Path]::GetFileName($p)
+                if (-not $wildcard.IsMatch($leaf)) {
+                    throw "File search $label returned non-matching path '$p' for pattern '$Pattern'"
+                }
+            }
+        }
+    }
+    $truncated = ($MaxResults -gt 0) -and ($natPaths.Count -ge $MaxResults -or $accPaths.Count -ge $MaxResults -or $basePaths.Count -ge $MaxResults)
+    if ($truncated) {
+        return $false
+    }
+    $norm = { param($items) (@($items | ForEach-Object { [System.IO.Path]::GetFullPath($_).ToLowerInvariant() } | Sort-Object -Unique) -join '|') }
+    $natSet = & $norm $natPaths
+    $accSet = & $norm $accPaths
+    $baseSet = & $norm $basePaths
+    if ($natSet -cne $accSet -or $natSet -cne $baseSet) {
+        throw "File search set mismatch: native=$($natPaths.Count) accelerated=$($accPaths.Count) baseline=$($basePaths.Count)"
+    }
+    return $true
+}
+
+function Assert-ContentSearchParity {
+    param(
+        [AllowNull()][object]$NativeResult,
+        [AllowEmptyCollection()][object[]]$AcceleratedItems,
+        [int]$MaxResults = 0
+    )
+    if ($null -eq $NativeResult -or -not $NativeResult.IsSuccess) {
+        throw 'Content search native benchmark returned null or unsuccessful result'
+    }
+    $natMatches = @($NativeResult.Matches | Where-Object { $null -ne $_ })
+    if ($natMatches.Count -eq 0) {
+        throw 'Content search native benchmark returned zero matches'
+    }
+    foreach ($m in @($natMatches | Select-Object -First 25)) {
+        if ([string]::IsNullOrWhiteSpace([string]$m.Path) -or [int]$m.LineNumber -le 0) {
+            throw "Content search native benchmark returned malformed match entry"
+        }
+    }
+    $accCount = @($AcceleratedItems | Where-Object { $null -ne $_ }).Count
+    if ($accCount -eq 0) {
+        throw 'Content search accelerated benchmark returned zero matches'
+    }
+    $truncated = ($MaxResults -gt 0) -and ($natMatches.Count -ge $MaxResults -or $accCount -ge $MaxResults)
+    if ($truncated) {
+        return $false
+    }
+    if ($natMatches.Count -ne $accCount) {
+        throw "Content search count mismatch: native=$($natMatches.Count) accelerated=$accCount"
+    }
+    return $true
+}
+
 function Test-BenchmarkCaseEquivalence {
     param([psobject]$CaseResult)
     $property = $CaseResult.PSObject.Properties['EquivalenceVerified']
@@ -444,6 +572,30 @@ function Get-ToolingCaseBenchmarks {
             }
         }
         'directory-manifest' {
+            $nativeManifestCheck = & $accelerationModule {
+                param($InnerPath, $InnerMaxDepth, $InnerMaxResults)
+                Invoke-PcaiNativeDirectoryManifest -Path $InnerPath -MaxDepth $InnerMaxDepth -MaxResults $InnerMaxResults -StatsOnly
+            } $resolvedPath $maxDepth $maxResults
+            $baselineManifestCheck = & {
+                $items = if ($maxDepth -gt 0) {
+                    Get-ChildItem -LiteralPath $resolvedPath -Force -ErrorAction SilentlyContinue -Recurse -Depth $maxDepth
+                } else {
+                    Get-ChildItem -LiteralPath $resolvedPath -Force -ErrorAction SilentlyContinue -Recurse
+                }
+                if ($maxResults -gt 0) {
+                    $items = $items | Select-Object -First $maxResults
+                }
+                $entries = @($items)
+                $files = @($entries | Where-Object { -not $_.PSIsContainer })
+                $directories = @($entries | Where-Object { $_.PSIsContainer })
+                [PSCustomObject]@{
+                    EntriesReturned = $entries.Count
+                    FileCount       = $files.Count
+                    DirectoryCount  = $directories.Count
+                    TotalSize       = ($files | Measure-Object -Property Length -Sum).Sum
+                }
+            }
+            $manifestEquiv = Assert-DirectoryManifestParity -NativeResult $nativeManifestCheck -BaselineResult $baselineManifestCheck -MaxResults $maxResults
             $nativeBlock = {
                 & $accelerationModule {
                     param($InnerPath, $InnerMaxDepth, $InnerMaxResults)
@@ -472,14 +624,28 @@ function Get-ToolingCaseBenchmarks {
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'powershell' -Command $baselineBlock -Iterations $iterations -Warmup $warmup)
             return [PSCustomObject]@{
-                Case        = $Case
-                Path        = $resolvedPath
-                CoverageKey = 'DirectoryManifest'
-                Coverage    = $coverageLookup['DirectoryManifest']
-                Results     = @($benchmarks)
+                Case                = $Case
+                Path                = $resolvedPath
+                CoverageKey         = 'DirectoryManifest'
+                EquivalenceVerified = $manifestEquiv
+                Coverage            = $coverageLookup['DirectoryManifest']
+                Results             = @($benchmarks)
             }
         }
         'file-search' {
+            $nativeSearchCheck = & $accelerationModule {
+                param($InnerPattern, $InnerPath, $InnerMaxResults)
+                Invoke-PcaiNativeFileSearch -Pattern $InnerPattern -Path $InnerPath -MaxResults $InnerMaxResults
+            } $filePattern $resolvedPath $maxResults
+            $accelSearchCheck = @(& $accelerationModule {
+                param($InnerPath, $InnerPattern, $InnerMaxResults)
+                if ($script:PcaiQueryCache -and $script:PcaiQueryCache.Entries) {
+                    $script:PcaiQueryCache.Entries.Clear()
+                }
+                Find-FilesFast -Path $InnerPath -Pattern $InnerPattern -MaxResults $InnerMaxResults
+            } $resolvedPath $filePattern $maxResults)
+            $baseSearchCheck = @(Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $filePattern -ErrorAction SilentlyContinue | Select-Object -First $(if ($maxResults -gt 0) { $maxResults } else { [int]::MaxValue }))
+            $fileEquiv = Assert-FileSearchParity -NativeResult $nativeSearchCheck -AcceleratedItems $accelSearchCheck -BaselineItems $baseSearchCheck -Pattern $filePattern -MaxResults $maxResults
             $nativeBlock = {
                 & $accelerationModule {
                     param($InnerPattern, $InnerPath, $InnerMaxResults)
@@ -493,11 +659,7 @@ function Get-ToolingCaseBenchmarks {
                     if ($script:PcaiQueryCache -and $script:PcaiQueryCache.Entries) {
                         $script:PcaiQueryCache.Entries.Clear()
                     }
-                    $items = Find-FilesFast -Path $InnerPath -Pattern $InnerPattern
-                    if ($InnerMaxResults -gt 0) {
-                        $items = $items | Select-Object -First $InnerMaxResults
-                    }
-                    $items | Out-Null
+                    Find-FilesFast -Path $InnerPath -Pattern $InnerPattern -MaxResults $InnerMaxResults | Out-Null
                 } $resolvedPath $filePattern $maxResults
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'accelerated' -Command $acceleratedBlock -Iterations $iterations -Warmup $warmup)
@@ -510,14 +672,27 @@ function Get-ToolingCaseBenchmarks {
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'powershell' -Command $baselineBlock -Iterations $iterations -Warmup $warmup)
             return [PSCustomObject]@{
-                Case        = $Case
-                Path        = $resolvedPath
-                CoverageKey = 'FileSearch'
-                Coverage    = $coverageLookup['FileSearch']
-                Results     = @($benchmarks)
+                Case                = $Case
+                Path                = $resolvedPath
+                CoverageKey         = 'FileSearch'
+                EquivalenceVerified = $fileEquiv
+                Coverage            = $coverageLookup['FileSearch']
+                Results             = @($benchmarks)
             }
         }
         'content-search' {
+            $nativeContentCheck = & $accelerationModule {
+                param($InnerPattern, $InnerPath, $InnerFilePattern, $InnerMaxResults)
+                Invoke-PcaiNativeContentSearch -Pattern $InnerPattern -Path $InnerPath -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults
+            } $contentPattern $resolvedPath $contentFilePattern $maxResults
+            $accelContentCheck = @(& $accelerationModule {
+                param($InnerPath, $InnerPattern, $InnerFilePattern, $InnerMaxResults)
+                if ($script:PcaiQueryCache -and $script:PcaiQueryCache.Entries) {
+                    $script:PcaiQueryCache.Entries.Clear()
+                }
+                Search-ContentFast -Path $InnerPath -Pattern $InnerPattern -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults
+            } $resolvedPath $contentPattern $contentFilePattern $maxResults)
+            $contentEquiv = Assert-ContentSearchParity -NativeResult $nativeContentCheck -AcceleratedItems $accelContentCheck -MaxResults $maxResults
             $nativeBlock = {
                 & $accelerationModule {
                     param($InnerPattern, $InnerPath, $InnerFilePattern, $InnerMaxResults)
@@ -545,11 +720,12 @@ function Get-ToolingCaseBenchmarks {
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'powershell' -Command $baselineBlock -Iterations $iterations -Warmup $warmup)
             return [PSCustomObject]@{
-                Case        = $Case
-                Path        = $resolvedPath
-                CoverageKey = 'ContentSearch'
-                Coverage    = $coverageLookup['ContentSearch']
-                Results     = @($benchmarks)
+                Case                = $Case
+                Path                = $resolvedPath
+                CoverageKey         = 'ContentSearch'
+                EquivalenceVerified = $contentEquiv
+                Coverage            = $coverageLookup['ContentSearch']
+                Results             = @($benchmarks)
             }
         }
         'full-context' {

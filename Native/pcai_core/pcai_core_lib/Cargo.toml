@@ -10,6 +10,10 @@ rust-version.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "pcai-verify-candle"
+path = "src/bin/pcai_verify_candle.rs"
+
 [dependencies]
 rayon.workspace = true
 serde.workspace = true

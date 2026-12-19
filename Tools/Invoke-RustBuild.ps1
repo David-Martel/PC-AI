@@ -90,8 +90,12 @@ if (-not $finalArgs -or $finalArgs.Count -eq 0) {
     throw 'No cargo arguments provided. Use -CargoArgs @(''check'') or pass cargo arguments after the script parameters.'
 }
 
+$nativeBuildFlagsHelper = Join-Path $PSScriptRoot 'PcaiNativeBuildFlags.ps1'
+if (Test-Path -LiteralPath $nativeBuildFlagsHelper -PathType Leaf) {
+    . $nativeBuildFlagsHelper
+}
+
 if ($DisableCache) {
-    . (Join-Path $PSScriptRoot 'PcaiNativeBuildFlags.ps1')
     Disable-PcaiBuildCompilerCaches
 }
 
@@ -200,8 +204,14 @@ if ($PreflightBlocking) {
     $env:CARGO_PREFLIGHT_BLOCKING = '1'
 }
 
+if (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue) {
+    $jobPolicy = Resolve-PcaiMachineBuildJobs -RepoRoot (Split-Path -Parent $PSScriptRoot) -Apply
+    if ($jobPolicy.Applied) {
+        Write-Verbose "Applied machine profile CARGO_BUILD_JOBS=$($jobPolicy.EffectiveBuildJobs)"
+    }
+}
+
 if ($NativeOptimize) {
-    . (Join-Path $PSScriptRoot 'PcaiNativeBuildFlags.ps1')
     $nativeOptimization = Enable-PcaiNativeBuildOptimization
     Write-Verbose "Explicit CPU target: $($nativeOptimization.CpuTarget); destination qualification required"
 }

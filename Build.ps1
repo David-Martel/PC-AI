@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     Unified build orchestrator for PC_AI native components.
@@ -451,6 +451,10 @@ function Set-BuildAccelerationEnvironment {
             $sccacheRunning = (Get-Command sccache -ErrorAction SilentlyContinue) -ne $null
         }
         if ($sccacheRunning) {
+            if ($env:PCAI_ALLOW_INCREMENTAL_WITH_SCCACHE -ne '1') {
+                $env:CARGO_INCREMENTAL = '0'
+                Write-BuildStep 'Build acceleration: CARGO_INCREMENTAL=0 (required for sccache caching)' 'success'
+            }
             Write-BuildStep "sccache: active (RUSTC_WRAPPER=$($env:RUSTC_WRAPPER))" 'success'
         } else {
             Write-BuildStep "RUSTC_WRAPPER set but sccache not found on PATH: $($env:RUSTC_WRAPPER)" 'warning'
@@ -459,6 +463,10 @@ function Set-BuildAccelerationEnvironment {
         # Try to locate sccache even if not configured
         if (Get-Command sccache -ErrorAction SilentlyContinue) {
             $env:RUSTC_WRAPPER = 'sccache'
+            if ($env:PCAI_ALLOW_INCREMENTAL_WITH_SCCACHE -ne '1') {
+                $env:CARGO_INCREMENTAL = '0'
+                Write-BuildStep 'Build acceleration: CARGO_INCREMENTAL=0 (required for sccache caching)' 'success'
+            }
             Write-BuildStep 'Build acceleration: sccache found on PATH, RUSTC_WRAPPER=sccache' 'success'
         } else {
             Write-BuildStep 'sccache not configured; Rust incremental builds rely on cargo cache only' 'warning'
@@ -817,6 +825,34 @@ function Initialize-CargoToolsDefaults {
         if (Get-Command Start-SccacheServer -Module CargoTools -ErrorAction SilentlyContinue) {
             Start-SccacheServer | Out-Null
             Write-BuildStep 'sccache server initialized via CargoTools' 'success'
+        }
+
+        if (Get-Command Get-SccacheRemoteStatus -Module CargoTools -ErrorAction SilentlyContinue) {
+            try {
+                $remoteStatus = Get-SccacheRemoteStatus
+                $levelsText = "$($remoteStatus.RunningServerLevels)/$($remoteStatus.ExpectedLevels)"
+                $statusMsg = "sccache remote: levels=$levelsText, reachable=$($remoteStatus.StoreReachable), port=$($remoteStatus.ServerPort)"
+                if ($remoteStatus.Configured -and (-not $remoteStatus.StoreReachable -or ($null -eq $remoteStatus.RunningServerLevels) -or ($remoteStatus.RunningServerLevels -lt $remoteStatus.ExpectedLevels))) {
+                    Write-BuildStep $statusMsg 'warning'
+                } else {
+                    Write-BuildStep $statusMsg 'success'
+                }
+            } catch {
+                Write-BuildStep "sccache remote status probe failed: $($_.Exception.Message)" 'warning'
+            }
+        }
+
+        $nativeFlagsPath = Join-Path $script:ProjectRoot 'Tools/PcaiNativeBuildFlags.ps1'
+        if (-not (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $nativeFlagsPath -PathType Leaf)) {
+            . $nativeFlagsPath
+        }
+        if (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue) {
+            $jobPolicy = Resolve-PcaiMachineBuildJobs -RepoRoot $script:ProjectRoot -Apply
+            if ($jobPolicy.Applied) {
+                Write-BuildStep "Machine build policy: CARGO_BUILD_JOBS=$($jobPolicy.EffectiveBuildJobs) (from $($jobPolicy.HostName) profile)" 'success'
+            } elseif ($jobPolicy.PreservedExisting) {
+                Write-BuildStep "Preserved caller CARGO_BUILD_JOBS=$($jobPolicy.EffectiveBuildJobs)" 'skip'
+            }
         }
     } catch {
         if ($CargoTools -eq 'enabled') {

@@ -706,7 +706,13 @@ function Get-ToolingCaseBenchmarks {
                         $previous = [System.Environment]::GetEnvironmentVariable('PCAI_PREFER_RUST_CLI', 'Process')
                         try {
                             [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', '0', 'Process')
-                            Get-ProcessesFast -Top 15 -SortBy cpu | Out-Null
+                            $rows = @(Get-ProcessesFast -Top 15 -SortBy cpu)
+                            $invalid = @($rows | Where-Object {
+                                $null -eq $_ -or -not $_.PSObject.Properties['Tool'] -or $_.Tool -ne 'pcai_native'
+                            })
+                            if ($rows.Count -eq 0 -or $invalid.Count -gt 0) {
+                                throw 'process-snapshot native backend fell back or returned non-native rows.'
+                            }
                         }
                         finally {
                             [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', $previous, 'Process')
@@ -724,7 +730,13 @@ function Get-ToolingCaseBenchmarks {
                         $previous = [System.Environment]::GetEnvironmentVariable('PCAI_PREFER_RUST_CLI', 'Process')
                         try {
                             [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', '1', 'Process')
-                            Get-ProcessesFast -Top 15 -SortBy cpu | Out-Null
+                            $rows = @(Get-ProcessesFast -Top 15 -SortBy cpu)
+                            $invalid = @($rows | Where-Object {
+                                $null -eq $_ -or -not $_.PSObject.Properties['Tool'] -or $_.Tool -ne 'pcai_rust'
+                            })
+                            if ($rows.Count -eq 0 -or $invalid.Count -gt 0) {
+                                throw 'process-snapshot accelerated backend fell back or returned non-rust rows.'
+                            }
                         }
                         finally {
                             [System.Environment]::SetEnvironmentVariable('PCAI_PREFER_RUST_CLI', $previous, 'Process')

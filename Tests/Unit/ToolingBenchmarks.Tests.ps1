@@ -10,15 +10,26 @@ BeforeDiscovery {
     $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:NativeCoreDll = Join-Path $script:RepoRoot 'bin\pcai_core_lib.dll'
     $script:HasNativeCore = Test-Path $script:NativeCoreDll
-    $script:PcaiPerfCandidates = @(
+    # Used only for -Skip: discovery gating on perf-worker-hash-list. Runtime expectations
+    # inside It blocks use $script:HasPcaiPerfInAccel computed in BeforeAll.
+    $script:PcaiPerfDiscoveryCandidates = @(
         (Join-Path $script:RepoRoot 'Modules\PC-AI.Acceleration\bin\pcai-perf.exe'),
         (Join-Path $script:RepoRoot 'Native\pcai_core\target\release\pcai-perf.exe'),
         $(if ($env:PCAI_ROOT) { Join-Path $env:PCAI_ROOT 'bin\pcai-perf.exe' }),
-        $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'PC_AI\bin\pcai-perf.exe' })
+        $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'PC_AI\bin\pcai-perf.exe' }),
+        $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.cargo\bin\pcai-perf.exe' }),
+        $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'bin\pcai-perf.exe' }),
+        $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.local\bin\pcai-perf.exe' })
     ) | Where-Object { $_ }
-    $script:HasPcaiPerf = [bool](
+    $tmpPerfRoot = Join-Path $script:RepoRoot '.pcai\tmp'
+    $hasTmpPerf = (Test-Path -LiteralPath $tmpPerfRoot) -and [bool](
+        Get-ChildItem -LiteralPath $tmpPerfRoot -Filter 'pcai-perf.exe' -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+    )
+    $script:HasPcaiPerfForDiscovery = [bool](
         (Get-Command pcai-perf -ErrorAction SilentlyContinue) -or
-        ($script:PcaiPerfCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
+        $hasTmpPerf -or
+        ($script:PcaiPerfDiscoveryCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1)
     )
 }
 
@@ -26,6 +37,13 @@ BeforeAll {
     $script:ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:BenchmarkScript = Join-Path $script:ProjectRoot 'Tests\Benchmarks\Invoke-PcaiToolingBenchmarks.ps1'
     $script:BenchmarkConfig = Join-Path $script:ProjectRoot 'Config\pcai-tooling-benchmarks.json'
+    # Compute runtime pcai-perf availability in Run scope using the exact Get-PcaiPerfToolPath
+    # probe that process-snapshot calls, keeping Pester 5 Discovery/Run scope isolated.
+    $accelMod = Import-Module (Join-Path $script:ProjectRoot 'Modules\PC-AI.Acceleration\PC-AI.Acceleration.psd1') -Force -PassThru
+    $script:HasPcaiPerfInAccel = [bool](& $accelMod {
+        $p = Get-PcaiPerfToolPath
+        $p -and (Test-Path -LiteralPath $p -PathType Leaf)
+    })
 }
 
 Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration', 'Portable' {
@@ -159,6 +177,47 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
             { & $sb 'fake-perf' @('a.txt') } | Should -Throw -ExpectedMessage '*pcai-perf worker returned no result*'
             $script:WorkerMockReturn = [PSCustomObject]@{ hashes = @() }
             { & $sb 'fake-perf' @('a.txt') } | Should -Not -Throw
+        }
+    }
+
+    It "rejects fallback rows in process-snapshot native and accelerated closures" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $cases = @(
+            @{ Marker = 'process-snapshot native backend fell back'; ExpectedTool = 'pcai_native'; WrongTool = 'pcai_rust' },
+            @{ Marker = 'process-snapshot accelerated backend fell back'; ExpectedTool = 'pcai_rust'; WrongTool = 'pcai_native' }
+        )
+
+        $script:MockProcessRows = @()
+        function Get-ProcessesFast { param($Top, $SortBy) return $script:MockProcessRows }
+
+        foreach ($case in $cases) {
+            $blocks = @($ast.FindAll({
+                param($n)
+                $n -is [Management.Automation.Language.ScriptBlockAst] -and
+                    $n.Extent.Text -match [regex]::Escape($case.Marker) -and
+                    $n.Extent.Text -notmatch 'accelerationModule'
+            }, $true) | Sort-Object { $_.Extent.Text.Length })
+            $blocks.Count | Should -BeGreaterThan 0 -Because "expected backend guard for $($case.ExpectedTool)"
+            $raw = $blocks[0].Extent.Text
+            $sb = [scriptblock]::Create($raw.Substring(1, $raw.Length - 2))
+
+            # Positive control: rows tagged with the expected backend pass.
+            $script:MockProcessRows = @([PSCustomObject]@{ PID = 1; Tool = $case.ExpectedTool })
+            { & $sb } | Should -Not -Throw
+
+            # Negative controls: empty, missing Tool property, and wrong backend Tool must throw.
+            $script:MockProcessRows = @()
+            { & $sb } | Should -Throw -ExpectedMessage "*$($case.Marker)*"
+
+            $script:MockProcessRows = @([PSCustomObject]@{ PID = 1 })
+            { & $sb } | Should -Throw -ExpectedMessage "*$($case.Marker)*"
+
+            $script:MockProcessRows = @([PSCustomObject]@{ PID = 1; Tool = $case.WrongTool })
+            { & $sb } | Should -Throw -ExpectedMessage "*$($case.Marker)*"
         }
     }
 
@@ -321,7 +380,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
         $rows = @($report.Results | Where-Object CaseId -eq 'process-snapshot')
 
         $expected = @('native', 'powershell')
-        if ($script:HasPcaiPerf) { $expected = @('accelerated', 'native', 'powershell') }
+        if ($script:HasPcaiPerfInAccel) { $expected = @('accelerated', 'native', 'powershell') }
         @($rows | Select-Object -ExpandProperty Backend | Sort-Object) | Should -Be $expected
         foreach ($row in $rows) {
             $row.MeanMs | Should -BeGreaterThan 0
@@ -329,7 +388,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
         }
     }
 
-    It "emits perf-worker-hash-list rows when pcai-perf is available" -Skip:(-not $script:HasPcaiPerf) {
+    It "emits perf-worker-hash-list rows when pcai-perf is available" -Skip:(-not $script:HasPcaiPerfForDiscovery) {
         $result = & $script:BenchmarkScript -CaseId 'perf-worker-hash-list' -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $rows = @($report.Results | Where-Object CaseId -eq 'perf-worker-hash-list')

@@ -269,6 +269,7 @@ function Get-FleetDetectorTable {
         postgres = { param($p) Get-FleetPostgresObservations -Policy $p }
         process  = { param($p) Get-FleetOrphanProcessObservations -Policy $p }
         cert     = { param($p) Get-FleetCertObservations -Policy $p }
+        host     = { param($p) Get-FleetRestartObservations -Policy $p }
     }
     if ($Policy.fleet_checks) {
         $detectors['runner'] = { param($p) Get-FleetRunnerObservations -Policy $p }

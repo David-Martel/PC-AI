@@ -1251,6 +1251,47 @@ Describe 'PC-AI.Reliability' {
             $o.Message | Should -Match 'PIDs 10,11$'
         }
 
+        It 'reports an unclean restart, its cause and its severity, and is quiet on a host without one' {
+            # Why: dtm-super-nuc restarted 34 times in 14 days without a clean shutdown (2026-12-05 to 12-19) and nothing said so.
+            Mock -ModuleName PC-AI.Reliability Get-FleetUncleanRestartData { @() }
+            $o = @(Get-FleetRestartObservations -Policy $script:Policy)
+            $o.Count | Should -Be 1; $o[0].Status | Should -Be 'ok'
+            Should -Invoke -ModuleName PC-AI.Reliability Get-FleetUncleanRestartData -Times 1 -Exactly -ParameterFilter { $Since -eq [datetime]::Parse('2026-11-20T12:00:00Z').ToUniversalTime() }
+
+            $at = [datetime]::Parse('2026-11-21T09:00:00Z').ToUniversalTime()
+            Mock -ModuleName PC-AI.Reliability Get-FleetUncleanRestartData { [pscustomobject]@{ At = $at; StopCode = 0 } }.GetNewClosure()
+            $o = (@(Get-FleetRestartObservations -Policy $script:Policy))[0]
+            $o.Status | Should -Be 'failed'; $o.Severity | Should -Be 'medium'
+            $o.Message | Should -Match '^1 unclean restart\(s\) in the last 24 h, last at 2026-11-21T09:00:00.*no stop code: power loss'
+
+            Mock -ModuleName PC-AI.Reliability Get-FleetUncleanRestartData {
+                0, 0x9F, 0x9F | ForEach-Object -Begin { $i = 0 } -Process { [pscustomobject]@{ At = $at.AddHours(-($i++)); StopCode = $_ } }
+            }.GetNewClosure()
+            $o = (@(Get-FleetRestartObservations -Policy $script:Policy))[0]
+            $o.Severity | Should -Be 'high'; $o.Message | Should -Match 'last at 2026-11-21T09:00:00.*stop codes 0x9F, 0x0'
+            $o.Details.count | Should -Be 3
+        }
+
+        It 'opens an incident for an unclean restart in a real sweep, and never reads a failed query as a quiet host' {
+            # Detects a source the ledger refuses: the sweep, the incident and the ledger event run unmocked here.
+            Mock -ModuleName PC-AI.Reliability Get-FleetUncleanRestartData { [pscustomobject]@{ At = [datetime]::Parse('2026-11-21T11:00:00Z').ToUniversalTime(); StopCode = 0 } }
+            $s = Invoke-FleetHealthSweep -PolicyPath (Join-Path $TestDrive 'none.json') -Detector host
+            $s.detector_errors.Count | Should -Be 0; $s.bad | Should -Be 1; $s.opened | Should -Be 1
+            @(Read-TestLedger | Where-Object { $_.source -eq 'host' -and $_.kind -eq 'incident-open' }).Count | Should -Be 1
+            Mock -ModuleName PC-AI.Reliability Get-FleetUncleanRestartData { throw 'unclean-restart query failed: access denied' }
+            $s = Invoke-FleetHealthSweep -PolicyPath (Join-Path $TestDrive 'none.json') -Detector host
+            $s.detector_errors.Count | Should -Be 1; $s.resolved | Should -Be 0
+        }
+
+        It 'reads no events as zero restarts and any other event log error as a failure' -Tag 'WindowsOnly' {
+            if (-not (($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows)) { Set-ItResult -Skipped -Because 'needs the Windows event log'; return }
+            InModuleScope PC-AI.Reliability {
+                @(Get-FleetUncleanRestartData -Since (Get-Date).AddMinutes(5)).Count | Should -Be 0
+                Mock Get-WinEvent { Write-Error -Message 'access denied' -ErrorId 'Denied' -ErrorAction SilentlyContinue -ErrorVariable +queryErrors; $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new([exception]'access denied', 'Denied', 'PermissionDenied', $null)) }
+                { Get-FleetUncleanRestartData -Since (Get-Date).AddHours(-1) } | Should -Throw '*unclean-restart query failed*'
+            }
+        }
+
         It 'grades certificate expiry and fails on a broken chain' {
             $script:Policy.cert_endpoints = @('a.example:443')
             Mock -ModuleName PC-AI.Reliability Get-FleetRemoteCertificate { [pscustomobject]@{ NotAfter = [datetime]::Parse('2026-11-26T00:00:00Z').ToUniversalTime(); PolicyErrors = 'None' } }

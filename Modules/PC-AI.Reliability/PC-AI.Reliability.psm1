@@ -29,6 +29,7 @@ Export-ModuleMember -Function @(
     'New-FleetObservation', 'Submit-FleetObservation', 'Get-FleetIncidentState', 'Resolve-FleetUnobservedIncidents',
     'Get-FleetTaskObservations', 'Get-FleetDiskObservations', 'Get-FleetDiskTrend', 'Get-FleetRunnerObservations',
     'Get-FleetWorkflowObservations', 'Get-FleetPostgresObservations', 'Get-FleetOrphanProcessObservations', 'Get-FleetCertObservations',
+    'Get-FleetRestartObservations',
     'Invoke-FleetPlaybook', 'Test-FleetCacheDirAllowed', 'Invoke-FleetCachePrune',
     'Invoke-FleetTask', 'Invoke-FleetHealthSweep', 'Send-FleetDigest', 'Read-FleetLedger'
 )

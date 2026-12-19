@@ -222,8 +222,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcai_tb::edge_observer::Observation;
-    use serde_json::{json, Value};
+    use serde_json::json;
     use std::{cell::RefCell, io, rc::Rc};
 
     #[derive(Default)]

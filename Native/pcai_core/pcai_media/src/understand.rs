@@ -638,8 +638,7 @@ fn temperature_sample(logits: &Tensor, temperature: f64) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::Device;
-    use image::{DynamicImage, RgbImage};
+    use image::RgbImage;
 
     #[test]
     fn test_repetition_penalty_preserves_values_and_device() {

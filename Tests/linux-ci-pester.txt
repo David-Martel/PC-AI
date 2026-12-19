@@ -99,3 +99,6 @@ Utf8NoBomWriters.Tests.ps1
 
 # Deploy/ FunctionGemma members must inherit shared crates from [workspace.dependencies]; reads Cargo.toml text only.
 FunctionGemmaWorkspaceDependencies.Tests.ps1
+
+# Read-only/opt-in Git hygiene audit and attr/text EOL blob contract; uses isolated temp Git repos only.
+GitRepoHygiene.Tests.ps1

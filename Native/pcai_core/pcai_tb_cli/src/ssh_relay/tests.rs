@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::identity::compute_commutative_pairwise_ipv4;
-use crate::identity::PeerRegistryEntry;
 use crate::known_hosts::{parse_known_hosts, pinned_keys_for};
 use crate::ssh_connect::CandidateSource;
 use crate::ssh_wire::tests::ed25519_blob;

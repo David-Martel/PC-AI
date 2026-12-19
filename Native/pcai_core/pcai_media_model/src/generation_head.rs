@@ -207,7 +207,7 @@ impl Module for MlpAligner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device, Tensor};
+    use candle_core::{DType, Device};
     use candle_nn::VarMap;
 
     fn cpu_vb(vm: &VarMap) -> VarBuilder<'_> {

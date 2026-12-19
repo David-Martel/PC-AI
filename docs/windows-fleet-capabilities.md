@@ -70,10 +70,14 @@ zones are not CPU core sensors. Missing temperatures and power measurements stay
 unknown; the tool never translates missing readings into healthy zero values.
 
 Profiles and schemas live in `Config/machine-profiles/`. Expectations remain
-separate from live discovery and never cause a GPU to become available. The NUC
-profile records the observed Intel NUC13L3Kv7/i7-1370P and Iris Xe, plus the user's
-disconnected RTX 5060 Ti statement. The dtm-work profile records only the user's
-NVIDIA A2000 statement; chassis, CPU, connection and power remain unknown.
+separate from live discovery and never cause a GPU to become available. Five
+Windows host profiles are shipped:
+
+- `dtm-p1gen9`: Lenovo `21UE0010US` (Core Ultra 9 386H), interactive RAM-constrained cap of **2** local native build jobs.
+- `dtm-super-nuc`: Intel `NUC13L3Kv7` (i7-1370P, Iris Xe; user-reported disconnected RTX 5060 Ti), temporary **2**-job cap while its 100 W USB-PD adapter path vs 120 W OEM reference is investigated.
+- `dtm-work`: `i9-9980XE` (18C/36T, 127.7 GiB RAM, observed `NVIDIA Quadro RTX 4000`), capped at **12** native build jobs to retain headroom for AgentHub and WSL CI runners; power path remains unmeasured (`null`).
+- `dtm-p1gen7`: Lenovo `21KV0014US` (Core Ultra 7 155H, 63.5 GiB RAM, observed `NVIDIA RTX 2000 Ada Generation Laptop GPU` and `Intel Arc Pro Graphics`), capped at **2** native build jobs due to low free physical RAM (`0.5–3.0 GiB`) during interactive workloads.
+- `dtm-carbon-two`: Lenovo `21HMCTO1WW` (i7-1365U, 31.7 GiB RAM, `Intel Iris Xe Graphics`), capped at **4** native build jobs as a thin mobile consumer of prebuilt fleet binaries.
 
 The NUC user statement describes an Anker fixed 20 V, 5 A adapter budget up to
 100 W, with no other loads, compared with a 120 W/6 A OEM reference. This is
@@ -81,12 +85,14 @@ manual configuration, not sensed input power, voltage or a validated USB-PD
 negotiation. The tool reports input watts and voltage as null. Do not use CPU
 package RAPL power to estimate whole-PC input power or adapter headroom.
 
-Build policy recommends at most two jobs on the NUC while its power path is under investigation, and provisionally two on
-dtm-work. It further limits jobs to one per four logical CPUs and one per 4 GiB
-of currently available memory, with a minimum of one. Unknown CPU/memory data
-returns one. These are conservative interactive policies, not benchmark results
-or guarantees of stability. They are recommendations only and are never applied
-by the inventory script.
+Build policy recommends at most two jobs on the NUC while its power path is
+under investigation, and honors each host's profile cap on `dtm-p1gen9` (2),
+`dtm-p1gen7` (2), `dtm-carbon-two` (4), and `dtm-work` (12). It further limits
+jobs to one per four logical CPUs and one per 4 GiB of currently available
+memory, with a minimum of one. Unknown CPU/memory data returns one. These are
+conservative interactive policies, not benchmark results or guarantees of
+stability. They are recommendations only and are never applied by the inventory
+script.
 
 Validation uses `Tests/Boot/MachineCapabilities.Tests.ps1`: realistic present,
 disconnected and unknown GPU fixtures; driver disagreement; unavailable

@@ -4,7 +4,7 @@ function Get-PcaiPerfToolPath {
     [CmdletBinding()]
     param()
 
-    $moduleRoot = Split-Path -Parent $PSScriptRoot
+    $moduleRoot = if ($script:ModuleRoot) { $script:ModuleRoot } else { Split-Path -Parent $PSScriptRoot }
     $candidates = @(
         (Join-Path $moduleRoot 'bin\pcai-perf.exe')
         $(if ($env:PCAI_ROOT) { Join-Path $env:PCAI_ROOT 'bin\pcai-perf.exe' })

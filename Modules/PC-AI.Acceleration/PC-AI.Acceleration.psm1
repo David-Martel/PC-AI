@@ -8,6 +8,9 @@
     using Rust CLI tools (ripgrep, fd, procs) and .NET parallel processing.
 #>
 
+# Module root cached for single-parse combined loading of Private/Public scripts
+$script:ModuleRoot = $PSScriptRoot
+
 # Module-level tool cache
 $script:RustToolCache = @{}
 $script:ToolPaths = @{
@@ -193,19 +196,28 @@ function New-PcaiPathItem {
     return [System.IO.FileInfo]::new($Path)
 }
 
-# Dot-source function files. Keep this import path lean because module parse and
-# script discovery still dominate cold-start time.
+# Dot-source function files through a single combined parse so cold import pays
+# one parse/AMSI pass instead of one per script file.
 $PublicPath = Join-Path $PSScriptRoot 'Public'
 $PrivatePath = Join-Path $PSScriptRoot 'Private'
-
-foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
-    if (-not (Test-Path -LiteralPath $scriptDirectory -PathType Container)) {
-        continue
+$scriptFiles = @(
+    foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
+        if (-not (Test-Path -LiteralPath $scriptDirectory -PathType Container)) {
+            continue
+        }
+        Get-ChildItem -LiteralPath $scriptDirectory -Filter '*.ps1' -File -ErrorAction SilentlyContinue |
+            Sort-Object -Property Name
     }
-
-    foreach ($scriptFile in (Get-ChildItem -LiteralPath $scriptDirectory -Filter '*.ps1' -File -ErrorAction SilentlyContinue | Sort-Object -Property Name)) {
-        . $scriptFile.FullName
+)
+if ($scriptFiles.Count -gt 0) {
+    $combinedSource = [System.Text.StringBuilder]::new(163840)
+    foreach ($scriptFile in $scriptFiles) {
+        $content = [System.IO.File]::ReadAllText($scriptFile.FullName)
+        # Per-file #Requires directives cannot appear mid-script; the module header enforces PowerShell 7.0.
+        $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        [void]$combinedSource.AppendLine($content)
     }
+    . ([scriptblock]::Create($combinedSource.ToString()))
 }
 
 # Tool and native discovery stay lazy. The public entrypoints cache the first

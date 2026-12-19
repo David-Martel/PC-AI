@@ -197,7 +197,7 @@ function Find-ThunderboltPeer {
     }
 
     $dnsWatch = [System.Diagnostics.Stopwatch]::StartNew()
-    $resolvedIpByTarget = @{}
+    $resolvedAddressesByTarget = @{}
     $nameResolution = @(foreach ($target in @($candidateTargets)) {
         $task = $dnsTasks[$target]
         $resolved = @()
@@ -207,9 +207,8 @@ function Find-ThunderboltPeer {
                 $resolved = @($task.Result | ForEach-Object { $_.IPAddressToString })
             }
         } catch { }
-        $firstIpv4 = $resolved | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
-        if ($firstIpv4) {
-            $resolvedIpByTarget[$target] = [string]$firstIpv4
+        if ($resolved.Count -gt 0) {
+            $resolvedAddressesByTarget[$target] = @($resolved)
         }
         [PSCustomObject]@{
             Target          = $target
@@ -227,7 +226,7 @@ function Find-ThunderboltPeer {
     )
     $primarySourceIp = if ($usb4LocalIpv4.Count -gt 0) { [string]$usb4LocalIpv4[0] } else { $null }
     $sourceMapCapture = $sourceIpByTarget
-    $resolvedIpMapCapture = $resolvedIpByTarget
+    $resolvedAddressesMapCapture = $resolvedAddressesByTarget
     $portCapture = $WinRmPort
     $sshPortCapture = $SshPort
     $timeoutCapture = $TcpTimeoutMs
@@ -238,16 +237,17 @@ function Find-ThunderboltPeer {
         $sshPortLocal = $using:sshPortCapture
         $timeoutLocal = $using:timeoutCapture
         $sourceMapLocal = $using:sourceMapCapture
-        $resolvedIpMapLocal = $using:resolvedIpMapCapture
-        $isIpv4Literal = $target -match '^\d+\.\d+\.\d+\.\d+$'
-        $connectHost = if ($isIpv4Literal) {
-            $target
-        } elseif ($resolvedIpMapLocal -and $resolvedIpMapLocal.ContainsKey($target)) {
-            [string]$resolvedIpMapLocal[$target]
+        $resolvedAddressesMapLocal = $using:resolvedAddressesMapCapture
+        $parsedLiteral = $null
+        $isIpLiteral = [System.Net.IPAddress]::TryParse($target, [ref]$parsedLiteral)
+        $connectAddresses = if ($isIpLiteral) {
+            @($target)
+        } elseif ($resolvedAddressesMapLocal -and $resolvedAddressesMapLocal.ContainsKey($target)) {
+            @($resolvedAddressesMapLocal[$target])
         } else {
-            $null
+            @()
         }
-        if (-not $connectHost) {
+        if (-not $isIpLiteral -and $connectAddresses.Count -eq 0) {
             return [PSCustomObject]@{
                 Target                  = $target
                 PeerHostname            = $null
@@ -263,19 +263,19 @@ function Find-ThunderboltPeer {
         }
         $sourceIpLocal = if ($sourceMapLocal -and $sourceMapLocal.ContainsKey($target)) {
             [string]$sourceMapLocal[$target]
-        } elseif ($sourceMapLocal -and $sourceMapLocal.ContainsKey($connectHost)) {
-            [string]$sourceMapLocal[$connectHost]
         } else {
-            $using:primarySourceIp
+            $firstMapHit = $connectAddresses | Where-Object { $sourceMapLocal -and $sourceMapLocal.ContainsKey($_) } | Select-Object -First 1
+            if ($firstMapHit) { [string]$sourceMapLocal[$firstMapHit] } else { $using:primarySourceIp }
         }
 
         function Test-BoundTcpPorts {
             param(
-                [string]$HostTarget,
+                [string[]]$HostTargets,
                 [hashtable]$PortTimeouts,
                 [string]$SourceIp
             )
             $results = @{}
+            $connectedHosts = @{}
             $pending = @()
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             try {
@@ -285,38 +285,49 @@ function Find-ThunderboltPeer {
                     $portTimeout = [int]$entry.Value
                     if ($portTimeout -gt $maxTimeout) { $maxTimeout = $portTimeout }
                     $results[$port] = $false
-                    $client = $null
-                    try {
-                        if ($SourceIp -and $HostTarget -match '^169\.254\.') {
-                            $localEp = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($SourceIp), 0)
-                            $client = [System.Net.Sockets.TcpClient]::new($localEp)
-                        } else {
-                            $client = [System.Net.Sockets.TcpClient]::new()
+                    $connectedHosts[$port] = $null
+                    foreach ($addrStr in $HostTargets) {
+                        $ip = $null
+                        if (-not [System.Net.IPAddress]::TryParse($addrStr, [ref]$ip)) { continue }
+                        $client = $null
+                        try {
+                            if ($SourceIp -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and $addrStr -match '^169\.254\.') {
+                                $localEp = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($SourceIp), 0)
+                                $client = [System.Net.Sockets.TcpClient]::new($localEp)
+                            } else {
+                                $client = [System.Net.Sockets.TcpClient]::new($ip.AddressFamily)
+                            }
+                            $async = $client.BeginConnect($ip, $port, $null, $null)
+                            $pending += [PSCustomObject]@{
+                                Port    = $port
+                                Address = $addrStr
+                                Timeout = $portTimeout
+                                Client  = $client
+                                Async   = $async
+                                Done    = $false
+                            }
+                        } catch {
+                            if ($null -ne $client) { $client.Close() }
                         }
-                        $async = $client.BeginConnect($HostTarget, $port, $null, $null)
-                        $pending += [PSCustomObject]@{
-                            Port    = $port
-                            Timeout = $portTimeout
-                            Client  = $client
-                            Async   = $async
-                            Done    = $false
-                        }
-                    } catch {
-                        if ($null -ne $client) { $client.Close() }
                     }
                 }
                 while ($watch.ElapsedMilliseconds -lt $maxTimeout) {
                     $anyOpen = $false
                     foreach ($item in $pending) {
                         if ($item.Done) { continue }
+                        if ($results[$item.Port]) {
+                            $item.Done = $true
+                            continue
+                        }
                         if ($item.Async.IsCompleted) {
                             $item.Done = $true
                             try {
                                 $item.Client.EndConnect($item.Async)
-                                $results[$item.Port] = [bool]$item.Client.Connected
-                            } catch {
-                                $results[$item.Port] = $false
-                            }
+                                if ($item.Client.Connected) {
+                                    $results[$item.Port] = $true
+                                    $connectedHosts[$item.Port] = $item.Address
+                                }
+                            } catch { }
                         } elseif ($watch.ElapsedMilliseconds -ge $item.Timeout) {
                             $item.Done = $true
                         } else {
@@ -327,13 +338,14 @@ function Find-ThunderboltPeer {
                     Start-Sleep -Milliseconds 15
                 }
                 foreach ($item in $pending) {
-                    if (-not $item.Done -and $item.Async.IsCompleted) {
+                    if (-not $item.Done -and -not $results[$item.Port] -and $item.Async.IsCompleted) {
                         try {
                             $item.Client.EndConnect($item.Async)
-                            $results[$item.Port] = [bool]$item.Client.Connected
-                        } catch {
-                            $results[$item.Port] = $false
-                        }
+                            if ($item.Client.Connected) {
+                                $results[$item.Port] = $true
+                                $connectedHosts[$item.Port] = $item.Address
+                            }
+                        } catch { }
                     }
                 }
             } finally {
@@ -341,14 +353,23 @@ function Find-ThunderboltPeer {
                     if ($null -ne $item.Client) { $item.Client.Close() }
                 }
             }
-            return $results
+            return @{
+                Reachable     = $results
+                ConnectedHost = $connectedHosts
+            }
         }
 
         function Get-WsManNtlmPeerIdentity {
             param([string]$HostTarget, [int]$Port, [int]$Timeout)
             try {
                 $type1B64 = 'TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=='
-                $req = [System.Net.HttpWebRequest]::Create("http://${HostTarget}:${Port}/wsman")
+                $parsedUriIp = $null
+                $uriHost = if ([System.Net.IPAddress]::TryParse($HostTarget, [ref]$parsedUriIp) -and $parsedUriIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+                    "[$HostTarget]"
+                } else {
+                    $HostTarget
+                }
+                $req = [System.Net.HttpWebRequest]::Create("http://${uriHost}:${Port}/wsman")
                 $req.Method = 'POST'
                 $req.ContentLength = 0
                 $req.Timeout = [Math]::Max($Timeout, 1500)
@@ -393,24 +414,29 @@ function Find-ThunderboltPeer {
         $primaryPorts = @{}
         $primaryPorts[$winRmPortLocal] = $timeoutLocal
         $primaryPorts[$sshPortLocal] = $timeoutLocal
-        $primaryResults = Test-BoundTcpPorts -HostTarget $connectHost -PortTimeouts $primaryPorts -SourceIp $sourceIpLocal
-        $tcpReachable = [bool]$primaryResults[$winRmPortLocal]
-        $sshReachable = [bool]$primaryResults[$sshPortLocal]
+        $primaryResults = Test-BoundTcpPorts -HostTargets $connectAddresses -PortTimeouts $primaryPorts -SourceIp $sourceIpLocal
+        $tcpReachable = [bool]$primaryResults.Reachable[$winRmPortLocal]
+        $sshReachable = [bool]$primaryResults.Reachable[$sshPortLocal]
         $smbReachable = $false
         $tbShareReachable = $false
         $peerIdentity = $null
 
-        if ($tcpReachable -or $sshReachable -or $isIpv4Literal) {
+        if ($tcpReachable -or $sshReachable -or $isIpLiteral) {
             $secondaryPorts = @{
                 445  = $timeoutLocal
                 6547 = [Math]::Min($timeoutLocal, 750)
             }
-            $secondaryResults = Test-BoundTcpPorts -HostTarget $connectHost -PortTimeouts $secondaryPorts -SourceIp $sourceIpLocal
-            $smbReachable = [bool]$secondaryResults[445]
-            $tbShareReachable = [bool]$secondaryResults[6547]
+            $secondaryResults = Test-BoundTcpPorts -HostTargets $connectAddresses -PortTimeouts $secondaryPorts -SourceIp $sourceIpLocal
+            $smbReachable = [bool]$secondaryResults.Reachable[445]
+            $tbShareReachable = [bool]$secondaryResults.Reachable[6547]
         }
         if ($tcpReachable) {
-            $peerIdentity = Get-WsManNtlmPeerIdentity -HostTarget $connectHost -Port $winRmPortLocal -Timeout $timeoutLocal
+            $winRmConnectedHost = if ($primaryResults.ConnectedHost[$winRmPortLocal]) {
+                [string]$primaryResults.ConnectedHost[$winRmPortLocal]
+            } else {
+                [string]$connectAddresses[0]
+            }
+            $peerIdentity = Get-WsManNtlmPeerIdentity -HostTarget $winRmConnectedHost -Port $winRmPortLocal -Timeout $timeoutLocal
         }
 
         [PSCustomObject]@{

@@ -1524,6 +1524,24 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
             # Sequential DNS (2 x 1500ms) + TCP (4 x 1500ms) would exceed 6s; shared deadline + skip must stay well under.
             $sw.ElapsedMilliseconds | Should -BeLessThan 4000
         }
+
+        It "Probes IPv6 loopback literals and dual-stack hostnames across all resolved addresses" {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::IPv6Loopback, 0)
+            $listener.Start()
+            $ephemeralPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+            try {
+                $resV6 = Find-ThunderboltPeer -ComputerNameCandidates @('::1') -WinRmPort $ephemeralPort -TcpTimeoutMs 500
+                ($resV6.NameResolution | Where-Object Target -eq '::1').Resolved | Should -BeTrue
+                ($resV6.WinRmCandidates | Where-Object Target -eq '::1').TcpReachable | Should -BeTrue
+
+                $resDual = Find-ThunderboltPeer -ComputerNameCandidates @('localhost') -WinRmPort $ephemeralPort -TcpTimeoutMs 500
+                ($resDual.NameResolution | Where-Object Target -eq 'localhost').Resolved | Should -BeTrue
+                ($resDual.WinRmCandidates | Where-Object Target -eq 'localhost').TcpReachable | Should -BeTrue
+            }
+            finally {
+                $listener.Stop()
+            }
+        }
     }
 }
 

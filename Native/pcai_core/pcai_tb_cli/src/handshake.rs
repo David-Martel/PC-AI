@@ -463,6 +463,8 @@ fn gather_candidates_for_adapter(
         .filter(|m| !m.is_empty())
         .collect();
 
+    let mut deferred_eui64_candidates: Vec<(String, String)> = Vec::new();
+
     // 1. Active Neighbor Table entries (NDP / ARP)
     for n in &adapter.neighbors {
         let base_ip = n.ip_address.split('%').next().unwrap_or(&n.ip_address);
@@ -508,13 +510,13 @@ fn gather_candidates_for_adapter(
                 source: "NeighborTable".to_string(),
                 neighbor_state: n.state.clone(),
                 mac: Some(n.link_layer_address.clone()),
-                expected_peer_hint: neighbor_hint.clone(),
+                expected_peer_hint: neighbor_hint,
                 ssh_port: 22,
                 winrm_port: 5985,
             });
-            // Synthesize RFC 4291 EUI-64 IPv6 link-local candidate from any unicast neighbor MAC
-            // that lacks a real IPv6 NDP entry (Tier 2 fallback only: Windows peers commonly use
-            // RFC 7217 randomized IIDs, so probing EUI-64 in Tier 1 stalls discovery on timeout).
+            // Defer RFC 4291 EUI-64 fallback until AFTER fleet registry candidates claim `seen`,
+            // so a synthesized entry can never suppress a configured registry entry or its custom
+            // ports/identity hint. Also never attach an IPv4 XDomain hint to a derived IPv6 address.
             let mac_norm = n.link_layer_address.trim().to_ascii_uppercase().replace(':', "-");
             if !ipv6_neighbor_macs.contains(&mac_norm) {
                 if let Some(eui64_ip) = mac_to_eui64_link_local(&n.link_layer_address) {
@@ -527,24 +529,7 @@ fn gather_candidates_for_adapter(
                             .eq_ignore_ascii_case(&eui64_str)
                     });
                     if !is_own_eui64 {
-                        let scoped = format!("{eui64_str}%{if_idx}");
-                        if seen.insert(scoped.to_ascii_lowercase()) {
-                            items.push(CandidateWorkItem {
-                                interface_index: if_idx,
-                                interface_alias: adapter.interface_alias.clone(),
-                                interface_description: adapter.interface_description.clone(),
-                                link_speed_gbps: adapter.link_speed_gbps,
-                                connect_target: scoped,
-                                address_family: "IPv6".to_string(),
-                                scope_type: "IPv6LinkLocal".to_string(),
-                                source: "NeighborEui64LLA".to_string(),
-                                neighbor_state: "Eui64Derived".to_string(),
-                                mac: Some(n.link_layer_address.clone()),
-                                expected_peer_hint: neighbor_hint,
-                                ssh_port: 22,
-                                winrm_port: 5985,
-                            });
-                        }
+                        deferred_eui64_candidates.push((format!("{eui64_str}%{if_idx}"), n.link_layer_address.clone()));
                     }
                 }
             }
@@ -642,6 +627,28 @@ fn gather_candidates_for_adapter(
         }
     }
 
+    // 3. Tier-2 EUI-64 fallback candidates (added last so registry entries always take precedence,
+    // and with no borrowed IPv4 XDomain hint so only fresh NTLM Type-2 AV_PAIR can verify them).
+    for (scoped, mac) in deferred_eui64_candidates {
+        if seen.insert(scoped.to_ascii_lowercase()) {
+            items.push(CandidateWorkItem {
+                interface_index: if_idx,
+                interface_alias: adapter.interface_alias.clone(),
+                interface_description: adapter.interface_description.clone(),
+                link_speed_gbps: adapter.link_speed_gbps,
+                connect_target: scoped,
+                address_family: "IPv6".to_string(),
+                scope_type: "IPv6LinkLocal".to_string(),
+                source: "NeighborEui64LLA".to_string(),
+                neighbor_state: "Eui64Derived".to_string(),
+                mac: Some(mac),
+                expected_peer_hint: None,
+                ssh_port: 22,
+                winrm_port: 5985,
+            });
+        }
+    }
+
     Ok(items)
 }
 
@@ -703,10 +710,7 @@ pub(crate) async fn probe_work_batch(
                         resolved_peer_name = Some(canonicalize_peer_name(hint, &known_clone));
                         handshake_method = "SSH-Banner+DeterministicIPv6".to_string();
                     }
-                } else if has_valid_ssh_banner
-                    && (item.source == "NeighborTable"
-                        || item.source == "NeighborEui64LLA"
-                        || item.source == "ActiveSlash30Peer")
+                } else if has_valid_ssh_banner && (item.source == "NeighborTable" || item.source == "ActiveSlash30Peer")
                 {
                     if let Some(ref hint) = item.expected_peer_hint {
                         resolved_peer_name = Some(canonicalize_peer_name(hint, &known_clone));
@@ -1483,7 +1487,10 @@ mod tests {
         assert_eq!(eui64[0].connect_target, "fe80::200:5eff:fe00:5302%31");
         assert_eq!(eui64[0].address_family, "IPv6");
         assert_eq!(eui64[0].scope_type, "IPv6LinkLocal");
-        assert_eq!(eui64[0].expected_peer_hint.as_deref(), Some("example-peer-b"));
+        assert_eq!(
+            eui64[0].expected_peer_hint, None,
+            "synthesized EUI-64 fallback must never borrow an IPv4 XDomain hint"
+        );
 
         // When NDP already contains the peer's EUI-64 LLA, it must not be duplicated.
         let mut dedup_adapter = adapter.clone();
@@ -1536,6 +1543,118 @@ mod tests {
         assert!(is_tier1_discovery_source("ActiveSlash30Peer"));
         assert!(!is_tier1_discovery_source("NeighborEui64LLA"));
         assert!(!is_tier1_discovery_source("FleetDeterministicLLA"));
+    }
+
+    // Protects: registry shortLinkLocal candidates and custom ports take precedence over
+    // synthesized EUI-64 fallbacks when both derive the same link-local address.
+    #[test]
+    fn test_eui64_fallback_does_not_suppress_registry_candidate() {
+        use crate::platform::{AdapterAddressEntry, NeighborCacheEntry};
+
+        let tmp = tempfile::NamedTempFile::new().expect("temp registry");
+        let reg_json = serde_json::json!({
+            "schemaVersion": 1,
+            "ulaPrefix": "fd00:db8:1",
+            "linkLocalPrefix": "fe80::d700:0/112",
+            "fleetPeers": [
+                {
+                    "name": "example-peer-b",
+                    "aliases": [],
+                    "shortLinkLocal": "fe80::200:5eff:fe00:5302",
+                    "shortUla": "fd00:db8:1::2",
+                    "sshPort": 2222,
+                    "winRmPort": 5986
+                }
+            ]
+        });
+        std::fs::write(tmp.path(), serde_json::to_vec(&reg_json).unwrap()).unwrap();
+
+        let adapter = ThunderboltAdapterState {
+            interface_index: 31,
+            interface_alias: "Ethernet 12".to_string(),
+            interface_description: "USB4(TM) P2P Network Adapter".to_string(),
+            adapter_guid: "{00000000-0000-0000-0000-000000000001}".to_string(),
+            mac_address: "00-00-5E-00-53-01".to_string(),
+            operational_status: "Up".to_string(),
+            speed_known: true,
+            transmit_link_speed_bps: 20_000_000_000,
+            receive_link_speed_bps: 20_000_000_000,
+            link_speed_gbps: 20.0,
+            ipv4_mtu_bytes: 62000,
+            ipv6_mtu_bytes: 62000,
+            metric_known: true,
+            ipv4_metric: 15,
+            ipv6_metric: 15,
+            xdomain_peer_device_name: None,
+            xdomain_peer_unique_id: None,
+            external_owner: None,
+            addresses: vec![AdapterAddressEntry {
+                address: "192.0.2.5".to_string(),
+                address_family: "IPv4".to_string(),
+                prefix_length: 30,
+                is_link_local: false,
+                is_ula: false,
+                is_apipa: false,
+            }],
+            neighbors: vec![NeighborCacheEntry {
+                interface_index: 31,
+                ip_address: "192.0.2.6".to_string(),
+                address_family: "IPv4".to_string(),
+                link_layer_address: "00-00-5E-00-53-02".to_string(),
+                state: "Reachable".to_string(),
+                is_router: false,
+            }],
+        };
+
+        let items = gather_candidates_for_adapter(&adapter, "example-peer-a", &[], Some(tmp.path()))
+            .expect("gather candidates with registry");
+        let matching: Vec<_> = items
+            .iter()
+            .filter(|i| i.connect_target.eq_ignore_ascii_case("fe80::200:5eff:fe00:5302%31"))
+            .collect();
+        assert_eq!(matching.len(), 1, "registry and EUI-64 must deduplicate to one item");
+        assert_eq!(matching[0].source, "FleetDeterministicLLA");
+        assert_eq!(matching[0].expected_peer_hint.as_deref(), Some("example-peer-b"));
+        assert_eq!(matching[0].ssh_port, 2222);
+        assert_eq!(matching[0].winrm_port, 5986);
+    }
+
+    // Protects: a synthesized EUI-64 fallback with only an SSH banner (no NTLM Type-2)
+    // must never be marked verified_handshake=true or attributed to a peer.
+    #[tokio::test]
+    async fn test_eui64_fallback_never_verifies_from_bare_ssh_banner() {
+        let ssh_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ssh_port = ssh_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = ssh_listener.accept().await {
+                let _ = sock.write_all(b"SSH-2.0-OpenSSH_9.9\r\n").await;
+            }
+        });
+        let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_port = closed_listener.local_addr().unwrap().port();
+        drop(closed_listener);
+
+        let candidate = CandidateWorkItem {
+            interface_index: 31,
+            interface_alias: "Ethernet 12".to_string(),
+            interface_description: "USB4".to_string(),
+            link_speed_gbps: 20.0,
+            connect_target: "127.0.0.1".to_string(),
+            address_family: "IPv6".to_string(),
+            scope_type: "IPv6LinkLocal".to_string(),
+            source: "NeighborEui64LLA".to_string(),
+            neighbor_state: "Eui64Derived".to_string(),
+            mac: Some("00-00-5E-00-53-02".to_string()),
+            expected_peer_hint: Some("example-peer-b".to_string()),
+            ssh_port,
+            winrm_port: closed_port,
+        };
+        let known = Arc::new(Vec::new());
+        let res = probe_work_batch(vec![candidate], known, "example-peer-a", 300, false, None).await;
+        assert_eq!(res.len(), 1);
+        assert!(res[0].ssh_open);
+        assert!(!res[0].verified_handshake);
+        assert!(res[0].peer_name.is_none());
     }
 
     // Protects: IPv6-first discovery ranking (IPv6ULA < IPv6LinkLocal < IPv4) when handshake/port state matches.

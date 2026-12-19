@@ -4,6 +4,7 @@ Install: use the repository's Rust toolchain (Rust 1.95 or newer for the native 
 Build: `cargo check --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-media --no-default-features`.
 Test: `cargo test --locked --manifest-path Tests/Portable/candle-zip-security/Cargo.toml`.
 Run: `uv run --no-project python Tools/verify_candle_vendor.py` from the repository root.
+Rust verifier: `cargo run --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai_core_lib --bin pcai-verify-candle -- --vendor vendor` (same JSON output and exit codes; parity tested by `verify_candle_vendor_contract`).
 
 The Deploy and native workspace locks previously selected ZIP 7.2.0 and 8.6.0
 through three Candle versions. [GHSA-m665-v7pm-7grj](https://github.com/advisories/GHSA-m665-v7pm-7grj)

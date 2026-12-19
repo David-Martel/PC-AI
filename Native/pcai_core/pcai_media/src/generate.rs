@@ -1740,7 +1740,6 @@ pub(crate) fn rand_val() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device};
 
     // Protects: the metadata probe describes 7B tensor shapes without allocating them.
     // Detects: a probe that materializes real payloads (tens of GiB) or answers presence queries as true.

@@ -430,7 +430,6 @@ impl JanusModel {
     ///
     /// Propagates candle tensor errors from the linear projection.
     pub fn project_to_image_vocab(&self, hidden_states: &Tensor) -> Result<Tensor> {
-        use candle_core::Module;
         // Try forward first. If dtype mismatch (quantized backbone returns F32
         // but gen_head weights are BF16/F16), retry with cascading dtype casts.
         match self.gen_head.forward(hidden_states) {
@@ -494,7 +493,7 @@ impl JanusModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device, Tensor};
+    use candle_core::{DType, Device};
     use candle_nn::VarMap;
 
     fn cpu_vb(vm: &VarMap) -> VarBuilder<'_> {

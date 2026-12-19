@@ -1,6 +1,7 @@
 """Exercise actual benchmark admission in pwsh; no timing or hardware claims."""
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -54,41 +55,85 @@ $r|ConvertTo-Json -Depth 8|Set-Content (Join-Path $d 'tooling-benchmark-report.j
 """
 
 
+def _gate_timeout_seconds() -> float:
+    # Cold nested `pwsh -> Invoke-BenchmarkGate.ps1 -> pwsh -> git` exceeds 20 s
+    # on contended 4-core containers (minisforum-ms01 PR #624/#626) and Windows
+    # under load (dtm-p1gen9). Default 60 s leaves headroom without hiding hangs.
+    raw = os.environ.get("PCAI_ADMISSION_GATE_TIMEOUT_SECONDS", "60")
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(
+            "PCAI_ADMISSION_GATE_TIMEOUT_SECONDS must be a positive number, "
+            f"got {raw!r}"
+        ) from exc
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(
+            "PCAI_ADMISSION_GATE_TIMEOUT_SECONDS must be a finite positive number, "
+            f"got {raw!r}"
+        )
+    return value
+
+
 class AdmissionTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="pcai-admission-")
-        self.root = Path(self.tmp.name)
-        (self.root / "Tests/Benchmarks").mkdir(parents=True)
-        (self.root / "Config").mkdir()
+    @classmethod
+    def setUpClass(cls):
+        cls._template_tmp = tempfile.TemporaryDirectory(prefix="pcai-admission-tpl-")
+        cls.template_root = Path(cls._template_tmp.name)
+        (cls.template_root / "Tests/Benchmarks").mkdir(parents=True)
+        (cls.template_root / "Config").mkdir()
         gitdir = subprocess.check_output(
             ["git", "-C", str(ROOT), "rev-parse", "--absolute-git-dir"], text=True
         ).strip()
         # Read-only metadata pointer, no checkout/source mutation in the real repo.
-        (self.root / ".git").write_text("gitdir: " + gitdir + "\n")
-        self.gate = self.root / "Tests/Invoke-BenchmarkGate.ps1"
-        shutil.copyfile(ROOT / "Tests/Invoke-BenchmarkGate.ps1", self.gate)
-        (self.root / "Tests/Benchmarks/Invoke-PcaiToolingBenchmarks.ps1").write_text(
-            RUNNER
+        (cls.template_root / ".git").write_text("gitdir: " + gitdir + "\n")
+        shutil.copyfile(
+            ROOT / "Tests/Invoke-BenchmarkGate.ps1",
+            cls.template_root / "Tests/Invoke-BenchmarkGate.ps1",
         )
-        (self.root / "Config/pcai-tooling-benchmarks.json").write_text(
+        (
+            cls.template_root / "Tests/Benchmarks/Invoke-PcaiToolingBenchmarks.ps1"
+        ).write_text(RUNNER)
+        (cls.template_root / "Config/pcai-tooling-benchmarks.json").write_text(
             json.dumps({"suites": {"quick": ["one", "two"]}})
         )
+        cls.template_baseline = cls.template_root / "baseline.json"
+        # Save baseline once per test class to avoid repeating cold nested pwsh runs
+        # in every test method.
+        good = cls._run_gate_for(
+            cls.template_root / "Tests/Invoke-BenchmarkGate.ps1",
+            cls.template_baseline,
+            "good",
+            save=True,
+        )
+        if good.returncode != 0:
+            cls._template_tmp.cleanup()
+            raise AssertionError(good.stdout + good.stderr)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._template_tmp.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="pcai-admission-")
+        self.root = Path(self.tmp.name) / "ws"
+        shutil.copytree(self.template_root, self.root)
+        self.gate = self.root / "Tests/Invoke-BenchmarkGate.ps1"
         self.baseline = self.root / "baseline.json"
-        good = self.run_gate("good", save=True)
-        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_gate(self, mode, save=False):
+    @staticmethod
+    def _run_gate_for(gate: Path, baseline: Path, mode: str, save: bool = False):
         args = [
             "pwsh",
             "-NoLogo",
             "-NoProfile",
             "-File",
-            str(self.gate),
+            str(gate),
             "-BaselinePath",
-            str(self.baseline),
+            str(baseline),
             "-FailOnRegression",
             "-Format",
             "Json",
@@ -100,9 +145,31 @@ class AdmissionTests(unittest.TestCase):
             env={**os.environ, "PCAI_FIXTURE_MODE": mode},
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=_gate_timeout_seconds(),
             check=False,
         )
+
+    def run_gate(self, mode, save=False):
+        return self._run_gate_for(self.gate, self.baseline, mode, save=save)
+
+    # Protects timeout config parsing; detects zero/negative/non-numeric overrides.
+    def test_gate_timeout_env_validation(self):
+        prev = os.environ.get("PCAI_ADMISSION_GATE_TIMEOUT_SECONDS")
+        try:
+            os.environ.pop("PCAI_ADMISSION_GATE_TIMEOUT_SECONDS", None)
+            self.assertEqual(_gate_timeout_seconds(), 60.0)
+            os.environ["PCAI_ADMISSION_GATE_TIMEOUT_SECONDS"] = "45.5"
+            self.assertEqual(_gate_timeout_seconds(), 45.5)
+            for bad in ("0", "-5", "abc", "nan", "inf"):
+                with self.subTest(bad=bad):
+                    os.environ["PCAI_ADMISSION_GATE_TIMEOUT_SECONDS"] = bad
+                    with self.assertRaises(ValueError):
+                        _gate_timeout_seconds()
+        finally:
+            if prev is None:
+                os.environ.pop("PCAI_ADMISSION_GATE_TIMEOUT_SECONDS", None)
+            else:
+                os.environ["PCAI_ADMISSION_GATE_TIMEOUT_SECONDS"] = prev
 
     # Protects usable admission; detects rejecting valid fresh evidence or hiding
     # a real slowdown. Needs pwsh/git; breadcrumb: Tests/Invoke-BenchmarkGate.ps1.

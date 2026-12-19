@@ -28,6 +28,8 @@
   "cert_endpoints": ["<name>.<domain>:443"],
   "cert_warn_days": 21,
   "cert_high_days": 7,
+  "restart_window_hours": 24,
+  "restart_high_count": 3,
   "cache_prune": [ { "drive": "C", "dirs": [ { "path": "{profile}\\AppData\\Local\\pip\\cache", "min_age_days": 14 } ], "commands": ["uv-cache-prune"] } ],
   "compaction": { "request_agent": "<storage lane agent id>", "drives": ["T"], "task": null },
   "playbooks": { "budget": 1, "window_hours": 24, "backoff_minutes": 30, "rerun-task": { "budget": 1 } },

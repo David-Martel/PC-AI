@@ -66,7 +66,7 @@ emitter in sentinel-utils (`scripts/fleet/linux/fleet-ledger.sh`) writes the sam
 | `event_id` | `<host>-<yyyyMMddTHHmmssfffZ>-<8 hex>` |
 | `ts`, `start`, `end` | ISO-8601 UTC |
 | `host` | lowercase short host name |
-| `source` | `task` `timer` `service` `runner` `job` `workflow` `disk` `postgres` `process` `cert` `sweeper` `playbook` `digest` `alert` |
+| `source` | `task` `timer` `service` `runner` `job` `workflow` `disk` `postgres` `process` `cert` `host` `sweeper` `playbook` `digest` `alert` |
 | `name`, `check` | the subject (task path, drive, runner) and the detector (`run`, `task-stale`, `log-rule`, `disk-trend`, ...) |
 | `kind` | `run` `observation` `incident-open` `incident-resolved` `incident-flapping` `incident-reminder` `remediation` `escalation` `digest` |
 | `status` | semantic: `ok` `failed` `stale` `skipped` `never-ran` `degraded` `unknown` |
@@ -171,6 +171,7 @@ staged rollout; empty means every local task.
 | `postgres-policy-drift` | the live `SHOW max_connections` (read with `psql -w` only when no password is needed) differs from the policy. **Update `max_connections` in policy whenever Postgres is reconfigured**; while they differ, `pg-connections` is neutral | they agree |
 | `orphan-process` | a process matching a pattern whose parent died or whose parent PID was reused | none left |
 | `cert-expiry` | under 21 days (medium), under 7 days (high), or a chain error (critical) | renewed |
+| `unclean-restart` | Windows logged a Kernel-Power 41 in the last `restart_window_hours` (default 24): the host restarted without shutting down; `restart_high_count` (default 3) or more is high. The message says whether a stop code was recorded: none means power loss, a reset or a hard hang, not a Windows crash | none in the window |
 | `detector-error` | a detector that threw; it is reported, never read as healthy | the detector runs |
 | `log-read`, `policy-load` (wrapper) | the wrapper's `-LogPath` is missing after the run or cannot be read; its `-PolicyPath` cannot be loaded. The job still runs and its exit code is kept | a readable log / policy |
 

@@ -615,7 +615,7 @@ the policy now means what it says and the backlog is visible instead of silent.
   sites (plus 64 `pcai-inference --features ffi,server --tests` sites and
   additional Unix/feature-gated sites) with concrete `// SAFETY:` comments,
   verified at 0 warnings under `cargo clippy --workspace --tests -- -D warnings`.
-- [ ] `missing_debug_implementations` -- 32 public types.
+- [ ] `missing_debug_implementations` -- 82 public types (re-measured 2026-12-19, default workspace `--all-targets`; previously 32).
 - [x] `unsafe_op_in_unsafe_fn` -- flipped to `"warn"` in
   `Native/pcai_core/Cargo.toml`; resolved all 34 default-workspace `--tests`
   sites (plus 1 `pcai-inference --features ffi,server` site) by wrapping
@@ -624,11 +624,15 @@ the policy now means what it says and the backlog is visible instead of silent.
 - [ ] `clippy::cargo` -- 25 sites, all missing publish metadata
   (description/readme/keywords/categories). Low value while these crates stay
   unpublished; either add the metadata or close as won't-fix.
-- [ ] `clone_on_ref_ptr` -- 21 sites.
-- [ ] `redundant_imports` -- 18 sites.
-- [ ] `map_err_ignore` -- 17 sites discarding the original error.
-- [ ] `allow_attributes_without_reason` -- 6 sites.
-- [ ] `trivial_numeric_casts` (2 sites) and `unused_result_ok` (1 site).
+- [ ] `clone_on_ref_ptr` -- 63 sites (re-measured 2026-12-19, default workspace `--all-targets`; previously 21).
+- [x] `redundant_imports` -- flipped to `"warn"` in
+  `Native/pcai_core/Cargo.toml`; removed 19 default-workspace and 6
+  `server,ffi` redundant `use` imports (2026-12-19), verified at 0 warnings
+  under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
+  (both default and `--no-default-features --features server,ffi`).
+- [ ] `map_err_ignore` -- 69 sites discarding the original error (re-measured 2026-12-19, default workspace `--all-targets`; previously 17).
+- [ ] `allow_attributes_without_reason` -- 74 sites (re-measured 2026-12-19, default workspace `--all-targets`; previously 6).
+- [x] `trivial_numeric_casts` (2 default `INVALID_HANDLE_VALUE` sites + 2 `server,ffi` cross-platform `c_char` sites replaced with `[u8; 3]` + `.cast::<c_char>()`) and `unused_result_ok` (1 `std::fs::remove_file` test cleanup changed to `let _ =`) -- flipped to `"warn"` in `Native/pcai_core/Cargo.toml` (2026-12-19), verified at 0 warnings under default and `server,ffi` Clippy `-D warnings`.
 
 Two related defects were fixed in the same pass: repo `clippy.toml` declared
 `msrv = "1.75.0"` while the workspace declares `rust-version = "1.85"`, and

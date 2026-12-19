@@ -5,9 +5,9 @@
 use super::*;
 use crate::fabric_routes::{plan_routes, RouteStatus};
 use crate::inventory::parse_inventory;
+use crate::ssh_wire::fingerprint;
 use crate::ssh_wire::tests::ed25519_blob;
-use crate::ssh_wire::{fingerprint, ProbeError};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const TARGET_KEY: u8 = 7;
 const RELAY_KEY: u8 = 8;

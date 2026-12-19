@@ -580,7 +580,7 @@ impl VqCodebook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device, IndexOp, Tensor};
+    use candle_core::{DType, Device, IndexOp};
     use candle_nn::VarMap;
 
     fn cpu_vb(vm: &VarMap) -> VarBuilder<'_> {

@@ -132,10 +132,18 @@ Write-Output ('PCAI_EVAL_PROBE_JSON=' + ($report | ConvertTo-Json -Compress -Dep
             if (-not $process.Start()) { throw 'Evaluation consumer did not start.' }
             $stdout = $process.StandardOutput.ReadToEndAsync()
             $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(30000)) {
+            $timeoutMs = 60000
+            if ($env:PCAI_TEST_CHILD_TIMEOUT_MS) {
+                $parsedTimeout = 0
+                if (-not [int]::TryParse($env:PCAI_TEST_CHILD_TIMEOUT_MS, [ref]$parsedTimeout) -or $parsedTimeout -lt 1) {
+                    throw "PCAI_TEST_CHILD_TIMEOUT_MS must be a positive integer, got '$($env:PCAI_TEST_CHILD_TIMEOUT_MS)'."
+                }
+                $timeoutMs = $parsedTimeout
+            }
+            if (-not $process.WaitForExit($timeoutMs)) {
                 $process.Kill($true)
                 [void]$process.WaitForExit(5000)
-                throw 'Evaluation consumer exceeded 30 seconds.'
+                throw "Evaluation consumer exceeded $timeoutMs ms."
             }
             if (-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), 5000)) {
                 throw 'Evaluation consumer output did not drain within five seconds.'

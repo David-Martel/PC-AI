@@ -33,6 +33,12 @@ pre-commit:
       run: "if grep -rn 'TODO: Verify unwrap' {staged_files} 2>/dev/null; then exit 1; else exit 0; fi"
       fail_text: "Generic TODO expects found. Use descriptive expect messages."
 
+    # --- Media weight-safety / worker-lock hash custody (0.8s) ---
+    media-custody-check:
+      glob: "{Native/pcai_core/pcai_media*/**/*.rs,Tests/Portable/media-*.json}"
+      run: uv run --no-project python -m unittest Tests/Portable/test_media_register_custody.py
+      fail_text: "Media custody register hash drift detected. Check selector_sha256 vs source_files sha256."
+
 pre-push:
   commands:
     # GitOps directive 3: fire CI-health + upstream-review monitors NON-BLOCKING (detached) so the

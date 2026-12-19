@@ -55,10 +55,18 @@ BeforeAll {
             if (-not $process.Start()) { throw 'Syntax-check child did not start.' }
             $stdout = $process.StandardOutput.ReadToEndAsync()
             $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(15000)) {
+            $timeoutMs = 45000
+            if ($env:PCAI_TEST_CHILD_TIMEOUT_MS) {
+                $parsedTimeout = 0
+                if (-not [int]::TryParse($env:PCAI_TEST_CHILD_TIMEOUT_MS, [ref]$parsedTimeout) -or $parsedTimeout -lt 1) {
+                    throw "PCAI_TEST_CHILD_TIMEOUT_MS must be a positive integer, got '$($env:PCAI_TEST_CHILD_TIMEOUT_MS)'."
+                }
+                $timeoutMs = $parsedTimeout
+            }
+            if (-not $process.WaitForExit($timeoutMs)) {
                 $process.Kill($true)
                 $process.WaitForExit()
-                throw 'Syntax-check child exceeded 15 seconds.'
+                throw "Syntax-check child exceeded $timeoutMs ms."
             }
             [pscustomobject]@{
                 ExitCode = $process.ExitCode

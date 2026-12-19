@@ -260,10 +260,32 @@ class BuildScriptInputsAreDeclared(unittest.TestCase):
         self.assertEqual(untracked_inputs(cargo_set), set())
 
 
+def _resolve_real_cargo() -> str | None:
+    """Return the real ``cargo`` executable, bypassing Windows CargoTools shims."""
+    explicit = os.environ.get("CARGO")
+    if explicit and Path(explicit).is_file():
+        return explicit
+    found = shutil.which("cargo")
+    if os.name == "nt" and found:
+        lower = found.lower()
+        if lower.endswith((".cmd", ".bat")) or "cargotools" in lower:
+            candidates = []
+            cargo_home = os.environ.get("CARGO_HOME")
+            if cargo_home:
+                candidates.append(Path(cargo_home) / "bin" / "cargo.exe")
+            user_profile = os.environ.get("USERPROFILE")
+            if user_profile:
+                candidates.append(Path(user_profile) / ".cargo" / "bin" / "cargo.exe")
+            for candidate in candidates:
+                if candidate.is_file():
+                    return str(candidate)
+    return found
+
+
 class InferenceWarmRebuild(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cargo = shutil.which("cargo")
+        cls.cargo = _resolve_real_cargo()
         if not cls.cargo:
             raise RuntimeError(
                 "cargo is required; no rebuild behaviour is inferred without it"

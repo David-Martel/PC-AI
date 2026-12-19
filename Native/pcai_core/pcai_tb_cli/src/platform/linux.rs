@@ -1,8 +1,8 @@
 use crate::identity::local_hostname;
 use crate::platform::{
     discover_xdomain_peers_in_dir, is_thunderbolt_or_usb4_adapter, map_linux_operstate_with_carrier,
-    parse_link_speed_bps, parse_linux_tb_route_topology, parse_linux_tb_speed_gbps, AdapterAddressEntry,
-    NeighborCacheEntry, PlatformThunderboltSnapshot, ThunderboltAdapterState, Usb4DeviceInfo,
+    parse_link_speed_bps, parse_linux_tb_route_topology, parse_linux_tb_speed_gbps, resolve_linux_netdev_hub_chain,
+    AdapterAddressEntry, NeighborCacheEntry, PlatformThunderboltSnapshot, ThunderboltAdapterState, Usb4DeviceInfo,
 };
 use anyhow::Result;
 use std::collections::HashMap;
@@ -14,8 +14,14 @@ use std::process::Command;
 use std::time::Instant;
 
 fn enumerate_linux_usb4_devices(xdomain_peers: &[crate::platform::XdomainNetworkPeer]) -> Vec<Usb4DeviceInfo> {
+    enumerate_linux_usb4_devices_in_dir(Path::new("/sys/bus/thunderbolt/devices"), xdomain_peers)
+}
+
+pub(crate) fn enumerate_linux_usb4_devices_in_dir(
+    tb_dir: &Path,
+    xdomain_peers: &[crate::platform::XdomainNetworkPeer],
+) -> Vec<Usb4DeviceInfo> {
     let mut out = Vec::new();
-    let tb_dir = Path::new("/sys/bus/thunderbolt/devices");
     if let Ok(entries) = fs::read_dir(tb_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -312,32 +318,12 @@ pub fn collect_linux_snapshot(include_disconnected: bool) -> Result<PlatformThun
                 let (xdomain_peer_device_name, xdomain_peer_unique_id) =
                     resolve_xdomain_peer_for_netdev(&net_path, &xdomain_peers);
                 let external_owner = query_linux_external_owner(&if_name, &ifalias);
-                let pnp_instance_id = fs::canonicalize(net_path.join("device"))
-                    .ok()
-                    .and_then(|p| p.file_name().map(|n| format!("thunderbolt/{}", n.to_string_lossy())));
-                let (parent_hub_chain, topology_path_class) = if let Some(ref inst) = pnp_instance_id {
-                    let raw = inst.strip_prefix("thunderbolt/").unwrap_or(inst);
-                    let mut chain = Vec::new();
-                    let mut cur = parse_linux_tb_route_topology(raw).0;
-                    while let Some(parent) = cur {
-                        let p_raw = parent.strip_prefix("thunderbolt/").unwrap_or(&parent);
-                        let (_, role, depth) = parse_linux_tb_route_topology(p_raw);
-                        if role == "HubRouter" && depth.unwrap_or(0) >= 1 {
-                            chain.push(parent.clone());
-                            cur = parse_linux_tb_route_topology(p_raw).0;
-                        } else {
-                            break;
-                        }
-                    }
-                    let path_class = match chain.len() {
-                        0 => "direct-host-port",
-                        1 => "single-hub",
-                        _ => "multi-hub",
-                    };
-                    (chain, Some(path_class.to_string()))
-                } else {
-                    (Vec::new(), None)
-                };
+                let (pnp_instance_id, parent_hub_chain, topology_path_class) =
+                    fs::canonicalize(net_path.join("device"))
+                        .ok()
+                        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                        .map(|basename| resolve_linux_netdev_hub_chain(&basename))
+                        .unwrap_or((None, Vec::new(), None));
 
                 adapters.push(ThunderboltAdapterState {
                     interface_index: if_index,
@@ -400,5 +386,112 @@ mod speed_tests {
     #[test]
     fn observed_speed_is_converted_without_invention() {
         assert_eq!(parse_link_speed_bps(Some("10000\n")), 10_000_000_000);
+    }
+}
+
+#[cfg(test)]
+mod sysfs_topology_tests {
+    use super::enumerate_linux_usb4_devices_in_dir;
+    use crate::platform::{resolve_linux_netdev_hub_chain, XdomainNetworkPeer};
+    use std::fs;
+
+    // Protects: Linux sysfs enumeration classifies domains, root routers, hex multi-hop hubs,
+    // retimers, XDomain peers, and XDomain services without misclassifying retimers or peers.
+    #[test]
+    fn enumerate_linux_usb4_devices_parses_realistic_sysfs_tree() {
+        let tmp = tempfile::tempdir().expect("temp sysfs dir");
+        let root = tmp.path();
+
+        for (name, files) in [
+            ("domain1", vec![]),
+            (
+                "1-0",
+                vec![("vendor_name", "Intel\n"), ("device_name", "USB4 Host Router\n")],
+            ),
+            (
+                "1-1",
+                vec![
+                    ("vendor_name", "CalDigit\n"),
+                    ("device_name", "Element 5 Hub\n"),
+                    ("generation", "4\n"),
+                    ("rx_speed", "40.0 Gb/s\n"),
+                    ("authorized", "1\n"),
+                ],
+            ),
+            (
+                "1-301",
+                vec![
+                    ("vendor_name", "Example\n"),
+                    ("device_name", "Peer Host\n"),
+                    ("rx_speed", "20.0 Gb/s\n"),
+                    ("authorized", "1\n"),
+                ],
+            ),
+            ("1-301.0", vec![]),
+            (
+                "1-0:1.1",
+                vec![("vendor_name", "Intel\n"), ("device_name", "Retimer\n")],
+            ),
+            ("0-a", vec![("authorized", "0\n")]),
+        ] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (k, v) in files {
+                fs::write(dir.join(k), v).unwrap();
+            }
+        }
+
+        let xdomain = vec![XdomainNetworkPeer {
+            service_id: "1-301.0".to_string(),
+            parent_id: "1-301".to_string(),
+            device_name: "Peer Host".to_string(),
+            unique_id: "33333333-3333-3333-3333-333333333333".to_string(),
+        }];
+
+        let devices = enumerate_linux_usb4_devices_in_dir(root, &xdomain);
+        let by_id = |id: &str| {
+            devices
+                .iter()
+                .find(|d| d.instance_id == id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+        };
+
+        let root_dev = by_id("thunderbolt/1-0");
+        assert_eq!(root_dev.router_role.as_deref(), Some("RootRouter"));
+        assert_eq!(root_dev.parent_instance_id.as_deref(), Some("thunderbolt/domain1"));
+        assert_eq!(root_dev.hop_depth, Some(0));
+
+        let hub = by_id("thunderbolt/1-1");
+        assert_eq!(hub.router_role.as_deref(), Some("HubRouter"));
+        assert_eq!(hub.parent_instance_id.as_deref(), Some("thunderbolt/1-0"));
+        assert_eq!(hub.hop_depth, Some(1));
+        assert_eq!(hub.usb4_generation.as_deref(), Some("4"));
+        assert_eq!(hub.link_speed_gbps, Some(40.0));
+
+        let peer = by_id("thunderbolt/1-301");
+        assert_eq!(peer.router_role.as_deref(), Some("XDomainPeer"));
+        assert_eq!(peer.parent_instance_id.as_deref(), Some("thunderbolt/1-1"));
+        assert_eq!(peer.hop_depth, Some(2));
+        assert_eq!(peer.link_speed_gbps, Some(20.0));
+
+        let svc = by_id("thunderbolt/1-301.0");
+        assert_eq!(svc.router_role.as_deref(), Some("XDomainService"));
+        assert_eq!(svc.parent_instance_id.as_deref(), Some("thunderbolt/1-301"));
+        assert_eq!(svc.hop_depth, Some(3));
+
+        let retimer = by_id("thunderbolt/1-0:1.1");
+        assert_eq!(retimer.router_role.as_deref(), Some("Retimer"));
+        assert_eq!(retimer.parent_instance_id.as_deref(), Some("thunderbolt/1-0"));
+        assert_eq!(retimer.hop_depth, None);
+
+        let port_a = by_id("thunderbolt/0-a");
+        assert_eq!(port_a.router_role.as_deref(), Some("HubRouter"));
+        assert_eq!(port_a.parent_instance_id.as_deref(), Some("thunderbolt/0-0"));
+        assert_eq!(port_a.hop_depth, Some(1));
+        assert_eq!(port_a.status, "Unauthorized");
+
+        let (_, chain, path_class) = resolve_linux_netdev_hub_chain("1-301.0");
+        assert_eq!(chain, vec!["thunderbolt/1-1".to_string()]);
+        assert_eq!(path_class.as_deref(), Some("single-hub"));
     }
 }

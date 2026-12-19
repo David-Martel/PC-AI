@@ -128,44 +128,129 @@ pub fn is_thunderbolt_or_usb4_adapter(alias: &str, description: &str) -> bool {
 /// Parses Linux `/sys/bus/thunderbolt/devices/<name>` route naming into
 /// `(parent_instance_id, router_role, hop_depth)`.
 ///
+/// Linux formats multi-hop router names as `<domain>-<route_hex>` (8 bits per hop,
+/// e.g. `1-301` = domain 1, port 0x01 -> port 0x03), retimers as `<router>:<port>.<idx>`
+/// (e.g. `0-0:1.1`), and XDomain services as `<router>.<svc>` (e.g. `1-301.0`).
+///
 /// Examples:
 /// - `domain0` -> `(None, "Domain", None)`
 /// - `0-0` -> `(Some("thunderbolt/domain0"), "RootRouter", Some(0))`
 /// - `0-1` -> `(Some("thunderbolt/0-0"), "HubRouter", Some(1))`
-/// - `0-1-3` -> `(Some("thunderbolt/0-1"), "HubRouter", Some(2))`
-/// - `0-1.0` -> `(Some("thunderbolt/0-1"), "XDomainService", Some(2))`
+/// - `0-a` -> `(Some("thunderbolt/0-0"), "HubRouter", Some(1))`
+/// - `1-301` -> `(Some("thunderbolt/1-1"), "HubRouter", Some(2))`
+/// - `1-10301` -> `(Some("thunderbolt/1-301"), "HubRouter", Some(3))`
+/// - `0-0:1.1` -> `(Some("thunderbolt/0-0"), "Retimer", None)`
+/// - `1-301.0` -> `(Some("thunderbolt/1-301"), "XDomainService", Some(3))`
 pub fn parse_linux_tb_route_topology(name: &str) -> (Option<String>, &'static str, Option<u8>) {
     let trimmed = name.trim();
     if let Some(rest) = trimmed.strip_prefix("domain") {
         if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
             return (None, "Domain", None);
         }
+        return (None, "Unknown", None);
+    }
+    // Retimer entries contain ':' (e.g. `0-0:1.1`, `1-301:3.1`); handle before '.' splitting.
+    if let Some((router_part, retimer_part)) = trimmed.split_once(':') {
+        let (_, router_role, _) = parse_linux_tb_route_topology(router_part);
+        let valid_router = matches!(router_role, "RootRouter" | "HubRouter");
+        let valid_retimer = retimer_part.split_once('.').is_some_and(|(port, idx)| {
+            !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && !idx.is_empty()
+                && idx.bytes().all(|b| b.is_ascii_digit())
+        });
+        if valid_router && valid_retimer {
+            return (Some(format!("thunderbolt/{router_part}")), "Retimer", None);
+        }
+        return (None, "Unknown", None);
     }
     if let Some((dev_part, svc_part)) = trimmed.split_once('.') {
-        if !dev_part.is_empty() && !svc_part.is_empty() {
-            let (_, _, dev_depth) = parse_linux_tb_route_topology(dev_part);
-            let svc_depth = dev_depth.map(|d| d.saturating_add(1));
-            return (Some(format!("thunderbolt/{dev_part}")), "XDomainService", svc_depth);
+        if !svc_part.is_empty() && svc_part.bytes().all(|b| b.is_ascii_digit()) {
+            if let (_, "HubRouter", Some(dev_depth)) = parse_linux_tb_route_topology(dev_part) {
+                return (
+                    Some(format!("thunderbolt/{dev_part}")),
+                    "XDomainService",
+                    Some(dev_depth.saturating_add(1)),
+                );
+            }
         }
+        return (None, "Unknown", None);
     }
     if let Some((domain, route_part)) = trimmed.split_once('-') {
         if !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_digit()) {
             if route_part == "0" {
                 return (Some(format!("thunderbolt/domain{domain}")), "RootRouter", Some(0));
             }
-            let hops: Vec<&str> = route_part.split('-').filter(|s| !s.is_empty()).collect();
-            if !hops.is_empty() && hops.iter().all(|h| h.bytes().all(|b| b.is_ascii_digit())) {
-                let depth = hops.len().min(usize::from(u8::MAX)) as u8;
-                let parent = if hops.len() == 1 {
-                    format!("thunderbolt/{domain}-0")
-                } else {
-                    format!("thunderbolt/{domain}-{}", hops[..hops.len() - 1].join("-"))
-                };
-                return (Some(parent), "HubRouter", Some(depth));
+            if !route_part.is_empty() && route_part.len() <= 16 && route_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if let Ok(route) = u64::from_str_radix(route_part, 16) {
+                    if route > 0 && route_part.eq_ignore_ascii_case(&format!("{route:x}")) {
+                        let depth = (8 - (route.leading_zeros() / 8)) as u8;
+                        let all_hops_nonzero = (0..depth).all(|i| ((route >> (8 * u32::from(i))) & 0xff) != 0);
+                        if all_hops_nonzero {
+                            let parent_route = if depth == 1 {
+                                0
+                            } else {
+                                route & ((1u64 << (8 * u32::from(depth - 1))) - 1)
+                            };
+                            return (
+                                Some(format!("thunderbolt/{domain}-{parent_route:x}")),
+                                "HubRouter",
+                                Some(depth),
+                            );
+                        }
+                    }
+                }
             }
         }
     }
     (None, "Unknown", None)
+}
+
+/// Resolves a Linux netdev's canonical `/sys/class/net/<if>/device` basename into
+/// `(pnp_instance_id, parent_hub_chain, topology_path_class)`.
+///
+/// Fails closed (`(None, vec![], None)`) for unknown, non-Thunderbolt, domain, retimer,
+/// or root-router basenames. For an `XDomainService` (e.g. `0-1.0`), starts walking from
+/// the parent of the remote XDomain peer (`0-1`), never counting the peer itself as a hub.
+pub fn resolve_linux_netdev_hub_chain(device_basename: &str) -> (Option<String>, Vec<String>, Option<String>) {
+    let trimmed = device_basename.trim();
+    let (parent, role, _) = parse_linux_tb_route_topology(trimmed);
+    let peer_raw = match role {
+        "XDomainService" => {
+            let Some(p) = parent else {
+                return (None, Vec::new(), None);
+            };
+            let Some(raw) = p.strip_prefix("thunderbolt/") else {
+                return (None, Vec::new(), None);
+            };
+            raw.to_string()
+        }
+        "HubRouter" => trimmed.to_string(),
+        _ => return (None, Vec::new(), None),
+    };
+
+    let mut chain = Vec::new();
+    let mut cur = parse_linux_tb_route_topology(&peer_raw).0;
+    while let Some(ancestor) = cur {
+        let a_raw = ancestor.strip_prefix("thunderbolt/").unwrap_or(&ancestor);
+        let (next_parent, a_role, a_depth) = parse_linux_tb_route_topology(a_raw);
+        if a_role == "HubRouter" && a_depth.unwrap_or(0) >= 1 {
+            chain.push(ancestor);
+            cur = next_parent;
+        } else {
+            break;
+        }
+    }
+    let path_class = match chain.len() {
+        0 => "direct-host-port",
+        1 => "single-hub",
+        _ => "multi-hub",
+    };
+    (
+        Some(format!("thunderbolt/{trimmed}")),
+        chain,
+        Some(path_class.to_string()),
+    )
 }
 
 /// Parses Linux sysfs Thunderbolt `rx_speed` / `tx_speed` strings like `"20.0 Gb/s"`
@@ -442,8 +527,9 @@ mod tests {
         assert!(mac_err.to_string().contains("MAC changed"));
     }
 
-    // Protects: Linux sysfs Thunderbolt route topology parsing across direct ports, hubs,
-    // multi-hop daisy chains, and XDomain services. Needs: pure string fixtures.
+    // Protects: Linux sysfs Thunderbolt hex route topology parsing across direct ports, hubs,
+    // multi-hop daisy chains, retimers, XDomain services, invalid routes, and netdev hub walks.
+    // Needs: pure string fixtures.
     #[test]
     fn test_parse_linux_tb_route_topology_and_speed() {
         assert_eq!(parse_linux_tb_route_topology("domain0"), (None, "Domain", None));
@@ -456,18 +542,77 @@ mod tests {
             (Some("thunderbolt/0-0".to_string()), "HubRouter", Some(1))
         );
         assert_eq!(
-            parse_linux_tb_route_topology("0-1-3"),
-            (Some("thunderbolt/0-1".to_string()), "HubRouter", Some(2))
+            parse_linux_tb_route_topology("0-a"),
+            (Some("thunderbolt/0-0".to_string()), "HubRouter", Some(1))
         );
         assert_eq!(
-            parse_linux_tb_route_topology("0-1-3-1"),
-            (Some("thunderbolt/0-1-3".to_string()), "HubRouter", Some(3))
+            parse_linux_tb_route_topology("1-301"),
+            (Some("thunderbolt/1-1".to_string()), "HubRouter", Some(2))
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("1-10301"),
+            (Some("thunderbolt/1-301".to_string()), "HubRouter", Some(3))
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("0-0:1.1"),
+            (Some("thunderbolt/0-0".to_string()), "Retimer", None)
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("1-301:3.1"),
+            (Some("thunderbolt/1-301".to_string()), "Retimer", None)
         );
         assert_eq!(
             parse_linux_tb_route_topology("0-1.0"),
             (Some("thunderbolt/0-1".to_string()), "XDomainService", Some(2))
         );
+        assert_eq!(
+            parse_linux_tb_route_topology("1-301.0"),
+            (Some("thunderbolt/1-301".to_string()), "XDomainService", Some(3))
+        );
+        // Invalid/non-canonical routes must fail closed as Unknown.
+        assert_eq!(parse_linux_tb_route_topology("1-100"), (None, "Unknown", None));
+        assert_eq!(parse_linux_tb_route_topology("0-01"), (None, "Unknown", None));
+        assert_eq!(parse_linux_tb_route_topology("0-1-3"), (None, "Unknown", None));
+        assert_eq!(parse_linux_tb_route_topology("0000:02:00.1"), (None, "Unknown", None));
         assert_eq!(parse_linux_tb_route_topology("unexpected"), (None, "Unknown", None));
+
+        // Netdev hub chain walk: XDomain peer is excluded from parent_hub_chain.
+        assert_eq!(
+            resolve_linux_netdev_hub_chain("0-1.0"),
+            (
+                Some("thunderbolt/0-1.0".to_string()),
+                vec![],
+                Some("direct-host-port".to_string()),
+            )
+        );
+        assert_eq!(
+            resolve_linux_netdev_hub_chain("0-a.0"),
+            (
+                Some("thunderbolt/0-a.0".to_string()),
+                vec![],
+                Some("direct-host-port".to_string()),
+            )
+        );
+        assert_eq!(
+            resolve_linux_netdev_hub_chain("1-301.0"),
+            (
+                Some("thunderbolt/1-301.0".to_string()),
+                vec!["thunderbolt/1-1".to_string()],
+                Some("single-hub".to_string()),
+            )
+        );
+        assert_eq!(
+            resolve_linux_netdev_hub_chain("1-10301.0"),
+            (
+                Some("thunderbolt/1-10301.0".to_string()),
+                vec!["thunderbolt/1-301".to_string(), "thunderbolt/1-1".to_string()],
+                Some("multi-hub".to_string()),
+            )
+        );
+        // Non-Thunderbolt / unparseable netdev backing devices must fail closed.
+        assert_eq!(resolve_linux_netdev_hub_chain("0000:02:00.1"), (None, vec![], None));
+        assert_eq!(resolve_linux_netdev_hub_chain("veth0"), (None, vec![], None));
+        assert_eq!(resolve_linux_netdev_hub_chain("0-0:1.1"), (None, vec![], None));
 
         assert_eq!(parse_linux_tb_speed_gbps(Some("20.0 Gb/s\n")), Some(20.0));
         assert_eq!(parse_linux_tb_speed_gbps(Some("40.0 Gb/s")), Some(40.0));

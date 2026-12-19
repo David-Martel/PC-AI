@@ -110,20 +110,24 @@ foreach ($candidate in @('origin/main', 'main', 'origin/master', 'master')) {
     }
 }
 
-# Local and remote branches
-$localRefs = @((Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('for-each-ref', '--format=%(refname:short)', 'refs/heads')).Output | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+# Local and remote branches (enumerate full refnames so colliding tag names cannot add a heads/ prefix)
+$localRefs = @(
+    (Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('for-each-ref', '--format=%(refname)', 'refs/heads')).Output |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { $_ -replace '^refs/heads/', '' }
+)
 $remoteRefs = @(
-    (Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin')).Output |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne 'origin/HEAD' } |
-        ForEach-Object { $_ -replace '^origin/', '' }
+    (Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('for-each-ref', '--format=%(refname)', 'refs/remotes/origin')).Output |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne 'refs/remotes/origin/HEAD' } |
+        ForEach-Object { $_ -replace '^refs/remotes/origin/', '' }
 )
 
 $branchDetails = [System.Collections.Generic.List[object]]::new()
-$branchListRaw = (Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('for-each-ref', '--format=%(refname:short)|%(upstream:short)|%(upstream:track)', 'refs/heads')).Output
+$branchListRaw = (Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('for-each-ref', '--format=%(refname)|%(upstream:short)|%(upstream:track)', 'refs/heads')).Output
 foreach ($line in $branchListRaw) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $parts = $line -split '\|', 3
-    $bName = $parts[0]
+    $bName = $parts[0] -replace '^refs/heads/', ''
     $bUpstream = if ($parts.Length -gt 1) { $parts[1] } else { '' }
     $bTrack = if ($parts.Length -gt 2) { $parts[2] } else { '' }
     $isMerged = $false
@@ -145,7 +149,7 @@ $wtPath = $null
 $wtHead = $null
 $wtBranch = $null
 function Add-ParsedWorktree {
-    param($Path, $Head, $Branch, $DefaultRef, $BranchLookup)
+    param($RepoRootPath, $Path, $Head, $Branch, $DefaultRef, $BranchLookup)
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
     $isDirty = $false
     if (Test-Path -LiteralPath $Path -PathType Container) {
@@ -155,7 +159,7 @@ function Add-ParsedWorktree {
     $shortBranch = if ($Branch) { $Branch -replace '^refs/heads/', '' } else { '' }
     $isMerged = $false
     if ($DefaultRef -and $Head -and $shortBranch -ne ($DefaultRef -replace '^origin/', '')) {
-        $isMerged = (Invoke-HygieneGit -Root $Path -GitArgs @('merge-base', '--is-ancestor', $Head, $DefaultRef) -AllowNonZero).ExitCode -eq 0
+        $isMerged = (Invoke-HygieneGit -Root $RepoRootPath -GitArgs @('merge-base', '--is-ancestor', $Head, $DefaultRef) -AllowNonZero).ExitCode -eq 0
     }
     $gone = $false
     if ($shortBranch -and $BranchLookup.ContainsKey($shortBranch)) {
@@ -175,7 +179,7 @@ $branchLookup = @{}
 foreach ($bd in $branchDetails) { $branchLookup[$bd.Name] = $bd }
 foreach ($line in $wtRaw) {
     if ([string]::IsNullOrWhiteSpace($line)) {
-        Add-ParsedWorktree -Path $wtPath -Head $wtHead -Branch $wtBranch -DefaultRef $defaultRef -BranchLookup $branchLookup
+        Add-ParsedWorktree -RepoRootPath $resolvedRoot -Path $wtPath -Head $wtHead -Branch $wtBranch -DefaultRef $defaultRef -BranchLookup $branchLookup
         $wtPath = $null; $wtHead = $null; $wtBranch = $null
     } elseif ($line -like 'worktree *') {
         $wtPath = $line.Substring(9)
@@ -185,7 +189,7 @@ foreach ($line in $wtRaw) {
         $wtBranch = $line.Substring(7)
     }
 }
-Add-ParsedWorktree -Path $wtPath -Head $wtHead -Branch $wtBranch -DefaultRef $defaultRef -BranchLookup $branchLookup
+Add-ParsedWorktree -RepoRootPath $resolvedRoot -Path $wtPath -Head $wtHead -Branch $wtBranch -DefaultRef $defaultRef -BranchLookup $branchLookup
 
 # Orphaned branch.<name>.* sections in local .git/config
 $cfgQuery = Invoke-HygieneGit -Root $resolvedRoot -GitArgs @('config', '--local', '--name-only', '--get-regexp', '^branch\..*\.(remote|merge)$') -AllowNonZero

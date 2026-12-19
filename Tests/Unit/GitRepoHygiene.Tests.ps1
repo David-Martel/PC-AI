@@ -93,6 +93,74 @@ Describe 'Test-GitRepoHygiene' -Tag 'Unit', 'Hygiene', 'Portable' {
         }
     }
 
+    It 'preserves tracking config for a live branch that shares a name with a tag' {
+        $tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ('pcai-hygiene-tag-' + [guid]::NewGuid().ToString('N'))
+        $bareDir = Join-Path $tmpRoot 'origin.git'
+        $workDir = Join-Path $tmpRoot 'repo'
+        New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
+
+        try {
+            & git init --bare --initial-branch=main $bareDir | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            & git init --initial-branch=main $workDir | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            & git -C $workDir config user.name 'PC-AI Fixture' | Out-Null
+            & git -C $workDir config user.email 'fixture@example.invalid' | Out-Null
+            & git -C $workDir config commit.gpgsign false | Out-Null
+            & git -C $workDir config tag.gpgsign false | Out-Null
+            & git -C $workDir config tag.forcesignannotated false | Out-Null
+            & git -C $workDir remote add origin $bareDir | Out-Null
+
+            Set-Content -LiteralPath (Join-Path $workDir 'README.md') -Value "hello`n" -Encoding UTF8 -NoNewline
+            & git -C $workDir add README.md | Out-Null
+            & git -C $workDir commit -m 'chore: seed fixture' | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            & git -C $workDir push -u origin main | Out-Null
+            $LASTEXITCODE | Should -Be 0
+
+            # Create branch `release` with tracking config and a colliding tag `release`.
+            & git -C $workDir branch release main | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            & git -C $workDir push -u origin release | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            & git -C $workDir tag release main | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            # Confirm git actually treats the short refname as ambiguous (positive control for the test fixture).
+            (& git -C $workDir show-ref --verify --quiet refs/tags/release) | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            $shortReleaseRef = (& git -C $workDir for-each-ref --format='%(refname:short)' refs/heads/release | Out-String).Trim()
+            $shortReleaseRef | Should -Be 'heads/release'
+            # Ensure local tracking config exists even after deleting remote branch later.
+            & git -C $workDir push origin --delete release | Out-Null
+            $LASTEXITCODE | Should -Be 0
+            & git -C $workDir fetch --prune origin | Out-Null
+            $LASTEXITCODE | Should -Be 0
+
+            # Plant a real orphaned branch.* section as a positive control.
+            & git -C $workDir config --local branch.stale/orphan.remote origin | Out-Null
+            & git -C $workDir config --local branch.stale/orphan.merge refs/heads/stale/orphan | Out-Null
+
+            $report = & $script:HygieneScript -RepoRoot $workDir -PruneOrphanedConfig -PassThru
+
+            @($report.LocalBranches | Where-Object Name -eq 'release').Count | Should -Be 1
+            @($report.LocalBranches | Where-Object Name -eq 'heads/release').Count | Should -Be 0
+            @($report.OrphanedConfigSections) | Should -Contain 'stale/orphan'
+            @($report.OrphanedConfigSections) | Should -Not -Contain 'release'
+            @($report.PrunedConfigSections) | Should -Be @('stale/orphan')
+
+            $remainingRemote = @(& git -C $workDir config --local --name-only --get-regexp '^branch\..*\.remote$')
+            $remainingRemote | Should -Contain 'branch.release.remote'
+            $remainingRemote | Should -Not -Contain 'branch.stale/orphan.remote'
+            $releaseMerge = (& git -C $workDir config --local --get branch.release.merge)
+            $releaseMerge | Should -Be 'refs/heads/release'
+        }
+        finally {
+            if (Test-Path -LiteralPath $tmpRoot) {
+                Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     It 'passes built-in EOL hygiene positive and negative controls and live repo check' {
         $out = & pwsh -NoLogo -NoProfile -File $script:EolScript | Out-String
         $LASTEXITCODE | Should -Be 0

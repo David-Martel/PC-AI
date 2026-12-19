@@ -4,8 +4,8 @@ This is the active high-level backlog for `PC_AI`. Completed historical work
 should be recorded in the relevant report, context snapshot, or specialized
 ledger instead of left here as active work.
 
-Last reconciled: 2026-10-11, after Windows fleet source integration and Git
-custody cleanup. Earlier CI/tooling evidence remains dated 2026-09-07.
+Last reconciled: 2026-12-19, after CI/CD timeout triage, fleet checkout sync, and
+PR/worktree backlog audit. Earlier closeout notes remain dated 2026-10-11 and 2026-09-07.
 
 ## 2026-10-11 Windows fleet and VIGIL closeout
 
@@ -567,14 +567,44 @@ CI gate counts `skipped` as passing.
   Build.ps1 is strict with nothing in the file saying so. Any future audit of
   strict-mode hazards has to follow dot-sources, not just grep for
   `Set-StrictMode`. Nine sites fixed.
-- [ ] **Integration Tests has never run.** It needs `build-llamacpp` and
+- [x] **Integration Tests has never run.** It needs `build-llamacpp` and
   `powershell-test`, both long red, so it has been skipped on every run and the
   gate treated that as a pass. Expect it to execute for the first time once
   those are green, and to carry its own backlog — the same way this whole
-  section appeared the moment the build job became reachable.
-- [ ] `powershell-test` takes **36 minutes** and gates `integration-tests`;
-  every other job finishes in under four. It is the pipeline's long pole by an
-  order of magnitude and is worth profiling or splitting.
+  section appeared the moment the build job became reachable. — done: now runs
+  and passes in ~36–47 s on `ci.yml` after `Build (llamacpp CPU)` and
+  `PowerShell Tests` (verified 2026-12-19 on PR #624 run `49895846904` and
+  PR #626 run `49895837792`).
+- [ ] `powershell-test` takes **~21–25 minutes** on `windows-latest` (down from
+  the historical 36-minute reading; PR #624 run `49895846904` took 24m 59s,
+  PR #626 run `49895837792` took 21m 48s) and still gates `integration-tests`;
+  every other `ci.yml` job finishes in under six minutes. It remains the
+  pipeline's long pole and is worth profiling or splitting.
+- [ ] **Linux self-hosted `sccache` Rust hit rate is 0.00%** (measured
+  2026-12-19 on `minisforum-ms01`, PR #626 run `49895837806`: 0 hits / 699 Rust
+  misses, vs 50.00% Assembler and 42.07% C/C++; 382 MiB / 5 GiB cache used,
+  205 non-cacheable calls). Diagnose why Rust compiles still miss after the
+  fixed `pcai-rust` root change in `.github/actions/setup-job-rust/action.yml`.
+- [ ] **`minisforum-ms01` runner CPU oversubscription and disk pressure**
+  (fleet-infra lane): `ms01-pc-ai-1`, `ms01-pc-ai-surge-1`, and
+  `ms01-pc-ai-surge-2` are all pinned to cores `16-19` with host load average
+  20–35 (2026-12-19), driving `pester-lint` to 22m 32s (13m 13s Pester +
+  8m 42s PSScriptAnalyzer; module install was 25 s) and triggering 20 s test
+  timeouts in `test_benchmark_admission.py` and `pcai-ollama-rs`.
+  `/srv/workspaces` is also at 84–85% capacity; `/home/damartel/codedev/PC_AI`
+  is an unreferenced non-git Oct 16–30 copy eligible for removal.
+- [ ] **Autopilot review snapshot race**: on PR #616 (`e26c4b95`),
+  `claude-autopilot-review` posted `REQUEST CHANGES` citing missing `rust-linux`
+  results before `rust-linux` finished (all 24 checks subsequently passed).
+  Update the merge autopilot to wait for `ci-gate` to reach a terminal state
+  before issuing a missing-CI `REQUEST CHANGES`.
+- [ ] **`Deploy/rust-functiongemma-train/Cargo.toml` lint-inheritance warning**:
+  `cargo clippy` warns `missing [lints] to inherit [workspace.lints]` because
+  `Deploy/Cargo.toml` defines no `[workspace.lints]` table. Either add a shared
+  table in `Deploy/Cargo.toml` or declare intent explicitly.
+- [ ] **Offline fleet checkout audit (`dtm-super-nuc`)**: host timed out on
+  Tailscale (`100.64.0.7`), LAN, and mDNS on 2026-12-19. Audit and fast-forward
+  its `PC-AI` checkout once powered on.
 - [x] The gate counting `skipped` as success is what let a broken job hide for
   months. Worth deciding whether a job that is skipped *because a dependency
   failed* should be distinguishable from one skipped by an explicit condition. — done: ba4e596c made the ci.yml gate accept `success` only (`.github/workflows/ci.yml:643-651`); the linux-ci.yml aggregate also fails on skipped needs (verified 2026-12-14)

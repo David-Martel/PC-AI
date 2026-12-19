@@ -170,10 +170,13 @@ function Assert-FileSearchParity {
     }
     $norm = {
         param($items)
-        (@($items | ForEach-Object {
-            $full = [System.IO.Path]::GetFullPath($_)
-            if ($CaseInsensitivePath) { $full.ToLowerInvariant() } else { $full }
-        } | Sort-Object -Unique) -join '|')
+        $set = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($item in @($items)) {
+            $full = [System.IO.Path]::GetFullPath([string]$item)
+            $key = if ($CaseInsensitivePath) { $full.ToLowerInvariant() } else { $full }
+            $null = $set.Add($key)
+        }
+        ($set -join '|')
     }
     $natSet = & $norm $natPaths
     $accSet = & $norm $accPaths
@@ -234,11 +237,13 @@ function Assert-ContentSearchParity {
     }
     $norm = {
         param($items)
-        (@($items | ForEach-Object {
-            $full = [System.IO.Path]::GetFullPath([string]$_.Path)
+        $set = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($item in @($items)) {
+            $full = [System.IO.Path]::GetFullPath([string]$item.Path)
             $key = if ($CaseInsensitivePath) { $full.ToLowerInvariant() } else { $full }
-            $key + ':' + [int]$_.LineNumber
-        } | Sort-Object -Unique) -join '|')
+            $null = $set.Add($key + ':' + [int]$item.LineNumber)
+        }
+        ($set -join '|')
     }
     $natSet = & $norm $natMatches
     $accSet = & $norm $accMatches

@@ -528,14 +528,16 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         $lower = Join-Path $root 'alpha.ps1'
         $upper = Join-Path $root 'Alpha.ps1'
 
-        # File search: missing alpha.ps1 while retaining Alpha.ps1 must fail on case-sensitive FS.
+        # File search: dropping either alpha.ps1 or Alpha.ps1 must fail; reversed-order identical sets must pass.
         $natFiles = [PSCustomObject]@{ IsSuccess = $true; Files = @([PSCustomObject]@{ Path = $lower }, [PSCustomObject]@{ Path = $upper }) }
         { Assert-FileSearchParity -NativeResult $natFiles -AcceleratedItems @($upper) -BaselineItems @($lower, $upper) -Pattern '*.ps1' -CaseInsensitivePath:$false } |
             Should -Throw -ExpectedMessage '*set mismatch*'
-        Assert-FileSearchParity -NativeResult $natFiles -AcceleratedItems @($lower, $upper) -BaselineItems @($lower, $upper) -Pattern '*.ps1' -CaseInsensitivePath:$false |
+        { Assert-FileSearchParity -NativeResult $natFiles -AcceleratedItems @($lower) -BaselineItems @($lower, $upper) -Pattern '*.ps1' -CaseInsensitivePath:$false } |
+            Should -Throw -ExpectedMessage '*set mismatch*'
+        Assert-FileSearchParity -NativeResult $natFiles -AcceleratedItems @($upper, $lower) -BaselineItems @($lower, $upper) -Pattern '*.ps1' -CaseInsensitivePath:$false |
             Should -BeTrue
 
-        # Content search: same case-distinct path check.
+        # Content search: dropping either casing must fail; reversed-order identical sets must pass.
         $natHits = [PSCustomObject]@{
             IsSuccess = $true
             Matches   = @(
@@ -544,9 +546,16 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
             )
         }
         $accMissingLower = @([PSCustomObject]@{ Path = $upper; LineNumber = 1; Line = 'function A {}' })
+        $accMissingUpper = @([PSCustomObject]@{ Path = $lower; LineNumber = 1; Line = 'function A {}' })
+        $accReversed = @(
+            [PSCustomObject]@{ Path = $upper; LineNumber = 1; Line = 'function A {}' },
+            [PSCustomObject]@{ Path = $lower; LineNumber = 1; Line = 'function A {}' }
+        )
         { Assert-ContentSearchParity -NativeResult $natHits -AcceleratedItems $accMissingLower -BaselineItems $natHits.Matches -Pattern 'function' -CaseInsensitivePath:$false } |
             Should -Throw -ExpectedMessage '*set mismatch*'
-        Assert-ContentSearchParity -NativeResult $natHits -AcceleratedItems $natHits.Matches -BaselineItems $natHits.Matches -Pattern 'function' -CaseInsensitivePath:$false |
+        { Assert-ContentSearchParity -NativeResult $natHits -AcceleratedItems $accMissingUpper -BaselineItems $natHits.Matches -Pattern 'function' -CaseInsensitivePath:$false } |
+            Should -Throw -ExpectedMessage '*set mismatch*'
+        Assert-ContentSearchParity -NativeResult $natHits -AcceleratedItems $accReversed -BaselineItems $natHits.Matches -Pattern 'function' -CaseInsensitivePath:$false |
             Should -BeTrue
     }
 

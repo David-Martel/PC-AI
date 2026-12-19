@@ -1,0 +1,24 @@
+{
+  "$schema": "./machine-profile.schema.json",
+  "schemaVersion": 1,
+  "hostName": "dtm-carbon-two",
+  "baseline": {
+    "manufacturer": "LENOVO",
+    "model": "21HMCTO1WW",
+    "processor": "13th Gen Intel(R) Core(TM) i7-1365U",
+    "source": "Remote bounded CIM inventory on dtm-carbon-two (10C/12T, 31.7 GiB RAM), 2026-12-19; live inventory remains authoritative"
+  },
+  "expectedHardware": [
+    {
+      "name": "Intel(R) Iris(R) Xe Graphics",
+      "source": "Win32_VideoController observation on dtm-carbon-two, 2026-12-19",
+      "lastReportedPresence": "Present",
+      "connection": "Integrated"
+    }
+  ],
+  "statedPowerPath": null,
+  "buildPolicy": {
+    "maxNativeBuildJobs": 4,
+    "source": "Thin mobile host (10C/12T, 31.7 GiB RAM, no discrete GPU); consumes prebuilt fleet binaries and caps any local builds at 4 jobs."
+  }
+}

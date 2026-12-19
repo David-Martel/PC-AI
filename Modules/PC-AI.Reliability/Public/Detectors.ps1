@@ -235,6 +235,22 @@ function Get-FleetRemoteCertificate {
 
 # ---------------------------------------------------------------- detectors
 
+function Get-FleetUncleanRestartData {
+    <#
+    Every Kernel-Power 41 since a time: Windows logs one at the next start when it did not shut down cleanly.
+    StopCode is the bug check, or 0 when Windows recorded none (power loss, a reset or a hard hang).
+    #>
+    param([Parameter(Mandatory)][datetime]$Since)
+    # "No events were found" is a real zero; any other failure must surface as a detector error, not a quiet host.
+    $queryErrors = @()
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $Since } -ErrorAction SilentlyContinue -ErrorVariable queryErrors)
+    $real = @($queryErrors | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' })
+    if ($real.Count -gt 0) { throw "unclean-restart query failed: $($real[0].Exception.Message)" }
+    $rows = @()
+    foreach ($e in $events) { $rows += [pscustomobject]@{ At = $e.TimeCreated.ToUniversalTime(); StopCode = [long]$e.Properties[0].Value } }
+    return $rows
+}
+
 function Test-FleetWildcard {
     param([string]$Value, [object[]]$Patterns)
     foreach ($p in @($Patterns)) { if ($p -and $Value -like [string]$p) { return $true } }
@@ -708,6 +724,29 @@ function Get-FleetOrphanProcessObservations {
             -Playbook $pb -PlaybookArgs @{ Reaper = [string]$rule.reaper; Pattern = $pattern }
     }
     return $obs
+}
+
+function Get-FleetRestartObservations {
+    <#
+    This host restarted without a clean shutdown inside the window. Why: dtm-super-nuc did so 34 times in 14 days
+    (2026-12-05 to 12-19) while its CI runners went offline, and no alert said so.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Policy)
+    $hours = [double]$Policy.restart_window_hours
+    $rows = @(Get-FleetUncleanRestartData -Since (Get-FleetNow).AddHours(-$hours) | Sort-Object At)
+    $name = Get-FleetHostName
+    if ($rows.Count -eq 0) {
+        return @(New-FleetObservation -Source host -Name $name -Check unclean-restart -Status ok -Severity info -Message "no unclean restart in the last $hours h" -ResolveAfter 1)
+    }
+    $severity = 'medium'
+    if ($rows.Count -ge [int]$Policy.restart_high_count) { $severity = 'high' }
+    $codes = @($rows | ForEach-Object { '0x{0:X}' -f $_.StopCode } | Select-Object -Unique)
+    $cause = "stop codes $($codes -join ', ')"
+    if (@($rows | Where-Object { $_.StopCode -ne 0 }).Count -eq 0) { $cause = 'no stop code: power loss, a reset or a hard hang, not a Windows crash' }
+    return @(New-FleetObservation -Source host -Name $name -Check unclean-restart -Status failed -Severity $severity -ResolveAfter 1 `
+            -Message ("{0} unclean restart(s) in the last {1} h, last at {2}; {3}" -f $rows.Count, $hours, (ConvertTo-FleetIso $rows[-1].At), $cause) `
+            -Details @{ count = $rows.Count; window_hours = $hours; at = @($rows | ForEach-Object { ConvertTo-FleetIso $_.At }); stop_codes = $codes })
 }
 
 function Get-FleetCertObservations {

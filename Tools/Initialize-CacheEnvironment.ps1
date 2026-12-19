@@ -23,13 +23,16 @@ function Initialize-CacheEnvironment {
     )
 
     $result = [PSCustomObject]@{
-        SccacheEnabled = $false
-        CcacheEnabled  = $false
-        CmakeLauncher  = $null
-        Notes          = @()
+        SccacheEnabled           = $false
+        CcacheEnabled            = $false
+        CargoIncrementalDisabled = ($env:CARGO_INCREMENTAL -eq '0')
+        CmakeLauncher            = $null
+        Notes                    = @()
     }
 
     if ($DisableCache) {
+        $env:SCCACHE_DISABLE = '1'
+        $env:CCACHE_DISABLE = '1'
         $env:RUSTC_WRAPPER = ''
         $env:CMAKE_C_COMPILER_LAUNCHER = ''
         $env:CMAKE_CXX_COMPILER_LAUNCHER = ''
@@ -45,6 +48,10 @@ function Initialize-CacheEnvironment {
         if (-not $env:SCCACHE_SERVER_PORT) { $env:SCCACHE_SERVER_PORT = '4226' }
         if (-not $env:SCCACHE_CACHE_COMPRESSION) { $env:SCCACHE_CACHE_COMPRESSION = 'zstd' }
         if (-not $env:SCCACHE_DIRECT) { $env:SCCACHE_DIRECT = 'true' }
+        if ($env:PCAI_ALLOW_INCREMENTAL_WITH_SCCACHE -ne '1') {
+            $env:CARGO_INCREMENTAL = '0'
+        }
+        $result.CargoIncrementalDisabled = ($env:CARGO_INCREMENTAL -eq '0')
         $result.SccacheEnabled = $true
     } elseif ($disableSccache) {
         $result.Notes += 'sccache disabled via SCCACHE_DISABLE.'

@@ -9,7 +9,7 @@ Contract: docs/reliability/fleet-ledger.md.
 function New-FleetLedgerEvent {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('task', 'timer', 'service', 'runner', 'job', 'workflow', 'disk', 'postgres', 'process', 'cert', 'sweeper', 'playbook', 'digest', 'alert')][string]$Source,
+        [Parameter(Mandatory)][ValidateSet('task', 'timer', 'service', 'runner', 'job', 'workflow', 'disk', 'postgres', 'process', 'cert', 'host', 'sweeper', 'playbook', 'digest', 'alert')][string]$Source,
         [Parameter(Mandatory)][string]$Name,
         [string]$Check = 'run',
         [ValidateSet('run', 'observation', 'incident-open', 'incident-resolved', 'incident-flapping', 'incident-reminder', 'remediation', 'escalation', 'digest')][string]$Kind = 'run',

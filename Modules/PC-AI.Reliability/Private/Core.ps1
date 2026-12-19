@@ -461,6 +461,8 @@ function Get-FleetPolicy {
         cert_endpoints        = @()
         cert_warn_days        = 21
         cert_high_days        = 7
+        restart_window_hours  = 24
+        restart_high_count    = 3
         cache_prune           = @()
         compaction            = @{ request_agent = $null; drives = @(); task = $null }
         playbooks             = @{ budget = 1; window_hours = 24; backoff_minutes = 30 }
@@ -529,6 +531,8 @@ function Assert-FleetPolicy {
     & $chk 'disk_trend_alert_hours' $Policy.disk_trend_alert_hours 0 $big $false $true
     & $chk 'cert_warn_days' $Policy.cert_warn_days 0 $big $false $false
     & $chk 'cert_high_days' $Policy.cert_high_days 0 $big $false $false
+    & $chk 'restart_window_hours' $Policy.restart_window_hours 0 $big $false $true
+    & $chk 'restart_high_count' $Policy.restart_high_count 1 1000 $true $false
     if ($Policy.drain -is [System.Collections.IDictionary]) { & $chk 'drain.max_minutes' $Policy.drain.max_minutes 0 $big $false $true }
     if ($Policy.playbooks -is [System.Collections.IDictionary]) {
         & $chk 'playbooks.budget' $Policy.playbooks.budget 0 1000 $true $false

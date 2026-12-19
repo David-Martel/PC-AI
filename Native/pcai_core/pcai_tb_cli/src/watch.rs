@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HotplugEventKind {
@@ -255,6 +254,7 @@ mod backend {
     use std::ffi::c_void;
     use std::ptr;
     use std::sync::Arc;
+    use tokio::sync::Notify;
     use windows_sys::Win32::Foundation::{HANDLE, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         CancelMibChangeNotify2, NotifyIpInterfaceChange, NotifyUnicastIpAddressChange, MIB_IPINTERFACE_ROW,

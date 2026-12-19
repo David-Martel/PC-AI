@@ -1,8 +1,8 @@
 use crate::identity::local_hostname;
 use crate::platform::{
     discover_xdomain_peers_in_dir, is_thunderbolt_or_usb4_adapter, map_linux_operstate_with_carrier,
-    parse_link_speed_bps, AdapterAddressEntry, NeighborCacheEntry, PlatformThunderboltSnapshot,
-    ThunderboltAdapterState, Usb4DeviceInfo,
+    parse_link_speed_bps, parse_linux_tb_route_topology, parse_linux_tb_speed_gbps, AdapterAddressEntry,
+    NeighborCacheEntry, PlatformThunderboltSnapshot, ThunderboltAdapterState, Usb4DeviceInfo,
 };
 use anyhow::Result;
 use std::collections::HashMap;
@@ -13,21 +13,48 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
-fn enumerate_linux_usb4_devices() -> Vec<Usb4DeviceInfo> {
+fn enumerate_linux_usb4_devices(xdomain_peers: &[crate::platform::XdomainNetworkPeer]) -> Vec<Usb4DeviceInfo> {
     let mut out = Vec::new();
     let tb_dir = Path::new("/sys/bus/thunderbolt/devices");
     if let Ok(entries) = fs::read_dir(tb_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
-            let dev_name = fs::read_to_string(path.join("device_name"))
+            let vendor_name = fs::read_to_string(path.join("vendor_name"))
                 .ok()
                 .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| "Thunderbolt / USB4 Device".to_string());
+                .filter(|s| !s.is_empty());
+            let raw_dev_name = fs::read_to_string(path.join("device_name"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let dev_name = match (vendor_name, raw_dev_name) {
+                (Some(v), Some(d)) if !d.to_ascii_lowercase().contains(&v.to_ascii_lowercase()) => {
+                    format!("{v} - {d}")
+                }
+                (_, Some(d)) => d,
+                (Some(v), None) => v,
+                (None, None) => "Thunderbolt / USB4 Device".to_string(),
+            };
             let authorized = fs::read_to_string(path.join("authorized"))
                 .ok()
                 .map(|s| s.trim().to_string())
                 .unwrap_or_else(|| "1".to_string());
+            let generation = fs::read_to_string(path.join("generation"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let rx_speed_raw = fs::read_to_string(path.join("rx_speed")).ok();
+            let link_speed_gbps = parse_linux_tb_speed_gbps(rx_speed_raw.as_deref());
+            let (parent_instance_id, base_role, hop_depth) = parse_linux_tb_route_topology(&name);
+            let is_xdomain_peer = xdomain_peers.iter().any(|p| p.parent_id == name);
+            let router_role = if is_xdomain_peer {
+                Some("XDomainPeer".to_string())
+            } else if base_role != "Unknown" {
+                Some(base_role.to_string())
+            } else {
+                None
+            };
             out.push(Usb4DeviceInfo {
                 instance_id: format!("thunderbolt/{name}"),
                 friendly_name: dev_name,
@@ -37,9 +64,16 @@ fn enumerate_linux_usb4_devices() -> Vec<Usb4DeviceInfo> {
                 } else {
                     "OK".to_string()
                 },
+                parent_instance_id,
+                router_role,
+                usb4_generation: generation,
+                hop_depth,
+                problem_code: None,
+                link_speed_gbps,
             });
         }
     }
+    out.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
     out
 }
 
@@ -158,8 +192,8 @@ fn count_netmask_ones_v6(addr: Ipv6Addr) -> u8 {
 
 pub fn collect_linux_snapshot(include_disconnected: bool) -> Result<PlatformThunderboltSnapshot> {
     let start = Instant::now();
-    let usb4_devices = enumerate_linux_usb4_devices();
     let xdomain_peers = discover_xdomain_peers_in_dir(Path::new("/sys/bus/thunderbolt/devices"));
+    let usb4_devices = enumerate_linux_usb4_devices(&xdomain_peers);
     let mut neighbor_map = collect_linux_neighbors_by_ifindex();
     let mut addr_map: HashMap<String, Vec<AdapterAddressEntry>> = HashMap::new();
 
@@ -278,6 +312,32 @@ pub fn collect_linux_snapshot(include_disconnected: bool) -> Result<PlatformThun
                 let (xdomain_peer_device_name, xdomain_peer_unique_id) =
                     resolve_xdomain_peer_for_netdev(&net_path, &xdomain_peers);
                 let external_owner = query_linux_external_owner(&if_name, &ifalias);
+                let pnp_instance_id = fs::canonicalize(net_path.join("device"))
+                    .ok()
+                    .and_then(|p| p.file_name().map(|n| format!("thunderbolt/{}", n.to_string_lossy())));
+                let (parent_hub_chain, topology_path_class) = if let Some(ref inst) = pnp_instance_id {
+                    let raw = inst.strip_prefix("thunderbolt/").unwrap_or(inst);
+                    let mut chain = Vec::new();
+                    let mut cur = parse_linux_tb_route_topology(raw).0;
+                    while let Some(parent) = cur {
+                        let p_raw = parent.strip_prefix("thunderbolt/").unwrap_or(&parent);
+                        let (_, role, depth) = parse_linux_tb_route_topology(p_raw);
+                        if role == "HubRouter" && depth.unwrap_or(0) >= 1 {
+                            chain.push(parent.clone());
+                            cur = parse_linux_tb_route_topology(p_raw).0;
+                        } else {
+                            break;
+                        }
+                    }
+                    let path_class = match chain.len() {
+                        0 => "direct-host-port",
+                        1 => "single-hub",
+                        _ => "multi-hub",
+                    };
+                    (chain, Some(path_class.to_string()))
+                } else {
+                    (Vec::new(), None)
+                };
 
                 adapters.push(ThunderboltAdapterState {
                     interface_index: if_index,
@@ -298,6 +358,9 @@ pub fn collect_linux_snapshot(include_disconnected: bool) -> Result<PlatformThun
                     xdomain_peer_device_name,
                     xdomain_peer_unique_id,
                     external_owner,
+                    pnp_instance_id,
+                    parent_hub_chain,
+                    topology_path_class,
                     addresses: addr_map.remove(&if_name).unwrap_or_default(),
                     neighbors: neighbor_map.remove(&if_index).unwrap_or_default(),
                 });

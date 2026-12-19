@@ -31,6 +31,18 @@ pub struct Usb4DeviceInfo {
     pub friendly_name: String,
     pub class_name: String,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router_role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb4_generation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hop_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_code: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_speed_gbps: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +91,12 @@ pub struct ThunderboltAdapterState {
     pub xdomain_peer_unique_id: Option<String>,
     #[serde(default)]
     pub external_owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pnp_instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parent_hub_chain: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology_path_class: Option<String>,
     pub addresses: Vec<AdapterAddressEntry>,
     pub neighbors: Vec<NeighborCacheEntry>,
 }
@@ -105,6 +123,65 @@ pub fn is_thunderbolt_or_usb4_adapter(alias: &str, description: &str) -> bool {
         || alias_lower.contains("thunderbolt")
         || alias_lower.contains("usb4")
         || alias_lower.starts_with("thunderbolt")
+}
+
+/// Parses Linux `/sys/bus/thunderbolt/devices/<name>` route naming into
+/// `(parent_instance_id, router_role, hop_depth)`.
+///
+/// Examples:
+/// - `domain0` -> `(None, "Domain", None)`
+/// - `0-0` -> `(Some("thunderbolt/domain0"), "RootRouter", Some(0))`
+/// - `0-1` -> `(Some("thunderbolt/0-0"), "HubRouter", Some(1))`
+/// - `0-1-3` -> `(Some("thunderbolt/0-1"), "HubRouter", Some(2))`
+/// - `0-1.0` -> `(Some("thunderbolt/0-1"), "XDomainService", Some(2))`
+pub fn parse_linux_tb_route_topology(name: &str) -> (Option<String>, &'static str, Option<u8>) {
+    let trimmed = name.trim();
+    if let Some(rest) = trimmed.strip_prefix("domain") {
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            return (None, "Domain", None);
+        }
+    }
+    if let Some((dev_part, svc_part)) = trimmed.split_once('.') {
+        if !dev_part.is_empty() && !svc_part.is_empty() {
+            let (_, _, dev_depth) = parse_linux_tb_route_topology(dev_part);
+            let svc_depth = dev_depth.map(|d| d.saturating_add(1));
+            return (Some(format!("thunderbolt/{dev_part}")), "XDomainService", svc_depth);
+        }
+    }
+    if let Some((domain, route_part)) = trimmed.split_once('-') {
+        if !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_digit()) {
+            if route_part == "0" {
+                return (Some(format!("thunderbolt/domain{domain}")), "RootRouter", Some(0));
+            }
+            let hops: Vec<&str> = route_part.split('-').filter(|s| !s.is_empty()).collect();
+            if !hops.is_empty() && hops.iter().all(|h| h.bytes().all(|b| b.is_ascii_digit())) {
+                let depth = hops.len().min(usize::from(u8::MAX)) as u8;
+                let parent = if hops.len() == 1 {
+                    format!("thunderbolt/{domain}-0")
+                } else {
+                    format!("thunderbolt/{domain}-{}", hops[..hops.len() - 1].join("-"))
+                };
+                return (Some(parent), "HubRouter", Some(depth));
+            }
+        }
+    }
+    (None, "Unknown", None)
+}
+
+/// Parses Linux sysfs Thunderbolt `rx_speed` / `tx_speed` strings like `"20.0 Gb/s"`
+/// or `"40.0 Gb/s"`. Returns `None` when absent, zero, or malformed.
+pub fn parse_linux_tb_speed_gbps(raw: Option<&str>) -> Option<f64> {
+    let text = raw?.trim();
+    let num_str = text
+        .strip_suffix("Gb/s")
+        .or_else(|| text.strip_suffix("Gbps"))
+        .map(str::trim)?;
+    let val = num_str.parse::<f64>().ok()?;
+    if val.is_finite() && val > 0.0 {
+        Some((val * 100.0).round() / 100.0)
+    } else {
+        None
+    }
 }
 
 /// Zero is the schema's unknown-speed sentinel, never an invented measurement.
@@ -330,6 +407,9 @@ mod tests {
                 xdomain_peer_device_name: None,
                 xdomain_peer_unique_id: None,
                 external_owner: None,
+                pnp_instance_id: None,
+                parent_hub_chain: vec![],
+                topology_path_class: None,
                 addresses: vec![],
                 neighbors: vec![],
             }],
@@ -360,5 +440,41 @@ mod tests {
         )
         .unwrap_err();
         assert!(mac_err.to_string().contains("MAC changed"));
+    }
+
+    // Protects: Linux sysfs Thunderbolt route topology parsing across direct ports, hubs,
+    // multi-hop daisy chains, and XDomain services. Needs: pure string fixtures.
+    #[test]
+    fn test_parse_linux_tb_route_topology_and_speed() {
+        assert_eq!(parse_linux_tb_route_topology("domain0"), (None, "Domain", None));
+        assert_eq!(
+            parse_linux_tb_route_topology("0-0"),
+            (Some("thunderbolt/domain0".to_string()), "RootRouter", Some(0))
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("0-1"),
+            (Some("thunderbolt/0-0".to_string()), "HubRouter", Some(1))
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("0-1-3"),
+            (Some("thunderbolt/0-1".to_string()), "HubRouter", Some(2))
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("0-1-3-1"),
+            (Some("thunderbolt/0-1-3".to_string()), "HubRouter", Some(3))
+        );
+        assert_eq!(
+            parse_linux_tb_route_topology("0-1.0"),
+            (Some("thunderbolt/0-1".to_string()), "XDomainService", Some(2))
+        );
+        assert_eq!(parse_linux_tb_route_topology("unexpected"), (None, "Unknown", None));
+
+        assert_eq!(parse_linux_tb_speed_gbps(Some("20.0 Gb/s\n")), Some(20.0));
+        assert_eq!(parse_linux_tb_speed_gbps(Some("40.0 Gb/s")), Some(40.0));
+        assert_eq!(parse_linux_tb_speed_gbps(Some("80 Gbps")), Some(80.0));
+        assert_eq!(parse_linux_tb_speed_gbps(Some("0.0 Gb/s")), None);
+        assert_eq!(parse_linux_tb_speed_gbps(Some("")), None);
+        assert_eq!(parse_linux_tb_speed_gbps(None), None);
+        assert_eq!(parse_linux_tb_speed_gbps(Some("unknown")), None);
     }
 }

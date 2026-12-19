@@ -10,6 +10,11 @@ BeforeAll {
     if ($errors.Count) { throw 'Build script must parse before flag verification.' }
     $function = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-DotnetPublishDefaults'}, $true)
     . ([scriptblock]::Create($function.Extent.Text))
+    $policyFunction = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Initialize-PcaiMachineBuildPolicy'}, $true)
+    if (-not $policyFunction) { throw 'Build script must define Initialize-PcaiMachineBuildPolicy.' }
+    . ([scriptblock]::Create($policyFunction.Extent.Text))
+    $script:BuildAst = $ast
+    $script:BuildSource = Get-Content -LiteralPath (Join-Path $repoRoot 'Build.ps1') -Raw
 }
 
 Describe 'Explicit native CPU build flag selection' {
@@ -180,6 +185,55 @@ Describe 'Explicit native CPU build flag selection' {
             $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
             $gen9 = Resolve-PcaiMachineBuildJobs -RepoRoot $repoRoot -HostName 'dtm-p1gen9'
             $gen9.MaxNativeBuildJobs | Should -Be 2
+        } finally {
+            $env:CARGO_BUILD_JOBS = $origJobs
+        }
+    }
+
+    It 'enforces Initialize-PcaiMachineBuildPolicy outside CargoTools init and overrides intermediate env mutations' {
+        $origJobs = $env:CARGO_BUILD_JOBS
+        try {
+            $fixtureRoot = Join-Path $TestDrive 'build-policy-wiring'
+            $profileDir = Join-Path $fixtureRoot 'Config\machine-profiles'
+            New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+            '{"hostName":"policy-host","buildPolicy":{"maxNativeBuildJobs":3,"source":"test"}}' |
+                Set-Content -LiteralPath (Join-Path $profileDir 'policy-host.json') -Encoding UTF8
+
+            function Write-BuildStep { param($Message, $Status) }
+            $script:ProjectRoot = $fixtureRoot
+
+            # Even if Initialize-CargoEnv mutated CARGO_BUILD_JOBS to 16 when caller passed nothing,
+            # the machine profile cap (3) must win.
+            $env:CARGO_BUILD_JOBS = '16'
+            $res = Initialize-PcaiMachineBuildPolicy -RepoRoot $fixtureRoot -HostName 'policy-host' -CallerBuildJobs ''
+            $res.Applied | Should -BeTrue
+            $res.EffectiveBuildJobs | Should -BeExactly '3'
+            $env:CARGO_BUILD_JOBS | Should -BeExactly '3'
+
+            # When the caller explicitly set CARGO_BUILD_JOBS before Build.ps1 started, preserve it.
+            $env:CARGO_BUILD_JOBS = '16'
+            $preserved = Initialize-PcaiMachineBuildPolicy -RepoRoot $fixtureRoot -HostName 'policy-host' -CallerBuildJobs '5'
+            $preserved.PreservedExisting | Should -BeTrue
+            $preserved.EffectiveBuildJobs | Should -BeExactly '5'
+            $env:CARGO_BUILD_JOBS | Should -BeExactly '5'
+
+            # Build.ps1 snapshots caller CARGO_BUILD_JOBS at startup, calls policy before every
+            # Initialize-CargoToolsDefaults entrypoint, and re-applies after Initialize-CargoEnv.
+            $script:BuildSource | Should -Match '\$script:CallerCargoBuildJobs\s*=\s*\[Environment\]::GetEnvironmentVariable\(''CARGO_BUILD_JOBS'',\s*''Process''\)'
+            $cargoToolsInitFn = $script:BuildAst.Find({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Initialize-CargoToolsDefaults'
+            }, $true)
+            $cargoToolsInitFn | Should -Not -BeNullOrEmpty
+            $cargoToolsText = $cargoToolsInitFn.Extent.Text
+            $initEnvIdx = $cargoToolsText.IndexOf('Initialize-CargoEnv')
+            $reapplyIdx = $cargoToolsText.IndexOf('Initialize-PcaiMachineBuildPolicy')
+            $initEnvIdx | Should -BeGreaterThan -1
+            $reapplyIdx | Should -BeGreaterThan $initEnvIdx
+            $cargoToolsText | Should -Not -Match 'Resolve-PcaiMachineBuildJobs'
+
+            $mainMatches = [regex]::Matches($script:BuildSource, '(?m)^\s*Initialize-PcaiMachineBuildPolicy\s*\|\s*Out-Null\s*$\r?\n(?:\s*#.*\r?\n|\s*\r?\n)*\s*Initialize-CargoToolsDefaults\s*\|\s*Out-Null\s*$')
+            $mainMatches.Count | Should -Be 4
         } finally {
             $env:CARGO_BUILD_JOBS = $origJobs
         }

@@ -243,6 +243,11 @@ $script:NukeNulRootCandidates = @(
 if (Test-Path -LiteralPath $script:PcaiModuleBootstrap) {
     . $script:PcaiModuleBootstrap
 }
+$script:NativeBuildFlagsPath = Join-Path $script:ProjectRoot 'Tools/PcaiNativeBuildFlags.ps1'
+if (Test-Path -LiteralPath $script:NativeBuildFlagsPath -PathType Leaf) {
+    . $script:NativeBuildFlagsPath
+}
+$script:CallerCargoBuildJobs = [Environment]::GetEnvironmentVariable('CARGO_BUILD_JOBS', 'Process')
 
 function Resolve-NukeNulProjectRoot {
     foreach ($candidate in $script:NukeNulRootCandidates) {
@@ -757,6 +762,48 @@ function Resolve-PowerShellExecutable {
     throw 'Neither pwsh nor powershell is available on PATH.'
 }
 
+function Initialize-PcaiMachineBuildPolicy {
+    [CmdletBinding()]
+    param(
+        [string]$RepoRoot = $script:ProjectRoot,
+        [string]$HostName = [Environment]::MachineName,
+        [string]$CallerBuildJobs = $script:CallerCargoBuildJobs
+    )
+
+    $nativeFlagsPath = Join-Path $RepoRoot 'Tools/PcaiNativeBuildFlags.ps1'
+    if (-not (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $nativeFlagsPath -PathType Leaf)) {
+        . $nativeFlagsPath
+    }
+    if (-not (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue)) {
+        return $null
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($CallerBuildJobs)) {
+        $env:CARGO_BUILD_JOBS = $CallerBuildJobs
+        Write-BuildStep "Preserved caller CARGO_BUILD_JOBS=$CallerBuildJobs" 'skip'
+        return [pscustomobject]@{
+            HostName           = if ($HostName) { $HostName.Trim().ToLowerInvariant() } else { '' }
+            ProfilePath        = $null
+            MaxNativeBuildJobs = $null
+            Applied            = $false
+            PreservedExisting  = $true
+            EffectiveBuildJobs = $CallerBuildJobs
+        }
+    }
+
+    $preview = Resolve-PcaiMachineBuildJobs -RepoRoot $RepoRoot -HostName $HostName
+    if ($null -ne $preview.MaxNativeBuildJobs) {
+        $env:CARGO_BUILD_JOBS = $null
+        $jobPolicy = Resolve-PcaiMachineBuildJobs -RepoRoot $RepoRoot -HostName $HostName -Apply
+        if ($jobPolicy.Applied) {
+            Write-BuildStep "Machine build policy: CARGO_BUILD_JOBS=$($jobPolicy.EffectiveBuildJobs) (from $($jobPolicy.HostName) profile)" 'success'
+        }
+        return $jobPolicy
+    }
+
+    return $preview
+}
+
 function Initialize-CargoToolsDefaults {
     Write-BuildPhase 'Toolchain' 'Initializing CargoTools defaults and build environment'
 
@@ -808,6 +855,7 @@ function Initialize-CargoToolsDefaults {
             $env:CARGO_TARGET_DIR = $callerTargetDir
             Write-BuildStep "Preserved caller CARGO_TARGET_DIR: $callerTargetDir" 'success'
         }
+        Initialize-PcaiMachineBuildPolicy | Out-Null
 
         if ($CargoPreflight) {
             $env:CARGO_PREFLIGHT = '1'
@@ -839,19 +887,6 @@ function Initialize-CargoToolsDefaults {
                 }
             } catch {
                 Write-BuildStep "sccache remote status probe failed: $($_.Exception.Message)" 'warning'
-            }
-        }
-
-        $nativeFlagsPath = Join-Path $script:ProjectRoot 'Tools/PcaiNativeBuildFlags.ps1'
-        if (-not (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $nativeFlagsPath -PathType Leaf)) {
-            . $nativeFlagsPath
-        }
-        if (Get-Command Resolve-PcaiMachineBuildJobs -ErrorAction SilentlyContinue) {
-            $jobPolicy = Resolve-PcaiMachineBuildJobs -RepoRoot $script:ProjectRoot -Apply
-            if ($jobPolicy.Applied) {
-                Write-BuildStep "Machine build policy: CARGO_BUILD_JOBS=$($jobPolicy.EffectiveBuildJobs) (from $($jobPolicy.HostName) profile)" 'success'
-            } elseif ($jobPolicy.PreservedExisting) {
-                Write-BuildStep "Preserved caller CARGO_BUILD_JOBS=$($jobPolicy.EffectiveBuildJobs)" 'skip'
             }
         }
     } catch {
@@ -3483,6 +3518,7 @@ if ($Component -in @('lint', 'format', 'fix')) {
     $requiresRustToolchain = Test-QualityProfileRequiresRust -Mode $mode -Profile $LintProfile
     if ($requiresRustToolchain) {
         $versionInfo = Initialize-BuildVersion
+        Initialize-PcaiMachineBuildPolicy | Out-Null
         Initialize-CargoToolsDefaults | Out-Null
     } else {
         Write-BuildStep 'Skipping Rust toolchain initialization for non-Rust quality profile' 'skip'
@@ -3494,6 +3530,7 @@ if ($Component -in @('lint', 'format', 'fix')) {
 # Dependency refresh-only component
 if ($Component -eq 'deps') {
     $versionInfo = Initialize-BuildVersion
+    Initialize-PcaiMachineBuildPolicy | Out-Null
     Initialize-CargoToolsDefaults | Out-Null
     $depsSuccess = Invoke-RustDependencyRefresh
     exit $(if ($depsSuccess) { 0 } else { 1 })
@@ -3502,6 +3539,7 @@ if ($Component -eq 'deps') {
 # Standalone test runner (no compilation)
 if ($Component -eq 'test') {
     $versionInfo = Initialize-BuildVersion
+    Initialize-PcaiMachineBuildPolicy | Out-Null
     Initialize-CargoToolsDefaults | Out-Null
     $testResult = Invoke-StandaloneTests -Configuration $Configuration
     exit $(if ($testResult.Success) { 0 } else { 1 })
@@ -3528,6 +3566,9 @@ if ($Deploy) {
     $Package = $true
 }
 Save-BuildPublicationOutputs -EnableCuda $EnableCuda -Package $Package -Deploy $Deploy
+
+# Initialize machine build job cap unconditionally before CargoTools defaults
+Initialize-PcaiMachineBuildPolicy | Out-Null
 
 # Initialize CargoTools defaults / wrappers
 Initialize-CargoToolsDefaults | Out-Null

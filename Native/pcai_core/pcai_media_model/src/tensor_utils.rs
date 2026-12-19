@@ -114,7 +114,6 @@ pub fn create_causal_mask(size: usize, device: &Device) -> Result<Tensor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device};
 
     /// After `normalize`, all values must be within `[-1.0, 1.0]`.
     #[test]

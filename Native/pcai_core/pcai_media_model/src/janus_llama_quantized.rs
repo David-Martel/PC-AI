@@ -889,7 +889,6 @@ impl QuantizedJanusLlama {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device};
 
     /// Construct a tiny Llama config for unit tests.
     ///

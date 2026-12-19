@@ -2733,7 +2733,6 @@ mod tests {
             std::io::ErrorKind::InvalidData
         );
     }
-    use std::ffi::CString;
 
     // ── Error code enum values ────────────────────────────────────────────
 

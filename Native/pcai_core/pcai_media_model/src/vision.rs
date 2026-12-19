@@ -216,7 +216,7 @@ impl Module for JanusVisionTower {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::{DType, Device, Tensor};
+    use candle_core::{DType, Device};
     use candle_nn::VarMap;
 
     #[test]

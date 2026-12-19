@@ -1109,7 +1109,6 @@ impl JanusLlama {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_core::Device;
     use candle_nn::VarMap;
 
     fn tiny_config() -> Config {

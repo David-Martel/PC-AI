@@ -610,7 +610,6 @@ mod tests {
     use super::*;
     use crate::fabric_plan::FabricObservation;
     use crate::route_plan::{build_route_plan, RoutePolicy, ROUTE_POLICY_SCHEMA};
-    use std::collections::BTreeSet;
 
     const HUB_CHAIN: &str = include_str!("../tests/fixtures/usb4-hub-chain-observation.json");
     const GEN9_GUID: &str = "a0000000-0000-4000-8000-000000000928";

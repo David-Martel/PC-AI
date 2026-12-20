@@ -2529,5 +2529,55 @@ The following sleep states are not available on this system:
             $report.ModernStandby.EventLogAvailable | Should -BeFalse
         }
     }
+
+    Context 'Dynamic Thunderbolt peer candidates and CIM filter scoping' {
+        It 'loads fleetPeers names, aliases, and peers keys from registry while excluding local host' {
+            InModuleScope 'PC-AI.Drivers' {
+                $regPath = Join-Path $TestDrive 'thunderbolt-peers.json'
+                @{
+                    schemaVersion = 1
+                    ulaPrefix     = 'fd00:db8:1'
+                    fleetPeers    = @(
+                        @{ name = 'example-local'; aliases = @('local-alias') },
+                        @{ name = 'example-peer-a'; aliases = @('peer-a-alt', 'example-peer-a') }
+                    )
+                    peers         = @{
+                        'example-peer-b' = @{ localAddress = '192.0.2.1'; peerAddress = '192.0.2.2'; prefixLength = 30 }
+                        'example-local'  = @{ localAddress = '192.0.2.5'; peerAddress = '192.0.2.6'; prefixLength = 30 }
+                    }
+                } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $regPath -Encoding UTF8
+
+                $loaded = @(Get-PcaiThunderboltPeerCandidates -RegistryPath $regPath -LocalHostname 'example-local' -FallbackCandidates @('fallback.invalid'))
+                $loaded | Should -Contain 'local-alias'
+                $loaded | Should -Contain 'example-peer-a'
+                $loaded | Should -Contain 'peer-a-alt'
+                $loaded | Should -Contain 'example-peer-b'
+                $loaded | Should -Not -Contain 'example-local'
+                $loaded | Should -Not -Contain 'fallback.invalid'
+                ($loaded | Where-Object { $_ -eq 'example-peer-a' }).Count | Should -Be 1
+            }
+        }
+
+        It 'respects explicit candidate overrides including empty array and falls back when registry is missing' {
+            InModuleScope 'PC-AI.Drivers' {
+                $explicit = @(Get-PcaiThunderboltPeerCandidates -ExplicitCandidates @('custom.invalid') -FallbackCandidates @('fallback.invalid'))
+                $explicit | Should -Be @('custom.invalid')
+
+                $empty = @(Get-PcaiThunderboltPeerCandidates -ExplicitCandidates @() -FallbackCandidates @('fallback.invalid'))
+                $empty.Count | Should -Be 0
+
+                $missing = Join-Path $TestDrive 'missing-peers.json'
+                $fb = @(Get-PcaiThunderboltPeerCandidates -RegistryPath $missing -FallbackCandidates @('fallback.invalid'))
+                $fb | Should -Be @('fallback.invalid')
+            }
+        }
+
+        It 'builds sorted deduplicated WQL InterfaceIndex filters for 1 and multiple USB4 adapters' {
+            InModuleScope 'PC-AI.Drivers' {
+                Get-PcaiInterfaceIndexFilter -InterfaceIndexes @(77) | Should -BeExactly 'InterfaceIndex = 77'
+                Get-PcaiInterfaceIndexFilter -InterfaceIndexes @(77, 22, 77) | Should -BeExactly 'InterfaceIndex = 22 OR InterfaceIndex = 77'
+            }
+        }
+    }
 }
 

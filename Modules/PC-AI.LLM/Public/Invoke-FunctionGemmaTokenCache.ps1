@@ -14,7 +14,11 @@ function Invoke-FunctionGemmaTokenCache {
         [switch]$LlmDebug
     )
 
-    $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $repoRoot = if ($script:ModuleRoot) {
+        Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
+    } else {
+        Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    }
     $scriptPath = Join-Path $repoRoot 'Tools\prepare-functiongemma-token-cache.ps1'
     if (-not (Test-Path $scriptPath)) {
         throw "prepare-functiongemma-token-cache.ps1 not found at $scriptPath"

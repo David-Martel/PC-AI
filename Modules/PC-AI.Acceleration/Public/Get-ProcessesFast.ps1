@@ -58,29 +58,29 @@ function Get-ProcessesFast {
         [switch]$RawOutput
     )
 
-    $preferRustCli = $env:PCAI_PREFER_RUST_CLI -eq '1'
+    $preferRustCli = $env:PCAI_PREFER_RUST_CLI -ne '0'
     $pcaiPerfPath = Get-PcaiPerfToolPath
     $procsPath = Get-RustToolPath -ToolName 'procs'
     $useProcs = $null -ne $procsPath -and (Test-Path $procsPath)
     $nativeType = ([System.Management.Automation.PSTypeName]'PcaiNative.PerformanceModule').Type
+    $canUseFastTop = -not $RawOutput -and -not $Tree -and -not $Watch -and -not $Name -and $Top -gt 0 -and ($SortBy -in @('cpu', 'mem'))
 
-    if ($preferRustCli -and $pcaiPerfPath -and -not $RawOutput -and -not $Tree -and -not $Watch) {
-        $rustSupportedSort = $SortBy -in @('cpu', 'mem')
-        if (-not $Name -and $Top -gt 0 -and $rustSupportedSort) {
-            $rustResults = Get-ProcessesWithPcaiPerf -Top $Top -SortBy $SortBy -ToolPath $pcaiPerfPath
-            if ($null -ne $rustResults) {
-                return $rustResults
-            }
+    if ($preferRustCli -and $pcaiPerfPath -and $canUseFastTop) {
+        $rustResults = Get-ProcessesWithPcaiPerf -Top $Top -SortBy $SortBy -ToolPath $pcaiPerfPath
+        if ($null -ne $rustResults) {
+            return $rustResults
         }
     }
 
-    if ($nativeType -and [PcaiNative.PcaiCore]::IsAvailable -and -not $RawOutput -and -not $Tree -and -not $Watch) {
-        $nativeSupportedSort = $SortBy -in @('cpu', 'mem')
-        if (-not $Name -and $Top -gt 0 -and $nativeSupportedSort) {
-            $nativeResults = Get-ProcessesWithNative -Top $Top -SortBy $SortBy
-            if ($null -ne $nativeResults) {
-                return $nativeResults
-            }
+    if ($canUseFastTop -and $null -eq $nativeType -and (Get-Command -Name 'Initialize-PcaiNative' -ErrorAction SilentlyContinue)) {
+        Initialize-PcaiNative -ErrorAction SilentlyContinue | Out-Null
+        $nativeType = ([System.Management.Automation.PSTypeName]'PcaiNative.PerformanceModule').Type
+    }
+
+    if ($nativeType -and [PcaiNative.PcaiCore]::IsAvailable -and $canUseFastTop) {
+        $nativeResults = Get-ProcessesWithNative -Top $Top -SortBy $SortBy
+        if ($null -ne $nativeResults) {
+            return $nativeResults
         }
     }
 
@@ -108,8 +108,12 @@ function Get-ProcessesWithPcaiPerf {
         if (-not $json) {
             return $null
         }
+        $jsonText = ($json -join [Environment]::NewLine).Trim()
+        if ([string]::IsNullOrWhiteSpace($jsonText)) {
+            return $null
+        }
 
-        return @(ConvertFrom-Json -InputObject $json)
+        return @(ConvertFrom-Json -InputObject $jsonText)
     } catch {
         return $null
     }

@@ -1181,6 +1181,24 @@ fn registration_gate(category: &str, target: &str, error: String) -> PlannedActi
     }
 }
 
+/// Collects interface -> canonical peer bindings eligible to feed route/address registration.
+///
+/// Synthesized `NeighborEui64LLA` fallback probes are explicitly excluded because they originate
+/// from MAC-derived guesses rather than a live IPv6 neighbor entry or pinned host key.
+fn collect_verified_registration_peers(
+    discovered: &[crate::handshake::DiscoveredThunderboltPeer],
+) -> HashMap<u32, String> {
+    let mut peer_by_if: HashMap<u32, String> = HashMap::new();
+    for d in discovered {
+        if crate::handshake::is_admissible_for_route_mutation(d) && d.is_known_fleet_peer {
+            if let Some(ref p) = d.peer_name {
+                peer_by_if.entry(d.interface_index).or_insert_with(|| p.clone());
+            }
+        }
+    }
+    peer_by_if
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn register_local_thunderbolt_fabric(
     apply: bool,
@@ -1255,14 +1273,7 @@ pub async fn register_local_thunderbolt_fabric_scoped(
         discover_repair_peers(&snapshot.adapters, 220, registry_path).await?
     };
 
-    let mut peer_by_if: HashMap<u32, String> = HashMap::new();
-    for d in &discovered {
-        if d.verified_handshake && d.is_known_fleet_peer {
-            if let Some(ref p) = d.peer_name {
-                peer_by_if.entry(d.interface_index).or_insert_with(|| p.clone());
-            }
-        }
-    }
+    let mut peer_by_if = collect_verified_registration_peers(&discovered);
     if let Some(hint) = peer_hint.filter(|hint| !hint.trim().is_empty()) {
         let hid = resolve_peer_identity(Some(hint), None, registry_path)?;
         if !hid.is_known_fleet_peer {
@@ -3978,5 +3989,54 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
             err.contains("add-route-denied") && err.contains("set-route-not-found"),
             "expected both add and set route errors to be preserved, got: {err}"
         );
+    }
+
+    // Protects: route-repair registration admission boundary against synthesized EUI-64 fallback.
+    // Detects: admitting NeighborEui64LLA probes into peer_by_if even when verified_handshake=true,
+    // while verifying live NeighborTable and FleetDeterministicLLA entries are still admitted.
+    #[test]
+    fn collect_verified_registration_peers_excludes_eui64_fallback() {
+        let make_peer = |if_index: u32, peer: &str, source: &str| crate::handshake::DiscoveredThunderboltPeer {
+            local_computer: "example-a".to_string(),
+            peer_name: Some(peer.to_string()),
+            is_known_fleet_peer: true,
+            interface_index: if_index,
+            interface_alias: format!("Ethernet {if_index}"),
+            interface_description: "USB4(TM) P2P Network Adapter".to_string(),
+            link_speed_gbps: 20.0,
+            candidate_address: format!("fe80::1%{if_index}"),
+            address_family: "IPv6".to_string(),
+            scope_type: "IPv6LinkLocal".to_string(),
+            discovery_source: source.to_string(),
+            neighbor_state: "Reachable".to_string(),
+            link_layer_address: None,
+            ssh_open: true,
+            ssh_banner: None,
+            win_rm_open: true,
+            ntlm_computer_name: Some(peer.to_ascii_uppercase()),
+            ntlm_dns_name: Some(peer.to_string()),
+            verified_handshake: true,
+            handshake_method: "NTLM-TargetInfo-AVPair".to_string(),
+            probe_latency_us: 1000,
+            ssh_probe_latency_us: None,
+            winrm_probe_latency_us: None,
+            preferred_transport_address: format!("fe80::1%{if_index}"),
+            expected_peer_ula: None,
+            expected_peer_link_local: None,
+            pairwise_ipv4: None,
+        };
+
+        let bindings = collect_verified_registration_peers(&[
+            make_peer(11, "example-eui64", "NeighborEui64LLA"),
+            make_peer(12, "example-ndp", "NeighborTable"),
+            make_peer(13, "example-reg", "FleetDeterministicLLA"),
+        ]);
+
+        assert!(
+            !bindings.contains_key(&11),
+            "synthesized NeighborEui64LLA must never feed registration/route-repair bindings"
+        );
+        assert_eq!(bindings.get(&12).map(String::as_str), Some("example-ndp"));
+        assert_eq!(bindings.get(&13).map(String::as_str), Some("example-reg"));
     }
 }

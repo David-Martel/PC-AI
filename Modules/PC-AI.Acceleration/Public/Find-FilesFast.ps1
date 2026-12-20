@@ -508,7 +508,12 @@ function Find-WithPcaiNativeManifest {
             }
 
             if ($normalizedExts.Count -gt 0) {
-                $entryExt = if ($entry.Extension) { [string]$entry.Extension } else { [System.IO.Path]::GetExtension($entry.Path) }
+                $entryExt = if ($entry.Extension) {
+                    $extVal = [string]$entry.Extension
+                    if ($extVal.StartsWith('.')) { $extVal } else { ".$extVal" }
+                } else {
+                    [System.IO.Path]::GetExtension($entry.Path)
+                }
                 if ([string]::IsNullOrWhiteSpace($entryExt)) {
                     continue
                 }

@@ -130,4 +130,28 @@ Describe 'Find-FilesFast native wrapper contracts' -Tag 'Unit', 'Acceleration', 
         $fallbackDirs | Should -HaveCount 1
         $fallbackDirs[0].Name | Should -BeExactly 'sub'
     }
+
+    It 'matches undotted, dotted, and empty Extension entries from native manifest when filtering with -Extension' {
+        $mdFile = Join-Path $script:FixtureDir 'notes.md'
+        $psFile = Join-Path $script:FixtureDir 'alpha.ps1'
+        $fallbackFile = Join-Path $script:FixtureDir 'fallback.md'
+        $txtFile = Join-Path $script:FixtureDir 'ignore.txt'
+        Mock Invoke-PcaiNativeDirectoryManifest {
+            [pscustomobject]@{
+                IsSuccess = $true
+                Entries   = @(
+                    [pscustomobject]@{ Path = $mdFile; EntryType = 'file'; Depth = 1; Extension = 'md' },
+                    [pscustomobject]@{ Path = $psFile; EntryType = 'file'; Depth = 1; Extension = '.ps1' },
+                    [pscustomobject]@{ Path = $fallbackFile; EntryType = 'file'; Depth = 1; Extension = '' },
+                    [pscustomobject]@{ Path = $txtFile; EntryType = 'file'; Depth = 1; Extension = 'txt' }
+                )
+            }
+        }
+
+        $mdHits = @(Find-FilesFast -Path $script:FixtureDir -NoIgnore -Extension 'md' -MaxDepth 1)
+        @($mdHits | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('fallback.md', 'notes.md')
+
+        $psHits = @(Find-FilesFast -Path $script:FixtureDir -NoIgnore -Extension 'ps1' -MaxDepth 1)
+        @($psHits | ForEach-Object { $_.Name }) | Should -Be @('alpha.ps1')
+    }
 }

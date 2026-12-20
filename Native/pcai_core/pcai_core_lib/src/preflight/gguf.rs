@@ -1609,7 +1609,9 @@ fn read_u16_le(r: &mut impl Read) -> Result<u16> {
 }
 
 fn non_negative(v: i64) -> Result<u64> {
-    u64::try_from(v).map_err(|_| GgufLimitError::NegativeValue { value: v }.into())
+    u64::try_from(v)
+        .ok()
+        .ok_or_else(|| GgufLimitError::NegativeValue { value: v }.into())
 }
 
 /// Size in bytes of a fixed-width value type, or `None` for strings and arrays.

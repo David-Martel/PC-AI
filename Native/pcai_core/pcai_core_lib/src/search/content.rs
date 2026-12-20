@@ -131,7 +131,7 @@ fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
-    u32::try_from(value).map_err(|_| PcaiStatus::OutOfMemory)
+    u32::try_from(value).ok().ok_or(PcaiStatus::OutOfMemory)
 }
 
 fn pack_content_search_result(result: &ContentSearchResult) -> Result<PcaiByteBuffer, PcaiStatus> {
@@ -259,23 +259,23 @@ impl ContentSearchConfig {
 
         // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
         let c_str = unsafe { CStr::from_ptr(pattern) };
-        let pattern_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
+        let pattern_str = c_str.to_str().ok().ok_or(PcaiStatus::InvalidUtf8)?;
 
         if pattern_str.is_empty() {
             return Err(PcaiStatus::InvalidArgument);
         }
 
-        let regex = Regex::new(pattern_str).map_err(|_| PcaiStatus::InvalidArgument)?;
-        let bytes_regex = BytesRegex::new(pattern_str).map_err(|_| PcaiStatus::InvalidArgument)?;
+        let regex = Regex::new(pattern_str).ok().ok_or(PcaiStatus::InvalidArgument)?;
+        let bytes_regex = BytesRegex::new(pattern_str).ok().ok_or(PcaiStatus::InvalidArgument)?;
         let prefilter_regex = build_prefilter_regex(pattern_str);
 
         // Parse file pattern (optional)
         let (file_matcher, file_pattern_str) = if !file_pattern.is_null() {
             // SAFETY: `file_pattern` was checked non-null; FFI caller guarantees a valid NUL-terminated C string.
             let c_str = unsafe { CStr::from_ptr(file_pattern) };
-            let pattern = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
+            let pattern = c_str.to_str().ok().ok_or(PcaiStatus::InvalidUtf8)?;
             if !pattern.is_empty() {
-                let glob = Glob::new(pattern).map_err(|_| PcaiStatus::InvalidArgument)?;
+                let glob = Glob::new(pattern).ok().ok_or(PcaiStatus::InvalidArgument)?;
                 (Some(glob.compile_matcher()), Some(pattern.to_string()))
             } else {
                 (None, None)

@@ -171,7 +171,7 @@ fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
-    u32::try_from(value).map_err(|_| PcaiStatus::OutOfMemory)
+    u32::try_from(value).ok().ok_or(PcaiStatus::OutOfMemory)
 }
 
 fn pack_file_search_result(result: &FileSearchResult) -> Result<PcaiByteBuffer, PcaiStatus> {
@@ -263,13 +263,13 @@ impl FileSearchConfig {
 
         // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
         let c_str = unsafe { CStr::from_ptr(pattern) };
-        let pattern_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
+        let pattern_str = c_str.to_str().ok().ok_or(PcaiStatus::InvalidUtf8)?;
 
         if pattern_str.is_empty() {
             return Err(PcaiStatus::InvalidArgument);
         }
 
-        let glob = Glob::new(pattern_str).map_err(|_| PcaiStatus::InvalidArgument)?;
+        let glob = Glob::new(pattern_str).ok().ok_or(PcaiStatus::InvalidArgument)?;
 
         Ok(Self {
             root_path: root,

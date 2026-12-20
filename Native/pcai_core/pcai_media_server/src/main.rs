@@ -166,10 +166,10 @@ type SharedState = Arc<RwLock<AppState>>;
 
 async fn acquire_inference(state: &SharedState) -> Result<OwnedSemaphorePermit, (StatusCode, String)> {
     let admission = Arc::clone(&state.read().await.inference_admission);
-    admission.acquire_owned().await.map_err(|_| {
+    admission.acquire_owned().await.map_err(|err| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            "inference admission closed".to_string(),
+            format!("inference admission closed: {err}"),
         )
     })
 }

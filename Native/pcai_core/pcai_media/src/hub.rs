@@ -227,7 +227,7 @@ fn download_model_blocking(model_id: &str) -> Result<PathBuf> {
             scope
                 .spawn(run)
                 .join()
-                .map_err(|_| anyhow::anyhow!("model download thread panicked"))?
+                .map_err(|err| anyhow::anyhow!("model download thread panicked: {err:?}"))?
         })
     } else {
         run()
@@ -414,7 +414,7 @@ pub fn load_weights(varmap: &VarMap, paths: &[PathBuf], dtype: DType, device: &D
     let data = varmap
         .data()
         .lock()
-        .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?;
+        .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?;
     anyhow::ensure!(
         !data.is_empty(),
         "cannot load weights before model variables are registered"

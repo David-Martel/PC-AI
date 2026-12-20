@@ -71,7 +71,7 @@ impl candle_nn::var_builder::SimpleBackend for WeightMetadataProbe {
         let mut shapes = self
             .shapes
             .lock()
-            .map_err(|_| candle_core::Error::Msg("metadata probe lock poisoned".into()))?;
+            .map_err(|err| candle_core::Error::Msg(format!("metadata probe lock poisoned: {err}")))?;
         if let Some(previous) = shapes.insert(name.to_string(), shape.dims().to_vec()) {
             if previous != shape.dims() {
                 candle_core::bail!("constructor requested conflicting shapes for '{name}'");
@@ -118,7 +118,7 @@ fn required_generation_metadata(config: &JanusConfig, quantized_llama: bool) -> 
     );
     let mut shapes = shapes
         .lock()
-        .map_err(|_| anyhow::anyhow!("metadata probe lock poisoned"))?
+        .map_err(|err| anyhow::anyhow!("metadata probe lock poisoned: {err}"))?
         .clone();
     shapes.retain(|name, _| !name.starts_with("aligner.") && !(quantized_llama && name.starts_with("language_model.")));
     Ok(shapes)
@@ -329,7 +329,7 @@ impl GenerationPipeline {
         let variables = varmap
             .data()
             .lock()
-            .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?;
+            .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?;
         for (name, variable) in variables.iter() {
             let group = if name.starts_with("aligner.") {
                 &understanding
@@ -339,7 +339,7 @@ impl GenerationPipeline {
             group
                 .data()
                 .lock()
-                .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?
+                .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?
                 .insert(name.clone(), variable.clone());
         }
         drop(variables);
@@ -347,7 +347,7 @@ impl GenerationPipeline {
         let has_aligner = !understanding
             .data()
             .lock()
-            .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?
+            .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?
             .is_empty();
         let aligner_loaded = if has_aligner {
             match hub::load_weights(&understanding, shards, dtype, device) {

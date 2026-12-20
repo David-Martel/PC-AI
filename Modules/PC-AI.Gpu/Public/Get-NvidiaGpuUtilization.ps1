@@ -113,6 +113,13 @@ function Get-NvidiaGpuUtilization {
                 }
 
                 $u = $utilJson | ConvertFrom-Json
+                # Older pre-nullable DLLs omitted fan_speed_pct and defaulted sensor errors to 0.
+                # Fall back to nvidia-smi rather than publishing false 0 C / 0 W measurements.
+                $hasNullableSensors = $null -ne $u.PSObject.Properties['fan_speed_pct']
+                if (-not $hasNullableSensors -and ($u.temperature_c -eq 0 -or $u.power_draw_watts -eq 0)) {
+                    Write-Verbose "NVML FFI utilization: legacy DLL returned zeroed sensor field for GPU $idx — falling back to nvidia-smi."
+                    return @{ Ok = $false; Items = @() }
+                }
                 $info = $infoByIndex[$idx]
                 $memUsed = [int]$u.memory_used_mb
                 $memTotal = if ($null -ne $info -and $info.memory_total_mb -gt 0) {
@@ -120,7 +127,11 @@ function Get-NvidiaGpuUtilization {
                 } else {
                     [int]($u.memory_used_mb + $u.memory_free_mb)
                 }
-                $fan = if ($null -ne $info -and $null -ne $info.fan_speed_pct -and [int]$info.fan_speed_pct -gt 0) {
+                $temperature = if ($null -ne $u.temperature_c) { [int]$u.temperature_c } else { $null }
+                $powerDraw = if ($null -ne $u.power_draw_watts) { [decimal]$u.power_draw_watts } else { $null }
+                $fan = if ($hasNullableSensors) {
+                    if ($null -ne $u.fan_speed_pct) { [int]$u.fan_speed_pct } else { $null }
+                } elseif ($null -ne $info -and $null -ne $info.fan_speed_pct -and [int]$info.fan_speed_pct -gt 0) {
                     [int]$info.fan_speed_pct
                 } else {
                     $null
@@ -137,8 +148,8 @@ function Get-NvidiaGpuUtilization {
                     GpuUtilization = [int]$u.gpu_util_pct
                     MemoryUsedMB   = $memUsed
                     MemoryTotalMB  = $memTotal
-                    Temperature    = [int]$u.temperature_c
-                    PowerDraw      = [decimal]$u.power_draw_watts
+                    Temperature    = $temperature
+                    PowerDraw      = $powerDraw
                     FanSpeed       = $fan
                     Timestamp      = $timestamp
                     Source         = 'nvml-ffi'

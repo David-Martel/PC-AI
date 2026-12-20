@@ -349,7 +349,7 @@ Describe 'GPU inventory and utilization data fidelity' -Tag 'Unit', 'Gpu', 'Port
         [PcaiGpuContractsBackend]::UtilCalls = 0
         [PcaiGpuContractsBackend]::MarshalCalls = 0
         [PcaiGpuContractsBackend]::Json = '[{"index":0,"name":"GPU Zero","memory_total_mb":8192,"fan_speed_pct":0},{"index":1,"name":"GPU One","memory_total_mb":16384,"fan_speed_pct":45}]'
-        [PcaiGpuContractsBackend]::UtilJson = '{"gpu_util_pct":37,"mem_util_pct":20,"encoder_util_pct":0,"decoder_util_pct":0,"memory_used_mb":2048,"memory_free_mb":14336,"temperature_c":52,"power_draw_watts":42.5,"clock_sm_mhz":1800,"clock_mem_mhz":8000}'
+        [PcaiGpuContractsBackend]::UtilJson = '{"gpu_util_pct":37,"mem_util_pct":20,"encoder_util_pct":0,"decoder_util_pct":0,"memory_used_mb":2048,"memory_free_mb":14336,"temperature_c":52,"power_draw_watts":42.5,"fan_speed_pct":45,"clock_sm_mhz":1800,"clock_mem_mhz":8000}'
 
         $result = @(Get-NvidiaGpuUtilization -Index 1)
         $result | Should -HaveCount 1
@@ -365,6 +365,42 @@ Describe 'GPU inventory and utilization data fidelity' -Tag 'Unit', 'Gpu', 'Port
         [PcaiGpuContractsBackend]::UtilCalls | Should -Be 1
         [PcaiGpuContractsBackend]::LastUtilIndex | Should -Be 1
         Should -Invoke nvidia-smi.exe -Exactly -Times 0
+    }
+    It 'preserves null NVML sensors instead of converting unavailable telemetry to zero' {
+        Mock Resolve-PcaiCoreLibDll { 'fixture-core.dll' }
+        Mock Initialize-NvmlInteropType { [PcaiGpuContractsBackend] }
+        Mock nvidia-smi.exe { throw 'Unexpected nvidia-smi invocation' }
+        [PcaiGpuContractsBackend]::Count = 1
+        [PcaiGpuContractsBackend]::NullUtil = $false
+        [PcaiGpuContractsBackend]::Json = '[{"index":0,"name":"GPU Zero","memory_total_mb":8192,"fan_speed_pct":0}]'
+        [PcaiGpuContractsBackend]::UtilJson = '{"gpu_util_pct":15,"mem_util_pct":5,"encoder_util_pct":null,"decoder_util_pct":null,"memory_used_mb":512,"memory_free_mb":7680,"temperature_c":null,"power_draw_watts":null,"fan_speed_pct":null,"clock_sm_mhz":null,"clock_mem_mhz":null}'
+
+        $result = @(Get-NvidiaGpuUtilization)
+        $result | Should -HaveCount 1
+        $result[0].Source | Should -Be 'nvml-ffi'
+        $result[0].GpuUtilization | Should -Be 15
+        $result[0].Temperature | Should -BeNullOrEmpty
+        $result[0].PowerDraw | Should -BeNullOrEmpty
+        $result[0].FanSpeed | Should -BeNullOrEmpty
+        Should -Invoke nvidia-smi.exe -Exactly -Times 0
+    }
+    It 'falls back to nvidia-smi when legacy NVML DLL omits fan_speed_pct with zeroed temperature or power' -ForEach @(
+        @{ Payload = '{"gpu_util_pct":10,"mem_util_pct":5,"memory_used_mb":512,"memory_free_mb":7680,"temperature_c":0,"power_draw_watts":40.0}' },
+        @{ Payload = '{"gpu_util_pct":10,"mem_util_pct":5,"memory_used_mb":512,"memory_free_mb":7680,"temperature_c":50,"power_draw_watts":0.0}' }
+    ) {
+        Mock Resolve-PcaiCoreLibDll { 'fixture-core.dll' }
+        Mock Initialize-NvmlInteropType { [PcaiGpuContractsBackend] }
+        Mock nvidia-smi.exe { $global:LASTEXITCODE = 0; '0,Fallback GPU,12,256,8192,41,20.0,30' }
+        [PcaiGpuContractsBackend]::Count = 1
+        [PcaiGpuContractsBackend]::NullUtil = $false
+        [PcaiGpuContractsBackend]::Json = '[{"index":0,"name":"GPU Zero","memory_total_mb":8192,"fan_speed_pct":10}]'
+        [PcaiGpuContractsBackend]::UtilJson = $Payload
+
+        $result = @(Get-NvidiaGpuUtilization)
+        $result | Should -HaveCount 1
+        $result[0].Source | Should -Be 'nvidia-smi'
+        $result[0].Temperature | Should -Be 41
+        Should -Invoke nvidia-smi.exe -Exactly -Times 1
     }
     It 'falls back to nvidia-smi when NVML utilization returns zero, error, or null JSON' -ForEach @(
         @{ Count = 0; NullUtil = $false },

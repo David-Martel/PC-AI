@@ -146,6 +146,13 @@ function Resolve-PcaiPath {
         [string]$Path = '.'
     )
 
+    if ($Path -and
+        [System.IO.Path]::IsPathFullyQualified($Path) -and
+        $Path.IndexOfAny([char[]]@('*', '?')) -lt 0 -and
+        ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path))) {
+        return [System.IO.Path]::GetFullPath($Path)
+    }
+
     $resolved = Resolve-Path -Path $Path -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($resolved) {
         return $resolved.Path

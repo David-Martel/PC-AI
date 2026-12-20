@@ -2,9 +2,10 @@
 .SYNOPSIS
 Capture bounded Windows Packet Monitor (Pktmon) packets for USB4NET debugging.
 .DESCRIPTION
-Plans by default. Apply in elevated Windows PowerShell to capture bounded,
-header-only packets via the built-in pktmon.exe utility (no Npcap required).
-Output stays in the supplied report directory. Each invocation owns a unique
+Plans by default. Apply in elevated Windows PowerShell to capture bounded packet prefixes via
+the built-in pktmon.exe utility (no Npcap required). The default 128-byte
+prefix may include application payload, and larger values up to 1514 bytes
+can capture full Ethernet frames. Output stays in the supplied report directory. Each invocation owns a unique
 session filename; existing files are never overwritten. Refuses to start or
 stop a capture when pktmon reports an already-running session. DryRun and
 WhatIf create no files, native processes, captures, or sleeps.
@@ -116,7 +117,7 @@ function Invoke-Usb4PktmonCaptureMain {
     $convertArgs.Add($paths.Etl)
     $convertArgs.Add('--out')
     $convertArgs.Add($paths.Pcapng)
-    if ($CaptureMode -ceq 'drop') { $convertArgs.Add('--drop-only') }
+    if ($CaptureMode -ieq 'drop') { $convertArgs.Add('--drop-only') }
     if ($null -ne $TargetComponentId) {
         $convertArgs.Add('--component-id')
         $convertArgs.Add("$TargetComponentId")
@@ -191,17 +192,34 @@ function Invoke-Usb4PktmonCaptureMain {
         throw 'Pktmon is already running; refusing to overwrite or stop an active packet capture session.'
     }
 
+    $startSucceeded = $false
     $startAttempted = $false
     $failure = $null
     $cleanupErrors = [Collections.Generic.List[string]]::new()
     try {
         $startAttempted = $true
         $null = Invoke-Usb4PktmonCommand -Command $commands.Start -Directory $directoryPath -LogPath $paths.NativeLog
+        $startSucceeded = $true
         Start-Sleep -Seconds $Seconds
     }
     catch { $failure = $_.Exception.Message }
     finally {
-        if ($startAttempted) {
+        $shouldStop = $startSucceeded
+        if (-not $shouldStop -and $startAttempted) {
+            # Verify ownership before calling global `pktmon stop` after a failed start,
+            # so a racing foreign session is never stopped.
+            try {
+                $postStatus = Invoke-Usb4PktmonCommand -Command $commands.Status -Directory $directoryPath -LogPath $paths.NativeLog
+                $etlLeaf = [IO.Path]::GetFileName($paths.Etl)
+                if ($postStatus.StandardOutput -notmatch '(?i)not running' -and
+                    ($postStatus.StandardOutput.IndexOf($paths.Etl, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                        $postStatus.StandardOutput.IndexOf($etlLeaf, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+                    $shouldStop = $true
+                }
+            }
+            catch { $cleanupErrors.Add($_.Exception.Message) }
+        }
+        if ($shouldStop) {
             try { $null = Invoke-Usb4PktmonCommand -Command $commands.Stop -Directory $directoryPath -LogPath $paths.NativeLog }
             catch { $cleanupErrors.Add($_.Exception.Message) }
         }

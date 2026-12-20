@@ -85,9 +85,9 @@ Describe 'USB4 Pktmon capture planning is inert' {
             [IO.Path]::GetDirectoryName($path) | Should -Be ([IO.Path]::GetFullPath($TestDrive))
         }
 
-        $targeted = Invoke-Usb4PktmonCaptureMain -Directory $TestDrive -TargetComponentId 42 -CaptureMode drop -SizeBytes 256 -EnableConvertToPcapng
+        $targeted = Invoke-Usb4PktmonCaptureMain -Directory $TestDrive -TargetComponentId 42 -CaptureMode Drop -SizeBytes 256 -EnableConvertToPcapng
         ($targeted.Commands.Start.Arguments -join ' ') |
-            Should -Be ("start --capture --comp 42 --type drop --pkt-size 256 --file-name $($targeted.Paths.Etl) --file-size 64 --log-mode circular")
+            Should -Be ("start --capture --comp 42 --type Drop --pkt-size 256 --file-name $($targeted.Paths.Etl) --file-size 64 --log-mode circular")
         ($targeted.Commands.Convert.Arguments -join ' ') |
             Should -Be ("etl2pcap $($targeted.Paths.Etl) --out $($targeted.Paths.Pcapng) --drop-only --component-id 42")
     }
@@ -173,7 +173,7 @@ Describe 'USB4 Pktmon application and safety guards' {
         [IO.File]::WriteAllText($fileAsDir, 'file')
         { Invoke-Usb4PktmonCaptureMain -Directory $fileAsDir -EnableApply } | Should -Throw '*ReportDirectory is a file*'
     }
-    It 'stops capture in finally when Start-Sleep or start fails and skips etl2pcap' {
+    It 'stops capture in finally when Start-Sleep fails and skips stop on unowned start failure' {
         Mock Start-Sleep { throw 'controlled wait failure' }
         { Invoke-Usb4PktmonCaptureMain -Directory (Join-Path $TestDrive 'waitfailed') -EnableConvertToPcapng -EnableApply } | Should -Throw '*controlled wait failure*'
         @($script:pktmonCalls | ForEach-Object { $_.Arguments[0] }) -join ',' | Should -Be 'status,start,stop'
@@ -181,8 +181,29 @@ Describe 'USB4 Pktmon application and safety guards' {
         $script:pktmonCalls.Clear()
         Mock Start-Sleep {}
         $script:pktmonFailureStep = 'start'
-        { Invoke-Usb4PktmonCaptureMain -Directory (Join-Path $TestDrive 'startfailed') -EnableConvertToPcapng -EnableApply } | Should -Throw '*controlled start failure*'
-        @($script:pktmonCalls | ForEach-Object { $_.Arguments[0] }) -join ',' | Should -Be 'status,start,stop'
+        { Invoke-Usb4PktmonCaptureMain -Directory (Join-Path $TestDrive 'startfailed-unowned') -EnableConvertToPcapng -EnableApply } | Should -Throw '*controlled start failure*'
+        @($script:pktmonCalls | ForEach-Object { $_.Arguments[0] }) -join ',' | Should -Be 'status,start,status'
+
+        $script:pktmonCalls.Clear()
+        Mock Invoke-Usb4PktmonNative {
+            param($FilePath, $Arguments, $WorkingDirectory)
+            $script:pktmonCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = $Arguments; WorkingDirectory = $WorkingDirectory })
+            $step = $Arguments[0]
+            if ($step -eq 'start') {
+                $idx = [Array]::IndexOf($Arguments, '--file-name')
+                $script:pktmonEtlPath = $Arguments[$idx + 1]
+                return [pscustomobject]@{ ExitCode = 5; StandardOutput = ''; StandardError = 'controlled partial start failure' }
+            }
+            if ($step -eq 'status' -and $script:pktmonCalls.Count -eq 1) {
+                return [pscustomobject]@{ ExitCode = 0; StandardOutput = 'Packet Monitor is not running.'; StandardError = '' }
+            }
+            if ($step -eq 'status') {
+                return [pscustomobject]@{ ExitCode = 0; StandardOutput = "Packet Monitor is running. Trace file: $($script:pktmonEtlPath)"; StandardError = '' }
+            }
+            return [pscustomobject]@{ ExitCode = 0; StandardOutput = "$step succeeded"; StandardError = '' }
+        }
+        { Invoke-Usb4PktmonCaptureMain -Directory (Join-Path $TestDrive 'startfailed-owned') -EnableConvertToPcapng -EnableApply } | Should -Throw '*controlled partial start failure*'
+        @($script:pktmonCalls | ForEach-Object { $_.Arguments[0] }) -join ',' | Should -Be 'status,start,status,stop'
     }
     It 'surfaces stop failure without running etl2pcap' {
         $script:pktmonFailureStep = 'stop'

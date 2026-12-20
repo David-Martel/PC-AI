@@ -245,8 +245,9 @@ single-process `--bidir` labeled separately.
 - **Windows Packet Monitor (`Pktmon`)** + offline **TShark/Wireshark** decoding
   captures USB4NET NIC traffic cleanly **without Npcap**. Use
   [`Tools/SystemScripts/Networking/Invoke-Usb4PktmonCapture.ps1`](../../Tools/SystemScripts/Networking/Invoke-Usb4PktmonCapture.ps1)
-  for bounded header-only capture (`-DryRun` by default, active-session guard,
-  and optional `-ConvertToPcapng`).
+  for bounded packet-prefix capture (default 128 bytes, which may include
+  application payload; up to 1514 bytes for full frames; `-DryRun` by default,
+  active-session guard, and optional `-ConvertToPcapng`).
 - **USBPcap** captures peripheral USB requests and is the wrong layer for
   host-to-host USB4NET traffic.
 - USB4 router ETW rundown snapshots confirmed controller paths and reported zero

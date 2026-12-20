@@ -49,7 +49,7 @@ Describe "Invoke-LLMChatTui" -Tag 'Unit', 'LLM', 'TUI', 'Portable' {
 
         { Invoke-LLMChatTui -Arguments @('--provider', 'pcai-inference') -ProjectRoot $root -ErrorAction Stop } | Should -Not -Throw
         $global:CapturedTuiArgs | Should -Be @('--provider', 'pcai-inference')
-        Assert-MockCalled Test-Path -ModuleName PC-AI.LLM -Times 1 -Scope It
+        Should -Invoke Test-Path -ModuleName PC-AI.LLM -Times 1 -Scope It
     }
 }
 

@@ -579,7 +579,10 @@ pub fn live_adapters_from_report(report: &crate::configure::ThunderboltRegistrat
             let mut peers: Vec<String> = report
                 .discovered_peers
                 .iter()
-                .filter(|p| p.interface_index == adapter.interface_index && p.verified_handshake)
+                .filter(|p| {
+                    p.interface_index == adapter.interface_index
+                        && crate::handshake::is_admissible_for_route_mutation(p)
+                })
                 .filter_map(|p| p.peer_name.clone())
                 .map(|name| name.to_ascii_lowercase())
                 .collect();
@@ -1335,6 +1338,107 @@ mod tests {
             let error = ensure_report_host(other, "dtm-p1gen9", &names).unwrap_err();
             assert!(error.to_string().contains("dtm-p1gen9"), "{other:?}: {error}");
         }
+    }
+
+    #[test]
+    fn live_adapters_from_report_rejects_eui64_fallback_peers() {
+        let make_report = |discovery_source: &str| crate::configure::ThunderboltRegistrationReport {
+            computer_name: "dtm-p1gen9".to_string(),
+            os_family: "windows".to_string(),
+            architecture: "x86_64".to_string(),
+            apply_mode: false,
+            overall_success: true,
+            failed_action_count: 0,
+            rolled_back: false,
+            rollback_actions: Vec::new(),
+            local_identity: crate::identity::ThunderboltPeerIdentity {
+                computer_name: "dtm-p1gen9".to_string(),
+                input_name: "dtm-p1gen9".to_string(),
+                os_family: "windows".to_string(),
+                is_known_fleet_peer: true,
+                node_token_hextets: "0001".to_string(),
+                deterministic_link_local: "fe80::1".to_string(),
+                deterministic_ula: "fd00:db8:1::1".to_string(),
+                short_link_local: None,
+                short_ula: None,
+                primary_link_local: "fe80::1".to_string(),
+                primary_ula: "fd00:db8:1::1".to_string(),
+                all_link_local_addresses: Vec::new(),
+                all_ula_addresses: Vec::new(),
+                tb_host_alias: "dtm-p1gen9-tb".to_string(),
+                ssh_port: 22,
+                ssh_user: "david".to_string(),
+                win_rm_port: 5985,
+                lan_addresses: Vec::new(),
+                default_shares: Vec::new(),
+                peer_computer_name: None,
+                pairwise_ipv4: None,
+                registry_path: None,
+                pairwise_ipv4_pool: "192.0.2.0/24".to_string(),
+            },
+            adapters: vec![crate::platform::ThunderboltAdapterState {
+                interface_index: 22,
+                interface_alias: "Ethernet 5".to_string(),
+                interface_description: "USB4".to_string(),
+                adapter_guid: GEN9_GUID.to_string(),
+                mac_address: GEN9_MAC.to_string(),
+                operational_status: "Up".to_string(),
+                speed_known: true,
+                transmit_link_speed_bps: 20_000_000_000,
+                receive_link_speed_bps: 20_000_000_000,
+                link_speed_gbps: 20.0,
+                ipv4_mtu_bytes: 62000,
+                ipv6_mtu_bytes: 62000,
+                metric_known: true,
+                ipv4_metric: 5,
+                ipv6_metric: 5,
+                xdomain_peer_device_name: None,
+                xdomain_peer_unique_id: None,
+                external_owner: None,
+                pnp_instance_id: None,
+                parent_hub_chain: Vec::new(),
+                topology_path_class: None,
+                addresses: Vec::new(),
+                neighbors: Vec::new(),
+            }],
+            discovered_peers: vec![crate::handshake::DiscoveredThunderboltPeer {
+                local_computer: "dtm-p1gen9".to_string(),
+                peer_name: Some("dtm-p1gen7".to_string()),
+                is_known_fleet_peer: true,
+                interface_index: 22,
+                interface_alias: "Ethernet 5".to_string(),
+                interface_description: "USB4".to_string(),
+                link_speed_gbps: 20.0,
+                candidate_address: "fe80::200:5eff:fe00:5307%22".to_string(),
+                address_family: "IPv6".to_string(),
+                scope_type: "IPv6LinkLocal".to_string(),
+                discovery_source: discovery_source.to_string(),
+                neighbor_state: "Reachable".to_string(),
+                link_layer_address: None,
+                ssh_open: true,
+                ssh_banner: Some("SSH-2.0-OpenSSH".to_string()),
+                win_rm_open: false,
+                ntlm_computer_name: None,
+                ntlm_dns_name: None,
+                verified_handshake: true,
+                handshake_method: "SSH-HostKey-Pin".to_string(),
+                probe_latency_us: 1000,
+                preferred_transport_address: "fe80::200:5eff:fe00:5307%22".to_string(),
+                expected_peer_ula: None,
+                expected_peer_link_local: None,
+                pairwise_ipv4: None,
+            }],
+            actions: Vec::new(),
+            address_plane: crate::address_plane::AddressPlaneReport::default(),
+        };
+
+        let eui_adapters = live_adapters_from_report(&make_report("NeighborEui64LLA"));
+        assert_eq!(eui_adapters.len(), 1);
+        assert!(eui_adapters[0].verified_peer.is_none());
+
+        let ok_adapters = live_adapters_from_report(&make_report("NeighborTable"));
+        assert_eq!(ok_adapters.len(), 1);
+        assert_eq!(ok_adapters[0].verified_peer.as_deref(), Some("dtm-p1gen7"));
     }
 
     #[test]

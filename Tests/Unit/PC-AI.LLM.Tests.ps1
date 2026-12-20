@@ -608,12 +608,30 @@ Describe 'PC-AI.LLM single-parse import contract' -Tag 'Unit', 'LLM', 'Fast', 'P
         $mod = Get-Module 'PC-AI.LLM'
         { & $mod { Resolve-PcaiPath -PathType 'Root' } } | Should -Not -Throw
 
-        $helperPath = Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM\Private\Resolve-PcaiPath.ps1'
-        {
-            . $helperPath
-            $resolved = Resolve-PcaiPath -PathType 'Root'
-            if (-not $resolved) { throw 'Expected non-empty root path from standalone Resolve-PcaiPath' }
-        } | Should -Not -Throw
+        $helperPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM\Private\Resolve-PcaiPath.ps1')).Path
+        $standaloneRoot = & pwsh -NoProfile -NonInteractive -Command ". '$($helperPath.Replace("'", "''"))'; Resolve-PcaiPath -PathType 'Root'"
+        $LASTEXITCODE | Should -Be 0
+        $standaloneRoot | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'FunctionGemma wrapper repo-root resolution' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
+    It 'resolves all five Tools scripts under the real repository root' {
+        $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+        $wrappers = @(
+            @{ File = 'Invoke-FunctionGemmaDataset.ps1'; Target = 'Tools\prepare-functiongemma-router-data.ps1' },
+            @{ File = 'Invoke-FunctionGemmaEval.ps1'; Target = 'Tools\run-functiongemma-eval.ps1' },
+            @{ File = 'Invoke-FunctionGemmaTests.ps1'; Target = 'Tools\run-functiongemma-tests.ps1' },
+            @{ File = 'Invoke-FunctionGemmaTokenCache.ps1'; Target = 'Tools\prepare-functiongemma-token-cache.ps1' },
+            @{ File = 'Invoke-FunctionGemmaTrain.ps1'; Target = 'Tools\Invoke-FunctionGemmaTrain.ps1' }
+        )
+        foreach ($w in $wrappers) {
+            $wrapperPath = Join-Path $repoRoot (Join-Path 'Modules\PC-AI.LLM\Public' $w.File)
+            $content = Get-Content -LiteralPath $wrapperPath -Raw -Encoding UTF8
+            $content | Should -Match 'Split-Path -Parent \(Split-Path -Parent \(Split-Path -Parent \$PSScriptRoot\)\)'
+            $targetPath = Join-Path $repoRoot $w.Target
+            Test-Path -LiteralPath $targetPath -PathType Leaf | Should -BeTrue -Because "$($w.File) wraps $($w.Target)"
+        }
     }
 }
 

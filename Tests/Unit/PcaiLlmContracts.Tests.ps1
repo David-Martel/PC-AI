@@ -218,6 +218,7 @@ Describe 'LLM public system-information hardware boundaries' -Tag 'Unit', 'LLM',
     BeforeEach {
         Mock Import-Module { throw 'Unexpected hardware module import' }
         Mock Get-Command { $null } -ParameterFilter { $Name -in @('nvidia-smi', 'Get-PcaiServiceHealth') }
+        Mock Get-Command { [pscustomobject]@{ Name = $Name } } -ParameterFilter { $Name -eq 'Invoke-PcaiNativeSystemInfo' }
         Mock Invoke-PcaiNativeSystemInfo { throw 'Synthetic unavailable native system information' }
         Mock Get-CimInstance { throw 'Unexpected hardware class' }
     }

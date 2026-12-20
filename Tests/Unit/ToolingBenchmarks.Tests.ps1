@@ -738,6 +738,40 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
         }
     }
 
+    It "registers the untruncated parity suite and pipes baseline Select-Object inline" {
+        $config = Get-Content -Path $script:BenchmarkConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+        @($config.suites.parity) | Should -Be @(
+            'token-estimate'
+            'directory-manifest-parity'
+            'file-search-parity'
+            'content-search-parity'
+        )
+        foreach ($parityId in @('directory-manifest-parity', 'file-search-parity', 'content-search-parity')) {
+            $entry = @($config.cases | Where-Object id -eq $parityId)
+            $entry.Count | Should -Be 1 -Because "expected parity case '$parityId' in config"
+            $entry[0].path | Should -Be 'Modules'
+            $entry[0].maxResults | Should -Be 0
+        }
+
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $baselineAssignments = @($ast.FindAll({
+            param($n)
+            $n -is [Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left.Extent.Text -eq '$baselineBlock'
+        }, $true))
+        $baselineAssignments.Count | Should -BeGreaterOrEqual 3
+
+        foreach ($assign in $baselineAssignments) {
+            $text = $assign.Right.Extent.Text
+            $text | Should -Not -Match '\$items\s*=\s*Get-ChildItem' -Because "baseline must not materialize Get-ChildItem before Select-Object -First"
+            $text | Should -Not -Match '\$items\s*=\s*\$items\s*\|\s*Select-Object\s+-First' -Because "Select-Object -First must be piped inline for short-circuiting"
+        }
+    }
+
     It "emits perf-worker-hash-list rows when pcai-perf is available" -Skip:(-not $script:HasPcaiPerfForDiscovery) {
         $result = & $script:BenchmarkScript -CaseId 'perf-worker-hash-list' -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json

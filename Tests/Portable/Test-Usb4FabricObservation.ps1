@@ -379,6 +379,57 @@ function Test-MacFormattingAndProviderDisposal {
     }
 }
 
+# Protects: consistent adapter identity across address/neighbor reads under hotplug churn.
+# Detects: returning torn observations when InterfaceIndex, PnPDeviceID, operational status,
+# or adapter presence changes between initial enumeration and post-collection confirmation.
+# Needs: injectable provider returning a mutated snapshot on the second GetAdapters call.
+# Breadcrumb: Get-Usb4FabricHost post-collection confirmation double-read.
+function Test-MidCollectionAdapterDriftRefusesObservation {
+    function New-DriftProvider {
+        param([AllowEmptyCollection()][object[]]$SecondAdapters)
+        $readState = @{ count = 0 }
+        $fixtureState = $script:fixture
+        $secondSnapshot = $SecondAdapters
+        $base = New-FixtureProvider
+        $base.GetAdapters = {
+            $fixtureState.calls++
+            $readState.count++
+            if ($readState.count -eq 1) { return $fixtureState.adapters }
+            return $secondSnapshot
+        }.GetNewClosure()
+        return $base
+    }
+
+    Reset-Fixture
+    $stableProvider = New-DriftProvider -SecondAdapters $script:fixture.adapters
+    $ok = Get-Usb4FabricHost -ObservationSource 'local' -Provider $stableProvider
+    if ($ok.interfaces.Count -ne 1 -or $ok.interfaces[0].interface_index -ne 77) {
+        throw 'Stable double-read did not succeed.'
+    }
+
+    Reset-Fixture
+    $indexDrift = $script:fixture.adapters[0].PSObject.Copy()
+    $indexDrift.InterfaceIndex = 78
+    $indexProvider = New-DriftProvider -SecondAdapters @($indexDrift)
+    Assert-Refused { Get-Usb4FabricHost -ObservationSource 'local' -Provider $indexProvider } '*changed mid-collection*interface_index*'
+
+    Reset-Fixture
+    $vanishProvider = New-DriftProvider -SecondAdapters @()
+    Assert-Refused { Get-Usb4FabricHost -ObservationSource 'local' -Provider $vanishProvider } '*disappeared mid-collection*'
+
+    Reset-Fixture
+    $pnpDrift = $script:fixture.adapters[0].PSObject.Copy()
+    $pnpDrift.PnPDeviceID = 'USB4\VEN_045E&PROT_USB4NET\edge-replaced'
+    $pnpProvider = New-DriftProvider -SecondAdapters @($pnpDrift)
+    Assert-Refused { Get-Usb4FabricHost -ObservationSource 'local' -Provider $pnpProvider } '*changed mid-collection*pnp_instance_id*'
+
+    Reset-Fixture
+    $upDrift = $script:fixture.adapters[0].PSObject.Copy()
+    $upDrift.InterfaceOperationalStatus = 2
+    $upProvider = New-DriftProvider -SecondAdapters @($upDrift)
+    Assert-Refused { Get-Usb4FabricHost -ObservationSource 'local' -Provider $upProvider } '*changed mid-collection*up*'
+}
+
 $selectors = @(
     'Test-DryRunAndHelpAvoidProviders',
     'Test-CollectorAvoidsCdxmlCmdlets',
@@ -390,7 +441,8 @@ $selectors = @(
     'Test-NeighborsFilterUnusableEntries',
     'Test-ProviderCardinalityAndAncestryBounds',
     'Test-RecordedHubNeighborCacheIsCollected',
-    'Test-MacFormattingAndProviderDisposal'
+    'Test-MacFormattingAndProviderDisposal',
+    'Test-MidCollectionAdapterDriftRefusesObservation'
 )
 if (@($Selector | Where-Object { $_ -cnotin $selectors }).Count) { throw 'Unknown USB4 observation test selector.' }
 $passed = 0

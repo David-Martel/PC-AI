@@ -60,8 +60,8 @@ param(
     [int]$PollSeconds = 3,
     [switch]$RequireMountLog,
     [switch]$AllowElevated,
-    [string]$MountLogRoot = 'C:\codedev\PC_AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
-    [string]$LogRoot = 'C:\codedev\PC_AI\Logs\CloudClientStart',
+    [string]$MountLogRoot = 'C:\codedev\PC-AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
+    [string]$LogRoot = 'C:\codedev\PC-AI\Logs\CloudClientStart',
     [switch]$DryRun,
     [Alias('h', '?')]
     [switch]$Help,
@@ -87,8 +87,8 @@ function Invoke-CloudClientGate {
         [int]$PollSeconds = 3,
         [switch]$RequireMountLog,
         [switch]$AllowElevated,
-        [string]$MountLogRoot = 'C:\codedev\PC_AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
-        [string]$LogRoot = 'C:\codedev\PC_AI\Logs\CloudClientStart',
+        [string]$MountLogRoot = 'C:\codedev\PC-AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
+        [string]$LogRoot = 'C:\codedev\PC-AI\Logs\CloudClientStart',
         [switch]$DryRun,
         [Alias('h', '?')]
         [switch]$Help,

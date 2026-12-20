@@ -346,7 +346,7 @@
       "downloadUrl": "https://pypi.org/project/warp-lang/",
       "installCommand": "uv pip install warp-lang",
       "paths": {
-        "venv": "C:\\codedev\\PC_AI\\AI-Media\\.venv\\Scripts\\python.exe"
+        "venv": "C:\\codedev\\PC-AI\\AI-Media\\.venv\\Scripts\\python.exe"
       },
       "notes": "Installed 2026-03-18 into AI-Media venv (Python 3.12.11). Version 1.12.0. SM 120 (Blackwell) supported. Install command: uv pip install --python AI-Media\\.venv\\Scripts\\python.exe warp-lang"
     },

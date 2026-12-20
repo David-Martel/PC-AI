@@ -43,7 +43,7 @@ repository's fleet CI runner for long builds. `Sync-MachineEnvironment.ps1
 * **Real profile only.** Every tool resolves the profile from the registry (`ProfileList`), never from `USERPROFILE` or
   `HOME`, and writes absolute entries. `%USERPROFILE%` never appears in a PATH value.
 * **User PATH order.** `{UserHome}\.local\bin` (self-updating installers: claude, uv, python shims), `{UserHome}\bin`
-  (wrappers and Rust utilities), `CARGO_HOME\bin`, dotnet, go, agy, OpenSSH, PowerShell, `PC_AI\bin`, WinGet links, then
+  (wrappers and Rust utilities), `CARGO_HOME\bin`, dotnet, go, agy, OpenSSH, PowerShell, `PC-AI\bin`, WinGet links, then
   everything else in its existing order. `.local\bin` stays ahead of `WindowsApps` so `python` never reaches the Store stub.
 * **Cargo.** `CARGO_HOME\bin` is the canonical cargo bin directory. `~\.cargo\bin` is forbidden on PATH. The directory itself
   is left alone while Codex's MCP commands still point into it.

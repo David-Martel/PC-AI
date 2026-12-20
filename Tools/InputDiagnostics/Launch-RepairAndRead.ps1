@@ -11,8 +11,8 @@
 [CmdletBinding()]
 param([ValidateSet('WhatIf','Apply','Revert')][string]$Mode='WhatIf',[int]$WaitSeconds=120)
 
-$wrapper = 'C:\codedev\PC_AI\Tools\InputDiagnostics\Invoke-RepairElevatedLogged.ps1'
-$marker  = 'C:\codedev\PC_AI\Logs\elevated\last-run.txt'
+$wrapper = 'C:\codedev\PC-AI\Tools\InputDiagnostics\Invoke-RepairElevatedLogged.ps1'
+$marker  = 'C:\codedev\PC-AI\Logs\elevated\last-run.txt'
 New-Item -ItemType Directory -Path (Split-Path $marker) -Force | Out-Null
 Remove-Item $marker -ErrorAction SilentlyContinue
 
@@ -34,5 +34,5 @@ if (Test-Path $marker) {
     Get-Content $log
 } else {
     Write-Host "No completion detected yet (UAC not approved or still running)." -ForegroundColor Yellow
-    Write-Host "After approving, view the log with: Get-ChildItem C:\codedev\PC_AI\Logs\elevated\ | sort LastWriteTime | select -last 1 | Get-Content"
+    Write-Host "After approving, view the log with: Get-ChildItem C:\codedev\PC-AI\Logs\elevated\ | sort LastWriteTime | select -last 1 | Get-Content"
 }

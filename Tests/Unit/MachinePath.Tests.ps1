@@ -14,6 +14,34 @@ BeforeAll {
     $script:AllExist = { param($p) $true }
 }
 
+Describe 'Canonical PC-AI checkout' {
+    # Protects: installing and using the tools after removing the former directory junction.
+    # Detects: PATH entries and executable defaults that still require the retired checkout spelling.
+    # Needs: only tracked source files. Never runs boot, device or repair commands.
+    # Breadcrumb: Tools/SystemScripts/Machine/machine-path.policy.json and docs/MACHINE_PATH_POLICY.md.
+    It 'resolves checkout paths without a compatibility junction' {
+        $script:Policy.UserPathHead | Should -Contain 'C:\codedev\PC-AI\bin'
+        $root = Join-Path $PSScriptRoot '../..'
+        $paths = @(
+            'Config/nvidia-software-registry.json'
+            'Native/pcai_core/pcai_media/examples/gen_image.rs'
+            'Tools/Initialize-ThunderboltLink.ps1'
+            'Tools/Install-CloudClientBootGating.ps1'
+            'Tools/Invoke-JanusGpuSmoke.ps1'
+            'Tools/Repair-CloudCacheMount.ps1'
+            'Tools/Restore-DrivesToInternal.ps1'
+            'Tools/Start-CloudClientsAfterVHDX.ps1'
+            'Tools/SystemScripts/Machine/machine-path.policy.json'
+        )
+        $inputs = @(Get-ChildItem -LiteralPath (Join-Path $root 'Tools/InputDiagnostics') -File -Filter '*.ps1')
+        $inputs.Count | Should -BeGreaterThan 0
+        foreach ($source in (@($paths | ForEach-Object { Join-Path $root $_ }) + $inputs.FullName)) {
+            $text = Get-Content -LiteralPath $source -Raw -ErrorAction Stop
+            [regex]::IsMatch($text, '(?i)codedev[\\/]+PC_AI[\\/]') | Should -BeFalse -Because $source
+        }
+    }
+}
+
 Describe 'Resolve-MachinePathEntry' {
     It 'expands USERPROFILE to the real profile, not the redirected one' {
         # Why: in an agent home $env:USERPROFILE points into AgentHomes; the registry entry means the real profile.

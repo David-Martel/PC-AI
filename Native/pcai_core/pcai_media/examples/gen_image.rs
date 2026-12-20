@@ -2,7 +2,7 @@
 //!
 //! Usage:
 //!   cargo run --example gen_image --release --no-default-features -- \
-//!     --model C:\codedev\PC_AI\Models\Janus-Pro-1B \
+//!     --model C:\codedev\PC-AI\Models\Janus-Pro-1B \
 //!     --prompt "a beautiful sunset over mountains" \
 //!     --output test_output.png
 
@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     // Simple arg parsing
     let args: Vec<String> = std::env::args().collect();
     let model_path =
-        get_arg(&args, "--model").unwrap_or_else(|| "C:\\codedev\\PC_AI\\Models\\Janus-Pro-1B".to_string());
+        get_arg(&args, "--model").unwrap_or_else(|| "C:\\codedev\\PC-AI\\Models\\Janus-Pro-1B".to_string());
     let prompt =
         get_arg(&args, "--prompt").unwrap_or_else(|| "a glowing circuit board on a dark background".to_string());
     let output = get_arg(&args, "--output").unwrap_or_else(|| "gen_test_output.png".to_string());

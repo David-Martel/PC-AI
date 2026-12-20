@@ -817,15 +817,31 @@ pub async fn discover_thunderbolt_peers(
     .await
 }
 
+/// Returns true when a discovered peer passed handshake verification AND did not originate from
+/// synthesized `NeighborEui64LLA` MAC-derived fallback probing.
+#[must_use]
+pub fn is_admissible_for_route_mutation(peer: &DiscoveredThunderboltPeer) -> bool {
+    peer.verified_handshake && peer.discovery_source != "NeighborEui64LLA"
+}
+
+pub(crate) fn is_repair_candidate_admissible(item: &CandidateWorkItem) -> bool {
+    item.source != "NeighborEui64LLA" && repair_probe_has_interface_scope(&item.connect_target, item.interface_index)
+}
+
 /// Discovers repair peers through sockets scoped to the captured USB4 interfaces.
 pub(crate) async fn discover_repair_peers(
     adapters: &[ThunderboltAdapterState],
     timeout_ms: u64,
     registry_path: Option<&Path>,
 ) -> Result<Vec<DiscoveredThunderboltPeer>> {
-    discover_peers_on_adapters(adapters, false, timeout_ms, false, registry_path, |item| {
-        repair_probe_has_interface_scope(&item.connect_target, item.interface_index)
-    })
+    discover_peers_on_adapters(
+        adapters,
+        false,
+        timeout_ms,
+        false,
+        registry_path,
+        is_repair_candidate_admissible,
+    )
     .await
 }
 
@@ -902,8 +918,9 @@ async fn discover_peers_on_adapters(
 
 fn sort_discovered_peers(results: &mut [DiscoveredThunderboltPeer]) {
     results.sort_by(|a, b| {
-        b.verified_handshake
-            .cmp(&a.verified_handshake)
+        is_admissible_for_route_mutation(b)
+            .cmp(&is_admissible_for_route_mutation(a))
+            .then_with(|| b.verified_handshake.cmp(&a.verified_handshake))
             .then_with(|| b.ssh_open.cmp(&a.ssh_open))
             .then_with(|| b.win_rm_open.cmp(&a.win_rm_open))
             .then_with(|| {
@@ -1703,6 +1720,87 @@ mod tests {
         sort_discovered_peers(&mut peers);
         let order: Vec<&str> = peers.iter().map(|p| p.scope_type.as_str()).collect();
         assert_eq!(order, vec!["IPv6ULA", "IPv6LinkLocal", "IPv4Routed"]);
+    }
+
+    #[test]
+    fn test_is_admissible_for_route_mutation_rejects_eui64_fallback() {
+        let make = |source: &str, verified: bool| DiscoveredThunderboltPeer {
+            local_computer: "example-peer-a".to_string(),
+            peer_name: Some("example-peer-b".to_string()),
+            is_known_fleet_peer: true,
+            interface_index: 31,
+            interface_alias: "Ethernet 12".to_string(),
+            interface_description: "USB4".to_string(),
+            link_speed_gbps: 20.0,
+            candidate_address: "fe80::200:5eff:fe00:5302%31".to_string(),
+            address_family: "IPv6".to_string(),
+            scope_type: "IPv6LinkLocal".to_string(),
+            discovery_source: source.to_string(),
+            neighbor_state: "Reachable".to_string(),
+            link_layer_address: None,
+            ssh_open: true,
+            ssh_banner: Some("SSH-2.0-OpenSSH".to_string()),
+            win_rm_open: false,
+            ntlm_computer_name: None,
+            ntlm_dns_name: None,
+            verified_handshake: verified,
+            handshake_method: "SSH-HostKey-Pin".to_string(),
+            probe_latency_us: 1000,
+            preferred_transport_address: "fe80::200:5eff:fe00:5302%31".to_string(),
+            expected_peer_ula: None,
+            expected_peer_link_local: None,
+            pairwise_ipv4: None,
+        };
+
+        assert!(!is_admissible_for_route_mutation(&make("NeighborEui64LLA", true)));
+        assert!(!is_admissible_for_route_mutation(&make("NeighborTable", false)));
+        assert!(is_admissible_for_route_mutation(&make("NeighborTable", true)));
+
+        let mut eui_peer = make("NeighborEui64LLA", true);
+        eui_peer.probe_latency_us = 100;
+        let mut ipv4_peer = make("PairwiseIpv4Slot", true);
+        ipv4_peer.address_family = "IPv4".to_string();
+        ipv4_peer.scope_type = "IPv4Routed".to_string();
+        ipv4_peer.probe_latency_us = 900;
+        let mut peers = vec![eui_peer, ipv4_peer];
+        sort_discovered_peers(&mut peers);
+        assert_eq!(peers[0].discovery_source, "PairwiseIpv4Slot");
+    }
+
+    #[test]
+    fn test_is_repair_candidate_admissible_excludes_eui64_and_unscoped() {
+        let mk = |source: &str, target: &str, if_idx: u32| CandidateWorkItem {
+            interface_index: if_idx,
+            interface_alias: "Ethernet 12".to_string(),
+            interface_description: "USB4".to_string(),
+            link_speed_gbps: 20.0,
+            connect_target: target.to_string(),
+            address_family: "IPv6".to_string(),
+            scope_type: "IPv6LinkLocal".to_string(),
+            source: source.to_string(),
+            neighbor_state: "Reachable".to_string(),
+            mac: None,
+            expected_peer_hint: None,
+            ssh_port: 22,
+            winrm_port: 5985,
+        };
+
+        assert!(!is_repair_candidate_admissible(&mk(
+            "NeighborEui64LLA",
+            "fe80::5e:53:2%31",
+            31
+        )));
+        assert!(!is_repair_candidate_admissible(&mk("NeighborTable", "192.0.2.6", 31)));
+        assert!(is_repair_candidate_admissible(&mk(
+            "NeighborTable",
+            "fe80::5e:53:2%31",
+            31
+        )));
+        assert!(is_repair_candidate_admissible(&mk(
+            "FleetDeterministicLLA",
+            "fe80::5e:53:2%31",
+            31
+        )));
     }
 
     #[cfg(windows)]

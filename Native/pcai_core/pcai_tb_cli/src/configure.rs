@@ -2358,6 +2358,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: vec![],
             neighbors: vec![],
         };
@@ -2474,6 +2477,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: vec![],
             neighbors: vec![],
         };
@@ -2548,6 +2554,9 @@ mod tests {
             xdomain_peer_device_name: Some("example-peer-b".to_string()),
             xdomain_peer_unique_id: Some("bab38780-0019-a9b4-ffff-ffffffffffff".to_string()),
             external_owner: Some("ms01-usb4-extension (ifalias=ms01-usb4:owner)".to_string()),
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: vec![],
             neighbors: vec![],
         };
@@ -2723,6 +2732,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: addresses
                 .iter()
                 .map(|(address, prefix_length)| AdapterAddressEntry {
@@ -3174,6 +3186,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: vec![],
             neighbors: vec![],
         };
@@ -3221,6 +3236,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: vec![],
             neighbors: vec![],
         };

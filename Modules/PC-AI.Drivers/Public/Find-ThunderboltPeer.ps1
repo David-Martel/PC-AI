@@ -88,10 +88,11 @@ function Find-ThunderboltPeer {
     if ($interfaceIndexes.Count -gt 0) {
         $indexSet = [System.Collections.Generic.HashSet[int]]::new()
         foreach ($idx in $interfaceIndexes) { [void]$indexSet.Add($idx) }
+        $ifIndexFilter = Get-PcaiInterfaceIndexFilter -InterfaceIndexes $interfaceIndexes
 
-        # IP addresses via StandardCimv2
+        # IP addresses via StandardCimv2 (scoped by WQL InterfaceIndex filter)
         $localAddresses = @(
-            Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetIPAddress -ErrorAction SilentlyContinue |
+            Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetIPAddress -Filter $ifIndexFilter -ErrorAction SilentlyContinue |
             Where-Object { $indexSet.Contains([int]$_.InterfaceIndex) } |
             ForEach-Object {
                 $family = switch ([int]$_.AddressFamily) { 2 { 'IPv4' }; 23 { 'IPv6' }; default { 'Other' } }
@@ -104,9 +105,9 @@ function Find-ThunderboltPeer {
                 }
             })
 
-        # Neighbors via StandardCimv2
+        # Neighbors via StandardCimv2 (scoped by WQL InterfaceIndex filter)
         $neighbors = @(
-            Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetNeighbor -ErrorAction SilentlyContinue |
+            Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetNeighbor -Filter $ifIndexFilter -ErrorAction SilentlyContinue |
             Where-Object {
                 $indexSet.Contains([int]$_.InterfaceIndex) -and
                 $_.IPAddress -and
@@ -173,7 +174,12 @@ function Find-ThunderboltPeer {
             }
         }
     }
-    foreach ($name in $ComputerNameCandidates) {
+    $effectiveCandidates = if ($PSBoundParameters.ContainsKey('ComputerNameCandidates')) {
+        @($ComputerNameCandidates)
+    } else {
+        @(Get-PcaiThunderboltPeerCandidates -FallbackCandidates $ComputerNameCandidates)
+    }
+    foreach ($name in $effectiveCandidates) {
         if (-not [string]::IsNullOrWhiteSpace($name)) {
             [void]$candidateTargets.Add($name.Trim())
         }

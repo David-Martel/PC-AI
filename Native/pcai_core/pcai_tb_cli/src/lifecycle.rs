@@ -2529,6 +2529,9 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: vec![],
+            topology_path_class: None,
             addresses: vec![
                 AdapterAddressEntry {
                     address: default_ula("1"),

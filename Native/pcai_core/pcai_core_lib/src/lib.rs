@@ -317,7 +317,10 @@ pub unsafe extern "C" fn pcai_get_pnp_devices_json(class_filter: *const c_char) 
             unsafe { CStr::from_ptr(class_filter).to_str().ok() }
         };
 
-        let devices = telemetry::pnp::collect_pnp_devices(filter);
+        let devices = match telemetry::pnp::try_collect_pnp_devices(filter) {
+            Ok(devices) => devices,
+            Err(_) => return std::ptr::null_mut(),
+        };
         match serde_json::to_string(&devices) {
             Ok(json) => rust_str_to_c(&json),
             Err(_) => std::ptr::null_mut(),

@@ -23,7 +23,7 @@ function Invoke-FunctionGemmaEval {
         [switch]$LlmDebug
     )
 
-    $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $repoRoot = if ($script:ModuleRoot) { Split-Path -Parent $script:ModuleRoot } else { Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
     $scriptPath = Join-Path $repoRoot 'Tools\run-functiongemma-eval.ps1'
     if (-not (Test-Path $scriptPath)) {
         throw "run-functiongemma-eval.ps1 not found at $scriptPath"

@@ -15,6 +15,8 @@ function Invoke-LLMChatTui {
 
     $repoRoot = if ($ProjectRoot) {
         $ProjectRoot
+    } elseif ($script:ModuleRoot) {
+        Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
     } else {
         Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
     }

@@ -592,6 +592,31 @@ Describe 'Set-LLMConfig' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
     }
 }
 
+Describe 'PC-AI.LLM single-parse import contract' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
+    It 'exports all 19 manifest-declared functions and caches ModuleRoot' {
+        $mod = Get-Module 'PC-AI.LLM'
+        $mod | Should -Not -BeNullOrEmpty
+        $expectedRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM')).Path
+        (& $mod { $script:ModuleRoot }) | Should -BeExactly $expectedRoot
+        $manifest = Import-PowerShellDataFile -Path (Join-Path $expectedRoot 'PC-AI.LLM.psd1')
+        $exported = @($mod.ExportedFunctions.Keys | Sort-Object)
+        $exported.Count | Should -Be 19
+        $exported | Should -Be @($manifest.FunctionsToExport | Sort-Object)
+    }
+
+    It 'resolves Resolve-PcaiPath both inside the module and when dot-sourced standalone' {
+        $mod = Get-Module 'PC-AI.LLM'
+        { & $mod { Resolve-PcaiPath -PathType 'Root' } } | Should -Not -Throw
+
+        $helperPath = Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM\Private\Resolve-PcaiPath.ps1'
+        {
+            . $helperPath
+            $resolved = Resolve-PcaiPath -PathType 'Root'
+            if (-not $resolved) { throw 'Expected non-empty root path from standalone Resolve-PcaiPath' }
+        } | Should -Not -Throw
+    }
+}
+
 AfterAll {
     if ($script:OriginalModuleConfig -and (Get-Module PC-AI.LLM)) {
         InModuleScope PC-AI.LLM -Parameters @{ Original = $script:OriginalModuleConfig } {

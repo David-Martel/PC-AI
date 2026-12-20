@@ -371,6 +371,8 @@ function Get-EnrichedSystemPrompt {
     if (-not $ProjectRoot) {
         if (Get-Command Resolve-PcaiPath -ErrorAction SilentlyContinue) {
             $ProjectRoot = Resolve-PcaiPath -PathType 'Root'
+        } elseif ($script:ModuleRoot) {
+            $ProjectRoot = Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
         } elseif ($PSScriptRoot) {
             $ProjectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
         } else {

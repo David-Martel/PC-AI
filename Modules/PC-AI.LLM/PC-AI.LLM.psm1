@@ -7,8 +7,9 @@
     Loads the PC-AI.LLM module for pcai-inference integration with PC diagnostics
 #>
 
-# Get module paths
-$ModuleRoot = $PSScriptRoot
+# Get module paths (cached for single-parse combined loading of Private/Public scripts)
+$script:ModuleRoot = $PSScriptRoot
+$ModuleRoot = $script:ModuleRoot
 $PrivatePath = Join-Path -Path $ModuleRoot -ChildPath 'Private'
 $PublicPath = Join-Path -Path $ModuleRoot -ChildPath 'Public'
 $sharedCacheHelper = Join-Path (Split-Path -Parent $ModuleRoot) 'PC-AI.Common\Public\Get-PcaiSharedCache.ps1'
@@ -130,28 +131,26 @@ foreach ($key in @('PcaiInferenceApiUrl', 'OllamaApiUrl', 'LMStudioApiUrl', 'Def
     }
 }
 
-# Dot source private functions
-if (Test-Path -Path $PrivatePath) {
-    Get-ChildItem -Path $PrivatePath -Filter '*.ps1' -Recurse | ForEach-Object {
-        try {
-            . $_.FullName
-            Write-Verbose "Loaded private function: $($_.Name)"
-        } catch {
-            Write-Error "Failed to load private function $($_.Name): $_"
+# Dot-source private and public functions through a single combined parse so cold import
+# pays one parse/AMSI pass instead of one per script file.
+$scriptFiles = @(
+    foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
+        if (-not (Test-Path -LiteralPath $scriptDirectory -PathType Container)) {
+            continue
         }
+        Get-ChildItem -LiteralPath $scriptDirectory -Filter '*.ps1' -File -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object -Property Name
     }
-}
-
-# Dot source public functions
-if (Test-Path -Path $PublicPath) {
-    Get-ChildItem -Path $PublicPath -Filter '*.ps1' -Recurse | ForEach-Object {
-        try {
-            . $_.FullName
-            Write-Verbose "Loaded public function: $($_.Name)"
-        } catch {
-            Write-Error "Failed to load public function $($_.Name): $_"
-        }
+)
+if ($scriptFiles.Count -gt 0) {
+    $combinedSource = [System.Text.StringBuilder]::new(262144)
+    foreach ($scriptFile in $scriptFiles) {
+        $content = [System.IO.File]::ReadAllText($scriptFile.FullName)
+        # Per-file #Requires directives cannot appear mid-script; the module header enforces Core edition.
+        $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        [void]$combinedSource.AppendLine($content)
     }
+    . ([scriptblock]::Create($combinedSource.ToString()))
 }
 
 # Export public functions

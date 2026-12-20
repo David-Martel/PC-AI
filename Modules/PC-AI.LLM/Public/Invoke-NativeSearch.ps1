@@ -82,7 +82,8 @@ function Invoke-NativeSearch {
     # Import acceleration module if not loaded
     $accelModule = Get-Module -Name 'PC-AI.Acceleration'
     if (-not $accelModule) {
-        $modulePath = Join-Path (Split-Path -Parent $PSScriptRoot) '..\PC-AI.Acceleration\PC-AI.Acceleration.psd1'
+        $llmRoot = if ($script:ModuleRoot) { $script:ModuleRoot } else { Split-Path -Parent $PSScriptRoot }
+        $modulePath = Join-Path $llmRoot '..\PC-AI.Acceleration\PC-AI.Acceleration.psd1'
         if (Test-Path $modulePath) {
             Import-Module $modulePath -ErrorAction SilentlyContinue
         }

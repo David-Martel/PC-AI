@@ -117,7 +117,7 @@ function Invoke-FunctionGemmaReAct {
         [string]$Model = $script:ModuleConfig.RouterModel,
 
         [Parameter()]
-        [string]$ToolsPath = $(if (Get-Command Resolve-PcaiPath -ErrorAction SilentlyContinue) { Resolve-PcaiPath -PathType 'Tools' } else { Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'Config\pcai-tools.json' }),
+        [string]$ToolsPath = $(if (Get-Command Resolve-PcaiPath -ErrorAction SilentlyContinue) { Resolve-PcaiPath -PathType 'Tools' } elseif ($script:ModuleRoot) { Join-Path (Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)) 'Config\pcai-tools.json' } else { Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'Config\pcai-tools.json' }),
 
         [Parameter()]
         [switch]$ExecuteTools,
@@ -156,7 +156,11 @@ function Invoke-FunctionGemmaReAct {
 
     $tools = (Get-Content -Path $ToolsPath -Raw -Encoding UTF8 | ConvertFrom-Json).tools
     $BaseUrl = Resolve-PcaiEndpoint -ApiUrl $BaseUrl -ProviderName 'functiongemma'
-    $ModuleRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    $ModuleRoot = if ($script:ModuleRoot) {
+        Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
+    } else {
+        Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    }
 
     if (-not $SkipHealthCheck) {
         $routerHealthy = Get-CachedProviderHealth -Provider 'functiongemma' -TimeoutSeconds ([math]::Min($TimeoutSeconds, 10)) -ApiUrl $BaseUrl

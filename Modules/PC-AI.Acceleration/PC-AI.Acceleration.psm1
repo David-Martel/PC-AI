@@ -198,23 +198,25 @@ function New-PcaiPathItem {
 
 # Dot-source function files through a single combined parse so cold import pays
 # one parse/AMSI pass instead of one per script file.
-$PublicPath = Join-Path $PSScriptRoot 'Public'
-$PrivatePath = Join-Path $PSScriptRoot 'Private'
-$scriptFiles = @(
-    foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
-        if (-not (Test-Path -LiteralPath $scriptDirectory -PathType Container)) {
-            continue
-        }
-        Get-ChildItem -LiteralPath $scriptDirectory -Filter '*.ps1' -File -ErrorAction SilentlyContinue |
-            Sort-Object -Property Name
+$PublicPath = [System.IO.Path]::Combine($PSScriptRoot, 'Public')
+$PrivatePath = [System.IO.Path]::Combine($PSScriptRoot, 'Private')
+$scriptFiles = [System.Collections.Generic.List[string]]::new()
+foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
+    if (-not [System.IO.Directory]::Exists($scriptDirectory)) {
+        continue
     }
-)
+    $foundFiles = [System.IO.Directory]::GetFiles($scriptDirectory, '*.ps1')
+    [Array]::Sort($foundFiles, [System.StringComparer]::OrdinalIgnoreCase)
+    $scriptFiles.AddRange($foundFiles)
+}
 if ($scriptFiles.Count -gt 0) {
-    $combinedSource = [System.Text.StringBuilder]::new(163840)
+    $combinedSource = [System.Text.StringBuilder]::new(196608)
     foreach ($scriptFile in $scriptFiles) {
-        $content = [System.IO.File]::ReadAllText($scriptFile.FullName)
+        $content = [System.IO.File]::ReadAllText($scriptFile)
         # Per-file #Requires directives cannot appear mid-script; the module header enforces PowerShell 7.0.
-        $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        if ($content.Contains('#Requires', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        }
         [void]$combinedSource.AppendLine($content)
     }
     . ([scriptblock]::Create($combinedSource.ToString()))

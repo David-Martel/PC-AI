@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 <#
@@ -97,7 +97,8 @@ Describe "PCAI Filesystem Module - Phase 2" -Tag "FFI", "Fs", "Phase2" {
 
             $dllPath = Get-DllPath "pcai_core_lib.dll"
             if (Test-Path $dllPath) {
-                $true | Should -Be $true
+                (Test-Path -LiteralPath $dllPath) | Should -BeTrue
+                (Get-Item -LiteralPath $dllPath).Length | Should -BeGreaterThan 0
             }
             else {
                 Set-ItResult -Skipped -Because "pcai_core_lib.dll not built (run .\Native\build.ps1 first)"
@@ -111,7 +112,8 @@ Describe "PCAI Filesystem Module - Phase 2" -Tag "FFI", "Fs", "Phase2" {
 
             $dllPath = Get-DllPath "PcaiNative.dll"
             if (Test-Path $dllPath) {
-                $true | Should -Be $true
+                (Test-Path -LiteralPath $dllPath) | Should -BeTrue
+                (Get-Item -LiteralPath $dllPath).Length | Should -BeGreaterThan 0
             }
             else {
                 Set-ItResult -Skipped -Because "PcaiNative.dll not built (run .\Native\build.ps1 first)"

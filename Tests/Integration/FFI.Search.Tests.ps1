@@ -106,7 +106,8 @@ Describe "PCAI Search Native Library - Phase 2" -Tag "FFI", "Search", "Phase2" {
 
             $dllPath = Get-DllPath "pcai_core_lib.dll"
             if (Test-Path $dllPath) {
-                $true | Should -Be $true
+                (Test-Path -LiteralPath $dllPath) | Should -BeTrue
+                (Get-Item -LiteralPath $dllPath).Length | Should -BeGreaterThan 10KB
             }
             else {
                 Set-ItResult -Skipped -Because "DLL not built (run .\Native\build.ps1 first)"
@@ -114,7 +115,7 @@ Describe "PCAI Search Native Library - Phase 2" -Tag "FFI", "Search", "Phase2" {
         }
 
         It "DLL file size is reasonable (>50KB, <50MB)" {
-            $dllPath = Get-DllPath "pcai_search.dll"
+            $dllPath = Get-DllPath "pcai_core_lib.dll"
             if (-not (Test-Path $dllPath)) {
                 Set-ItResult -Skipped -Because "DLL not built"
             }

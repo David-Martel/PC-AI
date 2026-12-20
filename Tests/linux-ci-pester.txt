@@ -109,3 +109,12 @@ GitRepoHygiene.Tests.ps1
 
 # Release sync -h/--help/-DryRun/-WhatIf contract with isolated temp roots and zero writes.
 Sync-PowerShellModuleRelease.Tests.ps1
+
+# Anti-tautology AST guard and cross-platform Portable unit suites verified on Linux pwsh 7.6.7.
+NoTautologicalTests.Tests.ps1
+PcaiCommonCmdletShadowing.Tests.ps1
+PcaiOriginBearerHeader.Tests.ps1
+PcaiPathCompressionContracts.Tests.ps1
+PcaiServiceHealthContracts.Tests.ps1
+RuntimeConfigNoRoslyn.Tests.ps1
+Usb4LifecycleWorkflow.Tests.ps1

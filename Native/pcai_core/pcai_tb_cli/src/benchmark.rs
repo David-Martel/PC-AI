@@ -1,4 +1,4 @@
-use crate::handshake::discover_thunderbolt_peers;
+use crate::handshake::discover_thunderbolt_peers_with_options;
 use crate::identity::{local_hostname, resolve_peer_identity};
 use crate::platform::collect_platform_snapshot;
 #[cfg(target_os = "windows")]
@@ -36,7 +36,23 @@ pub struct ArchitectureBenchmarkReport {
     pub legacy_baseline_status: LegacyBaselineStatus,
     #[serde(default)]
     pub legacy_baseline_attempts: usize,
+    #[serde(default)]
+    pub fast_handshake: bool,
     pub pipelines: Vec<PipelineProfileMetrics>,
+}
+
+fn handshake_pipeline_metadata(fast_handshake: bool) -> (&'static str, &'static str) {
+    if fast_handshake {
+        (
+            "Pipeline2_AsyncMultiplexedHandshakeFast",
+            "NativeKernelFfi + Tokio concurrent TCP socket pre-screen racing WinRM NTLM Type-2 against SSH banner (returns on first verified identity)",
+        )
+    } else {
+        (
+            "Pipeline2_AsyncMultiplexedHandshake",
+            "NativeKernelFfi + Tokio concurrent TCP socket pre-screen + binary NTLM Type-2 AV_PAIR TargetInfo decoder + SSH banner inspection",
+        )
+    }
 }
 
 pub fn compute_stats(mut samples_us: Vec<u64>) -> (u64, u64, u64, u64, u64) {
@@ -142,6 +158,17 @@ pub async fn run_architecture_benchmarks(
     include_legacy_baseline: bool,
     registry_path: Option<&Path>,
 ) -> Result<ArchitectureBenchmarkReport> {
+    run_architecture_benchmarks_with_options(iterations, timeout_ms, include_legacy_baseline, false, registry_path)
+        .await
+}
+
+pub async fn run_architecture_benchmarks_with_options(
+    iterations: usize,
+    timeout_ms: u64,
+    include_legacy_baseline: bool,
+    fast_handshake: bool,
+    registry_path: Option<&Path>,
+) -> Result<ArchitectureBenchmarkReport> {
     let iters = iterations.max(1);
 
     // 0. Deterministic SHA-256 identity resolution microbenchmark
@@ -168,11 +195,13 @@ pub async fn run_architecture_benchmarks(
     let mut async_verified_items = 0usize;
     for _ in 0..async_iters {
         let t0 = Instant::now();
-        let peers = discover_thunderbolt_peers(false, timeout_ms, false, registry_path).await?;
+        let peers =
+            discover_thunderbolt_peers_with_options(false, timeout_ms, false, fast_handshake, registry_path).await?;
         async_samples.push(t0.elapsed().as_micros() as u64);
         async_verified_items = peers.iter().filter(|p| p.verified_handshake).count();
     }
     let (as_min, as_med, as_mean, as_p95, as_max) = compute_stats(async_samples);
+    let (handshake_name, handshake_desc) = handshake_pipeline_metadata(fast_handshake);
 
     // 3. Pipeline C: LegacySubprocessBaseline (PowerShell CIM Get-NetAdapter + Get-NetNeighbor)
     let (legacy_baseline_status, legacy_baseline_attempts, legacy_samples, leg_items) = collect_legacy_baseline(
@@ -199,8 +228,8 @@ pub async fn run_architecture_benchmarks(
             speedup_vs_legacy_baseline_x: None,
         },
         PipelineProfileMetrics {
-            pipeline_name: "Pipeline2_AsyncMultiplexedHandshake".to_string(),
-            description: "NativeKernelFfi + Tokio concurrent TCP socket pre-screen + binary NTLM Type-2 AV_PAIR TargetInfo decoder + SSH banner inspection".to_string(),
+            pipeline_name: handshake_name.to_string(),
+            description: handshake_desc.to_string(),
             iterations: async_iters,
             min_latency_us: as_min,
             median_latency_us: as_med,
@@ -234,6 +263,7 @@ pub async fn run_architecture_benchmarks(
         deterministic_identity_latency_us: id_latency_us,
         legacy_baseline_status,
         legacy_baseline_attempts,
+        fast_handshake,
         pipelines,
     })
 }
@@ -302,5 +332,35 @@ mod tests {
         assert_eq!(parse_legacy_count(None, "0\n"), None);
         assert_eq!(parse_legacy_count(Some(0), "unexpected\n0"), None);
         assert_eq!(parse_legacy_count(Some(0), "120f"), None);
+    }
+
+    #[test]
+    fn benchmark_pipeline_label_reflects_fast_handshake_mode() {
+        let (std_name, std_desc) = handshake_pipeline_metadata(false);
+        assert_eq!(std_name, "Pipeline2_AsyncMultiplexedHandshake");
+        assert!(std_desc.contains("NTLM Type-2"));
+
+        let (fast_name, fast_desc) = handshake_pipeline_metadata(true);
+        assert_eq!(fast_name, "Pipeline2_AsyncMultiplexedHandshakeFast");
+        assert!(fast_desc.contains("first verified identity"));
+    }
+
+    #[test]
+    fn architecture_benchmark_report_defaults_fast_handshake_on_legacy_json() {
+        let legacy_json = r#"{
+            "ComputerName": "test-host",
+            "OsFamily": "windows",
+            "Architecture": "x86_64",
+            "DeterministicIdentityLatencyUs": 12,
+            "Pipelines": []
+        }"#;
+        let decoded: ArchitectureBenchmarkReport =
+            serde_json::from_str(legacy_json).expect("deserialize legacy benchmark report");
+        assert!(!decoded.fast_handshake);
+
+        let mut fast_report = decoded;
+        fast_report.fast_handshake = true;
+        let encoded = serde_json::to_string(&fast_report).expect("serialize fast benchmark report");
+        assert!(encoded.contains("\"FastHandshake\":true"));
     }
 }

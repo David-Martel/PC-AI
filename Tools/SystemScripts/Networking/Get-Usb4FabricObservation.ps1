@@ -258,6 +258,57 @@ function Get-Usb4FabricHost {
             })
         }
 
+        if ($interfaces.Count -gt 0) {
+            # Re-read adapter identity after collecting addresses/neighbors to fail closed on
+            # mid-collection hotplug or Windows interface-index churn (IndexChanged races).
+            $confirmAdapters = @(& $Provider.GetAdapters | Where-Object {
+                $pnpId = [string]$_.PnPDeviceID
+                $pnpId.StartsWith('USB4\', [StringComparison]::OrdinalIgnoreCase) -and
+                $pnpId.IndexOf('PROT_USB4NET', [StringComparison]::OrdinalIgnoreCase) -ge 0
+            })
+            $confirmByGuid = @{}
+            foreach ($post in $confirmAdapters) {
+                $postGuid = ([guid]$post.InterfaceGuid).ToString()
+                if (-not $confirmByGuid.ContainsKey($postGuid)) {
+                    $confirmByGuid[$postGuid] = [Collections.Generic.List[object]]::new()
+                }
+                $confirmByGuid[$postGuid].Add($post)
+            }
+            foreach ($iface in $interfaces) {
+                $guid = [string]$iface.interface_guid
+                if (-not $confirmByGuid.ContainsKey($guid)) {
+                    throw "USB4 adapter '$guid' disappeared mid-collection (hotplug drift)."
+                }
+                $guidMatches = @($confirmByGuid[$guid])
+                if ($guidMatches.Count -gt 1) {
+                    # Ignore non-present phantom registry entries sharing a GUID with a present adapter.
+                    $presentMatches = @($guidMatches | Where-Object { $presentIds.Contains([string]$_.PnPDeviceID) })
+                    if ($presentMatches.Count -eq 1) {
+                        $post = $presentMatches[0]
+                    }
+                    elseif ($presentMatches.Count -gt 1) {
+                        throw "Duplicate USB4 adapter GUID '$guid' detected during confirmation read."
+                    }
+                    else {
+                        throw "USB4 adapter '$guid' disappeared mid-collection (hotplug drift)."
+                    }
+                }
+                else {
+                    $post = $guidMatches[0]
+                }
+                $drifted = [Collections.Generic.List[string]]::new()
+                if ([int]$post.InterfaceIndex -ne [int]$iface.interface_index) { $drifted.Add('interface_index') }
+                if (-not [string]::Equals([string]$post.PnPDeviceID, [string]$iface.pnp_instance_id, [StringComparison]::OrdinalIgnoreCase)) { $drifted.Add('pnp_instance_id') }
+                $postMac = Format-Usb4MacAddress -Adapter $post
+                if (-not [string]::Equals($postMac, [string]$iface.mac, [StringComparison]::OrdinalIgnoreCase)) { $drifted.Add('mac') }
+                $postUp = ([int]$post.InterfaceOperationalStatus -eq 1 -and [int]$post.InterfaceAdminStatus -eq 1)
+                if ($postUp -ne [bool]$iface.up) { $drifted.Add('up') }
+                if ($drifted.Count -gt 0) {
+                    throw "USB4 adapter '$guid' changed mid-collection ($($drifted -join ', ')); retry observation."
+                }
+            }
+        }
+
         [ordered]@{
             observed_at_utc = [DateTimeOffset]::UtcNow.ToString('o')
             host = [Environment]::MachineName.ToLowerInvariant()

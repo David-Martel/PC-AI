@@ -69,7 +69,7 @@ function Invoke-LLMChatRouted {
         [string]$RouterModel = $script:ModuleConfig.RouterModel,
 
         [Parameter()]
-        [string]$ToolsPath = $(if (Get-Command Resolve-PcaiPath -ErrorAction SilentlyContinue) { Resolve-PcaiPath -PathType 'Tools' } else { Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'Config\pcai-tools.json' }),
+        [string]$ToolsPath = $(if (Get-Command Resolve-PcaiPath -ErrorAction SilentlyContinue) { Resolve-PcaiPath -PathType 'Tools' } elseif ($script:ModuleRoot) { Join-Path (Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)) 'Config\pcai-tools.json' } else { Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'Config\pcai-tools.json' }),
 
         [Parameter()]
         [switch]$ExecuteTools,

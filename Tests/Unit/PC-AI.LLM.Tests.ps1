@@ -592,6 +592,29 @@ Describe 'Set-LLMConfig' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
     }
 }
 
+Describe 'PC-AI.LLM single-parse import contract' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
+    It 'exports all 19 manifest-declared functions and caches ModuleRoot' {
+        $mod = Get-Module 'PC-AI.LLM'
+        $mod | Should -Not -BeNullOrEmpty
+        $expectedRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM')).Path
+        (& $mod { $script:ModuleRoot }) | Should -BeExactly $expectedRoot
+        $manifest = Import-PowerShellDataFile -Path (Join-Path $expectedRoot 'PC-AI.LLM.psd1')
+        $exported = @($mod.ExportedFunctions.Keys | Sort-Object)
+        $exported.Count | Should -Be 19
+        $exported | Should -Be @($manifest.FunctionsToExport | Sort-Object)
+    }
+
+    It 'resolves Resolve-PcaiPath both inside the module and when dot-sourced standalone' {
+        $mod = Get-Module 'PC-AI.LLM'
+        { & $mod { Resolve-PcaiPath -PathType 'Root' } } | Should -Not -Throw
+
+        $helperPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM\Private\Resolve-PcaiPath.ps1')).Path
+        $standaloneRoot = & pwsh -NoProfile -NonInteractive -Command ". '$($helperPath.Replace("'", "''"))'; Resolve-PcaiPath -PathType 'Root'"
+        $LASTEXITCODE | Should -Be 0
+        $standaloneRoot | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'FunctionGemma wrapper repo-root resolution' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
     It 'resolves all five Tools scripts under the real repository root' {
         $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path

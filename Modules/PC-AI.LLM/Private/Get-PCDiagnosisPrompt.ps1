@@ -66,7 +66,11 @@ function Get-PCDiagnosisPrompt {
     if (Get-Command Resolve-PcaiPath -ErrorAction SilentlyContinue) {
         $projectRoot = Resolve-PcaiPath -PathType 'Root'
     } else {
-        $projectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+        $projectRoot = if ($script:ModuleRoot) {
+            Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
+        } else {
+            Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+        }
     }
 
     $diagnosePromptPath = Join-Path -Path $projectRoot -ChildPath 'DIAGNOSE.md'

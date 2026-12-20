@@ -140,7 +140,10 @@ pub fn collect_pnp_devices(class_filter: Option<&str>) -> Vec<PnpDeviceDetail> {
 /// `HKLM\SYSTEM\CurrentControlSet\Control\Class\`, then reads the three
 /// string values directly.  Returns empty strings on any failure so the
 /// caller always gets a valid (possibly empty) triple.
-unsafe fn get_driver_metadata(h_dev_info: HDEVINFO, dev_info_data: *mut SP_DEVINFO_DATA) -> (String, String, String) {
+pub(super) unsafe fn get_driver_metadata(
+    h_dev_info: HDEVINFO,
+    dev_info_data: *mut SP_DEVINFO_DATA,
+) -> (String, String, String) {
     // SPDRP_DRIVER returns a path fragment like "{4d36e972-e325-11ce-bfc1-08002be10318}\0001"
     // SAFETY: Caller guarantees `h_dev_info` and `dev_info_data` are valid handles from `SetupDiEnumDeviceInfo`.
     let driver_key_relative = unsafe { get_device_property(h_dev_info, dev_info_data, SPDRP_DRIVER) };

@@ -12,6 +12,16 @@ pub mod process;
 #[cfg(windows)]
 pub mod usb;
 
+#[cfg(feature = "nvml")]
+fn read_gpu_utilization() -> Option<f32> {
+    crate::gpu::gpu_utilization(0).ok().map(|u| u.gpu_util_pct as f32)
+}
+
+#[cfg(not(feature = "nvml"))]
+fn read_gpu_utilization() -> Option<f32> {
+    None
+}
+
 use std::sync::{Mutex, PoisonError};
 use sysinfo::System;
 
@@ -94,7 +104,7 @@ fn collect_telemetry_from(
         cpu_usage,
         memory_used_mb: memory_used,
         memory_total_mb: memory_total,
-        gpu_utilization: None,
+        gpu_utilization: read_gpu_utilization(),
         ps_server_healthy,
         ps_processes,
         timestamp: std::time::SystemTime::now()
@@ -102,6 +112,17 @@ fn collect_telemetry_from(
             .unwrap_or_default()
             .as_secs(),
     })
+}
+
+/// Evaluates whether a sampled [`SystemTelemetry`] snapshot stays within safe GPU and CPU limits.
+pub(crate) fn check_resource_safety_for(telemetry: &SystemTelemetry, gpu_limit: f32) -> bool {
+    if let Some(gpu) = telemetry.gpu_utilization {
+        if gpu > (gpu_limit * 100.0) {
+            return false;
+        }
+    }
+    // A NaN reading is not over the limit, as before: only a CPU above 90 % is unsafe.
+    telemetry.cpu_usage <= 90.0 || telemetry.cpu_usage.is_nan()
 }
 
 /// Reports whether resource use is within safe limits.
@@ -112,13 +133,7 @@ fn collect_telemetry_from(
 /// not mistaken for "safe".
 pub fn check_resource_safety(gpu_limit: f32) -> Result<bool, PcaiStatus> {
     let telemetry = collect_telemetry()?;
-    if let Some(gpu) = telemetry.gpu_utilization {
-        if gpu > (gpu_limit * 100.0) {
-            return Ok(false);
-        }
-    }
-    // A NaN reading is not over the limit, as before: only a CPU above 90 % is unsafe.
-    Ok(telemetry.cpu_usage <= 90.0 || telemetry.cpu_usage.is_nan())
+    Ok(check_resource_safety_for(&telemetry, gpu_limit))
 }
 
 #[cfg(test)]
@@ -150,6 +165,23 @@ mod tests {
 
         let reused = collect_telemetry_from(&slot, unsupported).expect("filled slot is reused");
         assert_eq!(reused.memory_total_mb, built.memory_total_mb);
+    }
+
+    #[test]
+    fn check_resource_safety_for_enforces_gpu_and_cpu_thresholds() {
+        let base = |cpu_usage: f32, gpu_utilization: Option<f32>| SystemTelemetry {
+            cpu_usage,
+            memory_used_mb: 1024,
+            memory_total_mb: 8192,
+            gpu_utilization,
+            ps_server_healthy: true,
+            ps_processes: Vec::new(),
+            timestamp: 0,
+        };
+        assert!(!check_resource_safety_for(&base(25.0, Some(95.0)), 0.9));
+        assert!(check_resource_safety_for(&base(25.0, Some(50.0)), 0.9));
+        assert!(check_resource_safety_for(&base(50.0, None), 0.9));
+        assert!(!check_resource_safety_for(&base(95.0, None), 0.9));
     }
 
     /// Protects: the public entry point is wired to the shared slot and a real constructor.

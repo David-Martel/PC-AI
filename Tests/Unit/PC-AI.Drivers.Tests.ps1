@@ -1126,6 +1126,228 @@ Describe "Get-ThunderboltNetworkStatus" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
             $result[0].LinkSpeedGbps | Should -Be 10.0
         }
     }
+
+    Context "When multiple USB4 P2P adapters are present" {
+        It "Should scope downstream CIM filters and batch Win32_PnPSignedDriver into one query" {
+            $script:capturedFilters = @{}
+            $script:driverQueryCount = 0
+
+            Mock Get-CimInstance {
+                param($Namespace, $ClassName, $Filter)
+                if (-not $script:capturedFilters.ContainsKey($ClassName)) {
+                    $script:capturedFilters[$ClassName] = [System.Collections.Generic.List[string]]::new()
+                }
+                $script:capturedFilters[$ClassName].Add([string]$Filter)
+                switch ($ClassName) {
+                    'Win32_NetworkAdapter' {
+                        @(
+                            [PSCustomObject]@{
+                                Name                = 'USB4(TM) P2P Network Adapter'
+                                Description         = 'USB4(TM) P2P Network Adapter'
+                                NetConnectionID     = 'Ethernet 11'
+                                NetEnabled          = $true
+                                NetConnectionStatus = 2
+                                Speed               = 20000000000
+                                MACAddress          = 'AA-BB-CC-DD-EE-01'
+                                PNPDeviceID         = 'USB4\VEN_045E&PROT_USB4NET\EDGE_1'
+                                Index               = 42
+                                InterfaceIndex      = 36
+                            },
+                            [PSCustomObject]@{
+                                Name                = 'USB4(TM) P2P Network Adapter #2'
+                                Description         = 'USB4(TM) P2P Network Adapter #2'
+                                NetConnectionID     = 'Ethernet 7'
+                                NetEnabled          = $true
+                                NetConnectionStatus = 2
+                                Speed               = 20000000000
+                                MACAddress          = 'AA-BB-CC-DD-EE-02'
+                                PNPDeviceID         = 'USB4\VEN_045E&PROT_USB4NET\EDGE_2'
+                                Index               = 43
+                                InterfaceIndex      = 77
+                            }
+                        )
+                    }
+                    'Win32_PnPSignedDriver' {
+                        $script:driverQueryCount++
+                        @(
+                            [PSCustomObject]@{ DeviceID = 'USB4\VEN_045E&PROT_USB4NET\EDGE_1'; DriverVersion = '10.0.26100.1000'; DriverProviderName = 'Microsoft' },
+                            [PSCustomObject]@{ DeviceID = 'USB4\VEN_045E&PROT_USB4NET\EDGE_2'; DriverVersion = '10.0.26100.2000'; DriverProviderName = 'Microsoft' }
+                        )
+                    }
+                    default { return @() }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            $result = @(Get-ThunderboltNetworkStatus)
+            $result | Should -HaveCount 2
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 11' }).DriverVersion | Should -Be '10.0.26100.1000'
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 7' }).DriverVersion | Should -Be '10.0.26100.2000'
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 11' }).DriverProvider | Should -Be 'Microsoft'
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 7' }).DriverProvider | Should -Be 'Microsoft'
+            $script:driverQueryCount | Should -Be 1
+            $script:capturedFilters['Win32_NetworkAdapterConfiguration'][0] | Should -Match 'Index = 42'
+            $script:capturedFilters['Win32_NetworkAdapterConfiguration'][0] | Should -Match 'Index = 43'
+            $script:capturedFilters['MSFT_NetIPInterface'][0] | Should -Match "InterfaceAlias = 'Ethernet 11'"
+            $script:capturedFilters['MSFT_NetIPInterface'][0] | Should -Match "InterfaceAlias = 'Ethernet 7'"
+            $script:capturedFilters['MSFT_NetNeighbor'][0] | Should -Match "InterfaceAlias = 'Ethernet 11'"
+            $script:capturedFilters['MSFT_NetNeighbor'][0] | Should -Match "InterfaceAlias = 'Ethernet 7'"
+            $script:capturedFilters['MSFT_NetAdapterPowerManagementSettingData'][0] | Should -Match "Name = 'Ethernet 11'"
+            $script:capturedFilters['MSFT_NetAdapterPowerManagementSettingData'][0] | Should -Match "Name = 'Ethernet 7'"
+            $script:capturedFilters['MSFT_NetAdapterAdvancedPropertySettingData'][0] | Should -Match "RegistryKeyword = '\*SelectiveSuspend'"
+            $script:capturedFilters['MSFT_NetAdapterAdvancedPropertySettingData'][0] | Should -Match "Name = 'Ethernet 11'"
+        }
+
+        It "Should escape apostrophes and backslashes for WMI WQL and never emit doubled quotes" {
+            $script:escapeFilters = @{}
+
+            Mock Get-CimInstance {
+                param($Namespace, $ClassName, $Filter)
+                $script:escapeFilters[$ClassName] = [string]$Filter
+                switch ($ClassName) {
+                    'Win32_NetworkAdapter' {
+                        @([PSCustomObject]@{
+                            Name                = 'USB4(TM) P2P Network Adapter'
+                            Description         = 'USB4(TM) P2P Network Adapter'
+                            NetConnectionID     = "David's USB4"
+                            NetEnabled          = $true
+                            NetConnectionStatus = 2
+                            Speed               = 20000000000
+                            MACAddress          = 'AA-BB-CC-DD-EE-09'
+                            PNPDeviceID         = "USB4\VEN_045E\EDGE'1"
+                            Index               = 51
+                            InterfaceIndex      = 51
+                        })
+                    }
+                    default { return @() }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            Mock New-ThunderboltPnpCimReader { $null } -ModuleName PC-AI.Drivers
+
+            $result = @(Get-ThunderboltNetworkStatus)
+            $result | Should -HaveCount 1
+            $script:escapeFilters['MSFT_NetIPInterface'] | Should -Be "InterfaceAlias = 'David\'s USB4'"
+            $script:escapeFilters['MSFT_NetNeighbor'] | Should -Be "InterfaceAlias = 'David\'s USB4'"
+            $script:escapeFilters['MSFT_NetAdapterPowerManagementSettingData'] | Should -Be "Name = 'David\'s USB4'"
+            $script:escapeFilters['MSFT_NetAdapterAdvancedPropertySettingData'] | Should -Be "(Name = 'David\'s USB4') AND RegistryKeyword = '*SelectiveSuspend'"
+            $script:escapeFilters['Win32_PnPSignedDriver'] | Should -Be "DeviceID = 'USB4\\VEN_045E\\EDGE\'1'"
+            foreach ($k in @('MSFT_NetIPInterface', 'MSFT_NetNeighbor', 'MSFT_NetAdapterPowerManagementSettingData', 'MSFT_NetAdapterAdvancedPropertySettingData', 'Win32_PnPSignedDriver')) {
+                $script:escapeFilters[$k] | Should -Not -Match "''"
+            }
+        }
+
+        It "Should retry unfiltered when a filtered CIM query throws" {
+            Mock Get-CimInstance {
+                param($Namespace, $ClassName, $Filter)
+                if ($ClassName -eq 'Win32_NetworkAdapter') {
+                    return @([PSCustomObject]@{
+                        Name                = 'USB4(TM) P2P Network Adapter'
+                        Description         = 'USB4(TM) P2P Network Adapter'
+                        NetConnectionID     = 'Ethernet 21'
+                        NetEnabled          = $true
+                        NetConnectionStatus = 2
+                        Speed               = 20000000000
+                        MACAddress          = 'AA-BB-CC-DD-EE-21'
+                        PNPDeviceID         = 'USB4\VEN_045E\EDGE_21'
+                        Index               = 21
+                        InterfaceIndex      = 21
+                    })
+                }
+                if ($ClassName -eq 'MSFT_NetIPInterface' -and -not [string]::IsNullOrWhiteSpace($Filter)) {
+                    throw 'Simulated WBEM_E_INVALID_QUERY'
+                }
+                if ($ClassName -eq 'MSFT_NetIPInterface') {
+                    return @([PSCustomObject]@{ InterfaceAlias = 'Ethernet 21'; AddressFamily = 2; InterfaceMetric = 5; NlMtu = 62000; AutomaticMetric = $false })
+                }
+                if ($ClassName -eq 'MSFT_NetNeighbor' -and -not [string]::IsNullOrWhiteSpace($Filter)) {
+                    throw 'Simulated WBEM_E_INVALID_QUERY'
+                }
+                if ($ClassName -eq 'MSFT_NetNeighbor') {
+                    return @([PSCustomObject]@{ InterfaceAlias = 'Ethernet 21'; IPAddress = '172.31.251.242'; LinkLayerAddress = '10-C5-05-C4-3A-54'; State = 5 })
+                }
+                return @()
+            } -ModuleName PC-AI.Drivers
+
+            Mock New-ThunderboltPnpCimReader { $null } -ModuleName PC-AI.Drivers
+
+            $result = @(Get-ThunderboltNetworkStatus)
+            $result | Should -HaveCount 1
+            $result[0].IPv4Metric | Should -Be 5
+            $result[0].IPv4Mtu | Should -Be 62000
+            $result[0].NeighborCandidates | Should -HaveCount 1
+            $result[0].NeighborCandidates[0].IPAddress | Should -Be '172.31.251.242'
+        }
+
+        It "Should walk PnP ancestry, cache PID_5781 dock queries, and dispose the reader once" {
+            $script:dockCalls = 0
+            $script:disposeCalls = 0
+
+            Mock Get-CimInstance {
+                param($Namespace, $ClassName)
+                if ($ClassName -eq 'Win32_NetworkAdapter') {
+                    return @(
+                        [PSCustomObject]@{
+                            Name                = 'USB4(TM) P2P Network Adapter'
+                            Description         = 'USB4(TM) P2P Network Adapter'
+                            NetConnectionID     = 'Ethernet 7'
+                            NetEnabled          = $true
+                            NetConnectionStatus = 2
+                            Speed               = 20000000000
+                            MACAddress          = '44-AA-F5-EE-83-F8'
+                            PNPDeviceID         = 'USB4\VEN_045E&PROT_USB4NET\LEAF_A'
+                            Index               = 70
+                            InterfaceIndex      = 77
+                        },
+                        [PSCustomObject]@{
+                            Name                = 'USB4(TM) P2P Network Adapter #2'
+                            Description         = 'USB4(TM) P2P Network Adapter #2'
+                            NetConnectionID     = 'Ethernet 8'
+                            NetEnabled          = $true
+                            NetConnectionStatus = 2
+                            Speed               = 20000000000
+                            MACAddress          = '44-AA-F5-EE-83-F9'
+                            PNPDeviceID         = 'USB4\VEN_045E&PROT_USB4NET\LEAF_B'
+                            Index               = 71
+                            InterfaceIndex      = 78
+                        }
+                    )
+                }
+                return @()
+            } -ModuleName PC-AI.Drivers
+
+            Mock New-ThunderboltPnpCimReader {
+                @{
+                    GetParent        = {
+                        param([string]$DeviceId)
+                        switch ($DeviceId) {
+                            'USB4\VEN_045E&PROT_USB4NET\LEAF_A' { 'USB4\ROOT_DEVICE_ROUTER\PID_5781_ROOT' }
+                            'USB4\VEN_045E&PROT_USB4NET\LEAF_B' { 'USB4\ROOT_DEVICE_ROUTER\PID_5781_ROOT' }
+                            'USB4\ROOT_DEVICE_ROUTER\PID_5781_ROOT' { 'PCI\VEN_8086&USB4_HOST\0' }
+                            default { $null }
+                        }
+                    }
+                    GetDockDeviceIds = {
+                        $script:dockCalls++
+                        @('USB4\VID_2188&PID_0747\HUB1')
+                    }
+                    Dispose          = {
+                        $script:disposeCalls++
+                    }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            $result = @(Get-ThunderboltNetworkStatus)
+            $result | Should -HaveCount 2
+            foreach ($row in $result) {
+                $row.RootRouterId | Should -Be 'USB4\ROOT_DEVICE_ROUTER\PID_5781_ROOT'
+                $row.PciHostRouterId | Should -Be 'PCI\VEN_8086&USB4_HOST\0'
+                $row.IntermediateDockRouters | Should -Contain 'USB4\VID_2188&PID_0747\HUB1'
+                $row.TopologyPathClass | Should -Be 'single_hub_chain'
+            }
+            $script:dockCalls | Should -Be 1
+            $script:disposeCalls | Should -Be 1
+        }
+    }
 }
 
 # ─── Get-NetworkDiscoverySnapshot ────────────────────────────────────────────

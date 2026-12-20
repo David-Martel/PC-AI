@@ -344,14 +344,17 @@ Describe "Get-UsbStatus" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {
             $errorsOnly[0].ErrorDescription | Should -Be 'Reported problems'
         }
 
-        It "Should fall back to CIM when native USB query throws or returns invalid JSON" -ForEach @(
+        It "Should fall back to CIM when native USB query throws or returns invalid or empty JSON" -ForEach @(
             @{ Mode = 'throw' },
-            @{ Mode = 'badjson' }
+            @{ Mode = 'badjson' },
+            @{ Mode = 'emptyarray' }
         ) {
             if ($Mode -eq 'throw') {
                 Mock Get-HardwarePnpDevicesNative { throw 'Synthetic native failure' } -ModuleName PC-AI.Hardware
-            } else {
+            } elseif ($Mode -eq 'badjson') {
                 Mock Get-HardwarePnpDevicesNative { '{not-json' } -ModuleName PC-AI.Hardware
+            } else {
+                Mock Get-HardwarePnpDevicesNative { '[]' } -ModuleName PC-AI.Hardware
             }
             Mock Get-CimInstance {
                 @(New-MockPnPEntity -Name "Fallback USB Hub" -DeviceID "USB\FALLBACK" -Status "OK" -ConfigManagerErrorCode 0)
@@ -361,6 +364,21 @@ Describe "Get-UsbStatus" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {
             $result | Should -HaveCount 1
             $result[0].Name | Should -Be 'Fallback USB Hub'
             Should -Invoke Get-CimInstance -ModuleName PC-AI.Hardware -Exactly -Times 1
+        }
+
+        It "Should preserve unknown health when native status is Unknown with error code 0" {
+            Mock Get-HardwarePnpDevicesNative {
+                '[{"name":"USB Mystery Device","pnp_class":"USB","manufacturer":"Acme","config_error_code":0,"error_summary":"","status":"Unknown","device_id":"USB\\UNK"},{"name":"USB Healthy Hub","pnp_class":"USB","manufacturer":"Intel","config_error_code":0,"error_summary":"","status":"OK","device_id":"USB\\OK"}]'
+            } -ModuleName PC-AI.Hardware
+            Mock Get-CimInstance { throw 'CIM should not be called when native returns devices' } -ModuleName PC-AI.Hardware
+
+            $onlyErrors = @(Get-UsbStatus -OnlyErrors)
+            $onlyErrors | Should -HaveCount 1
+            $onlyErrors[0].Name | Should -Be 'USB Mystery Device'
+            $onlyErrors[0].Status | Should -Be 'Unknown'
+            ($null -eq $onlyErrors[0].ErrorCode) | Should -BeTrue
+            $onlyErrors[0].Severity | Should -Be 'Warning'
+            $onlyErrors[0].ErrorDescription | Should -Not -Match 'Working properly'
         }
 
         It "Should return null from Get-HardwarePnpDevicesNative when PcaiNative.HardwareModule is absent" {

@@ -113,10 +113,10 @@ where
     let stats = Arc::new(WalkerStats::default());
     let walker = build_walker(&config).build_parallel();
 
-    let stats_clone = stats.clone();
+    let stats_clone = Arc::clone(&stats);
     walker.run(move || {
         let callback = callback.clone();
-        let stats = stats_clone.clone();
+        let stats = Arc::clone(&stats_clone);
         Box::new(move |result| {
             match result {
                 Ok(entry) => {
@@ -202,7 +202,7 @@ mod tests {
 
     fn names_seen(root: &std::path::Path, git_ignore: bool) -> Vec<String> {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = seen.clone();
+        let sink = Arc::clone(&seen);
         run_walker(
             WalkerConfig {
                 root_path: root,
@@ -258,7 +258,7 @@ mod tests {
         exclude: Vec<&str>,
     ) -> Vec<String> {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = seen.clone();
+        let sink = Arc::clone(&seen);
         run_walker(
             WalkerConfig {
                 root_path: root,

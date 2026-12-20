@@ -104,8 +104,8 @@ fn required_generation_metadata(config: &JanusConfig, quantized_llama: bool) -> 
     let shapes = Arc::new(Mutex::new(BTreeMap::new()));
     let queried_presence = Arc::new(AtomicBool::new(false));
     let probe = WeightMetadataProbe {
-        shapes: shapes.clone(),
-        queried_presence: queried_presence.clone(),
+        shapes: Arc::clone(&shapes),
+        queried_presence: Arc::clone(&queried_presence),
         scalar: Tensor::zeros((), DType::F32, &Device::Cpu)?,
     };
     let builder = VarBuilder::from_backend(Box::new(probe), DType::F32, Device::Cpu);
@@ -1750,7 +1750,7 @@ mod tests {
         let queried_presence = Arc::new(AtomicBool::new(false));
         let probe = WeightMetadataProbe {
             shapes: Arc::new(Mutex::new(BTreeMap::new())),
-            queried_presence: queried_presence.clone(),
+            queried_presence: Arc::clone(&queried_presence),
             scalar: Tensor::zeros((), DType::F32, &Device::Cpu).unwrap(),
         };
         let tensor = probe

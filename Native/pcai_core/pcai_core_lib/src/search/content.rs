@@ -362,7 +362,7 @@ struct ContentSearchVisitorBuilder {
 impl<'s> ParallelVisitorBuilder<'s> for ContentSearchVisitorBuilder {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
         Box::new(ContentSearchVisitor {
-            shared: self.shared.clone(),
+            shared: Arc::clone(&self.shared),
             config: self.config.clone(),
             local_files_scanned: 0,
             local_files_matched: 0,
@@ -538,7 +538,7 @@ fn execute_content_search(config: &ContentSearchConfig, collect_matches: bool) -
     }
 
     let mut visitor_builder = ContentSearchVisitorBuilder {
-        shared: shared.clone(),
+        shared: Arc::clone(&shared),
         config: ContentSearchWorkerConfig::from_config(config, collect_matches),
     };
     builder.build_parallel().visit(&mut visitor_builder);

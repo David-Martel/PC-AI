@@ -377,7 +377,7 @@ async fn completions(
         let id = format!("cmpl-{}", Uuid::new_v4());
         let model = req.model.unwrap_or_else(|| "pcai-inference".to_string());
 
-        let sse = stream_completions(state.backend.clone(), generate_req, stop, id, model, created).await?;
+        let sse = stream_completions(Arc::clone(&state.backend), generate_req, stop, id, model, created).await?;
         return Ok(sse.into_response());
     }
 
@@ -460,7 +460,7 @@ async fn chat_completions(
         let id = format!("chatcmpl-{}", Uuid::new_v4());
         let model = req.model.unwrap_or_else(|| "pcai-inference".to_string());
 
-        let sse = stream_chat_completions(state.backend.clone(), generate_req, stop, id, model, created).await?;
+        let sse = stream_chat_completions(Arc::clone(&state.backend), generate_req, stop, id, model, created).await?;
         return Ok(sse.into_response());
     }
 
@@ -1650,7 +1650,7 @@ mod tests {
         state.mark_not_ready(reason);
 
         let completion = completions(
-            State(state.clone()),
+            State(Arc::clone(&state)),
             Json(completion_req(serde_json::json!({"prompt": "p"}))),
         )
         .await

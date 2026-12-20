@@ -366,7 +366,8 @@ Describe 'GPU inventory and utilization data fidelity' -Tag 'Unit', 'Gpu', 'Port
         [PcaiGpuContractsBackend]::LastUtilIndex | Should -Be 1
         Should -Invoke nvidia-smi.exe -Exactly -Times 0
     }
-    It 'falls back to nvidia-smi when NVML utilization returns error or null JSON' -ForEach @(
+    It 'falls back to nvidia-smi when NVML utilization returns zero, error, or null JSON' -ForEach @(
+        @{ Count = 0; NullUtil = $false },
         @{ Count = -1; NullUtil = $false },
         @{ Count = 1; NullUtil = $true }
     ) {
@@ -381,8 +382,20 @@ Describe 'GPU inventory and utilization data fidelity' -Tag 'Unit', 'Gpu', 'Port
         $result | Should -HaveCount 1
         $result[0].Name | Should -Be 'Fallback GPU'
         $result[0].GpuUtilization | Should -Be 12
+        $result[0].Source | Should -Be 'nvidia-smi'
         Should -Invoke nvidia-smi.exe -Exactly -Times 1
         Should -Invoke Get-CimInstance -Exactly -Times 0
+    }
+    It 'warns once and exits immediately in -Continuous mode when neither NVML nor nvidia-smi is available' {
+        Mock Resolve-PcaiCoreLibDll { $null }
+        Mock Get-Command { $null } -ParameterFilter { $Name -like '*nvidia-smi*' }
+        Mock Test-Path { $false }
+        Mock Start-Sleep { throw 'Unexpected continuous sleep when no GPU backend exists' }
+
+        $result = @(Get-NvidiaGpuUtilization -Continuous -IntervalSeconds 1)
+        $result | Should -HaveCount 0
+        Should -Invoke Write-Warning -Exactly -Times 1
+        Should -Invoke Start-Sleep -Exactly -Times 0
     }
     It 'selects the first nonempty driver version and does not query CIM on CLI success' {
         Mock nvidia-smi.exe { $global:LASTEXITCODE = 0; ''; '572.83'; '580.0' }

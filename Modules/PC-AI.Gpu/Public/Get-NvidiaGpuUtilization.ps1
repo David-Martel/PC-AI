@@ -82,12 +82,8 @@ function Get-NvidiaGpuUtilization {
         try {
             $t = Initialize-NvmlInteropType -DllPath $coreDll
             $count = $t::pcai_gpu_count()
-            if ($count -eq 0) {
-                Write-Verbose 'NVML FFI utilization: no NVIDIA GPUs detected.'
-                return @{ Ok = $true; Items = @() }
-            }
-            if ($count -lt 0) {
-                Write-Verbose 'NVML FFI utilization: pcai_gpu_count returned -1 — falling back to nvidia-smi.'
+            if ($count -le 0) {
+                Write-Verbose "NVML FFI utilization: pcai_gpu_count returned $count — falling back to nvidia-smi."
                 return @{ Ok = $false; Items = @() }
             }
 
@@ -242,6 +238,7 @@ function Get-NvidiaGpuUtilization {
                 PowerDraw      = $power
                 FanSpeed       = $fan
                 Timestamp      = $timestamp
+                Source         = 'nvidia-smi'
             })
         }
 
@@ -266,12 +263,19 @@ function Get-NvidiaGpuUtilization {
     try {
         if ($Continuous) {
             Write-Verbose "Starting continuous GPU utilization polling every $IntervalSeconds second(s). Press Ctrl+C to stop."
+            $firstSnapshot = & $runOnce
+            foreach ($item in $firstSnapshot) {
+                Write-Output $item
+            }
+            if (@($firstSnapshot).Count -eq 0 -and -not (& $findNvidiaSmi)) {
+                return
+            }
             while ($true) {
+                Start-Sleep -Seconds $IntervalSeconds
                 $snapshot = & $runOnce
                 foreach ($item in $snapshot) {
                     Write-Output $item
                 }
-                Start-Sleep -Seconds $IntervalSeconds
             }
         }
         else {

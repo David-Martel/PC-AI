@@ -62,16 +62,16 @@ macro_rules! require_model {
 }
 
 // Re-export common utilities (used in feature-gated tests)
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "used by feature-gated integration tests")]
 use common::{find_test_model, has_test_model};
 
 /// Mock backend for testing without real models
-#[allow(dead_code)]
+#[allow(dead_code, reason = "mock backend used by feature-gated integration tests")]
 struct MockBackend {
     loaded: bool,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "mock backend used by feature-gated integration tests")]
 impl MockBackend {
     fn new() -> Self {
         Self { loaded: false }

@@ -42,7 +42,10 @@
 //! )
 //! ```
 
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "extern C FFI entry points validate raw pointers with null checks before dereference"
+)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;

@@ -19,44 +19,44 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod error;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod fs;
 #[cfg(feature = "functiongemma")]
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod functiongemma;
 #[cfg(feature = "nvml")]
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod gpu;
 pub mod hash;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod json;
 pub(crate) mod lazy_slot;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod path;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod performance;
 #[cfg(feature = "nvml")]
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod preflight;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod process_lasso;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod prompt_engine;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod result;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod search;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod string;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod system;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod telemetry;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod tokenizer;
-#[allow(missing_docs)] // TODO: Document public items
+#[allow(missing_docs, reason = "legacy module; public item docs tracked in TODO")]
 pub mod vmm_health;
 
 pub use error::PcaiStatus;

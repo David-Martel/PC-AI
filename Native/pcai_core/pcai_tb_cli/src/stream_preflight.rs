@@ -34,7 +34,13 @@ struct StreamConfig {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "Linux USB4STREAM preflight field kept for cross-platform schema"
+    )
+)]
 enum StreamConfigState {
     BuiltIn,
     Module,
@@ -44,14 +50,26 @@ enum StreamConfigState {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "Linux USB4STREAM preflight field kept for cross-platform schema"
+    )
+)]
 enum StreamConfigSource {
     ProcConfigGzip,
     BootConfig,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "Linux USB4STREAM preflight field kept for cross-platform schema"
+    )
+)]
 enum ConfigfsMount {
     Mounted,
     Absent,
@@ -60,7 +78,13 @@ enum ConfigfsMount {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "Linux USB4STREAM preflight field kept for cross-platform schema"
+    )
+)]
 enum Visibility {
     Present,
     Absent,
@@ -69,7 +93,13 @@ enum Visibility {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "Linux USB4STREAM preflight field kept for cross-platform schema"
+    )
+)]
 enum ScanCoverage {
     Complete,
     Unavailable,

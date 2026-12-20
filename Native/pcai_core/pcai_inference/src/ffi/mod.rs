@@ -669,7 +669,13 @@ pub type TokenCallback = extern "C" fn(token: *const c_char, user_data: *mut c_v
 // `#[cfg_attr]` so the allow only applies in the feature-disabled build where
 // unused_variables actually triggers; with the feature on, the params are used
 // and `#[expect]`/`#[allow]` would be unfulfilled under `-D warnings`.
-#[cfg_attr(not(feature = "llamacpp"), allow(unused_variables))]
+#[cfg_attr(
+    not(feature = "llamacpp"),
+    allow(
+        unused_variables,
+        reason = "C ABI parameters stay fixed when the llamacpp feature is disabled"
+    )
+)]
 pub unsafe extern "C" fn pcai_generate_streaming(
     prompt: *const c_char,
     max_tokens: u32,

@@ -495,7 +495,7 @@ enum Ipv6HostRouteRollback {
     RestoreWindowsOnLinkMetric { prefix: String, previous_metric: u32 },
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "Linux-only network configuration helper"))]
 fn linux_metric_slot_known_absent(
     installed_routes: Option<&std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>>>,
     ip: Option<std::net::Ipv6Addr>,
@@ -514,7 +514,7 @@ fn linux_metric_slot_known_absent(
         .is_none_or(|routes| !routes.iter().any(|r| r.metric.is_none_or(|m| m == target_metric)))
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "Linux-only network configuration helper"))]
 fn ensure_linux_ipv6_host_route<R: CommandRunner>(
     runner: &R,
     if_alias: &str,
@@ -540,7 +540,7 @@ fn ensure_linux_ipv6_host_route<R: CommandRunner>(
     (ok, ok && metric_slot_known_absent, msg)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "Linux-only network configuration helper"))]
 fn remove_linux_created_ipv6_host_route<R: CommandRunner>(
     runner: &R,
     if_alias: &str,
@@ -772,7 +772,10 @@ fn rollback_applied_adapter_actions<R: CommandRunner>(
     rollback_log
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "CLI route/configuration helper takes explicit policy parameters"
+)]
 pub fn plan_and_apply_adapter_actions<R: CommandRunner>(
     runner: &R,
     adapter: &ThunderboltAdapterState,
@@ -800,7 +803,10 @@ pub fn plan_and_apply_adapter_actions<R: CommandRunner>(
     actions
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "CLI route/configuration helper takes explicit policy parameters"
+)]
 pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
     runner: &R,
     adapter: &ThunderboltAdapterState,
@@ -1199,7 +1205,10 @@ fn collect_verified_registration_peers(
     peer_by_if
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "CLI route/configuration helper takes explicit policy parameters"
+)]
 pub async fn register_local_thunderbolt_fabric(
     apply: bool,
     mtu_bytes: u32,
@@ -1547,7 +1556,7 @@ fn parse_windows_ipv6_host_routes(
     routes
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code, reason = "Linux-only network configuration helper"))]
 fn parse_linux_ipv6_host_routes(
     listing: &str,
 ) -> std::collections::BTreeMap<std::net::Ipv6Addr, Vec<InstalledIpv6HostRoute>> {

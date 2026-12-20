@@ -225,7 +225,10 @@ impl BackendType {
             // only in the configurations where it actually triggers.
             #[cfg_attr(
                 any(feature = "llamacpp", feature = "mistralrs-backend"),
-                allow(unreachable_patterns)
+                allow(
+                    unreachable_patterns,
+                    reason = "catch-all arm is needed when no backend feature is enabled"
+                )
             )]
             _ => Err(Error::Backend("No backend feature enabled".to_string())),
         }

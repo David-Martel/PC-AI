@@ -13,7 +13,7 @@ pub mod process;
 pub mod usb;
 
 use std::sync::{Mutex, PoisonError};
-use sysinfo::System;
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, RefreshKind, System};
 
 use crate::PcaiStatus;
 
@@ -41,6 +41,17 @@ pub struct SystemTelemetry {
     pub timestamp: u64,
 }
 
+fn telemetry_refresh_kind() -> RefreshKind {
+    RefreshKind::nothing()
+        .with_cpu(CpuRefreshKind::nothing().with_usage())
+        .with_memory(MemoryRefreshKind::nothing().with_ram())
+        .with_processes(ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks())
+}
+
+fn new_telemetry_system() -> Result<System, sysinfo::Error> {
+    System::new_with_specifics(telemetry_refresh_kind())
+}
+
 /// Collects high-fidelity system telemetry.
 ///
 /// # Errors
@@ -48,7 +59,7 @@ pub struct SystemTelemetry {
 /// Returns the [`PcaiStatus`] mapped from the sysinfo error when the shared
 /// `System` cannot be created.
 pub fn collect_telemetry() -> Result<SystemTelemetry, PcaiStatus> {
-    collect_telemetry_from(&SYS, System::new_all)
+    collect_telemetry_from(&SYS, new_telemetry_system)
 }
 
 /// [`collect_telemetry`] over an explicit slot and constructor, so a test can inject a
@@ -60,7 +71,7 @@ fn collect_telemetry_from(
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
     let sys = crate::lazy_slot::get_or_try_init(&mut slot, || Ok(make()?))?;
 
-    sys.refresh_all();
+    sys.refresh_specifics(telemetry_refresh_kind());
 
     let cpu_usage = sys.global_cpu_usage();
     let memory_used = sys.used_memory() / 1024 / 1024;
@@ -160,5 +171,14 @@ mod tests {
     fn collect_telemetry_reports_real_memory_on_a_supported_host() {
         let telemetry = collect_telemetry().expect("telemetry collects on a supported host");
         assert!(telemetry.memory_total_mb > 0);
+    }
+
+    #[test]
+    fn collect_telemetry_with_targeted_specifics_succeeds_across_refreshes() {
+        let slot = Mutex::new(None);
+        let first = collect_telemetry_from(&slot, new_telemetry_system).expect("first targeted refresh succeeds");
+        let second = collect_telemetry_from(&slot, new_telemetry_system).expect("second targeted refresh succeeds");
+        assert!(first.memory_total_mb > 0);
+        assert_eq!(second.memory_total_mb, first.memory_total_mb);
     }
 }

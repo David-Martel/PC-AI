@@ -5,7 +5,7 @@
 
 use std::ffi::CStr;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use globset::{Glob, GlobMatcher};
 use ignore::{DirEntry, ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
-use regex::{bytes::Regex as BytesRegex, Regex};
+use regex::{bytes::Regex as BytesRegex, bytes::RegexBuilder as BytesRegexBuilder, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::path::parse_path_ffi;
@@ -182,11 +182,32 @@ fn pack_content_search_result(result: &ContentSearchResult) -> Result<PcaiByteBu
     Ok(bytes_to_buffer(packed))
 }
 
+/// Maximum file size eligible for single-read SIMD whole-file prefiltering.
+const FAST_READ_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Builds a multiline/CRLF whole-file prefilter regex that is a safe superset of per-line matching.
+/// Returns `None` for whole-input anchors (`\A`, `\z`, `\Z`) or patterns toggling inline flags (`(?-`).
+fn build_prefilter_regex(pattern_str: &str) -> Option<BytesRegex> {
+    if pattern_str.contains("\\A")
+        || pattern_str.contains("\\z")
+        || pattern_str.contains("\\Z")
+        || pattern_str.contains("(?-")
+    {
+        return None;
+    }
+    BytesRegexBuilder::new(pattern_str)
+        .multi_line(true)
+        .crlf(true)
+        .build()
+        .ok()
+}
+
 /// Configuration for content search.
 struct ContentSearchConfig {
     root_path: PathBuf,
     regex: Regex,
     bytes_regex: BytesRegex,
+    prefilter_regex: Option<BytesRegex>,
     pattern_str: String,
     file_matcher: Option<GlobMatcher>,
     file_pattern_str: Option<String>,
@@ -224,6 +245,7 @@ impl ContentSearchConfig {
 
         let regex = Regex::new(pattern_str).map_err(|_| PcaiStatus::InvalidArgument)?;
         let bytes_regex = BytesRegex::new(pattern_str).map_err(|_| PcaiStatus::InvalidArgument)?;
+        let prefilter_regex = build_prefilter_regex(pattern_str);
 
         // Parse file pattern (optional)
         let (file_matcher, file_pattern_str) = if !file_pattern.is_null() {
@@ -244,6 +266,7 @@ impl ContentSearchConfig {
             root_path: root,
             regex,
             bytes_regex,
+            prefilter_regex,
             pattern_str: pattern_str.to_string(),
             file_matcher,
             file_pattern_str,
@@ -278,6 +301,7 @@ fn should_search_file_path(path: &Path, matcher: Option<&GlobMatcher>) -> bool {
 struct ContentSearchWorkerConfig {
     regex: Regex,
     bytes_regex: BytesRegex,
+    prefilter_regex: Option<BytesRegex>,
     file_matcher: Option<GlobMatcher>,
     max_results: u64,
     context_lines: u32,
@@ -289,6 +313,7 @@ impl ContentSearchWorkerConfig {
         Self {
             regex: config.regex.clone(),
             bytes_regex: config.bytes_regex.clone(),
+            prefilter_regex: config.prefilter_regex.clone(),
             file_matcher: config.file_matcher.clone(),
             max_results: config.max_results,
             context_lines: config.context_lines,
@@ -321,6 +346,7 @@ impl<'s> ParallelVisitorBuilder<'s> for ContentSearchVisitorBuilder {
             local_files_matched: 0,
             local_total_matches: 0,
             local_matches: Vec::new(),
+            file_buf: Vec::with_capacity(64 * 1024),
         })
     }
 }
@@ -332,6 +358,7 @@ struct ContentSearchVisitor {
     local_files_matched: u64,
     local_total_matches: u64,
     local_matches: Vec<ContentMatch>,
+    file_buf: Vec<u8>,
 }
 
 impl ContentSearchVisitor {
@@ -412,7 +439,7 @@ impl ParallelVisitor for ContentSearchVisitor {
 
         self.local_files_scanned += 1;
 
-        let outcome = match search_file_streaming(path, &self.config) {
+        let outcome = match search_file_buffered(path, &self.config, &mut self.file_buf) {
             Ok(outcome) => outcome,
             Err(_) => return WalkState::Continue,
         };
@@ -511,6 +538,119 @@ fn search_content_impl(config: &ContentSearchConfig) -> ContentSearchResult {
         matches: execution.matches,
         truncated: execution.truncated,
     }
+}
+
+/// Reads files up to `FAST_READ_LIMIT_BYTES` into a reusable buffer and runs a whole-file
+/// SIMD prefilter before splitting lines or allocating path/line strings.
+fn search_file_buffered(
+    path: &Path,
+    config: &ContentSearchWorkerConfig,
+    file_buf: &mut Vec<u8>,
+) -> std::io::Result<SearchFileOutcome> {
+    let mut file = File::open(path)?;
+    let len = match file.metadata() {
+        Ok(meta) => meta.len(),
+        Err(_) => return search_file_streaming(path, config),
+    };
+    if len > FAST_READ_LIMIT_BYTES {
+        return search_file_streaming(path, config);
+    }
+
+    file_buf.clear();
+    file.read_to_end(file_buf)?;
+    if file_buf.is_empty() {
+        return Ok(SearchFileOutcome {
+            total_matches: 0,
+            matches: Vec::new(),
+        });
+    }
+
+    if let Some(ref prefilter) = config.prefilter_regex {
+        if !prefilter.is_match(file_buf) {
+            return Ok(SearchFileOutcome {
+                total_matches: 0,
+                matches: Vec::new(),
+            });
+        }
+    }
+
+    let mut matches = Vec::new();
+    let mut total_matches = 0u64;
+    let context_size = config.context_lines as usize;
+    let mut path_str: Option<String> = None;
+
+    if context_size == 0 {
+        let mut line_number = 0u64;
+        let mut offset = 0usize;
+        let buf = file_buf.as_slice();
+        while offset < buf.len() {
+            let rest = &buf[offset..];
+            let raw_line = match rest.iter().position(|&b| b == b'\n') {
+                Some(pos) => {
+                    offset += pos + 1;
+                    &rest[..pos + 1]
+                }
+                None => {
+                    offset = buf.len();
+                    rest
+                }
+            };
+            line_number += 1;
+            let mut line = raw_line;
+            while let Some(&last) = line.last() {
+                if last == b'\n' || last == b'\r' {
+                    line = &line[..line.len() - 1];
+                } else {
+                    break;
+                }
+            }
+
+            if config.bytes_regex.is_match(line) {
+                total_matches += 1;
+                if config.collect_matches {
+                    let line_owned = match std::str::from_utf8(line) {
+                        Ok(s) => s.to_owned(),
+                        Err(_) => String::from_utf8_lossy(line).into_owned(),
+                    };
+                    let p = path_str.get_or_insert_with(|| path.to_string_lossy().into_owned());
+                    matches.push(ContentMatch {
+                        path: p.clone(),
+                        line_number,
+                        line: line_owned,
+                        before: Vec::new(),
+                        after: Vec::new(),
+                    });
+                }
+            }
+        }
+    } else {
+        let lines: Vec<String> = BufReader::new(file_buf.as_slice()).lines().collect::<Result<_, _>>()?;
+        for (idx, line) in lines.iter().enumerate() {
+            if config.regex.is_match(line) {
+                total_matches += 1;
+                if config.collect_matches {
+                    let before: Vec<String> = {
+                        let start = idx.saturating_sub(context_size);
+                        lines[start..idx].to_vec()
+                    };
+                    let after: Vec<String> = {
+                        let end = (idx + 1 + context_size).min(lines.len());
+                        lines[idx + 1..end].to_vec()
+                    };
+                    let p = path_str.get_or_insert_with(|| path.to_string_lossy().into_owned());
+                    matches.push(ContentMatch {
+                        path: p.clone(),
+                        line_number: idx as u64 + 1,
+                        line: line.clone(),
+                        before,
+                        after,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(SearchFileOutcome { total_matches, matches })
 }
 
 /// Searches a single file for matches using streaming to avoid memory explosion.
@@ -704,6 +844,7 @@ mod tests {
             root_path: dir.path().to_path_buf(),
             regex,
             bytes_regex: BytesRegex::new("Hello").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("Hello"),
             pattern_str: "Hello".to_string(),
             file_matcher: None,
             file_pattern_str: None,
@@ -728,6 +869,7 @@ mod tests {
             root_path: dir.path().to_path_buf(),
             regex,
             bytes_regex: BytesRegex::new("Error").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("Error"),
             pattern_str: "Error".to_string(),
             file_matcher: Some(glob.compile_matcher()),
             file_pattern_str: Some("*.log".to_string()),
@@ -751,6 +893,7 @@ mod tests {
             root_path: dir.path().to_path_buf(),
             regex,
             bytes_regex: BytesRegex::new("test").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("test"),
             pattern_str: "test".to_string(),
             file_matcher: None,
             file_pattern_str: None,
@@ -778,6 +921,7 @@ mod tests {
             root_path: dir.path().to_path_buf(),
             regex,
             bytes_regex: BytesRegex::new("Hello|Error").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("Hello|Error"),
             pattern_str: "Hello|Error".to_string(),
             file_matcher: None,
             file_pattern_str: None,
@@ -801,6 +945,7 @@ mod tests {
             root_path: dir.path().to_path_buf(),
             regex,
             bytes_regex: BytesRegex::new("Hello").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("Hello"),
             pattern_str: "Hello".to_string(),
             file_matcher: None,
             file_pattern_str: None,
@@ -829,6 +974,7 @@ mod tests {
             root_path: logs.clone(),
             regex: Regex::new("needle").expect("valid regex"),
             bytes_regex: BytesRegex::new("needle").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("needle"),
             pattern_str: "needle".to_string(),
             file_matcher: None,
             file_pattern_str: None,
@@ -839,5 +985,72 @@ mod tests {
         let result = search_content_impl(&config);
         assert_eq!(result.status, "Success");
         assert_eq!(result.files_matched, 1);
+    }
+
+    #[test]
+    fn test_search_file_buffered_matches_streaming_parity() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        let file_path = dir.path().join("mixed.txt");
+        let mut content = b"Hello world\r\n\nSecond Hello\nTrailing world\r\n".to_vec();
+        content.extend_from_slice(b"non-utf8-\xFF\xFE-Hello\n");
+        fs::write(&file_path, &content).expect("failed to write mixed.txt");
+
+        let mut buf = Vec::with_capacity(1024);
+        for pat in ["^Hello", "world$", "Hello", r"\AHello", r"Hello\z"] {
+            let cfg = ContentSearchConfig {
+                root_path: dir.path().to_path_buf(),
+                regex: Regex::new(pat).expect("valid regex"),
+                bytes_regex: BytesRegex::new(pat).expect("valid bytes regex"),
+                prefilter_regex: build_prefilter_regex(pat),
+                pattern_str: pat.to_string(),
+                file_matcher: None,
+                file_pattern_str: None,
+                max_results: 0,
+                context_lines: 0,
+            };
+            let worker = ContentSearchWorkerConfig::from_config(&cfg, true);
+            let streaming = search_file_streaming(&file_path, &worker).expect("streaming succeeds");
+            let buffered = search_file_buffered(&file_path, &worker, &mut buf).expect("buffered succeeds");
+            assert_eq!(
+                buffered.total_matches, streaming.total_matches,
+                "count mismatch for {pat}"
+            );
+            assert_eq!(
+                buffered.matches.len(),
+                streaming.matches.len(),
+                "len mismatch for {pat}"
+            );
+            for (b, s) in buffered.matches.iter().zip(streaming.matches.iter()) {
+                assert_eq!(b.line_number, s.line_number, "line number mismatch for {pat}");
+                assert_eq!(b.line, s.line, "line text mismatch for {pat}");
+            }
+        }
+        assert!(build_prefilter_regex(r"\AHello").is_none());
+        assert!(build_prefilter_regex(r"Hello\z").is_none());
+        assert!(build_prefilter_regex(r"(?-m)^Hello").is_none());
+    }
+
+    #[test]
+    fn test_search_content_context_skips_non_matching_siblings() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        fs::write(dir.path().join("miss.txt"), "unrelated line\nanother line\n").expect("write miss");
+        fs::write(dir.path().join("hit.txt"), "before\nNEEDLE\nafter\n").expect("write hit");
+        let cfg = ContentSearchConfig {
+            root_path: dir.path().to_path_buf(),
+            regex: Regex::new("NEEDLE").expect("valid regex"),
+            bytes_regex: BytesRegex::new("NEEDLE").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("NEEDLE"),
+            pattern_str: "NEEDLE".to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 0,
+            context_lines: 1,
+        };
+        let result = search_content_impl(&cfg);
+        assert_eq!(result.files_scanned, 2);
+        assert_eq!(result.files_matched, 1);
+        assert_eq!(result.total_matches, 1);
+        assert_eq!(result.matches[0].before, vec!["before"]);
+        assert_eq!(result.matches[0].after, vec!["after"]);
     }
 }

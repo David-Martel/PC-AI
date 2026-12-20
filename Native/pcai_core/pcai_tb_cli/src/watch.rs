@@ -359,6 +359,8 @@ mod backend {
             }
 
             // Subscribe to device-interface arrivals/removals so USB4 hub-only changes wake the watcher.
+            // SAFETY: CM_NOTIFY_FILTER is a plain C-ABI struct for which an all-zero representation
+            // is valid; cbSize, Flags, and FilterType are populated before registration.
             let mut filter: CM_NOTIFY_FILTER = unsafe { std::mem::zeroed() };
             filter.cbSize = std::mem::size_of::<CM_NOTIFY_FILTER>() as u32;
             filter.Flags = CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES;
@@ -747,6 +749,12 @@ mod tests {
                     friendly_name: name.to_string(),
                     class_name: "USB".to_string(),
                     status: "OK".to_string(),
+                    parent_instance_id: None,
+                    router_role: None,
+                    usb4_generation: None,
+                    hop_depth: None,
+                    problem_code: None,
+                    link_speed_gbps: None,
                 })
                 .collect(),
             adapters,

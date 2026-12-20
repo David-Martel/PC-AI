@@ -215,7 +215,7 @@ if ($scriptFiles.Count -gt 0) {
         $content = [System.IO.File]::ReadAllText($scriptFile)
         # Per-file #Requires directives cannot appear mid-script; the module header enforces PowerShell 7.0.
         if ($content.Contains('#Requires', [System.StringComparison]::OrdinalIgnoreCase)) {
-            $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+            $content = [regex]::Replace($content, '(?im)^\s*#Requires\b[^\r\n]*\r?\n?', '')
         }
         [void]$combinedSource.AppendLine($content)
     }

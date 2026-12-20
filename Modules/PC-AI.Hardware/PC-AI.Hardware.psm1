@@ -37,28 +37,20 @@
 
 $script:ModuleRoot = $PSScriptRoot
 
-$privatePath = [System.IO.Path]::Combine($PSScriptRoot, 'Private')
-$publicPath = [System.IO.Path]::Combine($PSScriptRoot, 'Public')
-$scriptFiles = [System.Collections.Generic.List[string]]::new()
-foreach ($scriptDirectory in @($privatePath, $publicPath)) {
+# Keep per-file dot-sourcing so Pester 5 code coverage retains ScriptBlock.File
+# for every file under Private/ and Public/ (Config/test-baseline.json floor).
+foreach ($scriptDirectory in @(
+        [System.IO.Path]::Combine($PSScriptRoot, 'Private'),
+        [System.IO.Path]::Combine($PSScriptRoot, 'Public')
+    )) {
     if (-not [System.IO.Directory]::Exists($scriptDirectory)) {
         continue
     }
     $foundFiles = [System.IO.Directory]::GetFiles($scriptDirectory, '*.ps1')
     [Array]::Sort($foundFiles, [System.StringComparer]::OrdinalIgnoreCase)
-    $scriptFiles.AddRange($foundFiles)
-}
-if ($scriptFiles.Count -gt 0) {
-    $combinedSource = [System.Text.StringBuilder]::new(65536)
-    foreach ($scriptFile in $scriptFiles) {
-        $content = [System.IO.File]::ReadAllText($scriptFile)
-        # Per-file #Requires directives cannot appear mid-script; the module header enforces PowerShell 5.1.
-        if ($content.IndexOf('#Requires', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
-        }
-        [void]$combinedSource.AppendLine($content)
+    foreach ($scriptFile in $foundFiles) {
+        . $scriptFile
     }
-    . ([scriptblock]::Create($combinedSource.ToString()))
 }
 
 Export-ModuleMember -Function @(

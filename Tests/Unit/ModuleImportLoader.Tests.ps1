@@ -7,10 +7,10 @@ BeforeAll {
 
 Describe 'Module cold-import loaders' -Tag 'Unit', 'Performance', 'Portable' {
     It 'avoids Get-ChildItem in <Name> module loader' -ForEach @(
-        @{ Name = 'PC-AI.Acceleration'; Psm1 = 'Modules\PC-AI.Acceleration\PC-AI.Acceleration.psm1' }
-        @{ Name = 'PC-AI.Hardware';     Psm1 = 'Modules\PC-AI.Hardware\PC-AI.Hardware.psm1' }
-        @{ Name = 'PC-AI.Drivers';      Psm1 = 'Modules\PC-AI.Drivers\PC-AI.Drivers.psm1' }
-        @{ Name = 'PC-AI.Common';       Psm1 = 'Modules\PC-AI.Common\PC-AI.Common.psm1' }
+        @{ Name = 'PC-AI.Acceleration'; Psm1 = 'Modules/PC-AI.Acceleration/PC-AI.Acceleration.psm1' }
+        @{ Name = 'PC-AI.Hardware';     Psm1 = 'Modules/PC-AI.Hardware/PC-AI.Hardware.psm1' }
+        @{ Name = 'PC-AI.Drivers';      Psm1 = 'Modules/PC-AI.Drivers/PC-AI.Drivers.psm1' }
+        @{ Name = 'PC-AI.Common';       Psm1 = 'Modules/PC-AI.Common/PC-AI.Common.psm1' }
     ) {
         $fullPath = Join-Path $script:RepoRoot $Psm1
         $tokens = $null
@@ -25,11 +25,20 @@ Describe 'Module cold-import loaders' -Tag 'Unit', 'Performance', 'Portable' {
         $gciCalls.Count | Should -Be 0 -Because "$Psm1 should enumerate scripts via System.IO.Directory::GetFiles"
     }
 
+    It 'strips #Requires case-insensitively in PC-AI.Acceleration.psm1' {
+        $accelPath = Join-Path $script:RepoRoot 'Modules/PC-AI.Acceleration/PC-AI.Acceleration.psm1'
+        $text = [System.IO.File]::ReadAllText($accelPath)
+        $text | Should -Match "\(\?im\)\^\\s\*#Requires"
+        $stripped = [regex]::Replace("#requires -Version 7.0`nfunction Test-Fn {}`n", '(?im)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        $stripped | Should -Not -Match '#requires'
+        $stripped | Should -Match 'function Test-Fn'
+    }
+
     It 'imports <Name> cleanly and exports all expected functions' -ForEach @(
-        @{ Name = 'PC-AI.Acceleration'; Entry = 'Modules\PC-AI.Acceleration\PC-AI.Acceleration.psd1'; IsManifest = $true }
-        @{ Name = 'PC-AI.Hardware';     Entry = 'Modules\PC-AI.Hardware\PC-AI.Hardware.psd1';         IsManifest = $true }
-        @{ Name = 'PC-AI.Drivers';      Entry = 'Modules\PC-AI.Drivers\PC-AI.Drivers.psd1';           IsManifest = $true }
-        @{ Name = 'PC-AI.Common';       Entry = 'Modules\PC-AI.Common\PC-AI.Common.psm1';             IsManifest = $false }
+        @{ Name = 'PC-AI.Acceleration'; Entry = 'Modules/PC-AI.Acceleration/PC-AI.Acceleration.psd1'; IsManifest = $true }
+        @{ Name = 'PC-AI.Hardware';     Entry = 'Modules/PC-AI.Hardware/PC-AI.Hardware.psd1';         IsManifest = $true }
+        @{ Name = 'PC-AI.Drivers';      Entry = 'Modules/PC-AI.Drivers/PC-AI.Drivers.psd1';           IsManifest = $true }
+        @{ Name = 'PC-AI.Common';       Entry = 'Modules/PC-AI.Common/PC-AI.Common.psm1';             IsManifest = $false }
     ) {
         $entryPath = Join-Path $script:RepoRoot $Entry
         if ($IsManifest) {

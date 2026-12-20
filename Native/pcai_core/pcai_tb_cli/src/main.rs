@@ -1,5 +1,5 @@
 use anyhow::Result;
-use pcai_tb::benchmark::run_architecture_benchmarks;
+use pcai_tb::benchmark::run_architecture_benchmarks_with_options;
 use pcai_tb::configure::{
     check_applied_actions, install_framework, register_local_thunderbolt_fabric_scoped,
     unregister_local_thunderbolt_fabric,
@@ -673,10 +673,11 @@ async fn main() -> Result<()> {
             }
         }
         "benchmark" => {
-            let report = run_architecture_benchmarks(
+            let report = run_architecture_benchmarks_with_options(
                 parsed.iterations,
                 parsed.timeout_ms,
                 !parsed.skip_legacy,
+                parsed.fast,
                 parsed.registry.as_deref(),
             )
             .await?;
@@ -712,5 +713,24 @@ mod tests {
         let custom = parse_cli_args(&["discover".to_string(), "--timeout-ms".to_string(), "750".to_string()])
             .expect("parse explicit timeout-ms");
         assert_eq!(custom.timeout_ms, 750);
+    }
+
+    #[test]
+    fn benchmark_cli_parses_fast_and_skip_legacy_flags() {
+        let default_args = parse_cli_args(&["benchmark".to_string()]).expect("parse default benchmark args");
+        assert!(!default_args.fast);
+        assert!(!default_args.skip_legacy);
+
+        let fast_args = parse_cli_args(&[
+            "benchmark".to_string(),
+            "--fast".to_string(),
+            "--skip-legacy".to_string(),
+            "--iterations".to_string(),
+            "3".to_string(),
+        ])
+        .expect("parse fast benchmark args");
+        assert!(fast_args.fast);
+        assert!(fast_args.skip_legacy);
+        assert_eq!(fast_args.iterations, 3);
     }
 }

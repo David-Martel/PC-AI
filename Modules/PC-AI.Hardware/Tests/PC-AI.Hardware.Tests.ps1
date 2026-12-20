@@ -102,4 +102,46 @@ Describe 'PC-AI.Hardware Native Integration' {
 			$result[0].Severity | Should -Not -BeNullOrEmpty
 		}
 	}
+
+	Context 'Get-UsbStatus' {
+		It 'Should map native USB PnP devices and apply -Filter and -OnlyErrors' {
+			Mock Get-HardwarePnpDevicesNative -MockWith {
+				return '[
+					{"name":"USB4 Root Router","pnp_class":"USB","manufacturer":"Intel","config_error_code":0,"error_summary":"","status":"OK","device_id":"USB4\\ROOT"},
+					{"name":"USB Composite Error Device","pnp_class":"USB","manufacturer":"Acme","config_error_code":43,"error_summary":"Reported problems","status":"Error","device_id":"USB\\ERR"}
+				]'
+			} -ModuleName 'PC-AI.Hardware'
+
+			$all = @(Get-UsbStatus)
+			$all.Count | Should -Be 2
+			$all[0].ErrorCode | Should -Be 43
+
+			$filtered = @(Get-UsbStatus -Filter 'Root Router')
+			$filtered.Count | Should -Be 1
+			$filtered[0].Name | Should -Be 'USB4 Root Router'
+
+			$errorsOnly = @(Get-UsbStatus -OnlyErrors)
+			$errorsOnly.Count | Should -Be 1
+			$errorsOnly[0].Name | Should -Be 'USB Composite Error Device'
+			$errorsOnly[0].ErrorDescription | Should -Be 'Reported problems'
+		}
+
+		It 'Should fallback to CIM when native USB query returns null' {
+			Mock Get-HardwarePnpDevicesNative -MockWith { return $null } -ModuleName 'PC-AI.Hardware'
+			Mock Get-CimInstance -MockWith {
+				return @([PSCustomObject]@{
+						Name                   = 'Simulated USB Hub'
+						PNPClass               = 'USB'
+						Status                 = 'OK'
+						ConfigManagerErrorCode = 0
+						DeviceID               = 'USB\\SIM'
+						Manufacturer           = 'SimVendor'
+					})
+			} -ModuleName 'PC-AI.Hardware'
+
+			$result = @(Get-UsbStatus)
+			$result.Count | Should -Be 1
+			$result[0].Name | Should -Be 'Simulated USB Hub'
+		}
+	}
 }

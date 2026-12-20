@@ -257,6 +257,7 @@ Describe 'PC-AI.Gpu Module' -Tag 'Unit', 'Gpu', 'Fast', 'Portable' {
             $csvLines = $script:NvidiaSmiUtilizationCsv -split "`r?`n" | Where-Object { $_ -ne '' }
             InModuleScope 'PC-AI.Gpu' -Parameters @{ CsvLines = $csvLines } {
                 param($CsvLines)
+                Mock Resolve-PcaiCoreLibDll { $null }
                 Mock Get-Command { [pscustomobject]@{ Source = 'nvidia-smi.exe' } } -ParameterFilter { $Name -eq 'nvidia-smi.exe' }
                 Mock nvidia-smi.exe { $CsvLines }
                 $result = @(Get-NvidiaGpuUtilization)

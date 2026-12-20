@@ -16,8 +16,11 @@ public sealed class PowerShellHost : IDisposable
     public PowerShellHost()
     {
         var iss = InitialSessionState.CreateDefault2();
-        // Allow loading modules from the project
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.RemoteSigned;
+        // Allow loading modules from the project on Windows (SetExecutionPolicy throws PlatformNotSupportedException on Linux/macOS).
+        if (OperatingSystem.IsWindows())
+        {
+            iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.RemoteSigned;
+        }
 
         _runspace = RunspaceFactory.CreateRunspace(iss);
         _runspace.Open();
@@ -30,6 +33,9 @@ public sealed class PowerShellHost : IDisposable
     /// Executes a PowerShell command/script and returns the result as a JSON string.
     /// </summary>
     public Task<string> ExecuteAsync(string script) => ExecuteAsync(script, timeout: null);
+
+    internal static string FormatErrorJson(string message) =>
+        JsonSerializer.Serialize(new { error = message });
 
     /// <summary>
     /// Executes a PowerShell command/script with an optional timeout.
@@ -48,7 +54,7 @@ public sealed class PowerShellHost : IDisposable
                 if (winner != invokeTask)
                 {
                     _ps.Stop();
-                    return "{\"error\": \"PowerShell execution timed out.\"}";
+                    return FormatErrorJson("PowerShell execution timed out.");
                 }
             }
 
@@ -57,7 +63,7 @@ public sealed class PowerShellHost : IDisposable
             if (_ps.HadErrors)
             {
                 var errors = string.Join("; ", _ps.Streams.Error.Select(e => e.ToString()));
-                return $"{{\"error\": \"PowerShell execution failed: {errors}\"}}";
+                return FormatErrorJson($"PowerShell execution failed: {errors}");
             }
 
             if (results == null || results.Count == 0)
@@ -77,7 +83,7 @@ public sealed class PowerShellHost : IDisposable
         }
         catch (Exception ex)
         {
-            return $"{{\"error\": \"Host execution failed: {ex.Message}\"}}";
+            return FormatErrorJson($"Host execution failed: {ex.Message}");
         }
     }
 

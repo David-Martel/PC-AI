@@ -17,6 +17,14 @@ public sealed class ToolExecutor
     private const int DefaultRetryCount = 1;
     private const int DefaultRetryDelayMs = 500;
 
+    private static readonly JsonSerializerOptions CompactJsonOptions = new() { WriteIndented = false };
+
+    private static readonly Dictionary<string, string> AllowlistedFleetScripts = new(StringComparer.Ordinal)
+    {
+        ["pcai_get_machine_capabilities"] = "Tools/Get-PcaiMachineCapabilities.ps1",
+        ["pcai_test_media_toolchain"] = "Tools/Test-PcaiMediaToolchain.ps1"
+    };
+
     private readonly string _toolsPath;
     private readonly JsonNode? _toolsConfig;
     private readonly PowerShellHost? _psHost;
@@ -78,6 +86,27 @@ public sealed class ToolExecutor
             {
                 return BuildEnvelope(name, ToolExecutionResult.Fail("User rejected destructive tool execution."));
             }
+        }
+
+        // Fixed read-only diagnostic script tools (matches LLM-Helpers.ps1 allowlist).
+        if (AllowlistedFleetScripts.ContainsKey(name) || mapping["script"] != null)
+        {
+            var matchingCount = tools.Count(t => t?["function"]?["name"]?.ToString() == name);
+            if (matchingCount != 1)
+            {
+                return BuildEnvelope(name, ToolExecutionResult.Fail("Script tool mapping must be unique."));
+            }
+
+            if (!TryValidateAllowlistedScript(name, mapping, arguments, _toolsPath, out var scriptPath, out var scriptError))
+            {
+                return BuildEnvelope(name, ToolExecutionResult.Fail(scriptError));
+            }
+
+            var scriptCommand = BuildAllowlistedScriptCommand(scriptPath);
+            var scriptResult = _psHost != null
+                ? await RunRawHostCommandAsync(scriptCommand, limits)
+                : await RunRawPowerShellCommandAsync(scriptCommand, limits);
+            return BuildEnvelope(name, scriptResult, limits);
         }
 
         // Special handling for native-first tools to avoid PS overhead
@@ -260,13 +289,216 @@ public sealed class ToolExecutor
         }
     }
 
-    private static bool IsErrorPayload(string payload)
+    internal static bool TryValidateAllowlistedScript(
+        string toolName,
+        JsonNode mapping,
+        JsonElement arguments,
+        string toolsPath,
+        out string resolvedScriptPath,
+        out string error)
+    {
+        resolvedScriptPath = string.Empty;
+        error = string.Empty;
+
+        if (!AllowlistedFleetScripts.TryGetValue(toolName, out var expectedRelativePath))
+        {
+            error = "Script tool name is not allowlisted.";
+            return false;
+        }
+
+        if (mapping is not JsonObject mappingObj)
+        {
+            error = "Script tool mapping must be an object.";
+            return false;
+        }
+
+        foreach (var kvp in mappingObj)
+        {
+            if (kvp.Key is not ("script" or "params"))
+            {
+                error = "Script mappings accept only a fixed script path and empty params.";
+                return false;
+            }
+        }
+
+        var scriptNode = mappingObj["script"];
+        if (scriptNode is not JsonValue scriptVal || !scriptVal.TryGetValue<string>(out var relativeScript)
+            || !string.Equals(relativeScript, expectedRelativePath, StringComparison.Ordinal))
+        {
+            error = "Script path does not match the fixed read-only allowlist.";
+            return false;
+        }
+
+        if (arguments.ValueKind != JsonValueKind.Undefined && arguments.ValueKind != JsonValueKind.Null)
+        {
+            if (arguments.ValueKind != JsonValueKind.Object || arguments.EnumerateObject().Any())
+            {
+                error = "Fleet script tools accept no arguments.";
+                return false;
+            }
+        }
+
+        if (mappingObj.TryGetPropertyValue("params", out var paramsNode) && paramsNode != null)
+        {
+            if (paramsNode is not JsonObject paramsObj)
+            {
+                error = "Script params must be an empty object.";
+                return false;
+            }
+            if (paramsObj.Count != 0)
+            {
+                error = "Fleet script tools accept no configured parameters.";
+                return false;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(toolsPath))
+        {
+            error = "Repository root is unavailable for script tool resolution.";
+            return false;
+        }
+
+        var fullToolsPath = Path.GetFullPath(toolsPath);
+        var configDir = Path.GetDirectoryName(fullToolsPath);
+        var repoRoot = configDir != null ? Path.GetDirectoryName(configDir) : null;
+        if (string.IsNullOrEmpty(repoRoot))
+        {
+            error = "Repository root is unavailable for script tool resolution.";
+            return false;
+        }
+
+        var normalizedRoot = Path.GetFullPath(repoRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullScriptPath = Path.GetFullPath(Path.Combine(normalizedRoot, relativeScript));
+        if (!fullScriptPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Script resolution escaped the repository root.";
+            return false;
+        }
+
+        if (!File.Exists(fullScriptPath))
+        {
+            error = "Allowlisted diagnostic script is unavailable in this repository.";
+            return false;
+        }
+
+        var scriptDir = Path.GetDirectoryName(fullScriptPath);
+        if (scriptDir != null && (File.GetAttributes(scriptDir) & FileAttributes.ReparsePoint) != 0)
+        {
+            error = "Allowlisted diagnostic paths must not be redirected through reparse points.";
+            return false;
+        }
+        if ((File.GetAttributes(fullScriptPath) & FileAttributes.ReparsePoint) != 0)
+        {
+            error = "Allowlisted diagnostic paths must not be redirected through reparse points.";
+            return false;
+        }
+
+        resolvedScriptPath = fullScriptPath;
+        return true;
+    }
+
+    internal static string BuildAllowlistedScriptCommand(string resolvedScriptPath)
+    {
+        var escaped = EscapeSingleQuotedLiteral(resolvedScriptPath);
+        return $"& {{ $PSDefaultParameterValues = @{{}}; & '{escaped}' }} | Microsoft.PowerShell.Utility\\ConvertTo-Json -Depth 12 -Compress";
+    }
+
+    private async Task<ToolExecutionResult> RunRawHostCommandAsync(string command, ToolExecutionLimits limits)
+    {
+        var sw = Stopwatch.StartNew();
+        var output = await _psHost!.ExecuteAsync(command, TimeSpan.FromMilliseconds(limits.TimeoutMs));
+        sw.Stop();
+
+        if (IsErrorPayload(output))
+        {
+            return ToolExecutionResult.Fail(output, exitCode: 1, durationMs: sw.ElapsedMilliseconds);
+        }
+
+        return ToolExecutionResult.Ok(output, exitCode: 0, durationMs: sw.ElapsedMilliseconds);
+    }
+
+    private async Task<ToolExecutionResult> RunRawPowerShellCommandAsync(string command, ToolExecutionLimits limits)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "pwsh",
+                Arguments = $"-NoProfile -NonInteractive -EncodedCommand {encodedCommand}",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var process = Process.Start(startInfo);
+            if (process == null)
+            {
+                return ToolExecutionResult.Fail("Failed to start PowerShell.", exitCode: 1, durationMs: sw.ElapsedMilliseconds);
+            }
+
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            var waitTask = process.WaitForExitAsync();
+
+            var completed = await Task.WhenAny(waitTask, Task.Delay(limits.TimeoutMs));
+            if (completed != waitTask)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return ToolExecutionResult.Fail("PowerShell execution timed out.", exitCode: 124, durationMs: sw.ElapsedMilliseconds, timedOut: true);
+            }
+
+            var output = await outputTask;
+            var error = await errorTask;
+
+            if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(output))
+            {
+                return ToolExecutionResult.Fail($"PowerShell exited with code {process.ExitCode}: {error}", exitCode: process.ExitCode, durationMs: sw.ElapsedMilliseconds);
+            }
+
+            return ToolExecutionResult.Ok(string.IsNullOrWhiteSpace(output) ? "{}" : output, process.ExitCode, sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            return ToolExecutionResult.Fail($"Execution failed: {ex.Message}", exitCode: 1, durationMs: sw.ElapsedMilliseconds);
+        }
+    }
+
+    internal static bool IsErrorPayload(string payload)
     {
         if (string.IsNullOrWhiteSpace(payload))
         {
             return true;
         }
-        return payload.Contains("\"error\"", StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (!doc.RootElement.TryGetProperty("error", out var errorProp))
+            {
+                return false;
+            }
+
+            return errorProp.ValueKind switch
+            {
+                JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.False => false,
+                JsonValueKind.String => !string.IsNullOrWhiteSpace(errorProp.GetString()),
+                JsonValueKind.Array => errorProp.GetArrayLength() > 0,
+                _ => true
+            };
+        }
+        catch (JsonException)
+        {
+            return payload.TrimStart().StartsWith("{\"error\"", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private static bool IsRetryable(string? error)
@@ -336,7 +568,7 @@ public sealed class ToolExecutor
             envelope["timed_out"] = true;
         }
 
-        return envelope.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
+        return envelope.ToJsonString(CompactJsonOptions);
     }
 
     private static string EscapeSingleQuotedLiteral(string value)

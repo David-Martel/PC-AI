@@ -118,10 +118,26 @@ function Get-DeviceErrors {
     }
 }
 
+function Resolve-HardwareNativeModuleType {
+    return ('PcaiNative.HardwareModule' -as [type])
+}
+
 function Get-HardwarePnpDevicesNative {
     param($Class)
-    if ($null -ne (Get-Module -Name 'PC-AI.Common' -ErrorAction SilentlyContinue) -and [PcaiNative.HardwareModule]::IsAvailable) {
-        return [PcaiNative.HardwareModule]::GetPnpDevicesJson($Class)
+    if ($null -eq (Get-Module -Name 'PC-AI.Common' -ErrorAction SilentlyContinue)) {
+        return $null
+    }
+    $hwType = Resolve-HardwareNativeModuleType
+    if ($null -eq $hwType) {
+        return $null
+    }
+    try {
+        if ($hwType::IsAvailable) {
+            return $hwType::GetPnpDevicesJson($Class)
+        }
+    }
+    catch {
+        Write-Verbose "Native PnP query failed: $($_.Exception.Message)"
     }
     return $null
 }

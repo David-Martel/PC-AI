@@ -21,7 +21,18 @@ pub struct PnpDeviceDetail {
     pub driver_provider: String,
 }
 
+fn validate_dev_info_handle(handle: isize, last_error: u32) -> Result<(), u32> {
+    if handle == INVALID_HANDLE_VALUE as isize {
+        return Err(if last_error == 0 { 1 } else { last_error });
+    }
+    Ok(())
+}
+
 pub fn collect_pnp_devices(class_filter: Option<&str>) -> Vec<PnpDeviceDetail> {
+    try_collect_pnp_devices(class_filter).unwrap_or_default()
+}
+
+pub fn try_collect_pnp_devices(class_filter: Option<&str>) -> Result<Vec<PnpDeviceDetail>, u32> {
     let mut devices = Vec::new();
 
     // SAFETY: `SetupDiGetClassDevsW` returns `INVALID_HANDLE_VALUE` or a valid `HDEVINFO`; `dev_info_data`
@@ -30,9 +41,7 @@ pub fn collect_pnp_devices(class_filter: Option<&str>) -> Vec<PnpDeviceDetail> {
         // Use DIGCF_ALLCLASSES to see all devices, then filter as needed.
         let h_dev_info = SetupDiGetClassDevsW(null_mut(), null_mut(), null_mut(), DIGCF_PRESENT | DIGCF_ALLCLASSES);
 
-        if h_dev_info == INVALID_HANDLE_VALUE as isize {
-            return devices;
-        }
+        validate_dev_info_handle(h_dev_info, GetLastError())?;
 
         let mut dev_info_data = SP_DEVINFO_DATA {
             cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
@@ -131,7 +140,7 @@ pub fn collect_pnp_devices(class_filter: Option<&str>) -> Vec<PnpDeviceDetail> {
         SetupDiDestroyDeviceInfoList(h_dev_info);
     }
 
-    devices
+    Ok(devices)
 }
 
 /// Query `DriverVersion`, `DriverDate`, and `ProviderName` from the driver's registry key.
@@ -306,5 +315,18 @@ mod tests {
         assert!(json.contains("\"driver_version\":\"\""));
         assert!(json.contains("\"driver_date\":\"\""));
         assert!(json.contains("\"driver_provider\":\"\""));
+    }
+
+    #[test]
+    fn validate_dev_info_handle_rejects_invalid_handle_value() {
+        assert_eq!(validate_dev_info_handle(INVALID_HANDLE_VALUE as isize, 5), Err(5));
+        assert_eq!(validate_dev_info_handle(INVALID_HANDLE_VALUE as isize, 0), Err(1));
+        assert_eq!(validate_dev_info_handle(42, 0), Ok(()));
+    }
+
+    #[test]
+    fn try_collect_pnp_devices_succeeds_on_host() {
+        let devices = try_collect_pnp_devices(None).expect("SetupDi enumeration should succeed on Windows host");
+        assert!(!devices.is_empty(), "expected at least one present PnP device");
     }
 }

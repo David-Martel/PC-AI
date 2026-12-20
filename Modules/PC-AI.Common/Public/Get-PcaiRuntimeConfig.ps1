@@ -1,164 +1,145 @@
 #Requires -PSEdition Core
 
-$sharedCacheHelper = Join-Path $PSScriptRoot 'Get-PcaiSharedCache.ps1'
+$sharedCacheHelper = [System.IO.Path]::Combine($PSScriptRoot, 'Get-PcaiSharedCache.ps1')
 # Supplying a command name can autoload a provider despite ListImported.
 # Enumerate loaded commands first, then match the optional helper locally.
-if ((-not (Microsoft.PowerShell.Core\Get-Command -ListImported | Microsoft.PowerShell.Core\Where-Object Name -EQ Get-PcaiSharedCacheEntry)) -and (Test-Path $sharedCacheHelper)) {
+if ((-not (Microsoft.PowerShell.Core\Get-Command -ListImported | Microsoft.PowerShell.Core\Where-Object Name -EQ Get-PcaiSharedCacheEntry)) -and [System.IO.File]::Exists($sharedCacheHelper)) {
     . $sharedCacheHelper
 }
 
-if (-not ('Pcai.Common.RuntimeConfigBridge' -as [type])) {
-    Add-Type -Language CSharp -TypeDefinition @"
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Text.Json;
+function Find-PcaiRepoRootByAncestry {
+    param([AllowNull()][string]$StartPath)
 
-namespace Pcai.Common {
-    public static class RuntimeConfigBridge {
-        public static string FindRepoRoot(string startPath) {
-            if (string.IsNullOrWhiteSpace(startPath)) {
-                return null;
-            }
+    if ([string]::IsNullOrWhiteSpace($StartPath)) {
+        return $null
+    }
 
-            string cursor;
-            try {
-                cursor = Path.GetFullPath(startPath);
-            } catch {
-                return null;
-            }
+    $cursor = try {
+        [System.IO.Path]::GetFullPath($StartPath)
+    } catch {
+        return $null
+    }
 
-            if (File.Exists(cursor)) {
-                cursor = Path.GetDirectoryName(cursor);
-            }
+    if ([System.IO.File]::Exists($cursor)) {
+        $cursor = [System.IO.Path]::GetDirectoryName($cursor)
+    }
 
-            while (!string.IsNullOrWhiteSpace(cursor)) {
-                if (File.Exists(Path.Combine(cursor, "PC-AI.ps1")) ||
-                    (File.Exists(Path.Combine(cursor, "PC-AI.psd1")) && Directory.Exists(Path.Combine(cursor, "Config"))) ||
-                    File.Exists(Path.Combine(cursor, "AGENTS.md")) ||
-                    Directory.Exists(Path.Combine(cursor, ".git"))) {
-                    return cursor;
-                }
-
-                var parent = Directory.GetParent(cursor);
-                if (parent == null || string.Equals(parent.FullName, cursor, StringComparison.OrdinalIgnoreCase)) {
-                    break;
-                }
-                cursor = parent.FullName;
-            }
-
-            return null;
+    while (-not [string]::IsNullOrWhiteSpace($cursor)) {
+        if ([System.IO.File]::Exists([System.IO.Path]::Combine($cursor, 'PC-AI.ps1')) -or
+            ([System.IO.File]::Exists([System.IO.Path]::Combine($cursor, 'PC-AI.psd1')) -and [System.IO.Directory]::Exists([System.IO.Path]::Combine($cursor, 'Config'))) -or
+            [System.IO.File]::Exists([System.IO.Path]::Combine($cursor, 'AGENTS.md')) -or
+            [System.IO.Directory]::Exists([System.IO.Path]::Combine($cursor, '.git'))) {
+            return $cursor
         }
 
-        private static bool TryNavigate(JsonElement root, string[] segments, out JsonElement value) {
-            value = root;
-            if (segments == null || segments.Length == 0) {
-                return true;
-            }
-
-            foreach (var segment in segments) {
-                if (value.ValueKind != JsonValueKind.Object) {
-                    return false;
-                }
-                JsonElement next;
-                if (!value.TryGetProperty(segment, out next)) {
-                    return false;
-                }
-                value = next;
-            }
-
-            return true;
+        $parent = [System.IO.Directory]::GetParent($cursor)
+        if ($null -eq $parent -or [string]::Equals($parent.FullName, $cursor, [System.StringComparison]::OrdinalIgnoreCase)) {
+            break
         }
+        $cursor = $parent.FullName
+    }
 
-        public static string TryGetString(string json, string[] pathSegments) {
-            if (string.IsNullOrWhiteSpace(json)) {
-                return null;
-            }
+    return $null
+}
 
-            try {
-                using (var doc = JsonDocument.Parse(json)) {
-                    JsonElement value;
-                    if (!TryNavigate(doc.RootElement, pathSegments, out value)) {
-                        return null;
-                    }
-                    if (value.ValueKind == JsonValueKind.String) {
-                        return value.GetString();
-                    }
-                    if (value.ValueKind == JsonValueKind.Number || value.ValueKind == JsonValueKind.True || value.ValueKind == JsonValueKind.False) {
-                        return value.ToString();
-                    }
-                }
-            } catch {
-                return null;
-            }
+function Try-GetPcaiJsonElement {
+    param(
+        [System.Text.Json.JsonElement]$Root,
+        [string[]]$PathSegments,
+        [ref]$Value
+    )
 
-            return null;
+    $current = $Root
+    if ($null -eq $PathSegments -or $PathSegments.Length -eq 0) {
+        $Value.Value = $current
+        return $true
+    }
+
+    foreach ($segment in $PathSegments) {
+        if ($current.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
+            return $false
         }
-
-        public static int? TryGetInt(string json, string[] pathSegments) {
-            if (string.IsNullOrWhiteSpace(json)) {
-                return null;
-            }
-
-            try {
-                using (var doc = JsonDocument.Parse(json)) {
-                    JsonElement value;
-                    if (!TryNavigate(doc.RootElement, pathSegments, out value)) {
-                        return null;
-                    }
-                    if (value.ValueKind == JsonValueKind.Number) {
-                        int intValue;
-                        if (value.TryGetInt32(out intValue)) {
-                            return intValue;
-                        }
-                    }
-                    if (value.ValueKind == JsonValueKind.String) {
-                        int parsed;
-                        if (Int32.TryParse(value.GetString(), out parsed)) {
-                            return parsed;
-                        }
-                    }
-                }
-            } catch {
-                return null;
-            }
-
-            return null;
+        $next = [System.Text.Json.JsonElement]::new()
+        if (-not $current.TryGetProperty($segment, [ref]$next)) {
+            return $false
         }
+        $current = $next
+    }
 
-        public static string[] TryGetStringArray(string json, string[] pathSegments) {
-            if (string.IsNullOrWhiteSpace(json)) {
-                return Array.Empty<string>();
-            }
+    $Value.Value = $current
+    return $true
+}
 
-            try {
-                using (var doc = JsonDocument.Parse(json)) {
-                    JsonElement value;
-                    if (!TryNavigate(doc.RootElement, pathSegments, out value)) {
-                        return Array.Empty<string>();
-                    }
-                    if (value.ValueKind != JsonValueKind.Array) {
-                        return Array.Empty<string>();
-                    }
+function Get-PcaiJsonString {
+    param(
+        [System.Text.Json.JsonElement]$Root,
+        [string[]]$PathSegments
+    )
 
-                    var output = new List<string>();
-                    foreach (var item in value.EnumerateArray()) {
-                        if (item.ValueKind == JsonValueKind.String) {
-                            var str = item.GetString();
-                            if (!String.IsNullOrWhiteSpace(str)) {
-                                output.Add(str);
-                            }
-                        }
-                    }
-                    return output.ToArray();
-                }
-            } catch {
-                return Array.Empty<string>();
+    $element = [System.Text.Json.JsonElement]::new()
+    if (-not (Try-GetPcaiJsonElement -Root $Root -PathSegments $PathSegments -Value ([ref]$element))) {
+        return $null
+    }
+
+    switch ($element.ValueKind) {
+        ([System.Text.Json.JsonValueKind]::String) { return $element.GetString() }
+        ([System.Text.Json.JsonValueKind]::Number) { return $element.ToString() }
+        ([System.Text.Json.JsonValueKind]::True)   { return $element.ToString() }
+        ([System.Text.Json.JsonValueKind]::False)  { return $element.ToString() }
+        default { return $null }
+    }
+}
+
+function Get-PcaiJsonInt {
+    param(
+        [System.Text.Json.JsonElement]$Root,
+        [string[]]$PathSegments
+    )
+
+    $element = [System.Text.Json.JsonElement]::new()
+    if (-not (Try-GetPcaiJsonElement -Root $Root -PathSegments $PathSegments -Value ([ref]$element))) {
+        return $null
+    }
+
+    if ($element.ValueKind -eq [System.Text.Json.JsonValueKind]::Number) {
+        $intValue = 0
+        if ($element.TryGetInt32([ref]$intValue)) {
+            return $intValue
+        }
+    } elseif ($element.ValueKind -eq [System.Text.Json.JsonValueKind]::String) {
+        $parsed = 0
+        if ([int]::TryParse($element.GetString(), [ref]$parsed)) {
+            return $parsed
+        }
+    }
+
+    return $null
+}
+
+function Get-PcaiJsonStringArray {
+    param(
+        [System.Text.Json.JsonElement]$Root,
+        [string[]]$PathSegments
+    )
+
+    $element = [System.Text.Json.JsonElement]::new()
+    if (-not (Try-GetPcaiJsonElement -Root $Root -PathSegments $PathSegments -Value ([ref]$element))) {
+        return @()
+    }
+    if ($element.ValueKind -ne [System.Text.Json.JsonValueKind]::Array) {
+        return @()
+    }
+
+    $output = [System.Collections.Generic.List[string]]::new()
+    foreach ($item in $element.EnumerateArray()) {
+        if ($item.ValueKind -eq [System.Text.Json.JsonValueKind]::String) {
+            $str = $item.GetString()
+            if (-not [string]::IsNullOrWhiteSpace($str)) {
+                $output.Add($str)
             }
         }
     }
-}
-"@
+    return $output.ToArray()
 }
 
 function Resolve-PcaiRepoRoot {
@@ -224,7 +205,7 @@ function Resolve-PcaiRepoRoot {
         }
     }
 
-    $resolvedRoot = [Pcai.Common.RuntimeConfigBridge]::FindRepoRoot($resolvedSearchRoot)
+    $resolvedRoot = Find-PcaiRepoRootByAncestry -StartPath $resolvedSearchRoot
     if (-not [string]::IsNullOrWhiteSpace($resolvedRoot)) {
         if (Microsoft.PowerShell.Core\Get-Command -ListImported | Microsoft.PowerShell.Core\Where-Object Name -EQ Set-PcaiSharedCacheEntry) {
             Set-PcaiSharedCacheEntry -Namespace 'pcai-common' -Key "repo-root::$cacheKey" -Value $resolvedRoot -TtlSeconds 300 | Out-Null
@@ -238,11 +219,11 @@ function Resolve-PcaiRepoRoot {
     ) | Select-Object -Unique
 
     foreach ($candidate in $commonCandidates) {
-        if (-not $candidate -or -not (Test-Path $candidate)) {
+        if (-not $candidate -or -not [System.IO.Directory]::Exists($candidate)) {
             continue
         }
 
-        $resolvedCandidate = [Pcai.Common.RuntimeConfigBridge]::FindRepoRoot($candidate)
+        $resolvedCandidate = Find-PcaiRepoRootByAncestry -StartPath $candidate
         if (-not [string]::IsNullOrWhiteSpace($resolvedCandidate)) {
             if (Microsoft.PowerShell.Core\Get-Command -ListImported | Microsoft.PowerShell.Core\Where-Object Name -EQ Set-PcaiSharedCacheEntry) {
                 Set-PcaiSharedCacheEntry -Namespace 'pcai-common' -Key "repo-root::$cacheKey" -Value $resolvedCandidate -TtlSeconds 300 | Out-Null
@@ -337,102 +318,109 @@ function Get-PcaiRuntimeConfig {
         NativeDllSearchPaths = @()
     }
 
-    if (Test-Path $resolvedConfigPath) {
+    if ([System.IO.File]::Exists($resolvedConfigPath)) {
+        $jsonDoc = $null
         try {
             $json = [System.IO.File]::ReadAllText($resolvedConfigPath)
             $runtime.Exists = $true
+            if (-not [string]::IsNullOrWhiteSpace($json)) {
+                $jsonDoc = [System.Text.Json.JsonDocument]::Parse($json)
+                $root = $jsonDoc.RootElement
 
-            $pcaiUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'pcai-inference', 'baseUrl'))
-            if (-not [string]::IsNullOrWhiteSpace($pcaiUrl)) { $runtime.PcaiInferenceUrl = $pcaiUrl }
+                $pcaiUrl = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'pcai-inference', 'baseUrl')
+                if (-not [string]::IsNullOrWhiteSpace($pcaiUrl)) { $runtime.PcaiInferenceUrl = $pcaiUrl }
 
-            $pcaiModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'pcai-inference', 'defaultModel'))
-            if (-not [string]::IsNullOrWhiteSpace($pcaiModel)) { $runtime.PcaiInferenceModel = $pcaiModel }
+                $pcaiModel = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'pcai-inference', 'defaultModel')
+                if (-not [string]::IsNullOrWhiteSpace($pcaiModel)) { $runtime.PcaiInferenceModel = $pcaiModel }
 
-            $pcaiTimeout = [Pcai.Common.RuntimeConfigBridge]::TryGetInt($json, @('providers', 'pcai-inference', 'timeout'))
-            if ($pcaiTimeout -and $pcaiTimeout -gt 0) { $runtime.PcaiInferenceTimeoutMs = [int]$pcaiTimeout }
+                $pcaiTimeout = Get-PcaiJsonInt -Root $root -PathSegments @('providers', 'pcai-inference', 'timeout')
+                if ($pcaiTimeout -and $pcaiTimeout -gt 0) { $runtime.PcaiInferenceTimeoutMs = [int]$pcaiTimeout }
 
-            $fgUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'functiongemma', 'baseUrl'))
-            if (-not [string]::IsNullOrWhiteSpace($fgUrl)) { $runtime.FunctionGemmaUrl = $fgUrl }
+                $fgUrl = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'functiongemma', 'baseUrl')
+                if (-not [string]::IsNullOrWhiteSpace($fgUrl)) { $runtime.FunctionGemmaUrl = $fgUrl }
 
-            $fgModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'functiongemma', 'defaultModel'))
-            if (-not [string]::IsNullOrWhiteSpace($fgModel)) { $runtime.FunctionGemmaModel = $fgModel }
+                $fgModel = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'functiongemma', 'defaultModel')
+                if (-not [string]::IsNullOrWhiteSpace($fgModel)) { $runtime.FunctionGemmaModel = $fgModel }
 
-            $routerUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('router', 'baseUrl'))
-            if (-not [string]::IsNullOrWhiteSpace($routerUrl)) { $runtime.RouterBaseUrl = $routerUrl } else { $runtime.RouterBaseUrl = $runtime.FunctionGemmaUrl }
+                $routerUrl = Get-PcaiJsonString -Root $root -PathSegments @('router', 'baseUrl')
+                if (-not [string]::IsNullOrWhiteSpace($routerUrl)) { $runtime.RouterBaseUrl = $routerUrl } else { $runtime.RouterBaseUrl = $runtime.FunctionGemmaUrl }
 
-            $routerModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('router', 'model'))
-            if (-not [string]::IsNullOrWhiteSpace($routerModel)) { $runtime.RouterModel = $routerModel } else { $runtime.RouterModel = $runtime.FunctionGemmaModel }
+                $routerModel = Get-PcaiJsonString -Root $root -PathSegments @('router', 'model')
+                if (-not [string]::IsNullOrWhiteSpace($routerModel)) { $runtime.RouterModel = $routerModel } else { $runtime.RouterModel = $runtime.FunctionGemmaModel }
 
-            $ollamaUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('ollama', 'base_url'))
-            if (-not [string]::IsNullOrWhiteSpace($ollamaUrl)) { $runtime.OllamaBaseUrl = $ollamaUrl }
-            if ([string]::IsNullOrWhiteSpace($ollamaUrl)) {
-                $ollamaUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'ollama', 'baseUrl'))
-            }
-            if (-not [string]::IsNullOrWhiteSpace($ollamaUrl)) { $runtime.OllamaBaseUrl = $ollamaUrl }
-
-            $ollamaModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('ollama', 'model'))
-            if (-not [string]::IsNullOrWhiteSpace($ollamaModel)) { $runtime.OllamaModel = $ollamaModel }
-            if ([string]::IsNullOrWhiteSpace($ollamaModel)) {
-                $ollamaModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'ollama', 'defaultModel'))
-            }
-            if (-not [string]::IsNullOrWhiteSpace($ollamaModel)) { $runtime.OllamaModel = $ollamaModel }
-
-            $ollamaToolModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('ollama', 'tool_model'))
-            if (-not [string]::IsNullOrWhiteSpace($ollamaToolModel)) { $runtime.OllamaToolModel = $ollamaToolModel }
-
-            $ollamaSummaryModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('ollama', 'summary_model'))
-            if (-not [string]::IsNullOrWhiteSpace($ollamaSummaryModel)) { $runtime.OllamaSummaryModel = $ollamaSummaryModel }
-
-            $ollamaTimeout = [Pcai.Common.RuntimeConfigBridge]::TryGetInt($json, @('ollama', 'timeout_ms'))
-            if ($ollamaTimeout -and $ollamaTimeout -gt 0) { $runtime.OllamaTimeoutMs = [int]$ollamaTimeout }
-
-            $lmstudioUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'lmstudio', 'baseUrl'))
-            if (-not [string]::IsNullOrWhiteSpace($lmstudioUrl)) { $runtime.LMStudioApiUrl = $lmstudioUrl }
-
-            $vllmUrl = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'vllm', 'baseUrl'))
-            if (-not [string]::IsNullOrWhiteSpace($vllmUrl)) { $runtime.vLLMBaseUrl = $vllmUrl } else { $runtime.vLLMBaseUrl = $runtime.RouterBaseUrl }
-
-            $vllmModel = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('providers', 'vllm', 'defaultModel'))
-            if (-not [string]::IsNullOrWhiteSpace($vllmModel)) { $runtime.vLLMModel = $vllmModel } else { $runtime.vLLMModel = $runtime.RouterModel }
-
-            $fallback = [Pcai.Common.RuntimeConfigBridge]::TryGetStringArray($json, @('fallbackOrder'))
-            if ($fallback -and $fallback.Length -gt 0) {
-                $runtime.FallbackOrder = @($fallback)
-            }
-
-            $ollamaCliSearchPaths = [Pcai.Common.RuntimeConfigBridge]::TryGetStringArray($json, @('ollama', 'cliSearchPaths'))
-            foreach ($cliPath in $ollamaCliSearchPaths) {
-                if ([string]::IsNullOrWhiteSpace($cliPath)) { continue }
-                $normalizedPath = if ([System.IO.Path]::IsPathRooted($cliPath)) {
-                    $cliPath
-                } else {
-                    Join-Path $resolvedRoot $cliPath
+                $ollamaUrl = Get-PcaiJsonString -Root $root -PathSegments @('ollama', 'base_url')
+                if ([string]::IsNullOrWhiteSpace($ollamaUrl)) {
+                    $ollamaUrl = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'ollama', 'baseUrl')
                 }
-                $runtime.OllamaCliSearchPaths += $normalizedPath
-            }
+                if (-not [string]::IsNullOrWhiteSpace($ollamaUrl)) { $runtime.OllamaBaseUrl = $ollamaUrl }
 
-            $toolInvokerPath = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('ollama', 'toolInvokerPath'))
-            if (-not [string]::IsNullOrWhiteSpace($toolInvokerPath)) {
-                $runtime.OllamaToolInvokerPath = if ([System.IO.Path]::IsPathRooted($toolInvokerPath)) { $toolInvokerPath } else { Join-Path $resolvedRoot $toolInvokerPath }
-            }
-
-            $dllPaths = [Pcai.Common.RuntimeConfigBridge]::TryGetStringArray($json, @('nativeInference', 'dllSearchPaths'))
-            foreach ($dllPath in $dllPaths) {
-                if ([string]::IsNullOrWhiteSpace($dllPath)) { continue }
-                $normalizedPath = if ([System.IO.Path]::IsPathRooted([string]$dllPath)) {
-                    [string]$dllPath
-                } else {
-                    Join-Path $resolvedRoot ([string]$dllPath)
+                $ollamaModel = Get-PcaiJsonString -Root $root -PathSegments @('ollama', 'model')
+                if ([string]::IsNullOrWhiteSpace($ollamaModel)) {
+                    $ollamaModel = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'ollama', 'defaultModel')
                 }
-                $runtime.NativeDllSearchPaths += $normalizedPath
-            }
+                if (-not [string]::IsNullOrWhiteSpace($ollamaModel)) { $runtime.OllamaModel = $ollamaModel }
 
-            $toolsFromConfig = [Pcai.Common.RuntimeConfigBridge]::TryGetString($json, @('router', 'toolsPath'))
-            if (-not [string]::IsNullOrWhiteSpace($toolsFromConfig)) {
-                $runtime.ToolsPath = if ([System.IO.Path]::IsPathRooted($toolsFromConfig)) { $toolsFromConfig } else { Join-Path $resolvedRoot $toolsFromConfig }
+                $ollamaToolModel = Get-PcaiJsonString -Root $root -PathSegments @('ollama', 'tool_model')
+                if (-not [string]::IsNullOrWhiteSpace($ollamaToolModel)) { $runtime.OllamaToolModel = $ollamaToolModel }
+
+                $ollamaSummaryModel = Get-PcaiJsonString -Root $root -PathSegments @('ollama', 'summary_model')
+                if (-not [string]::IsNullOrWhiteSpace($ollamaSummaryModel)) { $runtime.OllamaSummaryModel = $ollamaSummaryModel }
+
+                $ollamaTimeout = Get-PcaiJsonInt -Root $root -PathSegments @('ollama', 'timeout_ms')
+                if ($ollamaTimeout -and $ollamaTimeout -gt 0) { $runtime.OllamaTimeoutMs = [int]$ollamaTimeout }
+
+                $lmstudioUrl = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'lmstudio', 'baseUrl')
+                if (-not [string]::IsNullOrWhiteSpace($lmstudioUrl)) { $runtime.LMStudioApiUrl = $lmstudioUrl }
+
+                $vllmUrl = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'vllm', 'baseUrl')
+                if (-not [string]::IsNullOrWhiteSpace($vllmUrl)) { $runtime.vLLMBaseUrl = $vllmUrl } else { $runtime.vLLMBaseUrl = $runtime.RouterBaseUrl }
+
+                $vllmModel = Get-PcaiJsonString -Root $root -PathSegments @('providers', 'vllm', 'defaultModel')
+                if (-not [string]::IsNullOrWhiteSpace($vllmModel)) { $runtime.vLLMModel = $vllmModel } else { $runtime.vLLMModel = $runtime.RouterModel }
+
+                $fallback = Get-PcaiJsonStringArray -Root $root -PathSegments @('fallbackOrder')
+                if ($fallback -and $fallback.Length -gt 0) {
+                    $runtime.FallbackOrder = @($fallback)
+                }
+
+                $ollamaCliSearchPaths = Get-PcaiJsonStringArray -Root $root -PathSegments @('ollama', 'cliSearchPaths')
+                foreach ($cliPath in $ollamaCliSearchPaths) {
+                    if ([string]::IsNullOrWhiteSpace($cliPath)) { continue }
+                    $normalizedPath = if ([System.IO.Path]::IsPathRooted($cliPath)) {
+                        $cliPath
+                    } else {
+                        Join-Path $resolvedRoot $cliPath
+                    }
+                    $runtime.OllamaCliSearchPaths += $normalizedPath
+                }
+
+                $toolInvokerPath = Get-PcaiJsonString -Root $root -PathSegments @('ollama', 'toolInvokerPath')
+                if (-not [string]::IsNullOrWhiteSpace($toolInvokerPath)) {
+                    $runtime.OllamaToolInvokerPath = if ([System.IO.Path]::IsPathRooted($toolInvokerPath)) { $toolInvokerPath } else { Join-Path $resolvedRoot $toolInvokerPath }
+                }
+
+                $dllPaths = Get-PcaiJsonStringArray -Root $root -PathSegments @('nativeInference', 'dllSearchPaths')
+                foreach ($dllPath in $dllPaths) {
+                    if ([string]::IsNullOrWhiteSpace($dllPath)) { continue }
+                    $normalizedPath = if ([System.IO.Path]::IsPathRooted([string]$dllPath)) {
+                        [string]$dllPath
+                    } else {
+                        Join-Path $resolvedRoot ([string]$dllPath)
+                    }
+                    $runtime.NativeDllSearchPaths += $normalizedPath
+                }
+
+                $toolsFromConfig = Get-PcaiJsonString -Root $root -PathSegments @('router', 'toolsPath')
+                if (-not [string]::IsNullOrWhiteSpace($toolsFromConfig)) {
+                    $runtime.ToolsPath = if ([System.IO.Path]::IsPathRooted($toolsFromConfig)) { $toolsFromConfig } else { Join-Path $resolvedRoot $toolsFromConfig }
+                }
             }
         } catch {
             Write-Verbose "Get-PcaiRuntimeConfig failed to parse ${resolvedConfigPath}: $($_.Exception.Message)"
+        } finally {
+            if ($null -ne $jsonDoc) {
+                $jsonDoc.Dispose()
+            }
         }
     }
 

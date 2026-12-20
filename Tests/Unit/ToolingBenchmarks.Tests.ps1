@@ -57,6 +57,40 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         @($config.suites.'system-integration') | Should -Contain 'service-host-provider-show'
     }
 
+    It "registers the untruncated parity suite and pipes baseline Select-Object inline" {
+        $config = Get-Content -Path $script:BenchmarkConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+        @($config.suites.parity) | Should -Be @(
+            'token-estimate'
+            'directory-manifest-parity'
+            'file-search-parity'
+            'content-search-parity'
+        )
+        foreach ($parityId in @('directory-manifest-parity', 'file-search-parity', 'content-search-parity')) {
+            $entry = @($config.cases | Where-Object id -eq $parityId)
+            $entry.Count | Should -Be 1 -Because "expected parity case '$parityId' in config"
+            $entry[0].path | Should -Be 'Modules'
+            $entry[0].maxResults | Should -Be 0
+        }
+
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $baselineAssignments = @($ast.FindAll({
+            param($n)
+            $n -is [Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left.Extent.Text -eq '$baselineBlock'
+        }, $true))
+        $baselineAssignments.Count | Should -BeGreaterOrEqual 3
+
+        foreach ($assign in $baselineAssignments) {
+            $text = $assign.Right.Extent.Text
+            $text | Should -Not -Match '\$items\s*=\s*Get-ChildItem' -Because "baseline must not materialize Get-ChildItem before Select-Object -First"
+            $text | Should -Not -Match '\$items\s*=\s*\$items\s*\|\s*Select-Object\s+-First' -Because "Select-Object -First must be piped inline for short-circuiting"
+        }
+    }
+
     It "fails explicitly when required binaries for built-tool benchmark cases are missing" {
         $tokens = $null
         $errors = $null
@@ -490,6 +524,20 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
             foreach ($caseId in @('directory-manifest', 'file-search', 'content-search')) {
                 $res = Get-ToolingCaseBenchmarks -Case ([PSCustomObject]@{ Id = $caseId; Path = $tmpDir }) -Defaults $defaults -RepoRoot $tmpDir -Capabilities ([PSCustomObject]@{}) -TokenSample 'x'
                 $res.EquivalenceVerified | Should -BeTrue
+            }
+
+            $untruncatedDefaults = [PSCustomObject]@{
+                iterations         = 1
+                warmup             = 0
+                maxDepth           = 3
+                maxResults         = 0
+                filePattern        = '*.ps1'
+                contentPattern     = 'function'
+                contentFilePattern = '*.ps1'
+            }
+            foreach ($parityId in @('directory-manifest-parity', 'file-search-parity', 'content-search-parity')) {
+                $parityRes = Get-ToolingCaseBenchmarks -Case ([PSCustomObject]@{ Id = $parityId; Path = $tmpDir }) -Defaults $untruncatedDefaults -RepoRoot $tmpDir -Capabilities ([PSCustomObject]@{}) -TokenSample 'x'
+                $parityRes.EquivalenceVerified | Should -BeTrue -Because "untruncated '$parityId' must dispatch and verify equivalence"
             }
 
             # Hard-linked regular files must stay included in the manifest baseline (LinkType='HardLink').

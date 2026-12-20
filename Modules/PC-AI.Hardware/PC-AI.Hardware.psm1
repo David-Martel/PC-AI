@@ -37,17 +37,19 @@
 
 $script:ModuleRoot = $PSScriptRoot
 
-$privatePath = Join-Path $PSScriptRoot 'Private'
-if (Test-Path $privatePath) {
-    Get-ChildItem -Path $privatePath -Filter '*.ps1' | ForEach-Object {
-        . $_.FullName
+# Keep per-file dot-sourcing so Pester 5 code coverage retains ScriptBlock.File
+# for every file under Private/ and Public/ (Config/test-baseline.json floor).
+foreach ($scriptDirectory in @(
+        [System.IO.Path]::Combine($PSScriptRoot, 'Private'),
+        [System.IO.Path]::Combine($PSScriptRoot, 'Public')
+    )) {
+    if (-not [System.IO.Directory]::Exists($scriptDirectory)) {
+        continue
     }
-}
-
-$publicPath = Join-Path $PSScriptRoot 'Public'
-if (Test-Path $publicPath) {
-    Get-ChildItem -Path $publicPath -Filter '*.ps1' | ForEach-Object {
-        . $_.FullName
+    $foundFiles = [System.IO.Directory]::GetFiles($scriptDirectory, '*.ps1')
+    [Array]::Sort($foundFiles, [System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($scriptFile in $foundFiles) {
+        . $scriptFile
     }
 }
 

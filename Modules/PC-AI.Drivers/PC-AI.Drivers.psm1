@@ -36,17 +36,19 @@
 
 $script:ModuleRoot = $PSScriptRoot
 
-$privatePath = Join-Path $PSScriptRoot 'Private'
-if (Test-Path $privatePath) {
-    Get-ChildItem -Path $privatePath -Filter '*.ps1' | ForEach-Object {
-        . $_.FullName
+# Keep per-file dot-sourcing so functions using $PSScriptRoot (for example
+# Register-ThunderboltPeer.ps1) resolve relative to Public\.
+foreach ($scriptDirectory in @(
+        [System.IO.Path]::Combine($PSScriptRoot, 'Private'),
+        [System.IO.Path]::Combine($PSScriptRoot, 'Public')
+    )) {
+    if (-not [System.IO.Directory]::Exists($scriptDirectory)) {
+        continue
     }
-}
-
-$publicPath = Join-Path $PSScriptRoot 'Public'
-if (Test-Path $publicPath) {
-    Get-ChildItem -Path $publicPath -Filter '*.ps1' | ForEach-Object {
-        . $_.FullName
+    $foundFiles = [System.IO.Directory]::GetFiles($scriptDirectory, '*.ps1')
+    [Array]::Sort($foundFiles, [System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($scriptFile in $foundFiles) {
+        . $scriptFile
     }
 }
 

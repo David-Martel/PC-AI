@@ -1,18 +1,19 @@
 # PC-AI Common Module
 . "$PSScriptRoot\Module-Common.ps1"
 
-$publicPath = Join-Path $PSScriptRoot 'Public'
-if (Test-Path $publicPath) {
-    $sharedCacheHelper = Join-Path $publicPath 'Get-PcaiSharedCache.ps1'
-    if (Test-Path $sharedCacheHelper) {
+$publicPath = [System.IO.Path]::Combine($PSScriptRoot, 'Public')
+if ([System.IO.Directory]::Exists($publicPath)) {
+    $sharedCacheHelper = [System.IO.Path]::Combine($publicPath, 'Get-PcaiSharedCache.ps1')
+    if ([System.IO.File]::Exists($sharedCacheHelper)) {
         . $sharedCacheHelper
     }
-}
-if (Test-Path $publicPath) {
-    Get-ChildItem -Path $publicPath -Filter '*.ps1' -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -ne 'Get-PcaiSharedCache.ps1' } |
-        ForEach-Object {
-        . $_.FullName
+    $foundFiles = [System.IO.Directory]::GetFiles($publicPath, '*.ps1')
+    [Array]::Sort($foundFiles, [System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($scriptFile in $foundFiles) {
+        if ([string]::Equals([System.IO.Path]::GetFileName($scriptFile), 'Get-PcaiSharedCache.ps1', [System.StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        . $scriptFile
     }
 }
 

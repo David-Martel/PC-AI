@@ -401,11 +401,15 @@ Still open:
   argument to parameter 'Content' because it is an empty string". Whoever owns
   the provider refactor should finish this -- it needs the response shape, not
   more guessing.
-- [ ] `Tests\Integration\FFI.Media.Tests.ps1` exercises the real media FFI and
+- [x] `Tests\Integration\FFI.Media.Tests.ps1` exercises the real media FFI and
   fails when `pcai_media.dll` is absent, which is always true on CI. It needs
   the same treatment `PC-AI.Media.Tests.ps1` received: detect and skip rather
   than fail, so an unbuilt optional component reads as "not exercised" instead
-  of "broken".
+  of "broken". — done 2026-12-20: added `BeforeDiscovery` detection of
+  `PcaiNative.dll` and `pcai_media.dll`, `-Skip:(-not $script:HasMediaDll)` on
+  `Lifecycle`/`Model Loading`/`Error Handling` and `IsAvailable`, guarded
+  `AfterEach` on `$script:MediaDllAvailable`, removed fall-through
+  `Skip-IfNoDll`, and added `Tests/Unit/FfiMediaTestContract.Tests.ps1`.
 - [ ] `PC-AI.Drivers` (2) and `PC-AI.Gpu` (2) have assertion-level failures that
   are genuinely per-test, not systemic. The GPU ones mock `nvidia-smi.exe` as a
   command, which is worth checking against how the module actually invokes it.

@@ -51,6 +51,7 @@ public sealed class ToolExecutorTests : IDisposable
     [InlineData("{\"error\":[]}", false)]
     [InlineData("{\"devices\":[{\"name\":\"USB\",\"error\":null}],\"status\":\"ok\"}", false)]
     [InlineData("{\"devices\":[{\"error\":\"Code 43\"}]}", false)]
+    [InlineData("{\"error\": \"C:\\bad\\path\"}", true)]
     [InlineData("plain text ok", false)]
     public void IsErrorPayload_ParsesRootErrorProperly(string payload, bool expected)
     {
@@ -158,5 +159,30 @@ public sealed class ToolExecutorTests : IDisposable
         using var dupEnvelope = JsonDocument.Parse(dupEnvelopeJson);
         Assert.False(dupEnvelope.RootElement.GetProperty("success").GetBoolean(), dupEnvelopeJson);
         Assert.Contains("unique", dupEnvelope.RootElement.GetProperty("error").GetString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void FormatErrorJson_EscapesWindowsPathsQuotesAndNewlines()
+    {
+        const string message = "Failed at C:\\Temp\\\"quoted\"\nline2";
+        var json = PowerShellHost.FormatErrorJson(message);
+
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(message, doc.RootElement.GetProperty("error").GetString());
+        Assert.True(ToolExecutor.IsErrorPayload(json));
+    }
+
+    [Fact]
+    public async Task PowerShellHost_WriteErrorWithWindowsPathAndQuotes_ReturnsValidErrorJson()
+    {
+        using var host = new PowerShellHost();
+        var output = await host.ExecuteAsync("throw 'Failed at C:\\Temp\\\"quoted\"'");
+
+        using var doc = JsonDocument.Parse(output);
+        var err = doc.RootElement.GetProperty("error").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(err));
+        Assert.Contains("C:\\Temp\\", err, StringComparison.Ordinal);
+        Assert.Contains("\"quoted\"", err, StringComparison.Ordinal);
+        Assert.True(ToolExecutor.IsErrorPayload(output));
     }
 }

@@ -31,6 +31,9 @@ public sealed class PowerShellHost : IDisposable
     /// </summary>
     public Task<string> ExecuteAsync(string script) => ExecuteAsync(script, timeout: null);
 
+    internal static string FormatErrorJson(string message) =>
+        JsonSerializer.Serialize(new { error = message });
+
     /// <summary>
     /// Executes a PowerShell command/script with an optional timeout.
     /// </summary>
@@ -48,7 +51,7 @@ public sealed class PowerShellHost : IDisposable
                 if (winner != invokeTask)
                 {
                     _ps.Stop();
-                    return "{\"error\": \"PowerShell execution timed out.\"}";
+                    return FormatErrorJson("PowerShell execution timed out.");
                 }
             }
 
@@ -57,7 +60,7 @@ public sealed class PowerShellHost : IDisposable
             if (_ps.HadErrors)
             {
                 var errors = string.Join("; ", _ps.Streams.Error.Select(e => e.ToString()));
-                return $"{{\"error\": \"PowerShell execution failed: {errors}\"}}";
+                return FormatErrorJson($"PowerShell execution failed: {errors}");
             }
 
             if (results == null || results.Count == 0)
@@ -77,7 +80,7 @@ public sealed class PowerShellHost : IDisposable
         }
         catch (Exception ex)
         {
-            return $"{{\"error\": \"Host execution failed: {ex.Message}\"}}";
+            return FormatErrorJson($"Host execution failed: {ex.Message}");
         }
     }
 

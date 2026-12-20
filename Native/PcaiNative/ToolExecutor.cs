@@ -497,7 +497,7 @@ public sealed class ToolExecutor
         }
         catch (JsonException)
         {
-            return false;
+            return payload.TrimStart().StartsWith("{\"error\"", StringComparison.OrdinalIgnoreCase);
         }
     }
 

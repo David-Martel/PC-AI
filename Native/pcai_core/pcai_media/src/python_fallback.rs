@@ -58,16 +58,35 @@ fn default_script_path() -> PathBuf {
         .join("janus-understand.py")
 }
 
-fn python_command() -> (String, Vec<String>) {
-    if let Ok(executable) = env::var(PYTHON_EXECUTABLE_ENV) {
+fn uv_on_path() -> bool {
+    let exe_name = if cfg!(windows) { "uv.exe" } else { "uv" };
+    let Some(path_var) = env::var_os("PATH") else {
+        return false;
+    };
+    env::split_paths(&path_var).any(|dir| dir.join(exe_name).is_file())
+}
+
+fn resolve_python_command(override_exe: Option<String>, uv_available: bool, is_windows: bool) -> (String, Vec<String>) {
+    if let Some(executable) = override_exe.filter(|s| !s.trim().is_empty()) {
         return (executable, Vec::new());
     }
 
-    if cfg!(windows) {
+    if uv_available {
+        return (
+            "uv".to_string(),
+            vec!["run".to_string(), "--no-project".to_string(), "python".to_string()],
+        );
+    }
+
+    if is_windows {
         return ("python".to_string(), Vec::new());
     }
 
     ("python3".to_string(), Vec::new())
+}
+
+fn python_command() -> (String, Vec<String>) {
+    resolve_python_command(env::var(PYTHON_EXECUTABLE_ENV).ok(), uv_on_path(), cfg!(windows))
 }
 
 fn python_script_path() -> Result<PathBuf> {
@@ -176,19 +195,36 @@ mod tests {
     }
 
     #[test]
-    fn test_python_command_defaults_to_py_launcher_on_windows() {
-        let _guard = env_lock().lock().expect("lock env");
-        env::remove_var(PYTHON_EXECUTABLE_ENV);
+    fn test_resolve_python_command_prefers_override_then_uv_then_platform_default() {
+        let override_cmd = resolve_python_command(Some("custom-py".to_string()), true, true);
+        assert_eq!(override_cmd, ("custom-py".to_string(), Vec::<String>::new()));
 
-        let (python, args) = python_command();
+        let blank_override_uses_uv = resolve_python_command(Some("   ".to_string()), true, false);
+        assert_eq!(
+            blank_override_uses_uv,
+            (
+                "uv".to_string(),
+                vec!["run".to_string(), "--no-project".to_string(), "python".to_string()]
+            )
+        );
 
-        if cfg!(windows) {
-            assert_eq!(python, "python");
-            assert!(args.is_empty());
-        } else {
-            assert_eq!(python, "python3");
-            assert!(args.is_empty());
-        }
+        let uv_cmd = resolve_python_command(None, true, true);
+        assert_eq!(
+            uv_cmd,
+            (
+                "uv".to_string(),
+                vec!["run".to_string(), "--no-project".to_string(), "python".to_string()]
+            )
+        );
+
+        assert_eq!(
+            resolve_python_command(None, false, true),
+            ("python".to_string(), vec![])
+        );
+        assert_eq!(
+            resolve_python_command(None, false, false),
+            ("python3".to_string(), vec![])
+        );
     }
 
     #[test]

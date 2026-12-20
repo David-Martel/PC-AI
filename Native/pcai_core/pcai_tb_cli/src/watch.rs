@@ -461,10 +461,12 @@ mod backend {
                     if err.kind() == std::io::ErrorKind::Interrupted {
                         continue;
                     }
-                    // Per netlink(7), ENOBUFS means kernel events were dropped; trigger a resync snapshot.
+                    // Per netlink(7), ENOBUFS means kernel events were dropped; keep draining
+                    // queued packets until WouldBlock so the socket clears congestion and
+                    // readiness stays accurate, then trigger a resync snapshot.
                     if err.raw_os_error() == Some(libc::ENOBUFS) {
-                        guard.clear_ready();
-                        return Ok(());
+                        saw_packet = true;
+                        continue;
                     }
                     guard.clear_ready();
                     return Err(anyhow::anyhow!("NETLINK_ROUTE recv failed: {err}"));

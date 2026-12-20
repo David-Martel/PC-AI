@@ -1,4 +1,5 @@
-use crate::identity::local_hostname;
+use crate::identity::{classify_usb4_pnp_ancestry, local_hostname, TopologyPathClass};
+use crate::platform::windows_inventory::WindowsDevNodeMetadata;
 use crate::platform::{
     is_thunderbolt_or_usb4_adapter, AdapterAddressEntry, NeighborCacheEntry, PlatformThunderboltSnapshot,
     ThunderboltAdapterState, Usb4DeviceInfo,
@@ -10,8 +11,10 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ptr;
 use std::time::Instant;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_Get_Device_IDW, CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Get_Parent, CM_Locate_DevNodeW,
-    CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS,
+    CM_Get_DevNode_Registry_PropertyW, CM_Get_DevNode_Status, CM_Get_Device_IDW, CM_Get_Device_ID_ListW,
+    CM_Get_Device_ID_List_SizeW, CM_Get_Parent, CM_Locate_DevNodeW, CM_Open_DevNode_Key, RegDisposition_OpenExisting,
+    CM_DRP_CLASS, CM_DRP_DEVICEDESC, CM_DRP_FRIENDLYNAME, CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT,
+    CM_LOCATE_DEVNODE_NORMAL, CM_REGISTRY_SOFTWARE, CR_BUFFER_SMALL, CR_SUCCESS, DN_HAS_PROBLEM, DN_STARTED,
     MAX_DEVICE_ID_LEN,
 };
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
@@ -24,6 +27,7 @@ use windows_sys::Win32::NetworkManagement::Ndis::{
     IfOperStatusUp,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
+use windows_sys::Win32::System::Registry::{RegCloseKey, RegQueryValueExW, HKEY, KEY_READ};
 
 unsafe fn pwstr_to_string(ptr: *const u16) -> String {
     if ptr.is_null() {
@@ -82,32 +86,185 @@ fn format_mac_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join("-")
 }
 
-pub fn enumerate_usb4_pnp_devices() -> Result<Vec<Usb4DeviceInfo>> {
-    super::windows_inventory::collect_present_usb4_devices(|present_only| {
-        let filter_usb4: [u16; 5] = [b'U' as u16, b'S' as u16, b'B' as u16, b'4' as u16, 0];
-        let flags = CM_GETIDLIST_FILTER_ENUMERATOR | if present_only { CM_GETIDLIST_FILTER_PRESENT } else { 0 };
-        // SAFETY: `filter_usb4` is a NUL-terminated UTF-16 string, `char_len` is a valid out-pointer,
-        // and `buf` is allocated with `char_len + 2` `u16` elements before calling `CM_Get_Device_ID_ListW`.
-        unsafe {
-            let mut char_len: u32 = 0;
-            let cr_size = CM_Get_Device_ID_List_SizeW(&mut char_len, filter_usb4.as_ptr(), flags);
-            anyhow::ensure!(
-                cr_size == CR_SUCCESS,
-                "USB4 device list size failed: CONFIGRET {cr_size}"
-            );
-            if char_len == 0 {
-                return Ok(Vec::new());
-            }
-            let mut buf = vec![0u16; (char_len as usize) + 2];
-            let cr_list = CM_Get_Device_ID_ListW(filter_usb4.as_ptr(), buf.as_mut_ptr(), char_len, flags);
-            anyhow::ensure!(cr_list == CR_SUCCESS, "USB4 device list failed: CONFIGRET {cr_list}");
-            Ok(buf
-                .split(|&ch| ch == 0)
-                .filter(|slice| !slice.is_empty())
-                .map(String::from_utf16_lossy)
-                .collect())
-        }
+fn read_devnode_string_property(dev_inst: u32, prop: u32) -> Option<String> {
+    let mut reg_type: u32 = 0;
+    let mut byte_len: u32 = 0;
+    // SAFETY: First call queries required byte length with null buffer and valid out-pointers.
+    let rc =
+        unsafe { CM_Get_DevNode_Registry_PropertyW(dev_inst, prop, &mut reg_type, ptr::null_mut(), &mut byte_len, 0) };
+    if (rc != CR_SUCCESS && rc != CR_BUFFER_SMALL) || byte_len == 0 || byte_len > 8192 {
+        return None;
+    }
+    let u16_len = (byte_len as usize).div_ceil(2) + 1;
+    let mut buf = vec![0u16; u16_len];
+    let mut actual_bytes = (buf.len() * 2) as u32;
+    // SAFETY: `buf` holds `actual_bytes` writable bytes; `reg_type` and `actual_bytes` are valid out-pointers.
+    let rc2 = unsafe {
+        CM_Get_DevNode_Registry_PropertyW(
+            dev_inst,
+            prop,
+            &mut reg_type,
+            buf.as_mut_ptr().cast(),
+            &mut actual_bytes,
+            0,
+        )
+    };
+    if rc2 != CR_SUCCESS {
+        return None;
+    }
+    let nul_pos = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let text = String::from_utf16_lossy(&buf[..nul_pos]).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn query_devnode_metadata(instance_id: &str) -> Option<WindowsDevNodeMetadata> {
+    let trimmed = instance_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut wide_id: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut dev_inst: u32 = 0;
+    // SAFETY: `wide_id` is NUL-terminated UTF-16 and `dev_inst` is a valid out-pointer.
+    if unsafe { CM_Locate_DevNodeW(&mut dev_inst, wide_id.as_mut_ptr(), CM_LOCATE_DEVNODE_NORMAL) } != CR_SUCCESS {
+        return None;
+    }
+    let friendly_name = read_devnode_string_property(dev_inst, CM_DRP_FRIENDLYNAME);
+    let device_desc = read_devnode_string_property(dev_inst, CM_DRP_DEVICEDESC);
+    let class_name = read_devnode_string_property(dev_inst, CM_DRP_CLASS);
+    let mut status_flags: u32 = 0;
+    let mut problem_code: u32 = 0;
+    // SAFETY: `status_flags` and `problem_code` are valid out-pointers for `CM_Get_DevNode_Status`.
+    let status_rc = unsafe { CM_Get_DevNode_Status(&mut status_flags, &mut problem_code, dev_inst, 0) };
+    let (started, has_problem) = if status_rc == CR_SUCCESS {
+        (
+            Some((status_flags & DN_STARTED) != 0),
+            (status_flags & DN_HAS_PROBLEM) != 0,
+        )
+    } else {
+        (None, false)
+    };
+    let pnp_ancestry = query_pnp_ancestry(trimmed, 10);
+    Some(WindowsDevNodeMetadata {
+        friendly_name,
+        device_desc,
+        class_name,
+        started,
+        has_problem,
+        problem_code,
+        pnp_ancestry,
     })
+}
+
+fn query_adapter_net_cfg_instance_id(instance_id: &str) -> Option<String> {
+    let mut wide_id: Vec<u16> = instance_id.trim().encode_utf16().chain(std::iter::once(0)).collect();
+    let mut dev_inst: u32 = 0;
+    // SAFETY: `wide_id` is NUL-terminated UTF-16 and `dev_inst` is a valid out-pointer.
+    if unsafe { CM_Locate_DevNodeW(&mut dev_inst, wide_id.as_mut_ptr(), CM_LOCATE_DEVNODE_NORMAL) } != CR_SUCCESS {
+        return None;
+    }
+    let mut hkey: HKEY = ptr::null_mut();
+    // SAFETY: `hkey` is a valid out-pointer; opened read-only and closed before returning.
+    let open_rc = unsafe {
+        CM_Open_DevNode_Key(
+            dev_inst,
+            KEY_READ,
+            0,
+            RegDisposition_OpenExisting,
+            &mut hkey,
+            CM_REGISTRY_SOFTWARE,
+        )
+    };
+    if open_rc != CR_SUCCESS || hkey.is_null() {
+        return None;
+    }
+    let value_name: Vec<u16> = "NetCfgInstanceId".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut val_type: u32 = 0;
+    let mut buf = vec![0u16; 128];
+    let mut byte_len = (buf.len() * 2) as u32;
+    // SAFETY: `hkey` is valid, `value_name` is NUL-terminated UTF-16, and `buf` holds `byte_len` bytes.
+    let qrc = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            ptr::null(),
+            &mut val_type,
+            buf.as_mut_ptr().cast(),
+            &mut byte_len,
+        )
+    };
+    // SAFETY: `hkey` was opened by `CM_Open_DevNode_Key` and is closed exactly once here.
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if qrc != NO_ERROR {
+        return None;
+    }
+    let u16_count = (byte_len as usize / 2).min(buf.len());
+    let slice = &buf[..u16_count];
+    let nul_pos = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+    let guid = String::from_utf16_lossy(&slice[..nul_pos]).trim().to_string();
+    if guid.is_empty() {
+        None
+    } else {
+        Some(guid)
+    }
+}
+
+fn map_usb4_pnp_by_adapter_guid(usb4_devices: &[Usb4DeviceInfo]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for dev in usb4_devices {
+        if dev.instance_id.to_ascii_uppercase().contains("PROT_USB4NET") {
+            if let Some(guid) = query_adapter_net_cfg_instance_id(&dev.instance_id) {
+                map.insert(guid.to_ascii_uppercase(), dev.instance_id.clone());
+            }
+        }
+    }
+    map
+}
+
+fn format_topology_path_class(class: TopologyPathClass) -> &'static str {
+    match class {
+        TopologyPathClass::HostPortControl => "direct-host-port",
+        TopologyPathClass::SingleHubChain => "single-hub",
+        TopologyPathClass::RequiredTwoHub => "multi-hub",
+        TopologyPathClass::TransparentBridge => "transparent-bridge",
+        TopologyPathClass::UnclassifiedPrefixOnly | TopologyPathClass::Unknown => "unknown",
+    }
+}
+
+pub fn enumerate_usb4_pnp_devices() -> Result<Vec<Usb4DeviceInfo>> {
+    super::windows_inventory::collect_present_usb4_devices_with_metadata(
+        |present_only| {
+            let filter_usb4: [u16; 5] = [b'U' as u16, b'S' as u16, b'B' as u16, b'4' as u16, 0];
+            let flags = CM_GETIDLIST_FILTER_ENUMERATOR | if present_only { CM_GETIDLIST_FILTER_PRESENT } else { 0 };
+            // SAFETY: `filter_usb4` is a NUL-terminated UTF-16 string, `char_len` is a valid out-pointer,
+            // and `buf` is allocated with `char_len + 2` `u16` elements before calling `CM_Get_Device_ID_ListW`.
+            unsafe {
+                let mut char_len: u32 = 0;
+                let cr_size = CM_Get_Device_ID_List_SizeW(&mut char_len, filter_usb4.as_ptr(), flags);
+                anyhow::ensure!(
+                    cr_size == CR_SUCCESS,
+                    "USB4 device list size failed: CONFIGRET {cr_size}"
+                );
+                if char_len == 0 {
+                    return Ok(Vec::new());
+                }
+                let mut buf = vec![0u16; (char_len as usize) + 2];
+                let cr_list = CM_Get_Device_ID_ListW(filter_usb4.as_ptr(), buf.as_mut_ptr(), char_len, flags);
+                anyhow::ensure!(cr_list == CR_SUCCESS, "USB4 device list failed: CONFIGRET {cr_list}");
+                Ok(buf
+                    .split(|&ch| ch == 0)
+                    .filter(|slice| !slice.is_empty())
+                    .map(String::from_utf16_lossy)
+                    .collect())
+            }
+        },
+        query_devnode_metadata,
+    )
 }
 
 /// Walk the present PnP parent chain natively via cfgmgr32 without loading the PnpDevice CDXML module.
@@ -236,6 +393,12 @@ fn collect_neighbors_by_if_index() -> HashMap<u32, Vec<NeighborCacheEntry>> {
 pub fn collect_windows_snapshot(include_disconnected: bool) -> Result<PlatformThunderboltSnapshot> {
     let start = Instant::now();
     let usb4_devices = enumerate_usb4_pnp_devices()?;
+    let dock_routers: Vec<String> = usb4_devices
+        .iter()
+        .filter(|d| d.router_role.as_deref() == Some("HubRouter"))
+        .map(|d| d.instance_id.clone())
+        .collect();
+    let pnp_by_guid = map_usb4_pnp_by_adapter_guid(&usb4_devices);
     let mut neighbor_map = collect_neighbors_by_if_index();
     let mut adapters = Vec::new();
 
@@ -335,6 +498,20 @@ pub fn collect_windows_snapshot(include_disconnected: bool) -> Result<PlatformTh
                         0.0
                     };
 
+                    let pnp_instance_id = pnp_by_guid.get(&adapter_guid.to_ascii_uppercase()).cloned();
+                    let (parent_hub_chain, topology_path_class) = if let Some(ref pnp_id) = pnp_instance_id {
+                        let ancestry = query_pnp_ancestry(pnp_id, 10);
+                        match classify_usb4_pnp_ancestry(&ancestry, &dock_routers) {
+                            Ok(classified) => (
+                                classified.intermediate_dock_routers,
+                                Some(format_topology_path_class(classified.topology_path_class).to_string()),
+                            ),
+                            Err(_) => (Vec::new(), None),
+                        }
+                    } else {
+                        (Vec::new(), None)
+                    };
+
                     adapters.push(ThunderboltAdapterState {
                         interface_index: if_index,
                         interface_alias: friendly_name,
@@ -354,6 +531,9 @@ pub fn collect_windows_snapshot(include_disconnected: bool) -> Result<PlatformTh
                         xdomain_peer_device_name: None,
                         xdomain_peer_unique_id: None,
                         external_owner: None,
+                        pnp_instance_id,
+                        parent_hub_chain,
+                        topology_path_class,
                         addresses,
                         neighbors: neighbor_map.remove(&if_index).unwrap_or_default(),
                     });

@@ -26,6 +26,9 @@ param(
     [switch]$RefreshCoverage,
 
     [Parameter()]
+    [switch]$PreferRepoNative,
+
+    [Parameter()]
     [switch]$PassThru
 )
 
@@ -1232,11 +1235,95 @@ function Get-ToolingCaseBenchmarks {
     }
 }
 
+function Resolve-BenchmarkNativeOverride {
+    param(
+        [Parameter(Mandatory)]
+        [string]$RepoRoot,
+
+        [switch]$PreferRepoNative,
+
+        [string]$EnvNativeDir,
+
+        [string]$EnvCoreLibPath,
+
+        [string]$CoreFileName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($CoreFileName)) {
+        $CoreFileName = if ($IsWindows) {
+            'pcai_core_lib.dll'
+        } elseif ($IsMacOS) {
+            'libpcai_core_lib.dylib'
+        } else {
+            'libpcai_core_lib.so'
+        }
+    }
+
+    $repoCore = Join-Path (Join-Path $RepoRoot 'bin') $CoreFileName
+    $hasRepoCore = Test-Path -LiteralPath $repoCore -PathType Leaf
+
+    $repoFull = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+
+    $testOutsideRepo = {
+        param([string]$CandidatePath)
+        if ([string]::IsNullOrWhiteSpace($CandidatePath)) { return $false }
+        try {
+            $candFull = [System.IO.Path]::GetFullPath($CandidatePath).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+            $inside = $candFull.Equals($repoFull, $cmp) -or $candFull.StartsWith("$repoFull$sep", $cmp)
+            return (-not $inside)
+        } catch {
+            return $true
+        }
+    }
+
+    $nativeDirOutside = & $testOutsideRepo $EnvNativeDir
+    $coreLibOutside = & $testOutsideRepo $EnvCoreLibPath
+    $shouldOverride = [bool]($PreferRepoNative -and $hasRepoCore)
+    $anyOutside = $nativeDirOutside -or $coreLibOutside
+
+    [PSCustomObject]@{
+        ShouldOverride        = $shouldOverride
+        TargetCorePath        = $(if ($shouldOverride) { $repoCore } else { $null })
+        CoreFileName          = $CoreFileName
+        RepoCoreExists        = $hasRepoCore
+        RedirectedOutsideRepo = [bool]($anyOutside -and (-not $shouldOverride))
+        NativeDirOutsideRepo  = $nativeDirOutside
+        CoreLibOutsideRepo    = $coreLibOutside
+        EnvNativeDir          = $EnvNativeDir
+        EnvCoreLibPath        = $EnvCoreLibPath
+    }
+}
+
 $PcaiRoot = Resolve-TestRepoRoot -StartPath $PSScriptRoot
 if (-not $ConfigPath) {
     $ConfigPath = Join-Path $PcaiRoot 'Config\pcai-tooling-benchmarks.json'
 }
 $ConfigPath = (Resolve-Path -Path $ConfigPath -ErrorAction Stop).Path
+
+$nativeOverride = Resolve-BenchmarkNativeOverride `
+    -RepoRoot $PcaiRoot `
+    -PreferRepoNative:$PreferRepoNative `
+    -EnvNativeDir ([System.Environment]::GetEnvironmentVariable('PCAI_NATIVE_DIR', 'Process')) `
+    -EnvCoreLibPath ([System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process'))
+
+if ($nativeOverride.RedirectedOutsideRepo) {
+    if ($PreferRepoNative -and -not $nativeOverride.RepoCoreExists) {
+        Write-Warning "-PreferRepoNative was specified, but '$($nativeOverride.CoreFileName)' was not found under '$PcaiRoot\bin'. External env override remains active (PCAI_NATIVE_DIR='$($nativeOverride.EnvNativeDir)', PCAI_CORE_LIB_PATH='$($nativeOverride.EnvCoreLibPath)')."
+    } else {
+        Write-Warning "External native library override redirects resolution outside RepoRoot '$PcaiRoot' (PCAI_NATIVE_DIR='$($nativeOverride.EnvNativeDir)', PCAI_CORE_LIB_PATH='$($nativeOverride.EnvCoreLibPath)'). Pass -PreferRepoNative to benchmark the checkout's bin/ artifact."
+    }
+}
+
+$savedCoreLibOverride = [System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process')
+$savedNativeDirOverride = [System.Environment]::GetEnvironmentVariable('PCAI_NATIVE_DIR', 'Process')
+
+try {
+    if ($nativeOverride.ShouldOverride) {
+        [System.Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH', $nativeOverride.TargetCorePath, 'Process')
+        [System.Environment]::SetEnvironmentVariable('PCAI_NATIVE_DIR', [NullString]::Value, 'Process')
+    }
 
 $moduleImports = @(
     Join-Path $PcaiRoot 'Modules\PC-AI.Common\PC-AI.Common.psm1'
@@ -1362,6 +1449,33 @@ $benchmarkRows = foreach ($caseResult in $caseResults) {
 foreach ($id in $(if (-not $SkipPerformance) { $selectedIds })) {
     if (@($benchmarkRows | Where-Object CaseId -eq $id).Count -eq 0) { throw "No successful measurement for selected case: $id" }
 }
+$nativeStatus = $null
+try {
+    if (Get-Command -Name 'Get-ModuleFunctionCommand' -ErrorAction SilentlyContinue) {
+        $nativeStatusCommand = Get-ModuleFunctionCommand -Module $script:AccelerationModule -CommandName 'Get-PcaiNativeStatus'
+        if ($nativeStatusCommand) {
+            $nativeStatus = & $nativeStatusCommand
+        }
+    }
+} catch {
+    $nativeStatus = $null
+}
+$nativeAdmitted = [bool](
+    $nativeStatus -and
+    $nativeStatus.PSObject.Properties['Available'] -and $nativeStatus.Available -and
+    $nativeStatus.PSObject.Properties['CoreAvailable'] -and $nativeStatus.CoreAvailable
+)
+$nativeProvenance = [PSCustomObject]@{
+    PreferRepoNative        = [bool]$PreferRepoNative
+    Admitted                = $nativeAdmitted
+    CoreLibraryPath         = if ($nativeAdmitted -and $nativeStatus.PSObject.Properties['CoreLibraryPath']) { $nativeStatus.CoreLibraryPath } else { $null }
+    WrapperPath             = if ($nativeAdmitted -and $nativeStatus.PSObject.Properties['WrapperPath']) { $nativeStatus.WrapperPath } else { $null }
+    ArtifactHash            = if ($nativeAdmitted -and $nativeStatus.PSObject.Properties['ArtifactHash']) { $nativeStatus.ArtifactHash } else { $null }
+    RedirectedOutsideRepo   = $nativeOverride.RedirectedOutsideRepo
+    EffectiveEnvNativeDir   = [System.Environment]::GetEnvironmentVariable('PCAI_NATIVE_DIR', 'Process')
+    EffectiveEnvCoreLibPath = [System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process')
+}
+
 $sourceHead = (& git -C $PcaiRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot bind benchmark to source commit' }
 $summary = [PSCustomObject]@{
@@ -1371,6 +1485,7 @@ $summary = [PSCustomObject]@{
     ConfigSha256     = (Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Hash
     RunnerSha256     = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     SourceQualification = 'Commit-labelled; dirty sources and loaded native artifacts not qualified'
+    NativeProvenance = $nativeProvenance
     Machine          = [Environment]::MachineName
     HostOS           = [Runtime.InteropServices.RuntimeInformation]::OSDescription
     Architecture     = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
@@ -1401,6 +1516,9 @@ $null = $md.AppendLine()
 $null = $md.AppendLine(('Generated: {0}' -f $summary.Generated))
 $null = $md.AppendLine(('Suite: {0}' -f $summary.Suite))
 $null = $md.AppendLine(('RepoRoot: `{0}`' -f $summary.RepoRoot))
+if ($nativeProvenance.CoreLibraryPath) {
+    $null = $md.AppendLine(('NativeCoreLib: `{0}`' -f $nativeProvenance.CoreLibraryPath))
+}
 $null = $md.AppendLine()
 
 if ($capabilities) {
@@ -1449,4 +1567,18 @@ if ($PassThru) {
     $resultObject
 } else {
     $resultObject | Select-Object ReportRoot, JsonReportPath, MarkdownPath
+}
+} finally {
+    if ($nativeOverride.ShouldOverride) {
+        if ([string]::IsNullOrEmpty($savedCoreLibOverride)) {
+            [System.Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH', [NullString]::Value, 'Process')
+        } else {
+            [System.Environment]::SetEnvironmentVariable('PCAI_CORE_LIB_PATH', $savedCoreLibOverride, 'Process')
+        }
+        if ([string]::IsNullOrEmpty($savedNativeDirOverride)) {
+            [System.Environment]::SetEnvironmentVariable('PCAI_NATIVE_DIR', [NullString]::Value, 'Process')
+        } else {
+            [System.Environment]::SetEnvironmentVariable('PCAI_NATIVE_DIR', $savedNativeDirOverride, 'Process')
+        }
+    }
 }

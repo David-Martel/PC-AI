@@ -151,11 +151,12 @@ function Get-PathDuplicates {
     }
 
     # Check for native acceleration
-    $useNative = (-not $env:PCAI_DISABLE_NATIVE) -and [PcaiNative.PcaiCore]::IsAvailable
+    $nativeCoreType = 'PcaiNative.PcaiCore' -as [type]
+    $useNative = (-not $env:PCAI_DISABLE_NATIVE) -and ($null -ne $nativeCoreType) -and $nativeCoreType::IsAvailable
 
     if ($useNative) {
         Write-Verbose 'Using native PCAI core for PATH analysis'
-        $nativeJson = [PcaiNative.PcaiCore]::AnalyzePathJson()
+        $nativeJson = $nativeCoreType::AnalyzePathJson()
         if ($nativeJson) {
             $report = $nativeJson | ConvertFrom-Json
 

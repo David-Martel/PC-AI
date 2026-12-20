@@ -1,8 +1,9 @@
 # Unit tests for Private/Get-NvidiaDriverVersion.ps1 (NVML FFI -> nvidia-smi -> CIM).
 
 class PcaiDriverVersionBackend {
-    static [string]$Version = '572.83'
+    static [object]$Version = '572.83'
     static [int]$MarshalCalls = 0
+    static [int]$NullPtrCalls = 0
     static [bool]$ThrowOnQuery = $false
     static [IntPtr] pcai_driver_version() {
         if ([PcaiDriverVersionBackend]::ThrowOnQuery) {
@@ -13,8 +14,11 @@ class PcaiDriverVersionBackend {
         }
         return [IntPtr]44
     }
-    static [string] MarshalAndFree([IntPtr]$ptr) {
-        if ($ptr -eq [IntPtr]::Zero) { return $null }
+    static [object] MarshalAndFree([IntPtr]$ptr) {
+        if ($ptr -eq [IntPtr]::Zero) {
+            [PcaiDriverVersionBackend]::NullPtrCalls++
+            return $null
+        }
         if ($ptr -ne [IntPtr]44) { throw "Unexpected pointer: $ptr" }
         [PcaiDriverVersionBackend]::MarshalCalls++
         return [PcaiDriverVersionBackend]::Version
@@ -70,6 +74,7 @@ Describe 'Get-NvidiaDriverVersion NVML FFI priority' -Tag 'Unit', 'Gpu', 'Portab
         InModuleScope 'PC-AI.Gpu' {
             [PcaiDriverVersionBackend]::Version = $null
             [PcaiDriverVersionBackend]::MarshalCalls = 0
+            [PcaiDriverVersionBackend]::NullPtrCalls = 0
             [PcaiDriverVersionBackend]::ThrowOnQuery = $false
 
             Mock Resolve-PcaiCoreLibDll { 'fixture-core.dll' }
@@ -80,6 +85,8 @@ Describe 'Get-NvidiaDriverVersion NVML FFI priority' -Tag 'Unit', 'Gpu', 'Portab
 
             $ver = Get-NvidiaDriverVersion
             $ver | Should -Be '565.90.07'
+            [PcaiDriverVersionBackend]::NullPtrCalls | Should -Be 1
+            [PcaiDriverVersionBackend]::MarshalCalls | Should -Be 0
             Should -Invoke nvidia-smi.exe -Exactly -Times 1
             Should -Invoke Get-CimInstance -Exactly -Times 0
         }

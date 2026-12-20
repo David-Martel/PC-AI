@@ -1,5 +1,5 @@
 param(
-    [string]$RepoRoot = "C:\codedev\PC_AI",
+    [string]$RepoRoot = "C:\codedev\PC-AI",
     [string]$ModelPath = "C:\codedev\PC-AI\Models\Janus-Pro-1B",
     [string]$ImagePath = "C:\codedev\PC-AI\Reports\janus-test-cpu-1b.png",
     [string]$Device = "cuda:auto",

@@ -378,8 +378,8 @@ if ($PcaiPerfExe) {
         }.GetNewClosure()
     )
 
-    Write-Host '  pcai-perf disk --path C:\codedev\PC_AI --top 5...'
     $diskPath = $RepoRoot
+    Write-Host "  pcai-perf disk --path $diskPath --top 5..."
     Add-ProfileResult -Category 'Native FFI Operations' -Result (
         Measure-Operation -Name 'pcai-perf disk --top 5' -Count $Iterations -ScriptBlock {
             & $PcaiPerfExe disk --path $diskPath --top 5 2>$null

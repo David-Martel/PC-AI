@@ -25,6 +25,8 @@ Describe 'Canonical PC-AI checkout' {
         $paths = @(
             'Config/nvidia-software-registry.json'
             'Native/pcai_core/pcai_media/examples/gen_image.rs'
+            'Tests/Benchmarks/Invoke-ProfileTests.ps1'
+            'Tools/Get-RustAnalyzerStatus.ps1'
             'Tools/Initialize-ThunderboltLink.ps1'
             'Tools/Install-CloudClientBootGating.ps1'
             'Tools/Invoke-JanusGpuSmoke.ps1'
@@ -37,7 +39,7 @@ Describe 'Canonical PC-AI checkout' {
         $inputs.Count | Should -BeGreaterThan 0
         foreach ($source in (@($paths | ForEach-Object { Join-Path $root $_ }) + $inputs.FullName)) {
             $text = Get-Content -LiteralPath $source -Raw -ErrorAction Stop
-            [regex]::IsMatch($text, '(?i)codedev[\\/]+PC_AI[\\/]') | Should -BeFalse -Because $source
+            [regex]::IsMatch($text, '(?i)codedev[\\/]+PC_AI(?![A-Za-z0-9_-])') | Should -BeFalse -Because $source
         }
     }
 }

@@ -8,10 +8,11 @@
 
 use async_trait::async_trait;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use mistralrs::{Device, GgufModelBuilder, Model, RequestBuilder, TextMessageRole, TextModelBuilder};
-use mistralrs_core::{ChatCompletionResponse, DeviceLayerMapMetadata, DeviceMapMetadata, DeviceMapSetting};
+use mistralrs_core::{ChatCompletionResponse, DeviceLayerMapMetadata, DeviceMapMetadata, DeviceMapSetting, Response};
 
 use super::{FinishReason, GenerateRequest, GenerateResponse, InferenceBackend};
 use crate::config::{DeviceLayers, DeviceSpec};
@@ -279,28 +280,170 @@ impl MistralRsBackend {
         Ok(())
     }
 
-    /// Map ChatCompletionResponse to GenerateResponse
-    fn map_response(completion: ChatCompletionResponse) -> Result<GenerateResponse> {
-        let text = completion.choices[0]
-            .message
-            .content
-            .as_ref()
-            .cloned()
-            .unwrap_or_default();
+    fn build_chat_request(request: &GenerateRequest) -> RequestBuilder {
+        let mut builder = RequestBuilder::new().add_message(TextMessageRole::User, &request.prompt);
 
-        let tokens_generated = completion.usage.completion_tokens;
+        if let Some(t) = request.temperature {
+            builder = builder.set_sampler_temperature(t as f64);
+        }
+        if let Some(p) = request.top_p {
+            builder = builder.set_sampler_topp(p as f64);
+        }
+        if let Some(max_tokens) = request.max_tokens {
+            builder = builder.set_sampler_max_len(max_tokens);
+        }
+        if !request.stop.is_empty() {
+            builder = builder.set_sampler_stop_toks(mistralrs_core::StopTokens::Seqs(request.stop.clone()));
+        }
+        builder
+    }
 
-        let finish_reason = match completion.choices[0].finish_reason.as_str() {
-            "stop" => FinishReason::Stop,
+    fn map_finish_reason(reason: &str) -> FinishReason {
+        match reason {
             "length" => FinishReason::Length,
             _ => FinishReason::Stop,
-        };
+        }
+    }
+
+    /// Map ChatCompletionResponse to GenerateResponse
+    fn map_response(completion: ChatCompletionResponse) -> Result<GenerateResponse> {
+        let first_choice = completion
+            .choices
+            .first()
+            .ok_or_else(|| Error::Backend("mistral.rs returned an empty choices list".to_string()))?;
+        let text = first_choice.message.content.as_ref().cloned().unwrap_or_default();
+        let tokens_generated = completion.usage.completion_tokens;
+        let finish_reason = Self::map_finish_reason(&first_choice.finish_reason);
 
         Ok(GenerateResponse {
             text,
             tokens_generated,
             finish_reason,
         })
+    }
+
+    async fn generate_stream_internal(
+        &self,
+        request: GenerateRequest,
+        callback: &mut (dyn FnMut(String) + Send),
+        cancel: Option<&AtomicBool>,
+    ) -> Result<GenerateResponse> {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Ok(GenerateResponse {
+                text: String::new(),
+                tokens_generated: 0,
+                finish_reason: FinishReason::Stop,
+            });
+        }
+
+        let model = self.model.as_ref().ok_or(Error::ModelNotLoaded)?.clone();
+        tracing::debug!("Streaming response for prompt (length: {})", request.prompt.len());
+
+        let builder = Self::build_chat_request(&request);
+        let stream = model
+            .stream_chat_request(builder)
+            .await
+            .map_err(|e| Error::Backend(format!("Streaming request failed: {}", e)))?;
+
+        let result = drain_response_stream(stream, callback, cancel).await?;
+        tracing::debug!("Stream finished with {} tokens", result.tokens_generated);
+        Ok(result)
+    }
+}
+
+async fn drain_response_stream<S>(
+    stream: S,
+    callback: &mut (dyn FnMut(String) + Send),
+    cancel: Option<&AtomicBool>,
+) -> Result<GenerateResponse>
+where
+    S: futures::Stream<Item = Response> + Unpin,
+{
+    use futures::StreamExt;
+
+    let mut stream = stream;
+    let mut acc = StreamAccumulator::default();
+    while let Some(response) = stream.next().await {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            acc.finish_reason = FinishReason::Stop;
+            break;
+        }
+        if acc.apply(response, callback)? {
+            break;
+        }
+    }
+    Ok(acc.into_response())
+}
+
+/// Accumulates incremental `mistralrs_core::Response` frames into a final [`GenerateResponse`].
+struct StreamAccumulator {
+    text: String,
+    tokens_generated: usize,
+    reported_usage_tokens: Option<usize>,
+    finish_reason: FinishReason,
+}
+
+impl Default for StreamAccumulator {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            tokens_generated: 0,
+            reported_usage_tokens: None,
+            finish_reason: FinishReason::Stop,
+        }
+    }
+}
+
+impl StreamAccumulator {
+    /// Applies one response frame. Returns `Ok(true)` when the stream reached a terminal `Done` frame.
+    fn apply(&mut self, response: Response, callback: &mut (dyn FnMut(String) + Send)) -> Result<bool> {
+        match response {
+            Response::Chunk(chunk) => {
+                if let Some(usage) = chunk.usage {
+                    self.reported_usage_tokens = Some(usage.completion_tokens);
+                }
+                if let Some(choice) = chunk.choices.first() {
+                    if let Some(content) = choice.delta.content.as_deref() {
+                        if !content.is_empty() {
+                            self.text.push_str(content);
+                            self.tokens_generated += 1;
+                            callback(content.to_string());
+                        }
+                    }
+                    if let Some(reason) = choice.finish_reason.as_deref() {
+                        self.finish_reason = MistralRsBackend::map_finish_reason(reason);
+                    }
+                }
+                Ok(false)
+            }
+            Response::Done(done) => {
+                if let Some(choice) = done.choices.first() {
+                    if self.text.is_empty() {
+                        if let Some(content) = choice.message.content.as_deref() {
+                            if !content.is_empty() {
+                                self.text.push_str(content);
+                                callback(content.to_string());
+                            }
+                        }
+                    }
+                    self.finish_reason = MistralRsBackend::map_finish_reason(&choice.finish_reason);
+                }
+                self.reported_usage_tokens = Some(done.usage.completion_tokens);
+                Ok(true)
+            }
+            Response::ModelError(msg, _) => Err(Error::Backend(format!("mistral.rs model error: {msg}"))),
+            Response::InternalError(err) => Err(Error::Backend(format!("mistral.rs internal error: {err}"))),
+            Response::ValidationError(err) => Err(Error::Backend(format!("mistral.rs validation error: {err}"))),
+            _ => Ok(false),
+        }
+    }
+
+    fn into_response(self) -> GenerateResponse {
+        GenerateResponse {
+            text: self.text,
+            tokens_generated: self.reported_usage_tokens.unwrap_or(self.tokens_generated),
+            finish_reason: self.finish_reason,
+        }
     }
 }
 
@@ -332,22 +475,7 @@ impl InferenceBackend for MistralRsBackend {
 
         tracing::debug!("Generating response for prompt (length: {})", request.prompt.len());
 
-        // Build messages - treat prompt as user message
-        let mut builder = RequestBuilder::new().add_message(TextMessageRole::User, &request.prompt);
-
-        if let Some(t) = request.temperature {
-            builder = builder.set_sampler_temperature(t as f64);
-        }
-        if let Some(p) = request.top_p {
-            builder = builder.set_sampler_topp(p as f64);
-        }
-        if let Some(max_tokens) = request.max_tokens {
-            builder = builder.set_sampler_max_len(max_tokens);
-        }
-        if !request.stop.is_empty() {
-            builder = builder.set_sampler_stop_toks(mistralrs_core::StopTokens::Seqs(request.stop.clone()));
-        }
-
+        let builder = Self::build_chat_request(&request);
         let response = model
             .send_chat_request(builder)
             .await
@@ -356,6 +484,19 @@ impl InferenceBackend for MistralRsBackend {
         tracing::debug!("Generated {} tokens", response.usage.completion_tokens);
 
         Self::map_response(response)
+    }
+
+    async fn generate_cancellable(&self, request: GenerateRequest, cancel: &AtomicBool) -> Result<GenerateResponse> {
+        let mut noop = |_tok: String| {};
+        self.generate_stream_internal(request, &mut noop, Some(cancel)).await
+    }
+
+    async fn generate_streaming(
+        &self,
+        request: GenerateRequest,
+        callback: &mut (dyn FnMut(String) + Send),
+    ) -> Result<GenerateResponse> {
+        self.generate_stream_internal(request, callback, None).await
     }
 
     async fn unload_model(&mut self) -> Result<()> {
@@ -575,5 +716,208 @@ mod tests {
         let backend = MistralRsBackend::new();
         assert!(!backend.is_loaded());
         assert_eq!(backend.backend_name(), "mistral.rs");
+    }
+
+    fn sample_usage(completion_tokens: usize) -> mistralrs_core::Usage {
+        mistralrs_core::Usage {
+            completion_tokens,
+            prompt_tokens: 4,
+            total_tokens: 4 + completion_tokens,
+            avg_tok_per_sec: 0.0,
+            avg_prompt_tok_per_sec: 0.0,
+            avg_compl_tok_per_sec: 0.0,
+            total_time_sec: 0.0,
+            total_prompt_time_sec: 0.0,
+            total_completion_time_sec: 0.0,
+        }
+    }
+
+    fn sample_chunk(
+        content: Option<&str>,
+        finish_reason: Option<&str>,
+        usage: Option<mistralrs_core::Usage>,
+    ) -> Response {
+        Response::Chunk(mistralrs_core::ChatCompletionChunkResponse {
+            id: "chunk-1".to_string(),
+            choices: vec![mistralrs_core::ChunkChoice {
+                finish_reason: finish_reason.map(str::to_string),
+                index: 0,
+                delta: mistralrs_core::Delta {
+                    content: content.map(str::to_string),
+                    role: "assistant".to_string(),
+                    tool_calls: None,
+                    reasoning_content: None,
+                },
+                logprobs: None,
+            }],
+            created: 0,
+            model: "test".to_string(),
+            system_fingerprint: "local".to_string(),
+            object: "chat.completion.chunk".to_string(),
+            usage,
+        })
+    }
+
+    fn sample_done(content: Option<&str>, finish_reason: &str, completion_tokens: usize) -> Response {
+        Response::Done(ChatCompletionResponse {
+            id: "done-1".to_string(),
+            choices: vec![mistralrs_core::Choice {
+                finish_reason: finish_reason.to_string(),
+                index: 0,
+                message: mistralrs_core::ResponseMessage {
+                    content: content.map(str::to_string),
+                    role: "assistant".to_string(),
+                    tool_calls: None,
+                    reasoning_content: None,
+                },
+                logprobs: None,
+            }],
+            created: 0,
+            model: "test".to_string(),
+            system_fingerprint: "local".to_string(),
+            object: "chat.completion".to_string(),
+            usage: sample_usage(completion_tokens),
+        })
+    }
+
+    #[test]
+    fn stream_accumulator_emits_chunks_and_respects_length_finish_reason() {
+        let mut acc = StreamAccumulator::default();
+        let mut emitted = Vec::new();
+        let mut cb = |tok: String| emitted.push(tok);
+
+        assert!(!acc.apply(sample_chunk(Some("Hello"), None, None), &mut cb).unwrap());
+        assert!(!acc.apply(sample_chunk(Some(""), None, None), &mut cb).unwrap());
+        assert!(!acc
+            .apply(
+                sample_chunk(Some(" world"), Some("length"), Some(sample_usage(5))),
+                &mut cb
+            )
+            .unwrap());
+
+        let resp = acc.into_response();
+        assert_eq!(emitted, vec!["Hello", " world"]);
+        assert_eq!(resp.text, "Hello world");
+        assert_eq!(resp.tokens_generated, 5);
+        assert!(matches!(resp.finish_reason, FinishReason::Length));
+    }
+
+    #[test]
+    fn stream_accumulator_finalizes_done_with_and_without_prior_chunks() {
+        let mut with_chunks = StreamAccumulator::default();
+        let mut emitted = Vec::new();
+        let mut cb = |tok: String| emitted.push(tok);
+        assert!(!with_chunks
+            .apply(sample_chunk(Some("part"), None, None), &mut cb)
+            .unwrap());
+        assert!(with_chunks
+            .apply(sample_done(Some("should not duplicate"), "stop", 7), &mut cb)
+            .unwrap());
+        let resp = with_chunks.into_response();
+        assert_eq!(emitted, vec!["part"]);
+        assert_eq!(resp.text, "part");
+        assert_eq!(resp.tokens_generated, 7);
+        assert!(matches!(resp.finish_reason, FinishReason::Stop));
+
+        let mut done_only = StreamAccumulator::default();
+        let mut emitted2 = Vec::new();
+        let mut cb2 = |tok: String| emitted2.push(tok);
+        assert!(done_only
+            .apply(sample_done(Some("fallback text"), "length", 3), &mut cb2)
+            .unwrap());
+        let resp2 = done_only.into_response();
+        assert_eq!(emitted2, vec!["fallback text"]);
+        assert_eq!(resp2.text, "fallback text");
+        assert_eq!(resp2.tokens_generated, 3);
+        assert!(matches!(resp2.finish_reason, FinishReason::Length));
+    }
+
+    #[test]
+    fn stream_accumulator_propagates_backend_errors() {
+        let mut cb = |_tok: String| {};
+        let mut acc = StreamAccumulator::default();
+        let err = acc
+            .apply(
+                Response::ModelError(
+                    "oom".to_string(),
+                    ChatCompletionResponse {
+                        id: "e".to_string(),
+                        choices: vec![],
+                        created: 0,
+                        model: "test".to_string(),
+                        system_fingerprint: "local".to_string(),
+                        object: "chat.completion".to_string(),
+                        usage: sample_usage(0),
+                    },
+                ),
+                &mut cb,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("oom"));
+
+        let mut acc2 = StreamAccumulator::default();
+        let err2 = acc2.apply(Response::InternalError("boom".into()), &mut cb).unwrap_err();
+        assert!(err2.to_string().contains("boom"));
+
+        let mut acc3 = StreamAccumulator::default();
+        let err3 = acc3
+            .apply(Response::ValidationError("bad req".into()), &mut cb)
+            .unwrap_err();
+        assert!(err3.to_string().contains("bad req"));
+    }
+
+    #[tokio::test]
+    async fn drain_response_stream_cancels_mid_stream_before_remaining_chunks() {
+        let cancel = AtomicBool::new(false);
+        let frames = vec![
+            sample_chunk(Some("first"), None, None),
+            sample_chunk(Some(" second"), None, None),
+            sample_chunk(Some(" third"), None, None),
+        ];
+        let mut emitted = Vec::new();
+        let mut cb = |tok: String| {
+            emitted.push(tok);
+            cancel.store(true, Ordering::Relaxed);
+        };
+
+        let resp = drain_response_stream(futures::stream::iter(frames), &mut cb, Some(&cancel))
+            .await
+            .unwrap();
+        assert_eq!(emitted, vec!["first"]);
+        assert_eq!(resp.text, "first");
+        assert_eq!(resp.tokens_generated, 1);
+        assert!(matches!(resp.finish_reason, FinishReason::Stop));
+    }
+
+    #[tokio::test]
+    async fn generate_cancellable_returns_stopped_immediately_when_cancelled() {
+        let backend = MistralRsBackend::new();
+        let cancel = AtomicBool::new(true);
+        let req = GenerateRequest {
+            prompt: "hi".to_string(),
+            max_tokens: Some(4),
+            temperature: None,
+            top_p: None,
+            stop: vec![],
+        };
+        let resp = backend.generate_cancellable(req, &cancel).await.unwrap();
+        assert_eq!(resp.text, "");
+        assert_eq!(resp.tokens_generated, 0);
+        assert!(matches!(resp.finish_reason, FinishReason::Stop));
+    }
+
+    #[tokio::test]
+    async fn generate_streaming_requires_loaded_model_when_not_cancelled() {
+        let backend = MistralRsBackend::new();
+        let req = GenerateRequest {
+            prompt: "hi".to_string(),
+            max_tokens: Some(4),
+            temperature: None,
+            top_p: None,
+            stop: vec![],
+        };
+        let mut cb = |_tok: String| {};
+        let err = backend.generate_streaming(req, &mut cb).await.unwrap_err();
+        assert!(matches!(err, Error::ModelNotLoaded));
     }
 }

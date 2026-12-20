@@ -26,3 +26,4 @@ pub mod status_record;
 pub mod stream_preflight;
 pub mod switch;
 pub mod transit_profile;
+pub mod watch;

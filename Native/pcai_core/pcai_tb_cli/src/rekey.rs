@@ -1423,6 +1423,8 @@ mod tests {
                 verified_handshake: true,
                 handshake_method: "SSH-HostKey-Pin".to_string(),
                 probe_latency_us: 1000,
+                ssh_probe_latency_us: None,
+                winrm_probe_latency_us: None,
                 preferred_transport_address: "fe80::200:5eff:fe00:5307%22".to_string(),
                 expected_peer_ula: None,
                 expected_peer_link_local: None,

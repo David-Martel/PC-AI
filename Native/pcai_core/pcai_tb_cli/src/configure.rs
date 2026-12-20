@@ -4018,6 +4018,8 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
             verified_handshake: true,
             handshake_method: "NTLM-TargetInfo-AVPair".to_string(),
             probe_latency_us: 1000,
+            ssh_probe_latency_us: None,
+            winrm_probe_latency_us: None,
             preferred_transport_address: format!("fe80::1%{if_index}"),
             expected_peer_ula: None,
             expected_peer_link_local: None,

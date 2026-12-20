@@ -112,6 +112,41 @@ function Get-PcaiNonEmptyCandidates {
     )
 }
 
+function Find-PcaiModuleCheckoutRoot {
+    param([AllowNull()][string]$StartPath)
+
+    if ([string]::IsNullOrWhiteSpace($StartPath)) {
+        return $null
+    }
+
+    $cursor = try {
+        [System.IO.Path]::GetFullPath($StartPath)
+    } catch {
+        return $null
+    }
+
+    if ([System.IO.File]::Exists($cursor)) {
+        $cursor = [System.IO.Path]::GetDirectoryName($cursor)
+    }
+
+    while (-not [string]::IsNullOrWhiteSpace($cursor)) {
+        if ([System.IO.File]::Exists([System.IO.Path]::Combine($cursor, 'PC-AI.ps1')) -or
+            ([System.IO.File]::Exists([System.IO.Path]::Combine($cursor, 'PC-AI.psd1')) -and [System.IO.Directory]::Exists([System.IO.Path]::Combine($cursor, 'Config'))) -or
+            [System.IO.File]::Exists([System.IO.Path]::Combine($cursor, 'AGENTS.md')) -or
+            [System.IO.Directory]::Exists([System.IO.Path]::Combine($cursor, '.git'))) {
+            return $cursor
+        }
+
+        $parent = [System.IO.Directory]::GetParent($cursor)
+        if ($null -eq $parent -or [string]::Equals($parent.FullName, $cursor, [System.StringComparison]::OrdinalIgnoreCase)) {
+            break
+        }
+        $cursor = $parent.FullName
+    }
+
+    return $null
+}
+
 function Get-PcaiNativeProbeLocation {
     $manifestPath = Resolve-PcaiAccelerationManifestPath
     $moduleRoot = if ($manifestPath) { Split-Path -Parent $manifestPath } else { $null }
@@ -120,10 +155,10 @@ function Get-PcaiNativeProbeLocation {
     if ($moduleRoot) {
         # Native files belong to the selected manifest's checkout. Runtime
         # configuration overrides can deliberately select a different machine root.
-        $candidateRepoRoot = [Pcai.Common.RuntimeConfigBridge]::FindRepoRoot($moduleRoot)
-        # The ancestry bridge also recognizes unrelated AGENTS/.git roots.
+        $candidateRepoRoot = Find-PcaiModuleCheckoutRoot -StartPath $moduleRoot
+        # The ancestry helper also recognizes unrelated AGENTS/.git roots.
         # Require a PC_AI checkout before using its bin directory.
-        if ($candidateRepoRoot -and (Test-Path -LiteralPath (Join-Path $candidateRepoRoot 'PC-AI.ps1') -PathType Leaf)) {
+        if ($candidateRepoRoot -and [System.IO.File]::Exists([System.IO.Path]::Combine($candidateRepoRoot, 'PC-AI.ps1'))) {
             $repoRoot = $candidateRepoRoot
         }
     }

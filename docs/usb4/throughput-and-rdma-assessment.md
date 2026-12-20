@@ -199,6 +199,72 @@ Re-run the Windows assessment after step 5. The USB4 adapter will still be absen
 `Get-NetAdapterRdma`; the success evidence is the preflight reaching
 `OperatorReviewRequired` and the `ndping` and `ndtput` results, not an SMB Direct row.
 
+## Stock-OS transport and load-latency profile (2026-12-19)
+
+Controlled loopback-free profiling between two enrolled Windows 11 hosts over a
+direct 40 Gbit/s bonded USB4NET link (Secure Boot enabled on both endpoints)
+separated benchmark artifacts from transport limits:
+
+### Concurrent TCP duplex vs single-process `--bidir`
+
+| TCP trial (source-bound IPv4, receiver-measured) | Host A -> Host B | Host B -> Host A |
+| --- | ---: | ---: |
+| Separate one-way `iPerf3 -P 1` | 12.16 Gbit/s | 10.15 Gbit/s |
+| Single `iPerf3 --bidir -P 4` process (default writes) | 0.029 Gbit/s | 18.68 Gbit/s |
+| Single `iPerf3 --bidir -P 4` process (16 KiB writes) | 3.30 Gbit/s | 14.10 Gbit/s |
+| Two independent simultaneous `iPerf3 -P 4` processes (default writes, ~10 s overlap) | **18.43 Gbit/s** | **18.80 Gbit/s** |
+| Native NTTTCP independent one-way (450 MB budget, 1 flow, 60 KB writes) | 2.84 Gbit/s | 13.64 Gbit/s |
+| Native NTTTCP simultaneous (450 MB budget, 1 flow, 60 KB writes) | 3.15 Gbit/s | 11.40 Gbit/s |
+
+The severe 29 Mbit/s asymmetry occurs only inside single-process
+`iPerf3 --bidir`; two independent concurrent `iPerf3 -P 4` sender/receiver
+pairs reached **18.43 / 18.80 Gbit/s** simultaneously. Hardware throughput
+profiles should therefore run **two independent concurrent TCP flows** with
+source/interface binding, byte-counter checks, and measured overlap, keeping
+single-process `--bidir` labeled separately.
+
+### Loaded latency and paced UDP
+
+- **ICMP round-trip p95 under bulk load**: rose from **4 ms / 2 ms** (idle,
+  post-load baseline) to **41 ms / 44 ms** during single-process duplex trials.
+  Bulk transfers running alongside interactive or realtime workloads must be
+  rate-limited and gated on p95/p99 latency and measured loss rather than peak
+  goodput alone.
+- **Paced UDP**:
+  - `20 Mbit/s` requested: **19.94 / 19.97 Mbit/s** offered, **0% loss**,
+    **0.053 / 0.064 ms** jitter.
+  - `250 Mbit/s` requested: Host A -> Host B reached **249.41 Mbit/s** offered
+    with **6.79% receiver loss**; Host B -> Host A offered only **156.48 Mbit/s**
+    with **0% receiver loss**. Always report sender offered rate separately from
+    requested bitrate so sender under-generation is never confused with receiver
+    drop. Evaluate socket-level Windows UDP segmentation/coalescing (USO/URO)
+    strictly on test sockets before considering system-wide changes.
+
+### Capture layer boundary
+
+- **Windows Packet Monitor (`Pktmon`)** + offline **TShark/Wireshark** decoding
+  captures USB4NET NIC traffic cleanly **without Npcap**.
+- **USBPcap** captures peripheral USB requests and is the wrong layer for
+  host-to-host USB4NET traffic.
+- USB4 router ETW rundown snapshots confirmed controller paths and reported zero
+  HEC/logical-layer errors at sampled ports; empty rundowns must remain
+  distinguished from captured events.
+
+### Stock-OS transport selection (keeping Secure Boot enabled)
+
+| Traffic class | Recommended stock-OS transport | Notes |
+| --- | --- | --- |
+| Telemetry and paced media | Paced UDP or authenticated **QUIC (MsQuic) datagrams** | Bound to enrolled peer addresses with bounded queues and loaded-latency gates |
+| Control plane and reliable transfers | Authenticated **QUIC (MsQuic) reliable streams** | Multiplexed streams avoid head-of-line blocking without disabling Secure Boot |
+| File transfers | Standard **SMB** or **SSH** | SMB reports RDMA and RSS unavailable on tested USB4NET adapters; SMB Direct requires a separately qualified RDMA provider |
+| Linux-to-Linux raw streams | Upstream `USB4STREAM` (`/dev/tbstreamX`) | Run `pcai-tb stream-preflight` first; requires matching signed kernel ABI and reconnect integrity evidence |
+
+References:
+[MsQuic API docs](https://microsoft.github.io/msquic/msquicdocs/docs/API.html) ·
+[Windows UDP socket options](https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-udp-socket-options) ·
+[Packet Monitor](https://learn.microsoft.com/en-us/windows-server/networking/technologies/pktmon/pktmon) ·
+[USB4 ETW rundown events](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/usb4-tracelogging-rundown-events)
+
 ## Why no further automation
 
 `Get-PcaiUsb4RdmaReadiness.ps1` already covers the NetworkDirect prerequisites, and a

@@ -38,7 +38,14 @@ fn extract_usb4_generation(label: &str) -> Option<String> {
     }
 }
 
-fn compute_usb4_hop_depth(upper_id: &str, pnp_ancestry: &[String]) -> Option<u8> {
+fn usb4_bus_prefix(instance_id: &str) -> Option<String> {
+    instance_id
+        .trim()
+        .rsplit_once('\\')
+        .and_then(|(_, tail)| tail.rsplit_once('&').map(|(prefix, _)| prefix.to_ascii_uppercase()))
+}
+
+fn compute_usb4_hop_depth(upper_id: &str, pnp_ancestry: &[String], dock_routers_on_host: &[String]) -> Option<u8> {
     if upper_id.starts_with("USB4\\VIRTUAL_POWER_PDO") {
         return None;
     }
@@ -49,16 +56,41 @@ fn compute_usb4_hop_depth(upper_id: &str, pnp_ancestry: &[String]) -> Option<u8>
         return None;
     }
     let mut depth: u8 = 1;
+    let mut seen_hubs: Vec<String> = Vec::new();
+    let mut reached_root = false;
     for ancestor in &pnp_ancestry[1..] {
         let up = ancestor.trim().to_ascii_uppercase();
         if up.starts_with("USB4\\ROOT_DEVICE_ROUTER") {
-            return Some(depth);
+            reached_root = true;
+            break;
         }
         if up.starts_with("USB4\\VID_") {
+            seen_hubs.push(up);
             depth = depth.saturating_add(1);
         }
     }
-    None
+    if !reached_root {
+        return None;
+    }
+    // Windows USB4_MS_CM commonly enumerates a PROT_USB4NET PDO and its dock router as siblings
+    // sharing the same bus-instance prefix under the root router rather than parent/child.
+    if upper_id.contains("PROT_USB4NET") {
+        let adapter_prefix = usb4_bus_prefix(upper_id);
+        for dock in dock_routers_on_host {
+            let dock_up = dock.trim().to_ascii_uppercase();
+            if !dock_up.starts_with("USB4\\VID_") {
+                continue;
+            }
+            if adapter_prefix.is_some()
+                && adapter_prefix == usb4_bus_prefix(&dock_up)
+                && !seen_hubs.iter().any(|h| h == &dock_up)
+            {
+                seen_hubs.push(dock_up);
+                depth = depth.saturating_add(1);
+            }
+        }
+    }
+    Some(depth)
 }
 
 /// Collect present instances without inferring NIC identity or device health.
@@ -76,6 +108,11 @@ pub(super) fn collect_present_usb4_devices_with_metadata(
     mut metadata_provider: impl FnMut(&str) -> Option<WindowsDevNodeMetadata>,
 ) -> Result<Vec<Usb4DeviceInfo>> {
     let ids = enumerate(true)?;
+    let dock_routers_on_host: Vec<String> = ids
+        .iter()
+        .filter(|id| id.trim().to_ascii_uppercase().starts_with("USB4\\VID_"))
+        .cloned()
+        .collect();
     Ok(ids
         .into_iter()
         .filter_map(|id| {
@@ -116,7 +153,7 @@ pub(super) fn collect_present_usb4_devices_with_metadata(
                     ("Unknown".to_string(), None)
                 };
                 let parent = m.pnp_ancestry.get(1).cloned();
-                let depth = compute_usb4_hop_depth(&upper, &m.pnp_ancestry);
+                let depth = compute_usb4_hop_depth(&upper, &m.pnp_ancestry, &dock_routers_on_host);
                 (name, cls, st, parent, depth, prob)
             } else {
                 (
@@ -301,5 +338,68 @@ mod tests {
         assert_eq!(by_id(broken).status, "Problem(10)");
         assert_eq!(by_id(broken).problem_code, Some(10));
         assert_eq!(by_id(broken).friendly_name, "USB4 Router (2.0)");
+    }
+
+    // Protects: Windows USB4_MS_CM sibling-dock topology (matching identity.rs bus-prefix rule).
+    // Detects: reporting HopDepth=1 for a hub-attached adapter whose dock router is a sibling,
+    // and double-counting a hub that already appears in pnp_ancestry.
+    #[test]
+    fn hop_depth_counts_sibling_dock_routers_without_double_counting_ancestors() {
+        let root = "USB4\\ROOT_DEVICE_ROUTER&VID_8086&PID_5781\\7&290E0051&0&0";
+        let sibling_dock = "USB4\\VID_8087&PID_5786\\8&36E6FB2D&0&1";
+        let sibling_adapter = "USB4\\VEN_045E&DEV_0000083F&PROT_USB4NET\\8&36E6FB2D&0&3";
+        let direct_adapter = "USB4\\VEN_045E&DEV_0000083F&PROT_USB4NET\\4&E448B37&0&1";
+        let ancestor_adapter = "USB4\\VEN_045E&DEV_0000083F&PROT_USB4NET\\8&36E6FB2D&0&5";
+
+        let devices = collect_present_usb4_devices_with_metadata(
+            |_| {
+                Ok(vec![
+                    root.into(),
+                    sibling_dock.into(),
+                    sibling_adapter.into(),
+                    direct_adapter.into(),
+                    ancestor_adapter.into(),
+                ])
+            },
+            |id| match id {
+                x if x == root => Some(WindowsDevNodeMetadata {
+                    friendly_name: Some("USB4 Root Router (2.0)".into()),
+                    started: Some(true),
+                    pnp_ancestry: vec![root.into(), "PCI\\VEN_8086&DEV_5781\\0".into()],
+                    ..Default::default()
+                }),
+                x if x == sibling_dock => Some(WindowsDevNodeMetadata {
+                    friendly_name: Some("USB4 Router (2.0), Dock".into()),
+                    started: Some(true),
+                    pnp_ancestry: vec![sibling_dock.into(), root.into()],
+                    ..Default::default()
+                }),
+                x if x == sibling_adapter => Some(WindowsDevNodeMetadata {
+                    friendly_name: Some("USB4(TM) P2P Network Adapter".into()),
+                    started: Some(true),
+                    pnp_ancestry: vec![sibling_adapter.into(), root.into()],
+                    ..Default::default()
+                }),
+                x if x == direct_adapter => Some(WindowsDevNodeMetadata {
+                    friendly_name: Some("USB4(TM) P2P Network Adapter #2".into()),
+                    started: Some(true),
+                    pnp_ancestry: vec![direct_adapter.into(), root.into()],
+                    ..Default::default()
+                }),
+                x if x == ancestor_adapter => Some(WindowsDevNodeMetadata {
+                    friendly_name: Some("USB4(TM) P2P Network Adapter #3".into()),
+                    started: Some(true),
+                    pnp_ancestry: vec![ancestor_adapter.into(), sibling_dock.into(), root.into()],
+                    ..Default::default()
+                }),
+                _ => None,
+            },
+        )
+        .unwrap();
+
+        let by_id = |id: &str| devices.iter().find(|d| d.instance_id == id).unwrap();
+        assert_eq!(by_id(sibling_adapter).hop_depth, Some(2));
+        assert_eq!(by_id(direct_adapter).hop_depth, Some(1));
+        assert_eq!(by_id(ancestor_adapter).hop_depth, Some(2));
     }
 }

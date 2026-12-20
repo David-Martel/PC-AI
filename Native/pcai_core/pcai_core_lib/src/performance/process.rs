@@ -339,7 +339,7 @@ fn append_compact_process_entry(target: &mut Vec<u8>, entry: &ProcessListCompact
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
-    u32::try_from(value).map_err(|_| PcaiStatus::OutOfMemory)
+    u32::try_from(value).ok().ok_or(PcaiStatus::OutOfMemory)
 }
 
 fn append_string(string_data: &mut Vec<u8>, value: &str) -> Result<(u32, u32), PcaiStatus> {

@@ -31,10 +31,13 @@ impl OriginAllowList {
                 reason,
             })?;
             if origins.insert(normalised.clone()) {
-                let value = HeaderValue::from_str(&normalised).map_err(|_| SecurityError::InvalidCorsOrigin {
-                    origin: entry.clone(),
-                    reason: "it is not a valid header value",
-                })?;
+                let value =
+                    HeaderValue::from_str(&normalised)
+                        .ok()
+                        .ok_or_else(|| SecurityError::InvalidCorsOrigin {
+                            origin: entry.clone(),
+                            reason: "it is not a valid header value",
+                        })?;
                 values.push(value);
             }
         }

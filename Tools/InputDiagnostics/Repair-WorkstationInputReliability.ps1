@@ -43,23 +43,23 @@
 
 .EXAMPLE
     # Preview every change without applying anything
-    pwsh -NoLogo -File "C:\codedev\PC_AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -WhatIf
+    pwsh -NoLogo -File "C:\codedev\PC-AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -WhatIf
 
 .EXAMPLE
     # Apply all default actions
-    pwsh -NoLogo -File "C:\codedev\PC_AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1"
+    pwsh -NoLogo -File "C:\codedev\PC-AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1"
 
 .EXAMPLE
     # Apply with High Performance power plan
-    pwsh -NoLogo -File "C:\codedev\PC_AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -SetHighPerformancePowerPlan
+    pwsh -NoLogo -File "C:\codedev\PC-AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -SetHighPerformancePowerPlan
 
 .EXAMPLE
     # Revert from the newest backup
-    pwsh -NoLogo -File "C:\codedev\PC_AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -Revert
+    pwsh -NoLogo -File "C:\codedev\PC-AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -Revert
 
 .EXAMPLE
     # Revert from a specific backup
-    pwsh -NoLogo -File "C:\codedev\PC_AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -Revert -BackupFile "C:\codedev\PC_AI\Tools\InputDiagnostics\backups\backup_20260530T143000.json"
+    pwsh -NoLogo -File "C:\codedev\PC-AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1" -Revert -BackupFile "C:\codedev\PC-AI\Tools\InputDiagnostics\backups\backup_20260530T143000.json"
 
 .NOTES
     Requires PowerShell 7.0+ and elevation (Administrator).

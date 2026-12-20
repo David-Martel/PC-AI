@@ -173,7 +173,7 @@ if (Test-Path $claudeSettings) {
 # Workspace-level .vscode/settings.json files
 Write-Host "`n=== Workspace rust-analyzer Configs (Rust projects) ===" -ForegroundColor Cyan
 $rustWorkspaces = @(
-    'C:\codedev\PC_AI'
+    'C:\codedev\PC-AI'
     'T:\projects\serena-source'
     'T:\projects\rust-mcp'
     'C:\codedev\codex'

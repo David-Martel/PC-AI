@@ -30,7 +30,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $cfg = 'C:\ProgramData\ProcessLasso\config\prolasso.ini'
-$logDir = 'C:\codedev\PC_AI\Logs\elevated'
+$logDir = 'C:\codedev\PC-AI\Logs\elevated'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $mode = if ($Revert) { 'Revert' } elseif ($WhatIfPreference) { 'WhatIf' } else { 'Apply' }
 $log = Join-Path $logDir ("plgpu-$mode-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')

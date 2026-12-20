@@ -13,8 +13,8 @@
 [CmdletBinding()]
 param([ValidateSet('WhatIf','Apply','Revert')][string]$Mode = 'WhatIf')
 
-$target = 'C:\codedev\PC_AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1'
-$logDir = 'C:\codedev\PC_AI\Logs\elevated'
+$target = 'C:\codedev\PC-AI\Tools\InputDiagnostics\Repair-WorkstationInputReliability.ps1'
+$logDir = 'C:\codedev\PC-AI\Logs\elevated'
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $log = Join-Path $logDir "repair-$Mode-$stamp.log"

@@ -38,10 +38,10 @@ pwsh -File .\Tools\Install-CloudClientBootGating.ps1 -Rollback
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [string]$TaskName = 'CloudClients-AfterVHDX',
-    [string]$LauncherPath = 'C:\codedev\PC_AI\Tools\Start-CloudClientsAfterVHDX.ps1',
-    [string]$BackupPath = 'C:\codedev\PC_AI\Logs\CloudClientStart\runkey-backup.json',
+    [string]$LauncherPath = 'C:\codedev\PC-AI\Tools\Start-CloudClientsAfterVHDX.ps1',
+    [string]$BackupPath = 'C:\codedev\PC-AI\Logs\CloudClientStart\runkey-backup.json',
     [string]$WatchdogTaskName = 'CloudCache-MountWatchdog',
-    [string]$WatchdogPath = 'C:\codedev\PC_AI\Tools\Repair-CloudCacheMount.ps1',
+    [string]$WatchdogPath = 'C:\codedev\PC-AI\Tools\Repair-CloudCacheMount.ps1',
     [switch]$Rollback,
     [switch]$DryRun,
     [Alias('h', '?')]

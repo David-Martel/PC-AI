@@ -24,8 +24,8 @@ param(
     [ValidateNotNullOrEmpty()][string]$LauncherTask = 'CloudClients-AfterVHDX',
     [ValidateRange(1, 3600)][int]$MountWaitSeconds = 180,
     [ValidateRange(100, 5000)][int]$PollMilliseconds = 1000,
-    [string]$MountLogRoot = 'C:\codedev\PC_AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
-    [string]$LogRoot = 'C:\codedev\PC_AI\Logs\CloudCacheRepair',
+    [string]$MountLogRoot = 'C:\codedev\PC-AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
+    [string]$LogRoot = 'C:\codedev\PC-AI\Logs\CloudCacheRepair',
     [switch]$DryRun, [Alias('h', '?')][switch]$Help,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$CliArgs
 )
@@ -240,8 +240,8 @@ function Invoke-CloudCacheRepair {
         [ValidateNotNullOrEmpty()][string]$LauncherTask = 'CloudClients-AfterVHDX',
         [ValidateRange(1, 3600)][int]$MountWaitSeconds = 180,
         [ValidateRange(100, 5000)][int]$PollMilliseconds = 1000,
-        [string]$MountLogRoot = 'C:\codedev\PC_AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
-        [string]$LogRoot = 'C:\codedev\PC_AI\Logs\CloudCacheRepair',
+        [string]$MountLogRoot = 'C:\codedev\PC-AI\Logs\VHDMount\AutoMount_VHDX_cloud-cache-disk',
+        [string]$LogRoot = 'C:\codedev\PC-AI\Logs\CloudCacheRepair',
         [switch]$DryRun, [Alias('h', '?')][switch]$Help,
         [Parameter(ValueFromRemainingArguments = $true)][string[]]$CliArgs
     )

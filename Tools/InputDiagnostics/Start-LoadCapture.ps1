@@ -14,7 +14,7 @@
       - powercfg /requests : what is currently blocking idle (drivers/processes)
     Optional (if installed; this box had NO internet at authoring time):
       - HWiNFO64.exe  : launched in sensor-only mode; configure CSV logging to
-                        C:\codedev\PC_AI\Logs\hwinfo\ then re-run Invoke-InputStackDiagnostics
+                        C:\codedev\PC-AI\Logs\hwinfo\ then re-run Invoke-InputStackDiagnostics
       - LatencyMon    : recommended manual run during load; confirms DPC/ISR spikes from
                         pro-audio (RME/Focusrite/Topping/miniDSP) or nvlddmkm that freeze
                         keyboard+trackpad TOGETHER.
@@ -24,7 +24,7 @@
       winget install Resplendence.LatencyMon -e   # or download from resplendence.com
 
 .PARAMETER OutputPath
-    Report directory. Default: C:\codedev\PC_AI\Logs\loadcapture
+    Report directory. Default: C:\codedev\PC-AI\Logs\loadcapture
 
 .PARAMETER EnergyDurationSec
     Seconds for 'powercfg /energy' observation (run while system is under load). Default 60.
@@ -42,7 +42,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$OutputPath = 'C:\codedev\PC_AI\Logs\loadcapture',
+    [string]$OutputPath = 'C:\codedev\PC-AI\Logs\loadcapture',
     [int]$EnergyDurationSec = 60,
     [switch]$LaunchHwinfo
 )
@@ -71,8 +71,8 @@ powercfg /systempowerreport /output (Join-Path $OutputPath "systempowerreport-$s
 # Optional HWiNFO
 $hwinfo = 'C:\Program Files\HWiNFO64\HWiNFO64.EXE'
 if ($LaunchHwinfo -and (Test-Path $hwinfo)) {
-    New-Item -ItemType Directory -Path 'C:\codedev\PC_AI\Logs\hwinfo' -Force | Out-Null
-    Write-Host "Launching HWiNFO64 (sensors-only). In Sensors, enable 'Log to CSV' -> C:\codedev\PC_AI\Logs\hwinfo\" -ForegroundColor Cyan
+    New-Item -ItemType Directory -Path 'C:\codedev\PC-AI\Logs\hwinfo' -Force | Out-Null
+    Write-Host "Launching HWiNFO64 (sensors-only). In Sensors, enable 'Log to CSV' -> C:\codedev\PC-AI\Logs\hwinfo\" -ForegroundColor Cyan
     Start-Process $hwinfo -ArgumentList '-sensors-only'
 } elseif ($LaunchHwinfo) {
     Write-Warning "HWiNFO64 not found. Install with: winget install REALiX.HWiNFO -e"

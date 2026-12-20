@@ -25,7 +25,7 @@
     warns rather than failing.
 
 .PARAMETER OutputPath
-    Directory for report files. Default: C:\codedev\PC_AI\Logs\input-diagnostics
+    Directory for report files. Default: C:\codedev\PC-AI\Logs\input-diagnostics
 
 .PARAMETER DaysBack
     Event-log lookback window for detailed sections. Default: 7
@@ -44,7 +44,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$OutputPath = 'C:\codedev\PC_AI\Logs\input-diagnostics',
+    [string]$OutputPath = 'C:\codedev\PC-AI\Logs\input-diagnostics',
     [int]$DaysBack = 7,
     [switch]$AsJson
 )
@@ -204,7 +204,7 @@ if (Test-Path $plIni) {
 
 # 9. Optional HWiNFO sensor CSV ---------------------------------------
 Section 'THERMAL (HWiNFO CSV, if present)'
-$csv = Get-ChildItem 'C:\codedev\PC_AI\Logs\hwinfo\*.csv' -ErrorAction SilentlyContinue |
+$csv = Get-ChildItem 'C:\codedev\PC-AI\Logs\hwinfo\*.csv' -ErrorAction SilentlyContinue |
        Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($csv) {
     Line "  Newest HWiNFO log: $($csv.FullName)"

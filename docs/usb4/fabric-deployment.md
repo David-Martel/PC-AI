@@ -63,14 +63,16 @@ simultaneous traffic report each direction and its aggregate.
 
 ## Current architecture checks
 
-The [USB4 workflow](../../.github/workflows/usb4-lifecycle.yml) retains native x64 contract execution and adds `cargo check --all-targets` for the matching host's ARM64 target. Windows uses `aarch64-pc-windows-msvc`; Linux uses `aarch64-unknown-linux-gnu`. This is deliberately not a Linux-to-MSVC build. Installing a Rust target supplies its standard library, not every SDK/linker. Check-only runs can still execute host build scripts or require native prerequisites; failures are not converted to unsupported success.
+The [USB4 workflow](../../.github/workflows/usb4-lifecycle.yml) requires native x64 contracts and strict Clippy on Windows and Linux. Pull requests and default manual runs skip ARM64. To check ARM64 portability, open **Actions → USB4 lifecycle contracts → Run workflow** and select **Check matching ARM64 targets after native contracts** (`check_arm64`). The [workflow test](../../Tests/Unit/Usb4LifecycleWorkflow.Tests.ps1) checks this boundary.
+
+When selected, `cargo check --all-targets` runs on the matching x64 host after Clippy. Windows checks `aarch64-pc-windows-msvc` and Linux checks `aarch64-unknown-linux-gnu`. Neither needs a Spark runner. Host build scripts may still require SDKs beyond the Rust standard library. Setup or compilation errors fail the requested run.
 
 | Platform | CI evidence scope | Separate qualification |
 | --- | --- | --- |
 | Windows x64 | Native contract tests and strict analysis | Installed SYSTEM service/task, real USB4 and application behavior |
 | Linux x64 | Native contract tests and strict analysis | Installed services, real USB4 and application behavior |
-| Windows ARM64 | Target type checks from Windows | Code generation/link, native runtime, service and hardware |
-| Linux ARM64 | Target type checks from Linux | Code generation/link, native runtime, service and hardware |
+| Windows ARM64 | Optional target type checks from Windows | Code generation/link, native runtime, service and hardware |
+| Linux ARM64 | Optional target type checks from Linux | Code generation/link, native runtime, service and hardware |
 
 The [hash-bound CI review](../../Tests/Portable/usb4-fabric-plan-review.json) records the exact workflow cohort. Passing target checks does not publish ARM64 binaries or establish driver availability. Cargo explicitly notes that some diagnostics appear only during code generation. See [Cargo check](https://doc.rust-lang.org/cargo/commands/cargo-check.html), [Rustup target setup](https://rust-lang.github.io/rustup/cross-compilation.html), [Windows MSVC targets](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html), and [host build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html).
 

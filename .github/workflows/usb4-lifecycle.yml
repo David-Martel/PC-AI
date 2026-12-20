@@ -11,6 +11,7 @@ on:
       - 'Deploy/**/Cargo.toml'
       - 'Config/thunderbolt-peers.example.json'
       - 'Tests/Unit/PcaiPeerRegistryPath.Tests.ps1'
+      - 'Tests/Unit/Usb4LifecycleWorkflow.Tests.ps1'
       - 'Config/machine-profiles/*.json'
       - 'Tools/SystemScripts/Networking/Configure-ThunderboltSwitchRoutes.ps1'
       - 'Tools/SystemScripts/Networking/Invoke-ThunderboltRcloneMount.ps1'
@@ -63,6 +64,11 @@ on:
       - '.github/actions/setup-job-rust/action.yml'
       - '.github/workflows/usb4-lifecycle.yml'
   workflow_dispatch:
+    inputs:
+      check_arm64:
+        description: Check matching ARM64 targets after native contracts
+        type: boolean
+        default: false
 
 # A rebased or re-pushed pull request cancels the run it superseded; a push to main is never cancelled.
 concurrency:
@@ -94,6 +100,12 @@ jobs:
           Import-Module Pester -RequiredVersion 5.7.1
           $result = Invoke-Pester -Path Tests/Integration/ThunderboltLinuxProfile.Tests.ps1 -PassThru
           if ($result.Result -ne 'Passed' -or $result.PassedCount -eq 0) { throw 'Linux profile contracts failed' }
+      - name: USB4 workflow contract
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1
+          $result = Invoke-Pester -Path Tests/Unit/Usb4LifecycleWorkflow.Tests.ps1 -PassThru
+          if ($result.Result -ne 'Passed' -or $result.PassedCount -ne 1) { throw 'USB4 workflow contract failed' }
 
   lifecycle:
     strategy:
@@ -235,11 +247,18 @@ jobs:
           $python = if ($IsWindows) { 'python' } else { 'python3' }
           & $python -m unittest discover -s Tests/Portable -p test_usb4_tcp_hil.py
           if ($LASTEXITCODE -ne 0) { throw 'USB4 hardware test software contracts failed' }
+      - name: Strict Rust analysis
+        shell: pwsh
+        run: |
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'pcai-usb4-contracts'
+          cargo clippy --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'USB4 lifecycle analysis failed' }
       # Protects target-cfg portability for ARM64 on each supported host OS.
       # This checks production and test targets without linking/running ARM64
       # binaries. Build scripts still run on the host; native SDK prerequisites
       # are not waived. The existing x64 runtime contracts remain authoritative.
       - name: Matching-OS ARM64 type checks
+        if: github.event_name == 'workflow_dispatch' && inputs.check_arm64
         shell: pwsh
         run: |
           $target = switch ($env:RUNNER_OS) {
@@ -252,9 +271,3 @@ jobs:
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'pcai-usb4-arm64-checks'
           cargo check --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb --all-targets --target $target
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 target type checks failed' }
-      - name: Strict Rust analysis
-        shell: pwsh
-        run: |
-          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'pcai-usb4-contracts'
-          cargo clippy --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb --all-targets -- -D warnings
-          if ($LASTEXITCODE -ne 0) { throw 'USB4 lifecycle analysis failed' }

@@ -6,9 +6,7 @@
     Tests that all modules load correctly, export expected functions, and have proper dependencies
 #>
 
-BeforeAll {
-    $script:ModulesPath = Join-Path $PSScriptRoot '..\..\Modules'
-
+BeforeDiscovery {
     $script:Modules = @(
         @{
             Name = 'PC-AI.Hardware'
@@ -201,6 +199,24 @@ BeforeAll {
     )
 }
 
+BeforeAll {
+    $script:ModulesPath = Join-Path $PSScriptRoot '..\..\Modules'
+    $script:Modules = @(
+        @{ Name = 'PC-AI.Hardware' }
+        @{ Name = 'PC-AI.Virtualization' }
+        @{ Name = 'PC-AI.USB' }
+        @{ Name = 'PC-AI.Network' }
+        @{ Name = 'PC-AI.Performance' }
+        @{ Name = 'PC-AI.Cleanup' }
+        @{ Name = 'PC-AI.LLM' }
+        @{ Name = 'PC-AI.Acceleration' }
+        @{ Name = 'PC-AI.CLI' }
+        @{ Name = 'PC-AI.Drivers' }
+        @{ Name = 'PC-AI.Evaluation' }
+        @{ Name = 'PC-AI.Gpu' }
+    )
+}
+
 Describe "Module Loading" -Tag 'Integration', 'ModuleLoading', 'Fast' {
     Context "When loading all modules" {
         It "Should find all module manifest files" {
@@ -213,13 +229,18 @@ Describe "Module Loading" -Tag 'Integration', 'ModuleLoading', 'Fast' {
         It "Should load <Name> module without errors" -ForEach $script:Modules {
             $manifestPath = Join-Path $script:ModulesPath "$Name\$Name.psd1"
 
-            { Import-Module $manifestPath -Force -ErrorAction Stop } | Should -Not -Throw
+            $mod = @(Import-Module $manifestPath -Force -PassThru -ErrorAction Stop) | Where-Object { $_.Name -eq $Name }
+            $mod | Should -Not -BeNullOrEmpty
+            $mod.Name | Should -Be $Name
+            $mod.ExportedFunctions.Count | Should -BeGreaterThan 0
         }
 
         It "Should have valid manifest for <Name>" -ForEach $script:Modules {
             $manifestPath = Join-Path $script:ModulesPath "$Name\$Name.psd1"
 
-            { Test-ModuleManifest $manifestPath -ErrorAction Stop } | Should -Not -Throw
+            $manifest = Test-ModuleManifest $manifestPath -ErrorAction Stop
+            $manifest.Name | Should -Be $Name
+            $manifest.RootModule | Should -Be "$Name.psm1"
         }
     }
 
@@ -229,8 +250,7 @@ Describe "Module Loading" -Tag 'Integration', 'ModuleLoading', 'Fast' {
             Import-Module $manifestPath -Force
 
             $module = Get-Module $Name
-            $module.Version | Should -Not -BeNullOrEmpty
-            $module.Version.Major | Should -BeGreaterOrEqual 0
+            $module.Version | Should -BeGreaterThan ([version]'0.0.0')
         }
 
         It "Should have author information for <Name>" -ForEach $script:Modules {
@@ -276,7 +296,7 @@ Describe "Module Function Exports" -Tag 'Integration', 'ModuleLoading', 'Fast' {
                 }
             }
         ) {
-            if ([string]::IsNullOrWhiteSpace($FunctionName)) { continue }
+            $FunctionName | Should -Not -BeNullOrEmpty
             $command = Get-Command $FunctionName -Module $ModuleName -ErrorAction SilentlyContinue
             $command | Should -Not -BeNullOrEmpty
             $command.CommandType | Should -Be 'Function'
@@ -306,12 +326,13 @@ Describe "Module Function Exports" -Tag 'Integration', 'ModuleLoading', 'Fast' {
 
         It "Get-DeviceErrors should have expected parameters" {
             $command = Get-Command Get-DeviceErrors
-            $command.Parameters.Keys | Should -Contain 'ErrorAction'
+            $command.Parameters.Keys | Should -Contain 'IncludeOK'
+            $command.Parameters.Keys | Should -Contain 'Class'
         }
 
         It "Get-WSLStatus should have expected parameters" {
             $command = Get-Command Get-WSLStatus
-            $command.Parameters.Keys | Should -Contain 'ErrorAction'
+            $command.Parameters.Keys | Should -Contain 'Detailed'
         }
 
         It "Send-OllamaRequest should have Prompt parameter" {
@@ -354,7 +375,14 @@ Describe "Module Dependencies" -Tag 'Integration', 'ModuleLoading', 'Fast' {
         }
 
         It "Modules should not throw on import" {
-            { Get-Module PC-AI.* } | Should -Not -Throw
+            $resolvedModulesRoot = (Resolve-Path $script:ModulesPath).Path.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+            $loadedModules = @(Get-Module PC-AI.*)
+            $loadedModules.Count | Should -BeGreaterThan 0
+            foreach ($loadedModule in $loadedModules) {
+                $moduleBase = (Resolve-Path $loadedModule.ModuleBase).Path
+                $moduleBase.StartsWith($resolvedModulesRoot, [System.StringComparison]::OrdinalIgnoreCase) |
+                    Should -BeTrue -Because "$($loadedModule.Name) should load from $script:ModulesPath (got $moduleBase)"
+            }
         }
 
         It "All expected modules should be loaded" {
@@ -374,7 +402,9 @@ Describe "Module Interoperability" -Tag 'Integration', 'ModuleLoading', 'Slow' {
         }
 
         It "Hardware module functions should be callable" {
-            { Get-Command Get-DeviceErrors } | Should -Not -Throw
+            $command = Get-Command Get-DeviceErrors -ErrorAction Stop
+            $command.ModuleName | Should -Be 'PC-AI.Hardware'
+            $command.CommandType | Should -Be 'Function'
         }
 
         It "LLM module should be able to import from other modules" {
@@ -395,14 +425,18 @@ Describe "Module Interoperability" -Tag 'Integration', 'ModuleLoading', 'Slow' {
 
     Context "When unloading and reloading modules" {
         It "Should unload all modules cleanly" {
-            { Get-Module PC-AI.* | Remove-Module -Force } | Should -Not -Throw
+            Get-Module PC-AI.* | Remove-Module -Force -ErrorAction Stop
+            (Get-Module PC-AI.*) | Should -BeNullOrEmpty
         }
 
         It "Should reload modules without errors" {
             foreach ($module in $script:Modules) {
                 $manifestPath = Join-Path $script:ModulesPath "$($module.Name)\$($module.Name).psd1"
-                { Import-Module $manifestPath -Force -ErrorAction Stop } | Should -Not -Throw
+                $reloaded = @(Import-Module $manifestPath -Force -PassThru -ErrorAction Stop) | Where-Object { $_.Name -eq $module.Name }
+                $reloaded | Should -Not -BeNullOrEmpty
+                $reloaded.Name | Should -Be $module.Name
             }
+            (Get-Module PC-AI.*).Count | Should -Be $script:Modules.Count
         }
 
         It "Functions should still be available after reload" {

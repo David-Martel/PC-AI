@@ -800,9 +800,9 @@
 			},
 			"pcai_mapping": {
 				"module": "PC-AI.Evaluation",
-				"cmdlet": "Invoke-EvaluationSuite",
+				"cmdlet": "Invoke-PcaiEvaluation",
 				"params": {
-					"Suite": "$suite_name",
+					"SuiteName": "$suite_name",
 					"Dataset": "$dataset",
 					"Metrics": "$metrics"
 				}

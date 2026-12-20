@@ -9,11 +9,6 @@ BeforeAll {
         'ErrorVariable', 'WarningVariable', 'InformationVariable',
         'OutVariable', 'OutBuffer', 'PipelineVariable', 'ProgressAction'
     )
-    # Known legacy mismatch requiring a separate adapter redesign (Invoke-EvaluationSuite
-    # expects [EvaluationSuite]$Suite and mandatory -Backend rather than flat strings).
-    $script:KnownMismatchAllowlist = @{
-        'pcai_run_evaluation' = @('Dataset', 'Metrics')
-    }
 
     function Get-ModuleFunctionParameterMap {
         param([Parameter(Mandatory)][string]$ModulesRoot)
@@ -122,15 +117,26 @@ BeforeAll {
 Describe 'pcai-tools.json parameter mapping contract' -Tag 'Unit', 'Portable' {
     It 'resolves every cmdlet-mapped tool to an existing function in Modules/' {
         $missing = @(
-            Find-ToolMappingIssues -Tools $script:ToolsConfig -FunctionMap $script:FunctionMap -Allowlist $script:KnownMismatchAllowlist |
+            Find-ToolMappingIssues -Tools $script:ToolsConfig -FunctionMap $script:FunctionMap |
                 Where-Object { $_ -like '*not found in Modules/*' -or $_ -like '*missing pcai_mapping*' }
         )
         $missing | Should -BeNullOrEmpty
     }
 
-    It 'maps every pcai_mapping.params key to a declared parameter, alias, or CmdletBinding common parameter' {
-        $issues = Find-ToolMappingIssues -Tools $script:ToolsConfig -FunctionMap $script:FunctionMap -Allowlist $script:KnownMismatchAllowlist
+    It 'maps every pcai_mapping.params key with zero allowlist exceptions' {
+        $issues = Find-ToolMappingIssues -Tools $script:ToolsConfig -FunctionMap $script:FunctionMap
         $issues | Should -BeNullOrEmpty
+    }
+
+    It 'routes pcai_run_evaluation to Invoke-PcaiEvaluation with matching parameter names' {
+        $evalTool = @($script:ToolsConfig | Where-Object { $_.function.name -eq 'pcai_run_evaluation' })
+        $evalTool.Count | Should -Be 1
+        $evalTool[0].pcai_mapping.module | Should -BeExactly 'PC-AI.Evaluation'
+        $evalTool[0].pcai_mapping.cmdlet | Should -BeExactly 'Invoke-PcaiEvaluation'
+        $paramNames = @($evalTool[0].pcai_mapping.params.PSObject.Properties.Name)
+        $paramNames | Should -Contain 'SuiteName'
+        $paramNames | Should -Contain 'Dataset'
+        $paramNames | Should -Contain 'Metrics'
     }
 
     It 'aligns pcai_get_usb_status and service-control tool mappings with actual cmdlet parameter names' {
@@ -172,5 +178,52 @@ Describe 'pcai-tools.json parameter mapping contract' -Tag 'Unit', 'Portable' {
         $detected | Should -Contain "synth_usb -> Get-UsbStatus: unknown parameter 'ErrorsOnly'"
         $detected | Should -Contain "synth_svc -> Set-PCaiServiceState: unknown parameter 'Service'"
         $detected.Count | Should -Be 2
+    }
+}
+
+Describe 'Invoke-PcaiEvaluation adapter behavior' -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        $evalManifest = Join-Path $script:RepoRoot 'Modules/PC-AI.Evaluation/PC-AI.Evaluation.psd1'
+        Get-Module 'PC-AI.Evaluation' -All | Remove-Module -Force -ErrorAction SilentlyContinue
+        Import-Module $evalManifest -Force -WarningAction SilentlyContinue -ErrorAction Stop
+    }
+
+    It 'splits comma-separated metrics and wires dataset test cases into Invoke-EvaluationSuite' {
+        $script:CapturedSuite = $null
+        $script:CapturedBackend = $null
+        Mock Invoke-EvaluationSuite {
+            $script:CapturedSuite = $Suite
+            $script:CapturedBackend = $Backend
+            return @{
+                TotalTests = $Suite.TestCases.Count
+                PassRate   = 100
+            }
+        } -ModuleName PC-AI.Evaluation
+
+        $summary = Invoke-PcaiEvaluation -SuiteName 'adapter-smoke' -Dataset 'diagnostic' -Metrics 'latency, throughput , similarity,latency'
+
+        $summary.TotalTests | Should -BeGreaterThan 0
+        $script:CapturedBackend | Should -BeExactly 'http'
+        $script:CapturedSuite | Should -Not -BeNullOrEmpty
+        $script:CapturedSuite.Name | Should -BeExactly 'adapter-smoke'
+        $script:CapturedSuite.TestCases.Count | Should -Be $summary.TotalTests
+        @($script:CapturedSuite.Metrics | ForEach-Object { $_.Name }) | Should -Be @('latency', 'throughput', 'similarity')
+        Should -Invoke Invoke-EvaluationSuite -ModuleName PC-AI.Evaluation -Times 1
+    }
+
+    It 'throws when the specified dataset does not exist' {
+        $missingPath = Join-Path $TestDrive 'does-not-exist-dataset.json'
+        Mock Invoke-EvaluationSuite { throw 'Invoke-EvaluationSuite must not run for a missing dataset' } -ModuleName PC-AI.Evaluation
+
+        { Invoke-PcaiEvaluation -SuiteName 'missing-ds' -Dataset $missingPath } | Should -Throw -ExpectedMessage '*does-not-exist-dataset*'
+        Should -Invoke Invoke-EvaluationSuite -ModuleName PC-AI.Evaluation -Times 0
+    }
+
+    It 'throws when Get-EvaluationDataset returns no test cases' {
+        Mock Get-EvaluationDataset { return @() } -ModuleName PC-AI.Evaluation
+        Mock Invoke-EvaluationSuite { throw 'Invoke-EvaluationSuite must not run for an empty dataset' } -ModuleName PC-AI.Evaluation
+
+        { Invoke-PcaiEvaluation -SuiteName 'empty-ds' -Dataset 'custom-empty' } | Should -Throw -ExpectedMessage '*custom-empty*'
+        Should -Invoke Invoke-EvaluationSuite -ModuleName PC-AI.Evaluation -Times 0
     }
 }

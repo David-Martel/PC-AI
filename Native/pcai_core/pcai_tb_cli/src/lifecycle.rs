@@ -315,7 +315,12 @@ pub fn evaluate_identity_bound_canary(
         })
         .collect();
 
+    // 1. Prefer any admissible, known-fleet candidate matching the expected peer so an earlier
+    // inadmissible/EUI-64 entry never masks a valid peer response.
     for cand in &candidates {
+        if !crate::handshake::is_admissible_for_route_mutation(cand) || !cand.is_known_fleet_peer {
+            continue;
+        }
         let Some(ref obs_raw) = cand.peer_name else {
             continue;
         };
@@ -327,24 +332,6 @@ pub fn evaluate_identity_bound_canary(
         let (_, pref_scope_id) = extract_ipv6_scope_id(&cand.preferred_transport_address, Some(cand.interface_index));
         let resolved_scope_id = pref_scope_id.or(cand_scope_id);
 
-        if !crate::handshake::is_admissible_for_route_mutation(cand) || !cand.is_known_fleet_peer {
-            return IdentityBoundCanaryResult {
-                expected_peer: expected_canon,
-                observed_peer: Some(obs_canon),
-                interface_index: Some(cand.interface_index),
-                interface_alias: Some(cand.interface_alias.clone()),
-                target_address: Some(cand.preferred_transport_address.clone()),
-                scope_id: resolved_scope_id,
-                handshake_method: Some(cand.handshake_method.clone()),
-                observed_mac: cand.link_layer_address.clone(),
-                probe_latency_us: Some(cand.probe_latency_us),
-                canary_passed: false,
-                failure_reason: Some(format!(
-                    "Peer '{}' responded without verified non-EUI64 cryptographic/NTLM/SSH handshake or fleet registration",
-                    obs_raw
-                )),
-            };
-        }
         if let Some(ref exp_mac) = expected_mac_for_peer {
             if let Some(ref obs_mac) = cand.link_layer_address {
                 let norm_obs = obs_mac.trim().replace('-', ":").to_ascii_lowercase();
@@ -383,36 +370,67 @@ pub fn evaluate_identity_bound_canary(
         };
     }
 
-    // Check if a different peer identity answered on the expected interface (identity spoofing/Cross-plug negative control)
-    if let Some(wrong_peer) = candidates
-        .iter()
-        .find(|d| crate::handshake::is_admissible_for_route_mutation(d) && d.peer_name.is_some())
-    {
-        let wrong_name = wrong_peer.peer_name.clone().unwrap_or_default();
-        let wrong_canon = canonicalize_peer_name(&wrong_name, known_peers);
-        if wrong_canon != expected_canon {
-            let (_, cand_scope_id) =
-                extract_ipv6_scope_id(&wrong_peer.candidate_address, Some(wrong_peer.interface_index));
-            let (_, pref_scope_id) = extract_ipv6_scope_id(
-                &wrong_peer.preferred_transport_address,
-                Some(wrong_peer.interface_index),
-            );
-            return IdentityBoundCanaryResult {
-                expected_peer: expected_canon.clone(),
-                observed_peer: Some(wrong_canon.clone()),
-                interface_index: Some(wrong_peer.interface_index),
-                interface_alias: Some(wrong_peer.interface_alias.clone()),
-                target_address: Some(wrong_peer.preferred_transport_address.clone()),
-                scope_id: pref_scope_id.or(cand_scope_id),
-                handshake_method: Some(wrong_peer.handshake_method.clone()),
-                observed_mac: wrong_peer.link_layer_address.clone(),
-                probe_latency_us: Some(wrong_peer.probe_latency_us),
-                canary_passed: false,
-                failure_reason: Some(format!(
-                    "Identity-bound canary mismatch: expected peer '{expected_canon}', but interface connected to '{wrong_canon}'"
-                )),
-            };
+    // 2. Check if a different admissible peer identity answered on the expected interface (cross-plug negative control).
+    if let Some((wrong_peer, wrong_canon)) = candidates.iter().find_map(|d| {
+        if !crate::handshake::is_admissible_for_route_mutation(d) {
+            return None;
         }
+        let wrong_name = d.peer_name.as_deref()?;
+        let wrong_canon = canonicalize_peer_name(wrong_name, known_peers);
+        (wrong_canon != expected_canon).then_some((d, wrong_canon))
+    }) {
+        let (_, cand_scope_id) = extract_ipv6_scope_id(&wrong_peer.candidate_address, Some(wrong_peer.interface_index));
+        let (_, pref_scope_id) = extract_ipv6_scope_id(
+            &wrong_peer.preferred_transport_address,
+            Some(wrong_peer.interface_index),
+        );
+        return IdentityBoundCanaryResult {
+            expected_peer: expected_canon.clone(),
+            observed_peer: Some(wrong_canon),
+            interface_index: Some(wrong_peer.interface_index),
+            interface_alias: Some(wrong_peer.interface_alias.clone()),
+            target_address: Some(wrong_peer.preferred_transport_address.clone()),
+            scope_id: pref_scope_id.or(cand_scope_id),
+            handshake_method: Some(wrong_peer.handshake_method.clone()),
+            observed_mac: wrong_peer.link_layer_address.clone(),
+            probe_latency_us: Some(wrong_peer.probe_latency_us),
+            canary_passed: false,
+            failure_reason: Some(format!(
+                "Identity-bound canary mismatch: expected peer '{expected_canon}', but interface connected to '{}'",
+                canonicalize_peer_name(wrong_peer.peer_name.as_deref().unwrap_or_default(), known_peers)
+            )),
+        };
+    }
+
+    // 3. Only if no admissible candidate matched either expected or wrong peer, report an inadmissible match.
+    for cand in &candidates {
+        let Some(ref obs_raw) = cand.peer_name else {
+            continue;
+        };
+        let obs_canon = canonicalize_peer_name(obs_raw, known_peers);
+        if obs_canon != expected_canon {
+            continue;
+        }
+        let (_, cand_scope_id) = extract_ipv6_scope_id(&cand.candidate_address, Some(cand.interface_index));
+        let (_, pref_scope_id) = extract_ipv6_scope_id(&cand.preferred_transport_address, Some(cand.interface_index));
+        let resolved_scope_id = pref_scope_id.or(cand_scope_id);
+
+        return IdentityBoundCanaryResult {
+            expected_peer: expected_canon,
+            observed_peer: Some(obs_canon),
+            interface_index: Some(cand.interface_index),
+            interface_alias: Some(cand.interface_alias.clone()),
+            target_address: Some(cand.preferred_transport_address.clone()),
+            scope_id: resolved_scope_id,
+            handshake_method: Some(cand.handshake_method.clone()),
+            observed_mac: cand.link_layer_address.clone(),
+            probe_latency_us: Some(cand.probe_latency_us),
+            canary_passed: false,
+            failure_reason: Some(format!(
+                "Peer '{}' responded without verified non-EUI64 cryptographic/NTLM/SSH handshake or fleet registration",
+                obs_raw
+            )),
+        };
     }
 
     IdentityBoundCanaryResult {
@@ -4025,5 +4043,29 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
             &[],
         );
         assert!(ok_res.canary_passed);
+
+        // Mixed slice: earlier EUI-64 entry must NOT mask a later admissible expected peer.
+        let mixed_ok = evaluate_identity_bound_canary(
+            "dtm-p1gen7",
+            Some("Ethernet 5"),
+            &macs,
+            &[make_peer("NeighborEui64LLA"), make_peer("NeighborTable")],
+            &[],
+        );
+        assert!(mixed_ok.canary_passed);
+        assert_eq!(mixed_ok.observed_peer.as_deref(), Some("dtm-p1gen7"));
+
+        // Mixed slice: earlier EUI-64 entry matching expected must NOT mask a later admissible wrong peer.
+        let mut wrong_peer = make_peer("NeighborTable");
+        wrong_peer.peer_name = Some("dtm-super-nuc".to_string());
+        let mixed_wrong = evaluate_identity_bound_canary(
+            "dtm-p1gen7",
+            Some("Ethernet 5"),
+            &macs,
+            &[make_peer("NeighborEui64LLA"), wrong_peer],
+            &[],
+        );
+        assert!(!mixed_wrong.canary_passed);
+        assert_eq!(mixed_wrong.observed_peer.as_deref(), Some("dtm-super-nuc"));
     }
 }

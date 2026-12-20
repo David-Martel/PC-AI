@@ -1190,7 +1190,7 @@ fn collect_verified_registration_peers(
 ) -> HashMap<u32, String> {
     let mut peer_by_if: HashMap<u32, String> = HashMap::new();
     for d in discovered {
-        if d.verified_handshake && d.is_known_fleet_peer && d.discovery_source != "NeighborEui64LLA" {
+        if crate::handshake::is_admissible_for_route_mutation(d) && d.is_known_fleet_peer {
             if let Some(ref p) = d.peer_name {
                 peer_by_if.entry(d.interface_index).or_insert_with(|| p.clone());
             }

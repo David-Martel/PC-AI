@@ -327,7 +327,7 @@ pub fn evaluate_identity_bound_canary(
         let (_, pref_scope_id) = extract_ipv6_scope_id(&cand.preferred_transport_address, Some(cand.interface_index));
         let resolved_scope_id = pref_scope_id.or(cand_scope_id);
 
-        if !cand.verified_handshake || !cand.is_known_fleet_peer {
+        if !crate::handshake::is_admissible_for_route_mutation(cand) || !cand.is_known_fleet_peer {
             return IdentityBoundCanaryResult {
                 expected_peer: expected_canon,
                 observed_peer: Some(obs_canon),
@@ -340,7 +340,7 @@ pub fn evaluate_identity_bound_canary(
                 probe_latency_us: Some(cand.probe_latency_us),
                 canary_passed: false,
                 failure_reason: Some(format!(
-                    "Peer '{}' responded without verified cryptographic/NTLM/SSH handshake or fleet registration",
+                    "Peer '{}' responded without verified non-EUI64 cryptographic/NTLM/SSH handshake or fleet registration",
                     obs_raw
                 )),
             };
@@ -386,7 +386,7 @@ pub fn evaluate_identity_bound_canary(
     // Check if a different peer identity answered on the expected interface (identity spoofing/Cross-plug negative control)
     if let Some(wrong_peer) = candidates
         .iter()
-        .find(|d| d.verified_handshake && d.peer_name.is_some())
+        .find(|d| crate::handshake::is_admissible_for_route_mutation(d) && d.peer_name.is_some())
     {
         let wrong_name = wrong_peer.peer_name.clone().unwrap_or_default();
         let wrong_canon = canonicalize_peer_name(&wrong_name, known_peers);
@@ -1718,7 +1718,7 @@ pub async fn run_usb4_lifecycle_evaluation(
         let peers = discover_thunderbolt_peers(false, attempt_timeout, false, registry_path).await?;
         let verified_count = peers
             .iter()
-            .filter(|p| p.verified_handshake && p.is_known_fleet_peer)
+            .filter(|p| crate::handshake::is_admissible_for_route_mutation(p) && p.is_known_fleet_peer)
             .count();
         let elapsed_after = reprobe_start.elapsed().as_millis() as u64;
 
@@ -3962,5 +3962,65 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
         assert_eq!(st3, "Unknown");
         assert!(!sup3);
         assert_eq!(conn3, None);
+    }
+
+    #[test]
+    fn test_evaluate_identity_bound_canary_rejects_eui64_fallback() {
+        let make_peer = |source: &str| DiscoveredThunderboltPeer {
+            local_computer: "dtm-p1gen9".to_string(),
+            peer_name: Some("dtm-p1gen7".to_string()),
+            is_known_fleet_peer: true,
+            interface_index: 22,
+            interface_alias: "Ethernet 5".to_string(),
+            interface_description: "USB4".to_string(),
+            link_speed_gbps: 20.0,
+            candidate_address: "fe80::200:5eff:fe00:5307%22".to_string(),
+            address_family: "IPv6".to_string(),
+            scope_type: "IPv6LinkLocal".to_string(),
+            discovery_source: source.to_string(),
+            neighbor_state: "Reachable".to_string(),
+            link_layer_address: None,
+            ssh_open: true,
+            ssh_banner: Some("SSH-2.0-OpenSSH".to_string()),
+            win_rm_open: false,
+            ntlm_computer_name: None,
+            ntlm_dns_name: None,
+            verified_handshake: true,
+            handshake_method: "SSH-HostKey-Pin".to_string(),
+            probe_latency_us: 1000,
+            preferred_transport_address: "fe80::200:5eff:fe00:5307%22".to_string(),
+            expected_peer_ula: None,
+            expected_peer_link_local: None,
+            pairwise_ipv4: None,
+        };
+
+        let macs = std::collections::BTreeMap::new();
+        let eui_res = evaluate_identity_bound_canary(
+            "dtm-p1gen7",
+            Some("Ethernet 5"),
+            &macs,
+            &[make_peer("NeighborEui64LLA")],
+            &[],
+        );
+        assert!(!eui_res.canary_passed);
+
+        let wrong_eui_res = evaluate_identity_bound_canary(
+            "dtm-super-nuc",
+            Some("Ethernet 5"),
+            &macs,
+            &[make_peer("NeighborEui64LLA")],
+            &[],
+        );
+        assert!(!wrong_eui_res.canary_passed);
+        assert!(wrong_eui_res.observed_peer.is_none());
+
+        let ok_res = evaluate_identity_bound_canary(
+            "dtm-p1gen7",
+            Some("Ethernet 5"),
+            &macs,
+            &[make_peer("NeighborTable")],
+            &[],
+        );
+        assert!(ok_res.canary_passed);
     }
 }

@@ -12,9 +12,26 @@ pub mod process;
 #[cfg(windows)]
 pub mod usb;
 
+#[cfg(any(feature = "nvml", test))]
+fn max_gpu_utilization_from<F>(count: u32, mut query: F) -> Option<f32>
+where
+    F: FnMut(u32) -> Option<f32>,
+{
+    let mut max_util: Option<f32> = None;
+    for idx in 0..count {
+        if let Some(util) = query(idx) {
+            max_util = Some(max_util.map_or(util, |cur| cur.max(util)));
+        }
+    }
+    max_util
+}
+
 #[cfg(feature = "nvml")]
 fn read_gpu_utilization() -> Option<f32> {
-    crate::gpu::gpu_utilization(0).ok().map(|u| u.gpu_util_pct as f32)
+    let count = crate::gpu::gpu_count().unwrap_or(0);
+    max_gpu_utilization_from(count, |idx| {
+        crate::gpu::gpu_utilization(idx).ok().map(|u| u.gpu_util_pct as f32)
+    })
 }
 
 #[cfg(not(feature = "nvml"))]
@@ -165,6 +182,27 @@ mod tests {
 
         let reused = collect_telemetry_from(&slot, unsupported).expect("filled slot is reused");
         assert_eq!(reused.memory_total_mb, built.memory_total_mb);
+    }
+
+    #[test]
+    fn max_gpu_utilization_from_aggregates_across_all_gpus() {
+        assert_eq!(max_gpu_utilization_from(0, |_| Some(80.0)), None);
+        assert_eq!(
+            max_gpu_utilization_from(3, |idx| match idx {
+                0 => Some(5.0),
+                1 => Some(92.5),
+                _ => Some(30.0),
+            }),
+            Some(92.5)
+        );
+        assert_eq!(
+            max_gpu_utilization_from(2, |idx| match idx {
+                0 => None,
+                _ => Some(61.0),
+            }),
+            Some(61.0)
+        );
+        assert_eq!(max_gpu_utilization_from(2, |_| None), None);
     }
 
     #[test]

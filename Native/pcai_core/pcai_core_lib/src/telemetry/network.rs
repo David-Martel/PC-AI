@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::NO_ERROR;
-use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NetworkInterfaceDetail {
@@ -34,7 +34,7 @@ pub fn collect_network_diagnostics() -> Vec<NetworkInterfaceDetail> {
         }
 
         let count = (*p_table).NumEntries as usize;
-        let rows_ptr = (*p_table).Table.as_ptr();
+        let rows_ptr = std::ptr::addr_of!((*p_table).Table).cast::<MIB_IF_ROW2>();
         interfaces.reserve(count);
 
         for i in 0..count {

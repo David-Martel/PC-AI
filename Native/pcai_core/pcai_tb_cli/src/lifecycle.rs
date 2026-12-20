@@ -156,7 +156,10 @@ pub struct Usb4AdapterPowerCapabilities {
 }
 
 impl Usb4AdapterPowerCapabilities {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "lifecycle helper takes explicit host, probe, and policy parameters"
+    )]
     pub fn evaluate(
         interface_index: u32,
         interface_alias: &str,
@@ -882,7 +885,10 @@ pub fn is_protected_default_or_non_owned_route_in_pool(prefix: &str, ula_prefix:
 
 /// Evaluates the lifecycle state for a single topology link using hardware state,
 /// Modern Standby telemetry, expiring evidence, and identity-bound canary results.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "lifecycle helper takes explicit host, probe, and policy parameters"
+)]
 pub fn evaluate_link_lifecycle_state(
     link: &TopologyLinkSpec,
     local_host_canon: &str,

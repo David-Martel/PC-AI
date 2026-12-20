@@ -1174,7 +1174,10 @@ impl GenerationPipeline {
     // parameter count no longer trips clippy's `too_many_arguments` threshold,
     // and `#[expect]` is unfulfilled under `-D warnings`. Keeping `#[allow]` so
     // a future refactor that re-grows the signature doesn't fail the build.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "kept to guard against signature growth in speculative decode helper"
+    )]
     fn speculative_generate_loop(
         &self,
         prefill_hidden: Option<Tensor>,

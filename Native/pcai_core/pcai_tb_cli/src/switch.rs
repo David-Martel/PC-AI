@@ -876,7 +876,10 @@ pub fn evaluate_linux_switch_custody_from_json(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "switch route helper takes explicit topology and apply parameters"
+)]
 pub fn evaluate_linux_usb4_extension_custody_from_json(
     topo: &SfpSwitchTopology,
     state_file_path: String,
@@ -2475,7 +2478,6 @@ pub fn collect_switch_status_with_options(
         .map(|ipam| inspect_and_apply_shared_subnet_routes(&local_canon, &ipam.shared_switch_subnets, apply_routes))
         .unwrap_or_default();
 
-    #[allow(unused_mut)]
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
 

@@ -1,5 +1,8 @@
 //! Build script for pcai_core_lib.
-#![expect(clippy::expect_used)]
+#![expect(
+    clippy::expect_used,
+    reason = "build script must fail loudly when Cargo does not provide OUT_DIR"
+)]
 use std::env;
 use std::fs;
 use std::path::Path;

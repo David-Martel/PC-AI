@@ -445,7 +445,13 @@ struct CausalSelfAttention {
     /// function are consistent regardless of the active feature set.  The
     /// compiler will dead-code-warn without the `flash-attn` feature; we
     /// suppress that with the conditional `allow` below.
-    #[cfg_attr(not(feature = "flash-attn"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "flash-attn"),
+        allow(
+            dead_code,
+            reason = "stored unconditionally to keep struct layout uniform across feature sets"
+        )
+    )]
     use_flash_attn: bool,
 }
 

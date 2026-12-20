@@ -671,7 +671,13 @@ the policy now means what it says and the backlog is visible instead of silent.
   under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
   (both default and `--no-default-features --features server,ffi`).
 - [ ] `map_err_ignore` -- 69 sites discarding the original error (re-measured 2026-12-19, default workspace `--all-targets`; previously 17).
-- [ ] `allow_attributes_without_reason` -- 74 sites (re-measured 2026-12-19, default workspace `--all-targets`; previously 6).
+- [x] `allow_attributes_without_reason` -- flipped to `"warn"` in
+  `Native/pcai_core/Cargo.toml`; added explicit `reason = "..."` to all 40
+  active `#[allow]`/`#![expect]` sites across 12 files (plus removed obsolete
+  `#[allow(unused_mut)]` in `pcai_tb_cli/src/switch.rs`), verified at 0
+  warnings under `cargo clippy -- -D warnings -A clippy::type_complexity`
+  across default workspace, `pcai-inference --features server,ffi`,
+  `pcai-inference --features mistralrs-backend`, and `pcai_core_lib --features nvml`.
 - [x] `trivial_numeric_casts` (2 default `INVALID_HANDLE_VALUE` sites + 2 `server,ffi` cross-platform `c_char` sites replaced with `[u8; 3]` + `.cast::<c_char>()`) and `unused_result_ok` (1 `std::fs::remove_file` test cleanup changed to `let _ =`) -- flipped to `"warn"` in `Native/pcai_core/Cargo.toml` (2026-12-19), verified at 0 warnings under default and `server,ffi` Clippy `-D warnings`.
 
 Two related defects were fixed in the same pass: repo `clippy.toml` declared

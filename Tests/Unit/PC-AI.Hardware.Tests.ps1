@@ -366,7 +366,9 @@ Describe "Get-UsbStatus" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {
         It "Should return null from Get-HardwarePnpDevicesNative when PcaiNative.HardwareModule is absent" {
             InModuleScope PC-AI.Hardware {
                 Mock Get-Module { [pscustomobject]@{ Name = 'PC-AI.Common' } } -ParameterFilter { $Name -eq 'PC-AI.Common' }
+                Mock Resolve-HardwareNativeModuleType { $null }
                 Get-HardwarePnpDevicesNative -Class 'USB' | Should -BeNullOrEmpty
+                Should -Invoke Resolve-HardwareNativeModuleType -Exactly -Times 1
             }
         }
     }

@@ -94,12 +94,16 @@ function Get-DeviceErrors {
     }
 }
 
+function Resolve-HardwareNativeModuleType {
+    return ('PcaiNative.HardwareModule' -as [type])
+}
+
 function Get-HardwarePnpDevicesNative {
     param($Class)
     if ($null -eq (Get-Module -Name 'PC-AI.Common' -ErrorAction SilentlyContinue)) {
         return $null
     }
-    $hwType = 'PcaiNative.HardwareModule' -as [type]
+    $hwType = Resolve-HardwareNativeModuleType
     if ($null -eq $hwType) {
         return $null
     }

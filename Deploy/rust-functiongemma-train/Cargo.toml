@@ -26,3 +26,7 @@ flash-attn = ["cuda", "rust-functiongemma-core/flash-attn"]
 [dev-dependencies]
 tempfile = "3.10.1"
 
+
+# Explicitly opt out of workspace lint inheritance when built from Native/pcai_core
+# (Deploy/Cargo.toml defines no [workspace.lints]).
+[lints]

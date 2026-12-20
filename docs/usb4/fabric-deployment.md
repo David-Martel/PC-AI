@@ -74,7 +74,7 @@ When selected, `cargo check --all-targets` runs on the matching x64 host after C
 | Windows ARM64 | Optional target type checks from Windows | Code generation/link, native runtime, service and hardware |
 | Linux ARM64 | Optional target type checks from Linux | Code generation/link, native runtime, service and hardware |
 
-The [hash-bound CI review](../../Tests/Portable/usb4-fabric-plan-review.json) records the exact workflow cohort. Passing target checks does not publish ARM64 binaries or establish driver availability. Cargo explicitly notes that some diagnostics appear only during code generation. See [Cargo check](https://doc.rust-lang.org/cargo/commands/cargo-check.html), [Rustup target setup](https://rust-lang.github.io/rustup/cross-compilation.html), [Windows MSVC targets](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html), and [host build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html).
+The [dispatch review](../../Tests/Unit/usb4-lifecycle-workflow-review.json) covers the optional ARM64 step. The [earlier CI review](../../Tests/Portable/usb4-fabric-plan-review.json) records the original cross-checks. Passing target checks does not publish ARM64 binaries or establish driver availability. Cargo explicitly notes that some diagnostics appear only during code generation. See [Cargo check](https://doc.rust-lang.org/cargo/commands/cargo-check.html), [Rustup target setup](https://rust-lang.github.io/rustup/cross-compilation.html), [Windows MSVC targets](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html), and [host build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html).
 
 ## Intent and current source
 

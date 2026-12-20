@@ -631,26 +631,46 @@ function Get-ToolingCaseBenchmarks {
                 Results     = @($benchmarks)
             }
         }
-        'directory-manifest' {
+        { $_ -in @('directory-manifest', 'directory-manifest-parity') } {
             $nativeManifestCheck = & $accelerationModule {
                 param($InnerPath, $InnerMaxDepth, $InnerMaxResults)
                 Invoke-PcaiNativeDirectoryManifest -Path $InnerPath -MaxDepth $InnerMaxDepth -MaxResults $InnerMaxResults -StatsOnly
             } $resolvedPath $maxDepth $maxResults
             $rootPrefix = $resolvedPath.TrimEnd('\', '/')
             $baselineManifestCheck = & {
-                $items = if ($maxDepth -gt 0) {
-                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1)
-                } else {
-                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse
-                }
-                $items = $items | Where-Object {
-                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
-                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
-                }
-                if ($maxResults -gt 0) {
-                    $items = $items | Select-Object -First $maxResults
-                }
-                $entries = @($items)
+                $entries = @(
+                    if ($maxDepth -gt 0) {
+                        if ($maxResults -gt 0) {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1) |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                } |
+                                Select-Object -First $maxResults
+                        } else {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1) |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                }
+                        }
+                    } else {
+                        if ($maxResults -gt 0) {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                } |
+                                Select-Object -First $maxResults
+                        } else {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                }
+                        }
+                    }
+                )
                 $files = @($entries | Where-Object { -not $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
                 $directories = @($entries | Where-Object { $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
                 [PSCustomObject]@{
@@ -669,19 +689,39 @@ function Get-ToolingCaseBenchmarks {
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'native' -Command $nativeBlock -Iterations $iterations -Warmup $warmup)
             $baselineBlock = {
-                $items = if ($maxDepth -gt 0) {
-                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1)
-                } else {
-                    Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse
-                }
-                $items = $items | Where-Object {
-                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
-                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
-                }
-                if ($maxResults -gt 0) {
-                    $items = $items | Select-Object -First $maxResults
-                }
-                $entries = @($items)
+                $entries = @(
+                    if ($maxDepth -gt 0) {
+                        if ($maxResults -gt 0) {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1) |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                } |
+                                Select-Object -First $maxResults
+                        } else {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse -Depth ($maxDepth - 1) |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                }
+                        }
+                    } else {
+                        if ($maxResults -gt 0) {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                } |
+                                Select-Object -First $maxResults
+                        } else {
+                            Get-ChildItem -LiteralPath $resolvedPath -ErrorAction SilentlyContinue -Recurse |
+                                Where-Object {
+                                    $rel = $_.FullName.Substring($rootPrefix.Length).TrimStart('\', '/')
+                                    -not ($rel -split '[\\/]' | Where-Object { $_.StartsWith('.') })
+                                }
+                        }
+                    }
+                )
                 $files = @($entries | Where-Object { -not $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
                 $directories = @($entries | Where-Object { $_.PSIsContainer -and $_.LinkType -notin @('SymbolicLink', 'Junction') })
                 [PSCustomObject]@{
@@ -701,7 +741,7 @@ function Get-ToolingCaseBenchmarks {
                 Results             = @($benchmarks)
             }
         }
-        'file-search' {
+        { $_ -in @('file-search', 'file-search-parity') } {
             $nativeSearchCheck = & $accelerationModule {
                 param($InnerPattern, $InnerPath, $InnerMaxResults)
                 Invoke-PcaiNativeFileSearch -Pattern $InnerPattern -Path $InnerPath -MaxResults $InnerMaxResults
@@ -733,11 +773,14 @@ function Get-ToolingCaseBenchmarks {
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'accelerated' -Command $acceleratedBlock -Iterations $iterations -Warmup $warmup)
             $baselineBlock = {
-                $items = Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $filePattern -ErrorAction SilentlyContinue
                 if ($maxResults -gt 0) {
-                    $items = $items | Select-Object -First $maxResults
+                    Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $filePattern -ErrorAction SilentlyContinue |
+                        Select-Object -First $maxResults |
+                        Out-Null
+                } else {
+                    Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $filePattern -ErrorAction SilentlyContinue |
+                        Out-Null
                 }
-                $items | Out-Null
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'powershell' -Command $baselineBlock -Iterations $iterations -Warmup $warmup)
             return [PSCustomObject]@{
@@ -749,7 +792,7 @@ function Get-ToolingCaseBenchmarks {
                 Results             = @($benchmarks)
             }
         }
-        'content-search' {
+        { $_ -in @('content-search', 'content-search-parity') } {
             $nativeContentCheck = & $accelerationModule {
                 param($InnerPattern, $InnerPath, $InnerFilePattern, $InnerMaxResults)
                 Invoke-PcaiNativeContentSearch -Pattern $InnerPattern -Path $InnerPath -FilePattern $InnerFilePattern -MaxResults $InnerMaxResults
@@ -783,12 +826,16 @@ function Get-ToolingCaseBenchmarks {
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'accelerated' -Command $acceleratedBlock -Iterations $iterations -Warmup $warmup)
             $baselineBlock = {
-                $items = Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $contentFilePattern -ErrorAction SilentlyContinue |
-                    Select-String -Pattern $contentPattern -CaseSensitive
                 if ($maxResults -gt 0) {
-                    $items = $items | Select-Object -First $maxResults
+                    Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $contentFilePattern -ErrorAction SilentlyContinue |
+                        Select-String -Pattern $contentPattern -CaseSensitive |
+                        Select-Object -First $maxResults |
+                        Out-Null
+                } else {
+                    Get-ChildItem -LiteralPath $resolvedPath -Recurse -File -Filter $contentFilePattern -ErrorAction SilentlyContinue |
+                        Select-String -Pattern $contentPattern -CaseSensitive |
+                        Out-Null
                 }
-                $items | Out-Null
             }.GetNewClosure()
             Add-BenchmarkMeasurement -Collection $benchmarks -Measurement (Invoke-BackendBenchmark -CaseId $Case.Id -Backend 'powershell' -Command $baselineBlock -Iterations $iterations -Warmup $warmup)
             return [PSCustomObject]@{

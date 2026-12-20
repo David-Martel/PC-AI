@@ -51,6 +51,12 @@
       "service-host-provider-show",
       "network-discovery",
       "thunderbolt-status"
+    ],
+    "parity": [
+      "token-estimate",
+      "directory-manifest-parity",
+      "file-search-parity",
+      "content-search-parity"
     ]
   },
   "cases": [
@@ -110,6 +116,31 @@
       "contentPattern": "function",
       "contentFilePattern": "*.ps1",
       "maxResults": 100
+    },
+    {
+      "id": "directory-manifest-parity",
+      "name": "Directory Manifest (Untruncated Parity)",
+      "category": "Search",
+      "path": "Modules",
+      "maxDepth": 3,
+      "maxResults": 0
+    },
+    {
+      "id": "file-search-parity",
+      "name": "File Search (Untruncated Parity)",
+      "category": "Search",
+      "path": "Modules",
+      "filePattern": "*.ps1",
+      "maxResults": 0
+    },
+    {
+      "id": "content-search-parity",
+      "name": "Content Search (Untruncated Parity)",
+      "category": "Search",
+      "path": "Modules",
+      "contentPattern": "function",
+      "contentFilePattern": "*.ps1",
+      "maxResults": 0
     },
     {
       "id": "full-context",

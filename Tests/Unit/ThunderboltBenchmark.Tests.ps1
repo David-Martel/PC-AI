@@ -238,6 +238,12 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
         $LASTEXITCODE | Should -Not -Be 0
     }
 
+    It 'invokes Measure-PcaiThunderboltNetworking with -InterfaceAlias and -SkipNative in Invoke-PcaiToolingBenchmarks' {
+        $runnerPath = Join-Path $script:RepoRoot 'Tests/Benchmarks/Invoke-PcaiToolingBenchmarks.ps1'
+        $runnerText = Get-Content -LiteralPath $runnerPath -Raw -Encoding UTF8
+        $runnerText | Should -Match "(?s)'thunderbolt-status'\s*\{[^}]*Measure-PcaiThunderboltNetworking\.ps1.*?-InterfaceAlias\s+\`$interfaceAlias\s+-SkipNative"
+    }
+
     It 'throws on invalid explicit -PcaiTbPath' {
         { Resolve-PcaiTbBinary -ExplicitPath (Join-Path $TestDrive 'missing-pcai-tb.exe') -RepoRoot $TestDrive } |
             Should -Throw '*does not exist*'

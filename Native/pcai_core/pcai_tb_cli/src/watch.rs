@@ -330,10 +330,14 @@ mod backend {
                 )
             };
             if rc_addr != NO_ERROR {
-                // SAFETY: Cancel the registered interface callback before reclaiming `context_ptr`.
+                // SAFETY: Reclaim `context_ptr` only if `CancelMibChangeNotify2` succeeds with
+                // `NO_ERROR`. If cancellation fails, intentionally leak the `Arc` so a still-live
+                // Win32 callback cannot dereference freed memory.
                 unsafe {
-                    let _ = CancelMibChangeNotify2(if_handle);
-                    drop(Arc::from_raw(context_ptr));
+                    let cancel_rc = CancelMibChangeNotify2(if_handle);
+                    if cancel_rc == NO_ERROR {
+                        drop(Arc::from_raw(context_ptr));
+                    }
                 }
                 anyhow::bail!("NotifyUnicastIpAddressChange failed with Win32 error {rc_addr}");
             }
@@ -350,23 +354,26 @@ mod backend {
             "win32-iphelper-notify"
         }
 
-        pub async fn wait_for_change(&self) {
+        pub async fn wait_for_change(&self) -> Result<()> {
             self.notify.notified().await;
+            Ok(())
         }
     }
 
     impl Drop for KernelHotplugWatcher {
         fn drop(&mut self) {
-            // SAFETY: Cancel both callbacks synchronously BEFORE reclaiming `context_ptr`,
-            // guaranteeing no callback executes against freed memory.
+            // SAFETY: Cancel both callbacks synchronously and reclaim `context_ptr` ONLY when
+            // every cancellation returns `NO_ERROR`; otherwise intentionally leak the `Arc` so
+            // no live Win32 callback can execute against freed memory.
             unsafe {
-                if !self.if_handle.is_null() {
-                    let _ = CancelMibChangeNotify2(self.if_handle);
+                let mut all_cancelled = true;
+                if !self.if_handle.is_null() && CancelMibChangeNotify2(self.if_handle) != NO_ERROR {
+                    all_cancelled = false;
                 }
-                if !self.addr_handle.is_null() {
-                    let _ = CancelMibChangeNotify2(self.addr_handle);
+                if !self.addr_handle.is_null() && CancelMibChangeNotify2(self.addr_handle) != NO_ERROR {
+                    all_cancelled = false;
                 }
-                if !self.context_ptr.is_null() {
+                if all_cancelled && !self.context_ptr.is_null() {
                     drop(Arc::from_raw(self.context_ptr));
                 }
             }
@@ -426,11 +433,13 @@ mod backend {
             "linux-netlink-route"
         }
 
-        pub async fn wait_for_change(&self) {
+        pub async fn wait_for_change(&self) -> Result<()> {
             loop {
-                let Ok(mut guard) = self.async_fd.readable().await else {
-                    return;
-                };
+                let mut guard = self
+                    .async_fd
+                    .readable()
+                    .await
+                    .map_err(|e| anyhow::anyhow!("NETLINK_ROUTE async readiness failed: {e}"))?;
                 let mut buf = [0u8; 4096];
                 let mut saw_packet = false;
                 loop {
@@ -452,11 +461,16 @@ mod backend {
                     if err.kind() == std::io::ErrorKind::Interrupted {
                         continue;
                     }
+                    // Per netlink(7), ENOBUFS means kernel events were dropped; trigger a resync snapshot.
+                    if err.raw_os_error() == Some(libc::ENOBUFS) {
+                        guard.clear_ready();
+                        return Ok(());
+                    }
                     guard.clear_ready();
-                    break;
+                    return Err(anyhow::anyhow!("NETLINK_ROUTE recv failed: {err}"));
                 }
                 if saw_packet {
-                    return;
+                    return Ok(());
                 }
             }
         }
@@ -504,14 +518,12 @@ pub async fn run_watch(opts: WatchOptions, registry_path: Option<&Path>) -> Resu
             let Some(remaining) = end.checked_duration_since(Instant::now()) else {
                 break;
             };
-            if tokio::time::timeout(remaining, watcher.wait_for_change())
-                .await
-                .is_err()
-            {
-                break;
+            match tokio::time::timeout(remaining, watcher.wait_for_change()).await {
+                Ok(res) => res?,
+                Err(_) => break,
             }
         } else {
-            watcher.wait_for_change().await;
+            watcher.wait_for_change().await?;
         }
 
         let trigger_instant = Instant::now();
@@ -713,6 +725,14 @@ mod tests {
     async fn test_windows_kernel_watcher_registers_and_cancels_cleanly() {
         let watcher = backend::KernelHotplugWatcher::register().expect("register win32 IpHelper callbacks");
         assert_eq!(watcher.trigger_source(), "win32-iphelper-notify");
+        drop(watcher);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn test_linux_netlink_watcher_registers_and_drops_cleanly() {
+        let watcher = backend::KernelHotplugWatcher::register().expect("register NETLINK_ROUTE watcher");
+        assert_eq!(watcher.trigger_source(), "linux-netlink-route");
         drop(watcher);
     }
 }

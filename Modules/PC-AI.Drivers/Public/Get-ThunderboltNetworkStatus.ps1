@@ -58,17 +58,60 @@ function Get-ThunderboltNetworkStatus {
         }
     }
 
+    function Format-WqlStringLiteral {
+        param([Parameter(Mandatory)][string]$Value)
+        return $Value.Replace('\', '\\').Replace("'", "''")
+    }
+
+    function Build-WqlOrFilter {
+        param(
+            [Parameter(Mandatory)][string]$Property,
+            [Parameter()][object[]]$Values,
+            [Parameter()][switch]$IsNumeric
+        )
+
+        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $clauses = [System.Collections.Generic.List[string]]::new()
+        foreach ($val in @($Values)) {
+            if ($null -eq $val) { continue }
+            $text = [string]$val
+            if ([string]::IsNullOrWhiteSpace($text)) { continue }
+            $key = $text.Trim()
+            if (-not $seen.Add($key)) { continue }
+            if ($IsNumeric) {
+                $clauses.Add("$Property = $key")
+            }
+            else {
+                $escaped = Format-WqlStringLiteral -Value $key
+                $clauses.Add("$Property = '$escaped'")
+            }
+        }
+        if ($clauses.Count -eq 0) { return $null }
+        return ($clauses -join ' OR ')
+    }
+
     function Get-SafeCimInstance {
         param(
             [Parameter(Mandatory)]
             [string]$ClassName,
 
             [Parameter()]
-            [string]$Namespace = 'root/cimv2'
+            [string]$Namespace = 'root/cimv2',
+
+            [Parameter()]
+            [string]$Filter
         )
 
         try {
-            return @(Get-CimInstance -Namespace $Namespace -ClassName $ClassName -ErrorAction Stop)
+            $cimParams = @{
+                Namespace   = $Namespace
+                ClassName   = $ClassName
+                ErrorAction = 'Stop'
+            }
+            if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+                $cimParams['Filter'] = $Filter
+            }
+            return @(Get-CimInstance @cimParams)
         }
         catch {
             Write-Verbose "CIM query failed for ${Namespace}:${ClassName}: $($_.Exception.Message)"
@@ -105,23 +148,6 @@ function Get-ThunderboltNetworkStatus {
         return $text
     }
 
-    function Get-PnpSignedDriverInfo {
-        param([string]$DeviceId)
-
-        if ([string]::IsNullOrWhiteSpace($DeviceId)) { return $null }
-
-        $escapedDeviceId = $DeviceId.Replace('\', '\\').Replace("'", "''")
-        $query = "SELECT DeviceID, DriverVersion, DriverProviderName FROM Win32_PnPSignedDriver WHERE DeviceID = '$escapedDeviceId'"
-
-        try {
-            return Get-CimInstance -Query $query -ErrorAction Stop | Select-Object -First 1
-        }
-        catch {
-            Write-Verbose "Signed driver lookup failed for '$DeviceId': $($_.Exception.Message)"
-            return $null
-        }
-    }
-
     $aliasFilter = @{}
     foreach ($alias in @($InterfaceAlias)) {
         if (-not [string]::IsNullOrWhiteSpace($alias)) {
@@ -146,37 +172,50 @@ function Get-ThunderboltNetworkStatus {
         return @()
     }
 
+    $adapterIndexes = @($adapters | ForEach-Object { $_.Index })
+    $adapterAliases = @($adapters | ForEach-Object { $_.NetConnectionID })
+    $adapterDeviceIds = @($adapters | ForEach-Object { $_.PNPDeviceID })
+
+    $configFilter = Build-WqlOrFilter -Property 'Index' -Values $adapterIndexes -IsNumeric
     $configsByIndex = @{}
-    foreach ($cfg in Get-SafeCimInstance -ClassName 'Win32_NetworkAdapterConfiguration') {
+    foreach ($cfg in Get-SafeCimInstance -ClassName 'Win32_NetworkAdapterConfiguration' -Filter $configFilter) {
         $configsByIndex[$cfg.Index] = $cfg
     }
 
+    $aliasIfaceFilter = Build-WqlOrFilter -Property 'InterfaceAlias' -Values $adapterAliases
     $interfacesByAlias = @{}
-    foreach ($iface in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetIPInterface') {
+    foreach ($iface in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetIPInterface' -Filter $aliasIfaceFilter) {
         if (-not $iface.InterfaceAlias) { continue }
         if (-not $interfacesByAlias.ContainsKey($iface.InterfaceAlias)) {
-            $interfacesByAlias[$iface.InterfaceAlias] = @()
+            $interfacesByAlias[$iface.InterfaceAlias] = [System.Collections.Generic.List[object]]::new()
         }
-        $interfacesByAlias[$iface.InterfaceAlias] += $iface
+        $interfacesByAlias[$iface.InterfaceAlias].Add($iface)
     }
 
     $neighborsByAlias = @{}
-    foreach ($neighbor in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetNeighbor') {
+    foreach ($neighbor in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetNeighbor' -Filter $aliasIfaceFilter) {
         if (-not $neighbor.InterfaceAlias) { continue }
         if (-not $neighborsByAlias.ContainsKey($neighbor.InterfaceAlias)) {
-            $neighborsByAlias[$neighbor.InterfaceAlias] = @()
+            $neighborsByAlias[$neighbor.InterfaceAlias] = [System.Collections.Generic.List[object]]::new()
         }
-        $neighborsByAlias[$neighbor.InterfaceAlias] += $neighbor
+        $neighborsByAlias[$neighbor.InterfaceAlias].Add($neighbor)
     }
 
+    $nameFilter = Build-WqlOrFilter -Property 'Name' -Values $adapterAliases
     $powerMgmtByAlias = @{}
-    foreach ($pm in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterPowerManagementSettingData') {
+    foreach ($pm in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterPowerManagementSettingData' -Filter $nameFilter) {
         if (-not $pm.Name) { continue }
         $powerMgmtByAlias[$pm.Name] = $pm
     }
 
+    $advFilter = if ($nameFilter) {
+        "($nameFilter) AND RegistryKeyword = '*SelectiveSuspend'"
+    }
+    else {
+        "RegistryKeyword = '*SelectiveSuspend'"
+    }
     $selectiveSuspendAdvByAlias = @{}
-    foreach ($adv in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterAdvancedPropertySettingData') {
+    foreach ($adv in Get-SafeCimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapterAdvancedPropertySettingData' -Filter $advFilter) {
         if (-not $adv.Name) { continue }
         $kwProp = $adv.PSObject.Properties['RegistryKeyword']
         if ($kwProp -and [string]$kwProp.Value -eq '*SelectiveSuspend') {
@@ -187,33 +226,80 @@ function Get-ThunderboltNetworkStatus {
         }
     }
 
+    # Batch Win32_PnPSignedDriver into a single filtered query instead of N full table scans.
+    $driverFilter = Build-WqlOrFilter -Property 'DeviceID' -Values $adapterDeviceIds
+    $driversByDeviceId = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($driverFilter) {
+        foreach ($drv in Get-SafeCimInstance -ClassName 'Win32_PnPSignedDriver' -Filter $driverFilter) {
+            if ($drv -and -not [string]::IsNullOrWhiteSpace([string]$drv.DeviceID)) {
+                $driversByDeviceId[[string]$drv.DeviceID] = $drv
+            }
+        }
+    }
+
     $observedAtUtc = [datetime]::UtcNow
     $expiresAtUtc = $observedAtUtc.AddSeconds($EvidenceTtlSeconds)
 
-    $results = foreach ($adapter in $adapters) {
-        $cfg = $configsByIndex[$adapter.Index]
-        $ifaces = @($interfacesByAlias[$adapter.NetConnectionID])
+    $needsLivePnpAncestry = $IsWindows -and (@($adapters | Where-Object {
+                $propAnc = $_.PSObject.Properties['PnpAncestry']
+                (-not $propAnc -or -not $propAnc.Value) -and -not [string]::IsNullOrWhiteSpace([string]$_.PNPDeviceID)
+            })).Count -gt 0
 
-        $ipv4 = @()
-        $ipv6 = @()
-        if ($cfg -and $cfg.IPAddress) {
-            foreach ($ip in @($cfg.IPAddress)) {
-                if ($ip -match '^\d+\.\d+\.\d+\.\d+$') {
-                    $ipv4 += $ip
-                }
-                elseif ($ip -match ':') {
-                    $ipv6 += $ip
+    $pnpSession = $null
+    $pnpQueryOptions = $null
+    $cachedDockDeviceIds = $null
+    if ($needsLivePnpAncestry) {
+        try {
+            $pnpSession = CimCmdlets\New-CimSession -ErrorAction Stop
+            $pnpQueryOptions = [Microsoft.Management.Infrastructure.Options.CimOperationOptions]::new()
+            $pnpQueryOptions.Timeout = [TimeSpan]::FromSeconds(5)
+        }
+        catch {
+            Write-Verbose "Direct CIM session for PnP ancestry unavailable: $($_.Exception.Message)"
+            $pnpSession = $null
+            $pnpQueryOptions = $null
+        }
+    }
+
+    $results = try {
+        foreach ($adapter in $adapters) {
+            $cfg = $configsByIndex[$adapter.Index]
+            $ifaces = if ($interfacesByAlias.ContainsKey($adapter.NetConnectionID)) {
+                $interfacesByAlias[$adapter.NetConnectionID]
+            }
+            else {
+                @()
+            }
+
+            $ipv4 = [System.Collections.Generic.List[string]]::new()
+            $ipv6 = [System.Collections.Generic.List[string]]::new()
+            if ($cfg -and $cfg.IPAddress) {
+                foreach ($ip in @($cfg.IPAddress)) {
+                    if ($ip -match '^\d+\.\d+\.\d+\.\d+$') {
+                        $ipv4.Add([string]$ip)
+                    }
+                    elseif ($ip -match ':') {
+                        $ipv6.Add([string]$ip)
+                    }
                 }
             }
-        }
 
-        $ipv4Interface = $ifaces | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -First 1
-        $ipv6Interface = $ifaces | Where-Object { $_.AddressFamily -eq 23 } | Select-Object -First 1
+            $ipv4Interface = $ifaces | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -First 1
+            $ipv6Interface = $ifaces | Where-Object { $_.AddressFamily -eq 23 } | Select-Object -First 1
 
-        $driver = Get-PnpSignedDriverInfo -DeviceId $adapter.PNPDeviceID
+            $driver = $null
+            if (-not [string]::IsNullOrWhiteSpace([string]$adapter.PNPDeviceID) -and $driversByDeviceId.ContainsKey([string]$adapter.PNPDeviceID)) {
+                $driver = $driversByDeviceId[[string]$adapter.PNPDeviceID]
+            }
 
-        $peerCandidates = @()
-        foreach ($neighbor in @($neighborsByAlias[$adapter.NetConnectionID])) {
+            $peerCandidates = [System.Collections.Generic.List[object]]::new()
+            $adapterNeighbors = if ($neighborsByAlias.ContainsKey($adapter.NetConnectionID)) {
+                $neighborsByAlias[$adapter.NetConnectionID]
+            }
+            else {
+                @()
+            }
+            foreach ($neighbor in $adapterNeighbors) {
             $ip = [string]$neighbor.IPAddress
             if ([string]::IsNullOrWhiteSpace($ip)) { continue }
             if ($ip -eq '255.255.255.255' -or $ip -eq '169.254.255.255') { continue }
@@ -311,7 +397,7 @@ function Get-ThunderboltNetworkStatus {
                 }
             }
 
-            $peerCandidates += $peer
+            $peerCandidates.Add($peer)
         }
 
         $role = if ($adapter.PNPDeviceID -match 'PROT_USB4NET') {
@@ -432,27 +518,68 @@ function Get-ThunderboltNetworkStatus {
             [int]$adapter.Index
         }
 
-        $pnpAncestry = @()
+        $pnpAncestry = [System.Collections.Generic.List[string]]::new()
         $propAncestry = $adapter.PSObject.Properties['PnpAncestry']
         if ($propAncestry -and $propAncestry.Value) {
-            $pnpAncestry = @($propAncestry.Value | ForEach-Object { [string]$_ })
+            foreach ($entry in @($propAncestry.Value)) {
+                $pnpAncestry.Add([string]$entry)
+            }
         }
         elseif (-not [string]::IsNullOrWhiteSpace([string]$adapter.PNPDeviceID)) {
             $curId = [string]$adapter.PNPDeviceID
             $depth = 0
             while ($curId -and $depth -lt 10) {
-                $pnpAncestry += $curId
+                $pnpAncestry.Add($curId)
                 $parentVal = $null
-                try {
-                    if (Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue) {
-                        $propObj = Get-PnpDeviceProperty -InstanceId $curId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction Stop
-                        if ($propObj -and $propObj.Data) {
-                            $parentVal = [string]$propObj.Data
+                if ($null -ne $pnpSession) {
+                    $entity = $null
+                    $methodParams = $null
+                    $methodResult = $null
+                    try {
+                        $entity = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_PnPEntity', 'root/cimv2')
+                        $entity.CimInstanceProperties.Add(
+                            [Microsoft.Management.Infrastructure.CimProperty]::Create(
+                                'DeviceID',
+                                $curId,
+                                [Microsoft.Management.Infrastructure.CimType]::String,
+                                [Microsoft.Management.Infrastructure.CimFlags]::Key
+                            )
+                        )
+                        $methodParams = [Microsoft.Management.Infrastructure.CimMethodParametersCollection]::new()
+                        $methodParams.Add(
+                            [Microsoft.Management.Infrastructure.CimMethodParameter]::Create(
+                                'devicePropertyKeys',
+                                [string[]]@('DEVPKEY_Device_Parent'),
+                                [Microsoft.Management.Infrastructure.CimType]::StringArray,
+                                [Microsoft.Management.Infrastructure.CimFlags]::In
+                            )
+                        )
+                        $methodResult = $pnpSession.InvokeMethod(
+                            'root/cimv2',
+                            $entity,
+                            'GetDeviceProperties',
+                            $methodParams,
+                            $pnpQueryOptions
+                        )
+                        if ($null -ne $methodResult -and $null -ne $methodResult.ReturnValue -and
+                            [uint32]$methodResult.ReturnValue.Value -eq 0) {
+                            $deviceProps = @($methodResult.OutParameters['deviceProperties'].Value)
+                            if ($deviceProps.Count -gt 0 -and $null -ne $deviceProps[0]) {
+                                $dataProp = $deviceProps[0].CimInstanceProperties['Data']
+                                if ($null -ne $dataProp -and $null -ne $dataProp.Value) {
+                                    $parentVal = [string]$dataProp.Value
+                                }
+                            }
                         }
                     }
-                }
-                catch {
-                    $parentVal = $null
+                    catch {
+                        $parentVal = $null
+                    }
+                    finally {
+                        if ($null -ne $methodResult) { $methodResult.Dispose() }
+                        if ($null -ne $methodParams) { $methodParams.Dispose() }
+                        if ($null -ne $entity) { $entity.Dispose() }
+                    }
                 }
                 $curId = $parentVal
                 $depth++
@@ -478,17 +605,30 @@ function Get-ThunderboltNetworkStatus {
         }
 
         if ($intermediateDockRouters.Count -eq 0 -and $rootRouterId -and $rootRouterId.ToUpperInvariant().Contains('PID_5781')) {
-            try {
-                if (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue) {
-                    foreach ($dockDev in @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'USB4\VID_*' })) {
-                        $dId = [string]$dockDev.InstanceId
-                        if ($dId -and -not $intermediateDockRouters.Contains($dId)) {
-                            $intermediateDockRouters.Add($dId)
+            if ($null -eq $cachedDockDeviceIds) {
+                $dockIds = [System.Collections.Generic.List[string]]::new()
+                if ($null -ne $pnpSession) {
+                    try {
+                        foreach ($dockDev in $pnpSession.QueryInstances(
+                                'root/cimv2',
+                                'WQL',
+                                "SELECT DeviceID FROM Win32_PnPEntity WHERE Present = TRUE AND DeviceID LIKE 'USB4\\%'",
+                                $pnpQueryOptions)) {
+                            $dId = [string]$dockDev.CimInstanceProperties['DeviceID'].Value
+                            if ($dId -and $dId.StartsWith('USB4\VID_', [System.StringComparison]::OrdinalIgnoreCase)) {
+                                $dockIds.Add($dId)
+                            }
                         }
                     }
+                    catch { }
+                }
+                $cachedDockDeviceIds = $dockIds.ToArray()
+            }
+            foreach ($dId in $cachedDockDeviceIds) {
+                if ($dId -and -not $intermediateDockRouters.Contains($dId)) {
+                    $intermediateDockRouters.Add($dId)
                 }
             }
-            catch { }
         }
 
         $topologyPathClass = if ($pnpAncestry.Count -lt 2 -or [string]::IsNullOrWhiteSpace($rootRouterId)) {
@@ -557,6 +697,11 @@ function Get-ThunderboltNetworkStatus {
             NeighborCandidates              = @($peerCandidates)
             RecommendedActions              = @($recommendations)
         }
+        }
+    }
+    finally {
+        if ($null -ne $pnpQueryOptions) { $pnpQueryOptions.Dispose() }
+        if ($null -ne $pnpSession) { $pnpSession.Dispose() }
     }
 
     return @($results | Sort-Object InterfaceAlias, Role)

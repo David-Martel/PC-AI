@@ -1126,6 +1126,77 @@ Describe "Get-ThunderboltNetworkStatus" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
             $result[0].LinkSpeedGbps | Should -Be 10.0
         }
     }
+
+    Context "When multiple USB4 P2P adapters are present" {
+        It "Should scope downstream CIM filters and batch Win32_PnPSignedDriver into one query" {
+            $script:capturedFilters = @{}
+            $script:driverQueryCount = 0
+
+            Mock Get-CimInstance {
+                param($Namespace, $ClassName, $Filter)
+                if (-not $script:capturedFilters.ContainsKey($ClassName)) {
+                    $script:capturedFilters[$ClassName] = [System.Collections.Generic.List[string]]::new()
+                }
+                $script:capturedFilters[$ClassName].Add([string]$Filter)
+                switch ($ClassName) {
+                    'Win32_NetworkAdapter' {
+                        @(
+                            [PSCustomObject]@{
+                                Name                = 'USB4(TM) P2P Network Adapter'
+                                Description         = 'USB4(TM) P2P Network Adapter'
+                                NetConnectionID     = 'Ethernet 11'
+                                NetEnabled          = $true
+                                NetConnectionStatus = 2
+                                Speed               = 20000000000
+                                MACAddress          = 'AA-BB-CC-DD-EE-01'
+                                PNPDeviceID         = 'USB4\VEN_045E&PROT_USB4NET\EDGE_1'
+                                Index               = 42
+                                InterfaceIndex      = 36
+                            },
+                            [PSCustomObject]@{
+                                Name                = 'USB4(TM) P2P Network Adapter #2'
+                                Description         = 'USB4(TM) P2P Network Adapter #2'
+                                NetConnectionID     = 'Ethernet 7'
+                                NetEnabled          = $true
+                                NetConnectionStatus = 2
+                                Speed               = 20000000000
+                                MACAddress          = 'AA-BB-CC-DD-EE-02'
+                                PNPDeviceID         = 'USB4\VEN_045E&PROT_USB4NET\EDGE_2'
+                                Index               = 43
+                                InterfaceIndex      = 77
+                            }
+                        )
+                    }
+                    'Win32_PnPSignedDriver' {
+                        $script:driverQueryCount++
+                        @(
+                            [PSCustomObject]@{ DeviceID = 'USB4\VEN_045E&PROT_USB4NET\EDGE_1'; DriverVersion = '10.0.26100.1000'; DriverProviderName = 'Microsoft' },
+                            [PSCustomObject]@{ DeviceID = 'USB4\VEN_045E&PROT_USB4NET\EDGE_2'; DriverVersion = '10.0.26100.2000'; DriverProviderName = 'Microsoft' }
+                        )
+                    }
+                    default { return @() }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            $result = @(Get-ThunderboltNetworkStatus)
+            $result | Should -HaveCount 2
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 11' }).DriverVersion | Should -Be '10.0.26100.1000'
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 7' }).DriverVersion | Should -Be '10.0.26100.2000'
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 11' }).DriverProvider | Should -Be 'Microsoft'
+            ($result | Where-Object { $_.InterfaceAlias -eq 'Ethernet 7' }).DriverProvider | Should -Be 'Microsoft'
+            $script:driverQueryCount | Should -Be 1
+            $script:capturedFilters['Win32_NetworkAdapterConfiguration'][0] | Should -Match 'Index = 42'
+            $script:capturedFilters['Win32_NetworkAdapterConfiguration'][0] | Should -Match 'Index = 43'
+            $script:capturedFilters['MSFT_NetIPInterface'][0] | Should -Match "InterfaceAlias = 'Ethernet 11'"
+            $script:capturedFilters['MSFT_NetIPInterface'][0] | Should -Match "InterfaceAlias = 'Ethernet 7'"
+            $script:capturedFilters['MSFT_NetNeighbor'][0] | Should -Match "InterfaceAlias = 'Ethernet 11'"
+            $script:capturedFilters['MSFT_NetNeighbor'][0] | Should -Match "InterfaceAlias = 'Ethernet 7'"
+            $script:capturedFilters['MSFT_NetAdapterPowerManagementSettingData'][0] | Should -Match "Name = 'Ethernet 11'"
+            $script:capturedFilters['MSFT_NetAdapterPowerManagementSettingData'][0] | Should -Match "Name = 'Ethernet 7'"
+            $script:capturedFilters['MSFT_NetAdapterAdvancedPropertySettingData'][0] | Should -Match "RegistryKeyword = '\*SelectiveSuspend'"
+            $script:capturedFilters['MSFT_NetAdapterAdvancedPropertySettingData'][0] | Should -Match "Name = 'Ethernet 11'"
+        }
+    }
 }
 
 # ─── Get-NetworkDiscoverySnapshot ────────────────────────────────────────────

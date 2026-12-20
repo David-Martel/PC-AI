@@ -111,18 +111,21 @@ function Search-ContentFast {
         return @($cached)
     }
 
-    $rgPath = Get-RustToolPath -ToolName 'rg'
-    $useRipgrep = $null -ne $rgPath -and (Test-Path $rgPath)
-
     $nativeType = ([System.Management.Automation.PSTypeName]'PcaiNative.PcaiCore').Type
     if ($nativeType -and [PcaiNative.PcaiCore]::IsAvailable -and -not $FilesOnly -and -not $Invert -and -not $NoIgnore) {
         $nativeParameters = @{} + $PSBoundParameters
         $nativeParameters.Remove('NoIgnore')
+        $nativeParameters['Path'] = $resolvedPath
         $nativeResults = Search-WithPcaiNativeContent @nativeParameters -SearchPattern $searchPattern
         if ($null -ne $nativeResults) {
-            return @(Set-PcaiCachedValue -Key $cacheKey -Value @($nativeResults))
+            $cachedValue = if ($nativeResults -is [System.Array]) { $nativeResults } else { @($nativeResults) }
+            $null = Set-PcaiCachedValue -Key $cacheKey -Value $cachedValue
+            return $cachedValue
         }
     }
+
+    $rgPath = Get-RustToolPath -ToolName 'rg'
+    $useRipgrep = $null -ne $rgPath -and (Test-Path $rgPath)
 
     if ($useRipgrep) {
         $results = @(Search-WithRipgrepAdvanced @PSBoundParameters -SearchPattern $searchPattern -RgPath $rgPath)
@@ -202,11 +205,75 @@ function Search-WithPcaiNativeContent {
 
     if ($FilePattern -and $FilePattern.Count -gt 0) { $patterns = @($FilePattern) }
     else { $patterns = [object[]]::new(1) }
-    $matches = [System.Collections.Generic.List[object]]::new()
+    $hasContext = $Context -gt 0
+    if ($null -eq $script:HasNativeProjectMatches) {
+        $searchType = ([System.Management.Automation.PSTypeName]'PcaiNative.PcaiSearch').Type
+        $script:HasNativeProjectMatches = [bool]($searchType -and $searchType.GetMethod('ProjectMatches'))
+    }
+    $contentResultType = if ($script:HasNativeProjectMatches) {
+        ([System.Management.Automation.PSTypeName]'PcaiNative.ContentSearchResult').Type
+    }
+    else {
+        $null
+    }
+
+    if ($patterns.Count -eq 1) {
+        try {
+            $remaining = if ($MaxResults -gt 0) { [uint64]$MaxResults } else { [uint64]0 }
+            $nativeResult = Invoke-PcaiNativeContentSearch -Pattern $nativePattern -Path $Path -FilePattern $patterns[0] -MaxResults $remaining -ContextLines $Context
+            if (-not $nativeResult -or -not $nativeResult.Matches) {
+                return ,@()
+            }
+
+            if ($contentResultType -and ($nativeResult -is $contentResultType)) {
+                return ,([PcaiNative.PcaiSearch]::ProjectMatches($nativeResult, $MaxResults, $hasContext, 'pcai_native'))
+            }
+
+            $rawMatches = if ($nativeResult.Matches -is [System.Collections.IList]) {
+                $nativeResult.Matches
+            }
+            else {
+                @($nativeResult.Matches)
+            }
+            $rawCount = $rawMatches.Count
+            $take = if ($MaxResults -gt 0 -and $rawCount -gt $MaxResults) { $MaxResults } else { $rawCount }
+            $out = [object[]]::new($take)
+            $outIndex = 0
+
+            for ($i = 0; $i -lt $rawCount -and $outIndex -lt $take; $i++) {
+                $match = $rawMatches[$i]
+                if ($null -eq $match) {
+                    continue
+                }
+                $before = if ($hasContext -and $match.Before) { $match.Before -join "`n" } else { '' }
+                $after = if ($hasContext -and $match.After) { $match.After -join "`n" } else { '' }
+                $out[$outIndex] = [PSCustomObject]@{
+                    Path       = $match.Path
+                    LineNumber = $match.LineNumber
+                    Line       = $match.Line
+                    Column     = 0
+                    Tool       = 'pcai_native'
+                    Before     = $before
+                    After      = $after
+                }
+                $outIndex++
+            }
+
+            if ($outIndex -lt $take) {
+                [Array]::Resize([ref]$out, $outIndex)
+            }
+            return ,$out
+        }
+        catch {
+            return $null
+        }
+    }
+
+    $results = [System.Collections.Generic.List[object]]::new()
 
     foreach ($pattern in $patterns) {
         try {
-            $remaining = if ($MaxResults -gt 0) { [uint64]($MaxResults - $matches.Count) } else { [uint64]0 }
+            $remaining = if ($MaxResults -gt 0) { [uint64]($MaxResults - $results.Count) } else { [uint64]0 }
             if ($MaxResults -gt 0 -and $remaining -le 0) { break }
 
             $nativeResult = Invoke-PcaiNativeContentSearch -Pattern $nativePattern -Path $Path -FilePattern $pattern -MaxResults $remaining -ContextLines $Context
@@ -214,21 +281,43 @@ function Search-WithPcaiNativeContent {
                 continue
             }
 
-            foreach ($match in @($nativeResult.Matches)) {
+            if ($contentResultType -and ($nativeResult -is $contentResultType)) {
+                $projected = [PcaiNative.PcaiSearch]::ProjectMatches($nativeResult, [int]$remaining, $hasContext, 'pcai_native')
+                if ($projected.Length -gt 0) {
+                    $results.AddRange([object[]]$projected)
+                }
+                if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
+                    break
+                }
+                continue
+            }
+
+            $rawMatches = if ($nativeResult.Matches -is [System.Collections.IList]) {
+                $nativeResult.Matches
+            }
+            else {
+                @($nativeResult.Matches)
+            }
+            $rawCount = $rawMatches.Count
+
+            for ($i = 0; $i -lt $rawCount; $i++) {
+                $match = $rawMatches[$i]
                 if ($null -eq $match) {
                     continue
                 }
-                $matches.Add([PSCustomObject]@{
+                $before = if ($hasContext -and $match.Before) { $match.Before -join "`n" } else { '' }
+                $after = if ($hasContext -and $match.After) { $match.After -join "`n" } else { '' }
+                $results.Add([PSCustomObject]@{
                     Path       = $match.Path
                     LineNumber = $match.LineNumber
                     Line       = $match.Line
                     Column     = 0
                     Tool       = 'pcai_native'
-                    Before     = if ($match.Before) { $match.Before -join "`n" } else { '' }
-                    After      = if ($match.After) { $match.After -join "`n" } else { '' }
+                    Before     = $before
+                    After      = $after
                 })
 
-                if ($MaxResults -gt 0 -and $matches.Count -ge $MaxResults) {
+                if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
                     break
                 }
             }
@@ -237,16 +326,12 @@ function Search-WithPcaiNativeContent {
             return $null
         }
 
-        if ($MaxResults -gt 0 -and $matches.Count -ge $MaxResults) {
+        if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
             break
         }
     }
 
-    if ($MaxResults -gt 0) {
-        return @($matches | Select-Object -First $MaxResults)
-    }
-
-    return @($matches)
+    return ,$results.ToArray()
 }
 
 function Search-WithRipgrepAdvanced {

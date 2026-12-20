@@ -174,7 +174,8 @@ function Resolve-PcaiPath { param($Path) $Path }
 function Get-PcaiCacheKey { param($Category,$Parameters) 'fixture' }
 function Get-PcaiCachedValue { param($Key,$TtlSeconds) $null }
 function Set-PcaiCachedValue { param($Key,$Value) $Value }
-function Get-RustToolPath { param($ToolName) $Rg }
+$script:RgLookups=0
+function Get-RustToolPath { param($ToolName) $script:RgLookups++; $Rg }
 $script:Calls=0
 function Invoke-PcaiNativeContentSearch {
     param($Pattern,$Path,$FilePattern,$MaxResults,$ContextLines)
@@ -183,7 +184,7 @@ function Invoke-PcaiNativeContentSearch {
 }
 $result=@(Search-ContentFast -Path $InputFile -Pattern '^alpha a[.]b$' -CaseSensitive -NoIgnore:($NoIgnoreValue -eq 'true'))
 if($result.Count -ne 1){throw "Routing result count differs: $($result.Count), calls=$script:Calls"}
-[ordered]@{Tool=$result[0].Tool;NativeCalls=$script:Calls;Line=$result[0].Line}|ConvertTo-Json -Compress
+[ordered]@{Tool=$result[0].Tool;NativeCalls=$script:Calls;RgLookups=$script:RgLookups;Line=$result[0].Line}|ConvertTo-Json -Compress
 '@
         [IO.File]::WriteAllText($childScript, $body)
         $source = Join-Path $repo 'Modules/PC-AI.Acceleration/Public/Search-ContentFast.ps1'
@@ -192,6 +193,91 @@ if($result.Count -ne 1){throw "Routing result count differs: $($result.Count), c
         $result = ($output -join "`n") | ConvertFrom-Json
         $result.Tool | Should -BeExactly $Tool
         $result.NativeCalls | Should -Be $NativeCalls
+        $result.RgLookups | Should -Be $(if ($Value -eq 'false') { 0 } else { 1 })
         $result.Line | Should -BeExactly 'alpha a.b'
+    }
+
+    It 'preserves native match schema, Context joining, MaxResults across patterns, JSON round-trip, and skips eager rg lookup' {
+        $childScript = Join-Path $script:SearchFixture 'native-contract.ps1'
+        $body = @'
+param($Source, $InitSource, $FixtureDir)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition "namespace PcaiNative { public static class PcaiCore { public static bool IsAvailable { get { return true; } } } public static class PcaiSearch { public static string LastRootPath; public static object SearchContent(string pattern, string rootPath, string filePattern, uint maxResults, uint contextLines) { LastRootPath = rootPath; return new { Matches = new System.Collections.Generic.List<object>() }; } } }"
+. $Source
+. $InitSource
+function Resolve-PcaiPath { param($Path) $Path }
+function Get-PcaiCacheKey { param($Category,$Parameters) [guid]::NewGuid().ToString('N') }
+function Get-PcaiCachedValue { param($Key,$TtlSeconds) $null }
+function Set-PcaiCachedValue { param($Key,$Value) $Value }
+function Test-PcaiNativeAvailable { $true }
+$script:RgLookups = 0
+function Get-RustToolPath { param($ToolName) $script:RgLookups++; 'C:\fake\rg.exe' }
+
+# Test 1: Invoke-PcaiNativeContentSearch with fully-qualified and relative paths
+$fullFile = [System.IO.Path]::GetFullPath((Join-Path $FixtureDir 'first.log'))
+$null = Invoke-PcaiNativeContentSearch -Pattern 'alpha' -Path $fullFile
+$fqResult = [PcaiNative.PcaiSearch]::LastRootPath
+Push-Location $FixtureDir
+try {
+    $null = Invoke-PcaiNativeContentSearch -Pattern 'alpha' -Path '.\first.log'
+    $relResult = [PcaiNative.PcaiSearch]::LastRootPath
+} finally {
+    Pop-Location
+}
+
+# Test 2: Single-pattern context joining + JSON round-trip + zero eager rg lookup
+function Invoke-PcaiNativeContentSearch {
+    param($Pattern,$Path,$FilePattern,$MaxResults,$ContextLines)
+    $list = [System.Collections.Generic.List[object]]::new()
+    if ($FilePattern -eq '*.a') {
+        $list.Add($null)
+        $list.Add([pscustomobject]@{ Path = 'a1.log'; LineNumber = 10; Line = 'm1'; Before = @('b1','b2'); After = @('f1') })
+        $list.Add([pscustomobject]@{ Path = 'a2.log'; LineNumber = 20; Line = 'm2'; Before = @(); After = @() })
+    } elseif ($FilePattern -eq '*.b') {
+        $list.Add([pscustomobject]@{ Path = 'b1.log'; LineNumber = 30; Line = 'm3'; Before = @('bp'); After = @('fa','fb') })
+        $list.Add([pscustomobject]@{ Path = 'b2.log'; LineNumber = 40; Line = 'm4'; Before = @(); After = @() })
+    } else {
+        $list.Add([pscustomobject]@{ Path = $Path; LineNumber = 5; Line = 'hit'; Before = @('pre1','pre2'); After = @('post1') })
+    }
+    [pscustomobject]@{ Matches = $list }
+}
+$single = @(Search-ContentFast -Path $fullFile -Pattern 'hit' -Context 2 -CaseSensitive)
+$singleJson = $single | ConvertTo-Json -Compress | ConvertFrom-Json
+$multi = @(Search-ContentFast -Path $FixtureDir -Pattern 'm' -FilePattern @('*.a','*.b') -Context 1 -MaxResults 3 -CaseSensitive)
+
+[ordered]@{
+    RgLookups    = $script:RgLookups
+    FqPath       = $fqResult
+    RelPath      = $relResult
+    SingleProps  = @($single[0].PSObject.Properties.Name | Sort-Object)
+    SingleJson   = $singleJson
+    MultiCount   = $multi.Count
+    MultiLines   = @($multi | ForEach-Object { $_.Line })
+    MultiBefore  = $multi[0].Before
+    MultiAfter   = $multi[2].After
+} | ConvertTo-Json -Depth 5 -Compress
+'@
+        [IO.File]::WriteAllText($childScript, $body)
+        $source = Join-Path $repo 'Modules/PC-AI.Acceleration/Public/Search-ContentFast.ps1'
+        $initSource = Join-Path $repo 'Modules/PC-AI.Acceleration/Private/Initialize-PcaiNative.ps1'
+        $output = & ([Environment]::ProcessPath) -NoLogo -NoProfile -File $childScript $source $initSource $script:SearchFixture
+        $LASTEXITCODE | Should -Be 0
+        $res = ($output -join "`n") | ConvertFrom-Json
+        $res.RgLookups | Should -Be 0
+        $expectedFull = [System.IO.Path]::GetFullPath((Join-Path $script:SearchFixture 'first.log'))
+        $res.FqPath | Should -BeExactly $expectedFull
+        $res.RelPath | Should -BeExactly $expectedFull
+        $res.SingleProps | Should -Be @('After', 'Before', 'Column', 'Line', 'LineNumber', 'Path', 'Tool')
+        $res.SingleJson.Path | Should -BeExactly $expectedFull
+        $res.SingleJson.LineNumber | Should -Be 5
+        $res.SingleJson.Line | Should -BeExactly 'hit'
+        $res.SingleJson.Column | Should -Be 0
+        $res.SingleJson.Tool | Should -BeExactly 'pcai_native'
+        $res.SingleJson.Before | Should -BeExactly "pre1`npre2"
+        $res.SingleJson.After | Should -BeExactly 'post1'
+        $res.MultiCount | Should -Be 3
+        $res.MultiLines | Should -Be @('m1', 'm2', 'm3')
+        $res.MultiBefore | Should -BeExactly "b1`nb2"
+        $res.MultiAfter | Should -BeExactly "fa`nfb"
     }
 }

@@ -363,14 +363,21 @@ where
 
     let mut stream = stream;
     let mut acc = StreamAccumulator::default();
+    let mut cancelled = false;
     while let Some(response) = stream.next().await {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             acc.finish_reason = FinishReason::Stop;
+            cancelled = true;
             break;
         }
         if acc.apply(response, callback)? {
             break;
         }
+    }
+    if !cancelled && !acc.completed {
+        return Err(Error::Backend(
+            "Streaming response ended prematurely without a terminal chunk or Done frame".to_string(),
+        ));
     }
     Ok(acc.into_response())
 }
@@ -381,6 +388,7 @@ struct StreamAccumulator {
     tokens_generated: usize,
     reported_usage_tokens: Option<usize>,
     finish_reason: FinishReason,
+    completed: bool,
 }
 
 impl Default for StreamAccumulator {
@@ -390,6 +398,7 @@ impl Default for StreamAccumulator {
             tokens_generated: 0,
             reported_usage_tokens: None,
             finish_reason: FinishReason::Stop,
+            completed: false,
         }
     }
 }
@@ -412,6 +421,7 @@ impl StreamAccumulator {
                     }
                     if let Some(reason) = choice.finish_reason.as_deref() {
                         self.finish_reason = MistralRsBackend::map_finish_reason(reason);
+                        self.completed = true;
                     }
                 }
                 Ok(false)
@@ -429,6 +439,7 @@ impl StreamAccumulator {
                     self.finish_reason = MistralRsBackend::map_finish_reason(&choice.finish_reason);
                 }
                 self.reported_usage_tokens = Some(done.usage.completion_tokens);
+                self.completed = true;
                 Ok(true)
             }
             Response::ModelError(msg, _) => Err(Error::Backend(format!("mistral.rs model error: {msg}"))),
@@ -864,6 +875,40 @@ mod tests {
             .apply(Response::ValidationError("bad req".into()), &mut cb)
             .unwrap_err();
         assert!(err3.to_string().contains("bad req"));
+    }
+
+    #[tokio::test]
+    async fn drain_response_stream_rejects_premature_eof_without_terminal_frame() {
+        let mut cb = |_tok: String| {};
+        let empty_err = drain_response_stream(futures::stream::empty(), &mut cb, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(empty_err, Error::Backend(_)));
+        assert!(empty_err.to_string().contains("prematurely"));
+
+        let partial = vec![sample_chunk(Some("half"), None, None)];
+        let partial_err = drain_response_stream(futures::stream::iter(partial), &mut cb, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(partial_err, Error::Backend(_)));
+        assert!(partial_err.to_string().contains("prematurely"));
+    }
+
+    #[tokio::test]
+    async fn drain_response_stream_accepts_terminal_chunk_without_done_frame() {
+        let mut emitted = Vec::new();
+        let mut cb = |tok: String| emitted.push(tok);
+        let frames = vec![
+            sample_chunk(Some("hello"), None, None),
+            sample_chunk(Some(" world"), Some("stop"), None),
+        ];
+        let resp = drain_response_stream(futures::stream::iter(frames), &mut cb, None)
+            .await
+            .unwrap();
+        assert_eq!(emitted, vec!["hello", " world"]);
+        assert_eq!(resp.text, "hello world");
+        assert_eq!(resp.tokens_generated, 2);
+        assert!(matches!(resp.finish_reason, FinishReason::Stop));
     }
 
     #[tokio::test]

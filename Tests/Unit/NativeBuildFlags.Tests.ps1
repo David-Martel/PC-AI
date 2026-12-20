@@ -13,6 +13,9 @@ BeforeAll {
     $policyFunction = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Initialize-PcaiMachineBuildPolicy'}, $true)
     if (-not $policyFunction) { throw 'Build script must define Initialize-PcaiMachineBuildPolicy.' }
     . ([scriptblock]::Create($policyFunction.Extent.Text))
+    $accelFunction = $ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-BuildAccelerationEnvironment'}, $true)
+    if (-not $accelFunction) { throw 'Build script must define Set-BuildAccelerationEnvironment.' }
+    . ([scriptblock]::Create($accelFunction.Extent.Text))
     $script:BuildAst = $ast
     $script:BuildSource = Get-Content -LiteralPath (Join-Path $repoRoot 'Build.ps1') -Raw
 }
@@ -257,5 +260,147 @@ Describe 'Explicit native CPU build flag selection' {
         { Get-DotnetPublishDefaults -Configuration Release } | Should -Throw '*not a file*'
         $NuGetConfigPath = $TestDrive
         { Get-DotnetPublishDefaults -Configuration Release } | Should -Throw '*not a file*'
+    }
+
+    It 'redirects missing cache drive roots and preserves accessible paths in Initialize-CacheEnvironment' {
+        $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        . (Join-Path $repoRoot 'Tools/Initialize-CacheEnvironment.ps1')
+
+        $saved = @{}
+        foreach ($name in @('SCCACHE_DIR', 'CCACHE_DIR', 'SCCACHE_DISABLE', 'CARGO_INCREMENTAL', 'PCAI_ALLOW_INCREMENTAL_WITH_SCCACHE')) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            Mock Get-Command {
+                param($Name)
+                if ($Name -in @('sccache', 'ccache')) { [pscustomobject]@{ Name = $Name; Source = $Name } }
+                else { $null }
+            }
+
+            $isWin = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+            $missingRoot = if ($isWin) {
+                $missingLetter = ([int][char]'Z'..[int][char]'D') | ForEach-Object { [char]$_ } | Where-Object { -not [System.IO.Directory]::Exists("${_}:\") } | Select-Object -First 1
+                if (-not $missingLetter) { throw 'Expected at least one unused Windows drive letter for test fixture.' }
+                "${missingLetter}:\RustCache"
+            } else {
+                'T:\RustCache'
+            }
+
+            $missingSccache = "$missingRoot\sccache"
+            $missingCcache = "$missingRoot\ccache"
+            $env:SCCACHE_DISABLE = '0'
+            $env:SCCACHE_DIR = $missingSccache
+            $env:CCACHE_DIR = $missingCcache
+
+            $redirected = Initialize-CacheEnvironment -Quiet
+            $redirected.SccacheEnabled | Should -BeTrue
+            $redirected.CcacheEnabled | Should -BeTrue
+            $redirected.SccacheDir | Should -Not -BeNullOrEmpty
+            $redirected.SccacheDir | Should -Not -BeExactly $missingSccache
+            $env:SCCACHE_DIR | Should -Not -BeExactly $missingSccache
+            $env:CCACHE_DIR | Should -Not -BeExactly $missingCcache
+            ($redirected.Notes -join ' ') | Should -Match 'Redirected inaccessible SCCACHE_DIR'
+            ($redirected.Notes -join ' ') | Should -Match 'Redirected inaccessible CCACHE_DIR'
+
+            # Existing TestDrive path must be preserved verbatim.
+            $validSccache = Join-Path $TestDrive 'valid-sccache'
+            $validCcache = Join-Path $TestDrive 'valid-ccache'
+            $env:SCCACHE_DIR = $validSccache
+            $env:CCACHE_DIR = $validCcache
+            $preserved = Initialize-CacheEnvironment -Quiet
+            $env:SCCACHE_DIR | Should -BeExactly $validSccache
+            $env:CCACHE_DIR | Should -BeExactly $validCcache
+            $preserved.SccacheDir | Should -BeExactly $validSccache
+            $preserved.CcacheDir | Should -BeExactly $validCcache
+            ($preserved.Notes -join ' ') | Should -Not -Match 'Redirected inaccessible'
+        } finally {
+            foreach ($entry in $saved.GetEnumerator()) {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+            }
+        }
+    }
+
+    It 'resolves cache directories without throwing when LOCALAPPDATA and USERPROFILE are unset' {
+        $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        . (Join-Path $repoRoot 'Tools/Initialize-CacheEnvironment.ps1')
+
+        $saved = @{}
+        foreach ($name in @('LOCALAPPDATA', 'USERPROFILE', 'XDG_CACHE_HOME', 'SCCACHE_DIR', 'CCACHE_DIR', 'SCCACHE_DISABLE')) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            Mock Get-Command {
+                param($Name)
+                if ($Name -in @('sccache', 'ccache')) { [pscustomobject]@{ Name = $Name; Source = $Name } }
+                else { $null }
+            }
+
+            $xdgFixture = Join-Path $TestDrive 'xdg-cache'
+            $env:LOCALAPPDATA = $null
+            $env:USERPROFILE = $null
+            $env:XDG_CACHE_HOME = $xdgFixture
+            $env:SCCACHE_DISABLE = '0'
+            $env:SCCACHE_DIR = 'T:\RustCache\sccache'
+            $env:CCACHE_DIR = $null
+
+            $isWin = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+            $expectedCcache = Join-Path $xdgFixture 'pcai/ccache'
+            $resXdg = Initialize-CacheEnvironment -Quiet
+            $env:CCACHE_DIR | Should -BeExactly $expectedCcache
+            if (-not $isWin -or -not [System.IO.Directory]::Exists('T:\')) {
+                $env:SCCACHE_DIR | Should -BeExactly (Join-Path $xdgFixture 'pcai/sccache')
+            }
+            $resXdg.CcacheDir | Should -BeExactly $expectedCcache
+
+            $env:XDG_CACHE_HOME = $null
+            $env:CCACHE_DIR = $null
+            { Initialize-CacheEnvironment -Quiet | Out-Null } | Should -Not -Throw
+            $env:CCACHE_DIR | Should -Not -BeNullOrEmpty
+        } finally {
+            foreach ($entry in $saved.GetEnumerator()) {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+            }
+        }
+    }
+
+    It 'redirects missing SCCACHE_DIR and CARGO_TARGET_DIR drive roots inside Build.ps1 Set-BuildAccelerationEnvironment' {
+        $saved = @{}
+        foreach ($name in @('SCCACHE_DIR', 'CARGO_TARGET_DIR', 'RUSTC_WRAPPER', 'CMAKE_GENERATOR', 'CMAKE_C_COMPILER_LAUNCHER', 'CMAKE_CXX_COMPILER_LAUNCHER', 'CARGO_INCREMENTAL')) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            function Write-BuildStep { param($Message, $Status) }
+            $script:ArtifactsRoot = Join-Path $TestDrive 'artifacts'
+            Mock Get-Command { $null }
+
+            $isWin = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+            $missingRoot = if ($isWin) {
+                $missingLetter = ([int][char]'Z'..[int][char]'D') | ForEach-Object { [char]$_ } | Where-Object { -not [System.IO.Directory]::Exists("${_}:\") } | Select-Object -First 1
+                if (-not $missingLetter) { throw 'Expected at least one unused Windows drive letter for test fixture.' }
+                "${missingLetter}:\RustCache"
+            } else {
+                'T:\RustCache'
+            }
+
+            $missingSccache = "$missingRoot\sccache"
+            $missingTarget = "$missingRoot\cargo-target"
+            $env:SCCACHE_DIR = $missingSccache
+            $env:CARGO_TARGET_DIR = $missingTarget
+            Set-BuildAccelerationEnvironment
+            $env:SCCACHE_DIR | Should -Not -BeExactly $missingSccache
+            $env:CARGO_TARGET_DIR | Should -BeExactly (Join-Path $script:ArtifactsRoot 'cargo-target')
+
+            $validSccache = Join-Path $TestDrive 'keep-sccache'
+            $validTarget = Join-Path $TestDrive 'keep-target'
+            $env:SCCACHE_DIR = $validSccache
+            $env:CARGO_TARGET_DIR = $validTarget
+            Set-BuildAccelerationEnvironment
+            $env:SCCACHE_DIR | Should -BeExactly $validSccache
+            $env:CARGO_TARGET_DIR | Should -BeExactly $validTarget
+        } finally {
+            foreach ($entry in $saved.GetEnumerator()) {
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+            }
+        }
     }
 }

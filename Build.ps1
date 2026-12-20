@@ -449,6 +449,48 @@ function Set-BuildAccelerationEnvironment {
         Write-BuildStep "CMAKE_C_COMPILER_LAUNCHER already set: $($env:CMAKE_C_COMPILER_LAUNCHER)" 'skip'
     }
 
+    # Guard SCCACHE_DIR and CARGO_TARGET_DIR against missing drive roots (e.g. hosts without T:).
+    $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $testPathRootAccessible = {
+        param([string]$Candidate)
+        if ([string]::IsNullOrWhiteSpace($Candidate)) { return $true }
+        if ($Candidate -match '^[A-Za-z]:[\\/]') {
+            if ($isWindowsHost) {
+                return [System.IO.Directory]::Exists($Candidate.Substring(0, 3))
+            }
+            return $false
+        }
+        $root = [System.IO.Path]::GetPathRoot($Candidate)
+        if (-not [string]::IsNullOrWhiteSpace($root)) {
+            return [System.IO.Directory]::Exists($root)
+        }
+        return $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:SCCACHE_DIR) -and -not (& $testPathRootAccessible $env:SCCACHE_DIR)) {
+        $sccacheFallback = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            Join-Path $env:LOCALAPPDATA 'RustCache\sccache'
+        } elseif (-not [string]::IsNullOrWhiteSpace($env:XDG_CACHE_HOME)) {
+            Join-Path $env:XDG_CACHE_HOME 'pcai/sccache'
+        } elseif (-not [string]::IsNullOrWhiteSpace($HOME)) {
+            Join-Path $HOME '.cache/pcai/sccache'
+        } else {
+            Join-Path ([System.IO.Path]::GetTempPath()) 'pcai-sccache'
+        }
+        $originalSccacheDir = $env:SCCACHE_DIR
+        $env:SCCACHE_DIR = $sccacheFallback
+        Write-BuildStep "SCCACHE_DIR root missing ('$originalSccacheDir'); redirected to $($env:SCCACHE_DIR)" 'warning'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:CARGO_TARGET_DIR) -and -not (& $testPathRootAccessible $env:CARGO_TARGET_DIR)) {
+        $targetFallback = if (-not [string]::IsNullOrWhiteSpace($script:ArtifactsRoot)) {
+            Join-Path $script:ArtifactsRoot 'cargo-target'
+        } else {
+            Join-Path ([System.IO.Path]::GetTempPath()) 'pcai-cargo-target'
+        }
+        $originalTargetDir = $env:CARGO_TARGET_DIR
+        $env:CARGO_TARGET_DIR = $targetFallback
+        Write-BuildStep "CARGO_TARGET_DIR root missing ('$originalTargetDir'); redirected to $($env:CARGO_TARGET_DIR)" 'warning'
+    }
+
     # sccache verification (for Rust)
     if ($env:RUSTC_WRAPPER) {
         $sccacheRunning = $false

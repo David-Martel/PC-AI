@@ -526,7 +526,7 @@ jobs:
 
           **CUDA builds:**
           - Windows 10/11 x64
-          - NVIDIA GPU (RTX 20/30/40 series)
+          - NVIDIA GPU (RTX 20/30/40/50 series)
           - CUDA 13.x runtime libraries available to the executable and a compatible NVIDIA driver
 
           **CPU builds:**
@@ -538,6 +538,7 @@ jobs:
           - SM 80: Ampere (RTX 30 series)
           - SM 86: Ampere (RTX 30 series mobile/workstation)
           - SM 89: Ada Lovelace (RTX 40 series)
+          - SM 120: Blackwell (RTX 50 series)
 
           ### Quick Start
 

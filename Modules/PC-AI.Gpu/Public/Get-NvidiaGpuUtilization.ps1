@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Returns a real-time utilization snapshot for each installed NVIDIA GPU.
@@ -68,28 +68,111 @@ function Get-NvidiaGpuUtilization {
 
     $ErrorActionPreference = 'Stop'
 
-    # --- Locate nvidia-smi ---
-    $nvidiaSmi = $null
-    $smiCandidates = @(
-        'nvidia-smi.exe',
-        'C:\Windows\System32\nvidia-smi.exe',
-        'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe'
-    )
+    # Helper scriptblock — queries live utilization directly via NVML FFI.
+    # Returns @{ Ok = $true; Items = @(...) } on authoritative answer (including 0 GPUs),
+    # or @{ Ok = $false } when unavailable/errored so the caller falls back to nvidia-smi.
+    $queryNvmlBlock = {
+        param($filterIndex)
 
-    foreach ($candidate in $smiCandidates) {
-        if (Get-Command -Name $candidate -ErrorAction SilentlyContinue) {
-            $nvidiaSmi = $candidate
-            break
+        $coreDll = Resolve-PcaiCoreLibDll
+        if (-not $coreDll) {
+            return @{ Ok = $false; Items = @() }
         }
-        if (Test-Path $candidate -ErrorAction SilentlyContinue) {
-            $nvidiaSmi = $candidate
-            break
+
+        try {
+            $t = Initialize-NvmlInteropType -DllPath $coreDll
+            $count = $t::pcai_gpu_count()
+            if ($count -eq 0) {
+                Write-Verbose 'NVML FFI utilization: no NVIDIA GPUs detected.'
+                return @{ Ok = $true; Items = @() }
+            }
+            if ($count -lt 0) {
+                Write-Verbose 'NVML FFI utilization: pcai_gpu_count returned -1 — falling back to nvidia-smi.'
+                return @{ Ok = $false; Items = @() }
+            }
+
+            if ($filterIndex -ge $count) {
+                return @{ Ok = $true; Items = @() }
+            }
+
+            $infoByIndex = @{}
+            $infoPtr = $t::pcai_gpu_info_json()
+            $infoJson = $t::MarshalAndFree($infoPtr)
+            if ($infoJson -and $infoJson -ne '[]') {
+                foreach ($g in @($infoJson | ConvertFrom-Json)) {
+                    $infoByIndex[[int]$g.index] = $g
+                }
+            }
+
+            $indices = if ($filterIndex -ge 0) { @($filterIndex) } else { 0..($count - 1) }
+            $timestamp = [datetime]::Now
+            $snapshots = [System.Collections.Generic.List[PSCustomObject]]::new()
+
+            foreach ($idx in $indices) {
+                $utilPtr = $t::pcai_gpu_utilization_json([uint32]$idx)
+                $utilJson = $t::MarshalAndFree($utilPtr)
+                if (-not $utilJson) {
+                    Write-Verbose "NVML FFI utilization: null JSON for GPU $idx — falling back to nvidia-smi."
+                    return @{ Ok = $false; Items = @() }
+                }
+
+                $u = $utilJson | ConvertFrom-Json
+                $info = $infoByIndex[$idx]
+                $memUsed = [int]$u.memory_used_mb
+                $memTotal = if ($null -ne $info -and $info.memory_total_mb -gt 0) {
+                    [int]$info.memory_total_mb
+                } else {
+                    [int]($u.memory_used_mb + $u.memory_free_mb)
+                }
+                $fan = if ($null -ne $info -and $null -ne $info.fan_speed_pct -and [int]$info.fan_speed_pct -gt 0) {
+                    [int]$info.fan_speed_pct
+                } else {
+                    $null
+                }
+                $gpuName = if ($null -ne $info -and -not [string]::IsNullOrEmpty($info.name)) {
+                    [string]$info.name
+                } else {
+                    "GPU $idx"
+                }
+
+                $snapshots.Add([PSCustomObject]@{
+                    Index          = $idx
+                    Name           = $gpuName
+                    GpuUtilization = [int]$u.gpu_util_pct
+                    MemoryUsedMB   = $memUsed
+                    MemoryTotalMB  = $memTotal
+                    Temperature    = [int]$u.temperature_c
+                    PowerDraw      = [decimal]$u.power_draw_watts
+                    FanSpeed       = $fan
+                    Timestamp      = $timestamp
+                    Source         = 'nvml-ffi'
+                })
+            }
+
+            return @{ Ok = $true; Items = @($snapshots) }
+        }
+        catch {
+            Write-Verbose "NVML FFI utilization query failed: $($_.Exception.Message) — falling back to nvidia-smi."
+            return @{ Ok = $false; Items = @() }
         }
     }
 
-    if (-not $nvidiaSmi) {
-        Write-Warning 'nvidia-smi.exe not found. Real-time GPU utilization is unavailable without the NVIDIA driver.'
-        return @()
+    # --- Locate nvidia-smi (fallback when NVML FFI is unavailable) ---
+    $findNvidiaSmi = {
+        $smiCandidates = @(
+            'nvidia-smi.exe',
+            'C:\Windows\System32\nvidia-smi.exe',
+            'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+        )
+        foreach ($candidate in $smiCandidates) {
+            if (Get-Command -Name $candidate -ErrorAction SilentlyContinue) {
+                return $candidate
+            }
+            if (Test-Path $candidate -ErrorAction SilentlyContinue) {
+                return $candidate
+            }
+        }
+        return $null
     }
 
     # Helper scriptblock — performs one query and returns result objects
@@ -165,11 +248,26 @@ function Get-NvidiaGpuUtilization {
         return @($snapshots)
     }
 
+    $runOnce = {
+        $nvmlResult = & $queryNvmlBlock $Index
+        if ($nvmlResult.Ok) {
+            return @($nvmlResult.Items)
+        }
+
+        $nvidiaSmi = & $findNvidiaSmi
+        if (-not $nvidiaSmi) {
+            Write-Warning 'nvidia-smi.exe not found. Real-time GPU utilization is unavailable without the NVIDIA driver.'
+            return @()
+        }
+
+        return @(& $queryBlock $nvidiaSmi $Index)
+    }
+
     try {
         if ($Continuous) {
             Write-Verbose "Starting continuous GPU utilization polling every $IntervalSeconds second(s). Press Ctrl+C to stop."
             while ($true) {
-                $snapshot = & $queryBlock $nvidiaSmi $Index
+                $snapshot = & $runOnce
                 foreach ($item in $snapshot) {
                     Write-Output $item
                 }
@@ -177,7 +275,7 @@ function Get-NvidiaGpuUtilization {
             }
         }
         else {
-            return & $queryBlock $nvidiaSmi $Index
+            return & $runOnce
         }
     }
     catch [System.Management.Automation.PipelineStoppedException] {

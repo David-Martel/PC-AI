@@ -29,7 +29,11 @@ addresses and neighbor-cache records without importing slow CDXML modules
 (`NetAdapter`, `PnpDevice`, `NetTCPIP`).
 Phantom registry entries and display names do not select devices. A missing root
 stays unknown. Provider errors fail collection rather than reporting an empty
-successful inventory. Help and DryRun invoke no hardware provider or child.
+successful inventory. When at least one interface is collected, the collector
+performs a post-collection adapter identity double-read and fails closed on
+mid-collection disappearance or drift in `interface_index`, `pnp_instance_id`,
+`mac` or `up` state (catching Windows `IndexChanged` / hotplug races). Help and
+DryRun invoke no hardware provider or child.
 Normal collection uses the existing [hidden bounded runner](../../Tools/SystemScripts/Networking/Invoke-VigilBoundedProcess.ps1).
 Normal output is bounded by interface/address/neighbor cardinality and checked
 against 256 KiB; the shared runner's text readers do not impose a streaming memory

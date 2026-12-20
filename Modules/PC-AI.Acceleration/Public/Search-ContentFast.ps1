@@ -221,7 +221,13 @@ function Search-WithPcaiNativeContent {
         try {
             $remaining = if ($MaxResults -gt 0) { [uint64]$MaxResults } else { [uint64]0 }
             $nativeResult = Invoke-PcaiNativeContentSearch -Pattern $nativePattern -Path $Path -FilePattern $patterns[0] -MaxResults $remaining -ContextLines $Context
-            if (-not $nativeResult -or -not $nativeResult.Matches) {
+            if ($null -eq $nativeResult) {
+                return $null
+            }
+            if ($contentResultType -and ($nativeResult -is $contentResultType) -and -not $nativeResult.IsSuccess) {
+                return $null
+            }
+            if (-not $nativeResult.Matches) {
                 return ,@()
             }
 
@@ -277,7 +283,13 @@ function Search-WithPcaiNativeContent {
             if ($MaxResults -gt 0 -and $remaining -le 0) { break }
 
             $nativeResult = Invoke-PcaiNativeContentSearch -Pattern $nativePattern -Path $Path -FilePattern $pattern -MaxResults $remaining -ContextLines $Context
-            if (-not $nativeResult -or -not $nativeResult.Matches) {
+            if ($null -eq $nativeResult) {
+                return $null
+            }
+            if ($contentResultType -and ($nativeResult -is $contentResultType) -and -not $nativeResult.IsSuccess) {
+                return $null
+            }
+            if (-not $nativeResult.Matches) {
                 continue
             }
 

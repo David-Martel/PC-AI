@@ -280,4 +280,47 @@ $multi = @(Search-ContentFast -Path $FixtureDir -Pattern 'm' -FilePattern @('*.a
         $res.MultiBefore | Should -BeExactly "b1`nb2"
         $res.MultiAfter | Should -BeExactly "fa`nfb"
     }
+
+    It 'falls back to ripgrep when native returns null, but returns empty without rg for valid zero-match native result' {
+        $childScript = Join-Path $script:SearchFixture 'native-null-fallback.ps1'
+        $body = @'
+param($Source, $InputFile, $Rg, $Mode)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition "namespace PcaiNative { public static class PcaiCore { public static bool IsAvailable { get { return true; } } } }"
+. $Source
+function Resolve-PcaiPath { param($Path) $Path }
+function Get-PcaiCacheKey { param($Category,$Parameters) [guid]::NewGuid().ToString('N') }
+function Get-PcaiCachedValue { param($Key,$TtlSeconds) $null }
+function Set-PcaiCachedValue { param($Key,$Value) $Value }
+$script:RgLookups = 0
+function Get-RustToolPath { param($ToolName) $script:RgLookups++; $Rg }
+function Invoke-PcaiNativeContentSearch {
+    param($Pattern,$Path,$FilePattern,$MaxResults,$ContextLines)
+    if ($Mode -eq 'null') { return $null }
+    return [pscustomobject]@{ Matches = @() }
+}
+$items = @(Search-ContentFast -Path $InputFile -Pattern '^alpha a[.]b$' -CaseSensitive)
+[ordered]@{
+    Count     = $items.Count
+    RgLookups = $script:RgLookups
+    Tool      = if ($items.Count -gt 0) { $items[0].Tool } else { '' }
+} | ConvertTo-Json -Compress
+'@
+        [IO.File]::WriteAllText($childScript, $body)
+        $source = Join-Path $repo 'Modules/PC-AI.Acceleration/Public/Search-ContentFast.ps1'
+        $inputFile = Join-Path $script:SearchFixture 'first.log'
+
+        $nullOut = & ([Environment]::ProcessPath) -NoLogo -NoProfile -File $childScript $source $inputFile $script:QualifiedRg 'null'
+        $LASTEXITCODE | Should -Be 0
+        $nullRes = ($nullOut -join "`n") | ConvertFrom-Json
+        $nullRes.Count | Should -Be 1
+        $nullRes.RgLookups | Should -Be 1
+        $nullRes.Tool | Should -BeExactly 'ripgrep'
+
+        $emptyOut = & ([Environment]::ProcessPath) -NoLogo -NoProfile -File $childScript $source $inputFile $script:QualifiedRg 'empty'
+        $LASTEXITCODE | Should -Be 0
+        $emptyRes = ($emptyOut -join "`n") | ConvertFrom-Json
+        $emptyRes.Count | Should -Be 0
+        $emptyRes.RgLookups | Should -Be 0
+    }
 }

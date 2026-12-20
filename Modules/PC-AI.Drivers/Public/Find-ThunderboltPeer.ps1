@@ -32,37 +32,117 @@ function Find-ThunderboltPeer {
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
 
-    # ── Phase 1: Discover Thunderbolt/USB4 adapters via CIM ──────────────
+    function Format-PcaiMacAddress {
+        param([object]$RawValue)
+        if ($null -eq $RawValue) { return $null }
+        $mac = [string]$RawValue
+        if ([string]::IsNullOrWhiteSpace($mac)) { return $null }
+        $trimmed = $mac.Trim()
+        $hex = $trimmed -replace '[:\-\s]', ''
+        if ($hex -match '^[0-9A-Fa-f]{12}$') {
+            $upper = $hex.ToUpperInvariant()
+            return '{0}:{1}:{2}:{3}:{4}:{5}' -f `
+                $upper.Substring(0, 2), $upper.Substring(2, 2), $upper.Substring(4, 2), `
+                $upper.Substring(6, 2), $upper.Substring(8, 2), $upper.Substring(10, 2)
+        }
+        return $trimmed
+    }
+
+    function Get-PcaiCimInstancesScoped {
+        param(
+            [Parameter(Mandatory)][string]$Namespace,
+            [Parameter(Mandatory)][string]$ClassName,
+            [Parameter(Mandatory)][string]$Filter
+        )
+        try {
+            return @(Get-CimInstance -Namespace $Namespace -ClassName $ClassName -Filter $Filter -ErrorAction Stop)
+        } catch {
+            Write-Verbose "Scoped CIM query failed for ${Namespace}:${ClassName} ($Filter): $($_.Exception.Message). Retrying unfiltered."
+            return @(Get-CimInstance -Namespace $Namespace -ClassName $ClassName -ErrorAction SilentlyContinue)
+        }
+    }
+
+    # ── Phase 1: Discover Thunderbolt/USB4 adapters via MSFT_NetAdapter (fast) or Win32_NetworkAdapter fallback ──
     # Note: Win32_NetworkAdapter.Index is the WMI DeviceID, whereas InterfaceIndex
     # is the TCP/IP stack interface index used by MSFT_NetIPAddress/MSFT_NetNeighbor.
-    $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction SilentlyContinue |
+    $adapters = @(
+        Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter -ErrorAction SilentlyContinue |
         Where-Object {
-            $_.NetConnectionID -and (
-                $_.Description -match 'USB4|Thunderbolt|P2P' -or
+            $_.Name -and (
+                $_.InterfaceDescription -match 'USB4|Thunderbolt|P2P' -or
                 $_.Name -match 'USB4|Thunderbolt|P2P' -or
-                $_.PNPDeviceID -match 'PROT_USB4NET|THUNDERBOLT|USB4'
+                $_.PnPDeviceID -match 'PROT_USB4NET|THUNDERBOLT|USB4'
             )
         } |
-        Sort-Object Index |
+        Sort-Object InterfaceIndex |
         ForEach-Object {
-            $propIfIndex = $_.PSObject.Properties['InterfaceIndex']
-            $resolvedIfIndex = if ($propIfIndex -and $null -ne $propIfIndex.Value -and [int]$propIfIndex.Value -gt 0) {
-                [int]$propIfIndex.Value
-            } else {
-                [int]$_.Index
+            $rawMac = $null
+            $netAddrsProp = $_.PSObject.Properties['NetworkAddresses']
+            if ($netAddrsProp -and $null -ne $netAddrsProp.Value) {
+                $firstNetAddr = @($netAddrsProp.Value) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -First 1
+                if ($firstNetAddr) { $rawMac = $firstNetAddr }
             }
+            if (-not $rawMac) {
+                $permProp = $_.PSObject.Properties['PermanentAddress']
+                if ($permProp -and -not [string]::IsNullOrWhiteSpace([string]$permProp.Value)) {
+                    $rawMac = $permProp.Value
+                }
+            }
+            $txProp = $_.PSObject.Properties['TransmitLinkSpeed']
+            $rxProp = $_.PSObject.Properties['ReceiveLinkSpeed']
+            $resolvedSpeed = if ($txProp -and $null -ne $txProp.Value -and [uint64]$txProp.Value -gt 0 -and [uint64]$txProp.Value -lt [uint64]::MaxValue) {
+                [uint64]$txProp.Value
+            } elseif ($rxProp -and $null -ne $rxProp.Value -and [uint64]$rxProp.Value -gt 0 -and [uint64]$rxProp.Value -lt [uint64]::MaxValue) {
+                [uint64]$rxProp.Value
+            } else {
+                $null
+            }
+            $opProp = $_.PSObject.Properties['InterfaceOperationalStatus']
+            $statusText = if ($opProp -and $null -ne $opProp.Value -and [int]$opProp.Value -eq 1) { 'Up' } else { 'Disconnected' }
+            $ifIdx = [int]$_.InterfaceIndex
             [PSCustomObject]@{
-                Name                 = $_.Name
-                InterfaceDescription = $_.Description
-                InterfaceAlias       = $_.NetConnectionID
-                Status               = if ($_.NetEnabled) { 'Up' } else { 'Disconnected' }
-                MacAddress           = $_.MACAddress
-                LinkSpeed            = $_.Speed
-                ifIndex              = $resolvedIfIndex
-                WmiIndex             = [int]$_.Index
-                PnpDeviceId          = $_.PNPDeviceID
+                Name                 = $_.InterfaceDescription
+                InterfaceDescription = $_.InterfaceDescription
+                InterfaceAlias       = $_.Name
+                Status               = $statusText
+                MacAddress           = (Format-PcaiMacAddress -RawValue $rawMac)
+                LinkSpeed            = $resolvedSpeed
+                ifIndex              = $ifIdx
+                WmiIndex             = $ifIdx
+                PnpDeviceId          = $_.PnPDeviceID
             }
         })
+
+    if ($adapters.Count -eq 0) {
+        $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.NetConnectionID -and (
+                    $_.Description -match 'USB4|Thunderbolt|P2P' -or
+                    $_.Name -match 'USB4|Thunderbolt|P2P' -or
+                    $_.PNPDeviceID -match 'PROT_USB4NET|THUNDERBOLT|USB4'
+                )
+            } |
+            Sort-Object Index |
+            ForEach-Object {
+                $propIfIndex = $_.PSObject.Properties['InterfaceIndex']
+                $resolvedIfIndex = if ($propIfIndex -and $null -ne $propIfIndex.Value -and [int]$propIfIndex.Value -gt 0) {
+                    [int]$propIfIndex.Value
+                } else {
+                    [int]$_.Index
+                }
+                [PSCustomObject]@{
+                    Name                 = $_.Name
+                    InterfaceDescription = $_.Description
+                    InterfaceAlias       = $_.NetConnectionID
+                    Status               = if ($_.NetEnabled) { 'Up' } else { 'Disconnected' }
+                    MacAddress           = $_.MACAddress
+                    LinkSpeed            = $_.Speed
+                    ifIndex              = $resolvedIfIndex
+                    WmiIndex             = [int]$_.Index
+                    PnpDeviceId          = $_.PNPDeviceID
+                }
+            })
+    }
 
     # ── Phase 1b: Discover USB4/Thunderbolt Host Routers & Dock/Hub Topology ──
     $topologyRouters = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPDeviceID LIKE 'USB4\\%' OR Name LIKE '%USB4%' OR Name LIKE '%Thunderbolt%'" -ErrorAction SilentlyContinue |
@@ -131,11 +211,11 @@ function Find-ThunderboltPeer {
 
         # Detect competing 169.254.0.0/16 routes on non-USB4 interfaces (e.g. vEthernet (WSL))
         $allApipaRoutes = @(
-            Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetRoute -ErrorAction SilentlyContinue |
+            Get-PcaiCimInstancesScoped -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetRoute' -Filter "DestinationPrefix = '169.254.0.0/16'" |
             Where-Object { $_.DestinationPrefix -eq '169.254.0.0/16' }
         )
         $allIpInterfaces = @{}
-        foreach ($ipIf in @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetIPInterface -ErrorAction SilentlyContinue | Where-Object { $_.AddressFamily -eq 2 })) {
+        foreach ($ipIf in @(Get-PcaiCimInstancesScoped -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetIPInterface' -Filter 'AddressFamily = 2' | Where-Object { $_.AddressFamily -eq 2 })) {
             $allIpInterfaces[[int]$ipIf.InterfaceIndex] = $ipIf
         }
         $usb4ApipaMetrics = @(foreach ($idx in $interfaceIndexes) {
@@ -224,238 +304,231 @@ function Find-ThunderboltPeer {
     })
     $dnsWatch.Stop()
 
-    # ── Phase 5: Source-bound TCP WinRM/SSH/SMB/TBShare probe & NTLM identity ──
+    # ── Phase 5: Single-runspace concurrent async TCP probe & NTLM identity ──
     $usb4LocalIpv4 = @(
         $localAddresses |
         Where-Object { $_.AddressFamily -eq 'IPv4' -and $_.IPAddress -match '^\d+\.\d+\.\d+\.\d+$' } |
         Select-Object -ExpandProperty IPAddress
     )
     $primarySourceIp = if ($usb4LocalIpv4.Count -gt 0) { [string]$usb4LocalIpv4[0] } else { $null }
-    $sourceMapCapture = $sourceIpByTarget
-    $resolvedAddressesMapCapture = $resolvedAddressesByTarget
-    $portCapture = $WinRmPort
-    $sshPortCapture = $SshPort
-    $timeoutCapture = $TcpTimeoutMs
 
-    $winRmCandidates = @($candidateTargets | ForEach-Object -ThrottleLimit 8 -Parallel {
-        $target = $_
-        $winRmPortLocal = $using:portCapture
-        $sshPortLocal = $using:sshPortCapture
-        $timeoutLocal = $using:timeoutCapture
-        $sourceMapLocal = $using:sourceMapCapture
-        $resolvedAddressesMapLocal = $using:resolvedAddressesMapCapture
+    function Start-PcaiTcpProbeItem {
+        param(
+            [Parameter(Mandatory)][hashtable]$State,
+            [Parameter(Mandatory)][int]$Port,
+            [Parameter(Mandatory)][int]$TimeoutMs,
+            [Parameter(Mandatory)][string]$Phase,
+            [Parameter(Mandatory)][System.Diagnostics.Stopwatch]$Watch,
+            [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[object]]$PendingList
+        )
+        $deadlineMs = $Watch.ElapsedMilliseconds + $TimeoutMs
+        foreach ($addrStr in $State.ConnectAddresses) {
+            $ip = $null
+            if (-not [System.Net.IPAddress]::TryParse($addrStr, [ref]$ip)) { continue }
+            $client = $null
+            try {
+                if ($State.SourceIp -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and $addrStr -match '^169\.254\.') {
+                    $localEp = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($State.SourceIp), 0)
+                    $client = [System.Net.Sockets.TcpClient]::new($localEp)
+                } else {
+                    $client = [System.Net.Sockets.TcpClient]::new($ip.AddressFamily)
+                }
+                $async = $client.BeginConnect($ip, $Port, $null, $null)
+                $PendingList.Add([PSCustomObject]@{
+                    State      = $State
+                    Port       = $Port
+                    Phase      = $Phase
+                    Address    = $addrStr
+                    DeadlineMs = $deadlineMs
+                    Client     = $client
+                    Async      = $async
+                    Done       = $false
+                })
+            } catch {
+                if ($null -ne $client) { $client.Close() }
+            }
+        }
+    }
+
+    function Get-WsManNtlmPeerIdentity {
+        param([string]$HostTarget, [int]$Port, [int]$Timeout)
+        $resp = $null
+        try {
+            $type1B64 = 'TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=='
+            $parsedUriIp = $null
+            $uriHost = if ([System.Net.IPAddress]::TryParse($HostTarget, [ref]$parsedUriIp) -and $parsedUriIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+                "[$HostTarget]"
+            } else {
+                $HostTarget
+            }
+            $req = [System.Net.HttpWebRequest]::Create("http://${uriHost}:${Port}/wsman")
+            $req.Method = 'POST'
+            $req.ContentLength = 0
+            $req.Timeout = [Math]::Max($Timeout, 1500)
+            $req.Headers.Add('Authorization', "Negotiate $type1B64")
+            try {
+                $resp = $req.GetResponse()
+            } catch [System.Net.WebException] {
+                $resp = $_.Exception.Response
+            }
+            if ($resp -and $resp.Headers['WWW-Authenticate'] -match 'Negotiate\s+([A-Za-z0-9+/=]+)') {
+                $bytes = [Convert]::FromBase64String($Matches[1])
+                if ($bytes.Length -ge 48) {
+                    $tInfoLen = [BitConverter]::ToInt16($bytes, 40)
+                    $tInfoOff = [BitConverter]::ToInt32($bytes, 44)
+                    $pos = $tInfoOff
+                    $nbName = $null
+                    $dnsName = $null
+                    while ($pos + 4 -le ($tInfoOff + $tInfoLen) -and $pos + 4 -le $bytes.Length) {
+                        $avId = [BitConverter]::ToUInt16($bytes, $pos)
+                        $avLen = [BitConverter]::ToUInt16($bytes, $pos + 2)
+                        $pos += 4
+                        if ($avId -eq 0) { break }
+                        if (($pos + $avLen) -le $bytes.Length) {
+                            if ($avId -eq 1) { $nbName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
+                            elseif ($avId -eq 3) { $dnsName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
+                        }
+                        $pos += $avLen
+                    }
+                    if ($dnsName -or $nbName) {
+                        return [PSCustomObject]@{
+                            NetBiosComputerName = $nbName
+                            DnsComputerName     = $dnsName
+                        }
+                    }
+                }
+            }
+        } catch { }
+        finally {
+            if ($null -ne $resp) {
+                try { $resp.Close() } catch { }
+            }
+        }
+        return $null
+    }
+
+    $targetStates = [System.Collections.Generic.List[hashtable]]::new()
+    $pendingProbes = [System.Collections.Generic.List[object]]::new()
+    $tbShareTimeoutMs = [Math]::Min($TcpTimeoutMs, 750)
+
+    foreach ($target in $candidateTargets) {
         $parsedLiteral = $null
         $isIpLiteral = [System.Net.IPAddress]::TryParse($target, [ref]$parsedLiteral)
-        $connectAddresses = if ($isIpLiteral) {
-            @($target)
-        } elseif ($resolvedAddressesMapLocal -and $resolvedAddressesMapLocal.ContainsKey($target)) {
-            @($resolvedAddressesMapLocal[$target])
+        $connectAddresses = @(if ($isIpLiteral) {
+            $target
+        } elseif ($resolvedAddressesByTarget.ContainsKey($target)) {
+            $resolvedAddressesByTarget[$target]
+        })
+        $sourceIpLocal = if ($sourceIpByTarget.ContainsKey($target)) {
+            [string]$sourceIpByTarget[$target]
         } else {
-            @()
+            $firstMapHit = $connectAddresses | Where-Object { $sourceIpByTarget.ContainsKey($_) } | Select-Object -First 1
+            if ($firstMapHit) { [string]$sourceIpByTarget[$firstMapHit] } else { $primarySourceIp }
         }
-        if (-not $isIpLiteral -and $connectAddresses.Count -eq 0) {
-            return [PSCustomObject]@{
-                Target                  = $target
-                PeerHostname            = $null
-                PeerNetBiosName         = $null
-                WinRmPort               = $winRmPortLocal
-                SshPort                 = $sshPortLocal
-                TcpTimeoutMs            = $timeoutLocal
-                TcpReachable            = $false
-                SshReachable            = $false
-                SmbReachable            = $false
-                ThunderboltShareChannel = $false
-            }
-        }
-        $sourceIpLocal = if ($sourceMapLocal -and $sourceMapLocal.ContainsKey($target)) {
-            [string]$sourceMapLocal[$target]
-        } else {
-            $firstMapHit = $connectAddresses | Where-Object { $sourceMapLocal -and $sourceMapLocal.ContainsKey($_) } | Select-Object -First 1
-            if ($firstMapHit) { [string]$sourceMapLocal[$firstMapHit] } else { $using:primarySourceIp }
-        }
+        $reachable = @{}
+        $reachable[$WinRmPort] = $false
+        $reachable[$SshPort] = $false
+        $reachable[445] = $false
+        $reachable[6547] = $false
+        $connectedHost = @{}
+        $connectedHost[$WinRmPort] = $null
+        $connectedHost[$SshPort] = $null
+        $connectedHost[445] = $null
+        $connectedHost[6547] = $null
 
-        function Test-BoundTcpPorts {
-            param(
-                [string[]]$HostTargets,
-                [hashtable]$PortTimeouts,
-                [string]$SourceIp
-            )
-            $results = @{}
-            $connectedHosts = @{}
-            $pending = @()
-            $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            try {
-                $maxTimeout = 0
-                foreach ($entry in $PortTimeouts.GetEnumerator()) {
-                    $port = [int]$entry.Key
-                    $portTimeout = [int]$entry.Value
-                    if ($portTimeout -gt $maxTimeout) { $maxTimeout = $portTimeout }
-                    $results[$port] = $false
-                    $connectedHosts[$port] = $null
-                    foreach ($addrStr in $HostTargets) {
-                        $ip = $null
-                        if (-not [System.Net.IPAddress]::TryParse($addrStr, [ref]$ip)) { continue }
-                        $client = $null
-                        try {
-                            if ($SourceIp -and $ip.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and $addrStr -match '^169\.254\.') {
-                                $localEp = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Parse($SourceIp), 0)
-                                $client = [System.Net.Sockets.TcpClient]::new($localEp)
-                            } else {
-                                $client = [System.Net.Sockets.TcpClient]::new($ip.AddressFamily)
-                            }
-                            $async = $client.BeginConnect($ip, $port, $null, $null)
-                            $pending += [PSCustomObject]@{
-                                Port    = $port
-                                Address = $addrStr
-                                Timeout = $portTimeout
-                                Client  = $client
-                                Async   = $async
-                                Done    = $false
-                            }
-                        } catch {
-                            if ($null -ne $client) { $client.Close() }
-                        }
-                    }
-                }
-                while ($watch.ElapsedMilliseconds -lt $maxTimeout) {
-                    $anyOpen = $false
-                    foreach ($item in $pending) {
-                        if ($item.Done) { continue }
-                        if ($results[$item.Port]) {
-                            $item.Done = $true
-                            continue
-                        }
-                        if ($item.Async.IsCompleted) {
-                            $item.Done = $true
-                            try {
-                                $item.Client.EndConnect($item.Async)
-                                if ($item.Client.Connected) {
-                                    $results[$item.Port] = $true
-                                    $connectedHosts[$item.Port] = $item.Address
-                                }
-                            } catch { }
-                        } elseif ($watch.ElapsedMilliseconds -ge $item.Timeout) {
-                            $item.Done = $true
-                        } else {
-                            $anyOpen = $true
-                        }
-                    }
-                    if (-not $anyOpen) { break }
-                    Start-Sleep -Milliseconds 15
-                }
-                foreach ($item in $pending) {
-                    if (-not $item.Done -and -not $results[$item.Port] -and $item.Async.IsCompleted) {
-                        try {
-                            $item.Client.EndConnect($item.Async)
-                            if ($item.Client.Connected) {
-                                $results[$item.Port] = $true
-                                $connectedHosts[$item.Port] = $item.Address
-                            }
-                        } catch { }
-                    }
-                }
-            } finally {
-                foreach ($item in $pending) {
-                    if ($null -ne $item.Client) { $item.Client.Close() }
-                }
-            }
-            return @{
-                Reachable     = $results
-                ConnectedHost = $connectedHosts
+        $targetStates.Add(@{
+            Target           = $target
+            IsIpLiteral      = $isIpLiteral
+            ConnectAddresses = $connectAddresses
+            SourceIp         = $sourceIpLocal
+            ShouldProbe      = ($isIpLiteral -or $connectAddresses.Count -gt 0)
+            SecondaryStarted = $false
+            Reachable        = $reachable
+            ConnectedHost    = $connectedHost
+        })
+    }
+
+    $probeWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        foreach ($state in $targetStates) {
+            if (-not $state.ShouldProbe) { continue }
+            Start-PcaiTcpProbeItem -State $state -Port $WinRmPort -TimeoutMs $TcpTimeoutMs -Phase 'primary' -Watch $probeWatch -PendingList $pendingProbes
+            Start-PcaiTcpProbeItem -State $state -Port $SshPort -TimeoutMs $TcpTimeoutMs -Phase 'primary' -Watch $probeWatch -PendingList $pendingProbes
+            if ($state.IsIpLiteral) {
+                $state.SecondaryStarted = $true
+                Start-PcaiTcpProbeItem -State $state -Port 445 -TimeoutMs $TcpTimeoutMs -Phase 'secondary' -Watch $probeWatch -PendingList $pendingProbes
+                Start-PcaiTcpProbeItem -State $state -Port 6547 -TimeoutMs $tbShareTimeoutMs -Phase 'secondary' -Watch $probeWatch -PendingList $pendingProbes
             }
         }
 
-        function Get-WsManNtlmPeerIdentity {
-            param([string]$HostTarget, [int]$Port, [int]$Timeout)
-            try {
-                $type1B64 = 'TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=='
-                $parsedUriIp = $null
-                $uriHost = if ([System.Net.IPAddress]::TryParse($HostTarget, [ref]$parsedUriIp) -and $parsedUriIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
-                    "[$HostTarget]"
+        while ($pendingProbes.Count -gt 0) {
+            $anyOpen = $false
+            for ($i = 0; $i -lt $pendingProbes.Count; $i++) {
+                $item = $pendingProbes[$i]
+                if ($item.Done) { continue }
+                if ($item.State.Reachable[$item.Port]) {
+                    $item.Done = $true
+                    continue
+                }
+                if ($item.Async.IsCompleted) {
+                    $item.Done = $true
+                    try {
+                        $item.Client.EndConnect($item.Async)
+                        if ($item.Client.Connected) {
+                            $item.State.Reachable[$item.Port] = $true
+                            $item.State.ConnectedHost[$item.Port] = $item.Address
+                            if ($item.Phase -eq 'primary' -and -not $item.State.SecondaryStarted) {
+                                $item.State.SecondaryStarted = $true
+                                Start-PcaiTcpProbeItem -State $item.State -Port 445 -TimeoutMs $TcpTimeoutMs -Phase 'secondary' -Watch $probeWatch -PendingList $pendingProbes
+                                Start-PcaiTcpProbeItem -State $item.State -Port 6547 -TimeoutMs $tbShareTimeoutMs -Phase 'secondary' -Watch $probeWatch -PendingList $pendingProbes
+                            }
+                        }
+                    } catch { }
+                } elseif ($probeWatch.ElapsedMilliseconds -ge $item.DeadlineMs) {
+                    $item.Done = $true
                 } else {
-                    $HostTarget
+                    $anyOpen = $true
                 }
-                $req = [System.Net.HttpWebRequest]::Create("http://${uriHost}:${Port}/wsman")
-                $req.Method = 'POST'
-                $req.ContentLength = 0
-                $req.Timeout = [Math]::Max($Timeout, 1500)
-                $req.Headers.Add('Authorization', "Negotiate $type1B64")
-                $resp = $null
-                try {
-                    $resp = $req.GetResponse()
-                } catch [System.Net.WebException] {
-                    $resp = $_.Exception.Response
-                }
-                if ($resp -and $resp.Headers['WWW-Authenticate'] -match 'Negotiate\s+([A-Za-z0-9+/=]+)') {
-                    $bytes = [Convert]::FromBase64String($Matches[1])
-                    if ($bytes.Length -ge 48) {
-                        $tInfoLen = [BitConverter]::ToInt16($bytes, 40)
-                        $tInfoOff = [BitConverter]::ToInt32($bytes, 44)
-                        $pos = $tInfoOff
-                        $nbName = $null
-                        $dnsName = $null
-                        while ($pos + 4 -le ($tInfoOff + $tInfoLen) -and $pos + 4 -le $bytes.Length) {
-                            $avId = [BitConverter]::ToUInt16($bytes, $pos)
-                            $avLen = [BitConverter]::ToUInt16($bytes, $pos + 2)
-                            $pos += 4
-                            if ($avId -eq 0) { break }
-                            if (($pos + $avLen) -le $bytes.Length) {
-                                if ($avId -eq 1) { $nbName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
-                                elseif ($avId -eq 3) { $dnsName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
-                            }
-                            $pos += $avLen
-                        }
-                        if ($dnsName -or $nbName) {
-                            return [PSCustomObject]@{
-                                NetBiosComputerName = $nbName
-                                DnsComputerName     = $dnsName
-                            }
-                        }
-                    }
-                }
-            } catch { }
-            return $null
+            }
+            if (-not $anyOpen) { break }
+            Start-Sleep -Milliseconds 10
         }
+    } finally {
+        foreach ($item in $pendingProbes) {
+            if ($null -ne $item.Client) {
+                try { $item.Client.Close() } catch { }
+            }
+        }
+        $probeWatch.Stop()
+    }
 
-        $primaryPorts = @{}
-        $primaryPorts[$winRmPortLocal] = $timeoutLocal
-        $primaryPorts[$sshPortLocal] = $timeoutLocal
-        $primaryResults = Test-BoundTcpPorts -HostTargets $connectAddresses -PortTimeouts $primaryPorts -SourceIp $sourceIpLocal
-        $tcpReachable = [bool]$primaryResults.Reachable[$winRmPortLocal]
-        $sshReachable = [bool]$primaryResults.Reachable[$sshPortLocal]
-        $smbReachable = $false
-        $tbShareReachable = $false
+    $winRmCandidates = @(foreach ($state in $targetStates) {
+        $tcpReachable = [bool]$state.Reachable[$WinRmPort]
+        $sshReachable = [bool]$state.Reachable[$SshPort]
+        $smbReachable = [bool]$state.Reachable[445]
+        $tbShareReachable = [bool]$state.Reachable[6547]
         $peerIdentity = $null
 
-        if ($tcpReachable -or $sshReachable -or $isIpLiteral) {
-            $secondaryPorts = @{
-                445  = $timeoutLocal
-                6547 = [Math]::Min($timeoutLocal, 750)
-            }
-            $secondaryResults = Test-BoundTcpPorts -HostTargets $connectAddresses -PortTimeouts $secondaryPorts -SourceIp $sourceIpLocal
-            $smbReachable = [bool]$secondaryResults.Reachable[445]
-            $tbShareReachable = [bool]$secondaryResults.Reachable[6547]
-        }
         if ($tcpReachable) {
-            $winRmConnectedHost = if ($primaryResults.ConnectedHost[$winRmPortLocal]) {
-                [string]$primaryResults.ConnectedHost[$winRmPortLocal]
+            $winRmConnectedHost = if ($state.ConnectedHost[$WinRmPort]) {
+                [string]$state.ConnectedHost[$WinRmPort]
             } else {
-                [string]$connectAddresses[0]
+                [string]$state.ConnectAddresses[0]
             }
-            $peerIdentity = Get-WsManNtlmPeerIdentity -HostTarget $winRmConnectedHost -Port $winRmPortLocal -Timeout $timeoutLocal
+            $peerIdentity = Get-WsManNtlmPeerIdentity -HostTarget $winRmConnectedHost -Port $WinRmPort -Timeout $TcpTimeoutMs
         }
 
         [PSCustomObject]@{
-            Target                  = $target
+            Target                  = $state.Target
             PeerHostname            = if ($peerIdentity) { $peerIdentity.DnsComputerName } else { $null }
             PeerNetBiosName         = if ($peerIdentity) { $peerIdentity.NetBiosComputerName } else { $null }
-            WinRmPort               = $winRmPortLocal
-            SshPort                 = $sshPortLocal
-            TcpTimeoutMs            = $timeoutLocal
-            TcpReachable            = [bool]$tcpReachable
-            SshReachable            = [bool]$sshReachable
-            SmbReachable            = [bool]$smbReachable
-            ThunderboltShareChannel = [bool]$tbShareReachable
+            WinRmPort               = $WinRmPort
+            SshPort                 = $SshPort
+            TcpTimeoutMs            = $TcpTimeoutMs
+            TcpReachable            = $tcpReachable
+            SshReachable            = $sshReachable
+            SmbReachable            = $smbReachable
+            ThunderboltShareChannel = $tbShareReachable
         }
     })
 

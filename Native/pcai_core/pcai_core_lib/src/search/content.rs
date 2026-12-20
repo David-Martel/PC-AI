@@ -463,9 +463,8 @@ impl ParallelVisitor for ContentSearchVisitor {
 
         let match_limit = if self.config.collect_matches && self.config.max_results > 0 {
             let stored = self.shared.stored_matches.load(Ordering::Relaxed);
-            if stored >= self.config.max_results {
-                return WalkState::Quit;
-            }
+            // When stored == max_results and truncated is still false, probe for one overflow
+            // match in subsequent files so we never report a partial search as complete.
             Some(
                 usize::try_from(self.config.max_results.saturating_sub(stored).saturating_add(1)).unwrap_or(usize::MAX),
             )
@@ -1237,5 +1236,31 @@ mod tests {
         let result = search_content_impl(&cfg);
         assert_eq!(result.matches.len(), 5);
         assert!(result.truncated);
+    }
+
+    #[test]
+    fn test_search_content_exact_first_file_then_second_file_sets_truncated() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        fs::write(dir.path().join("a.txt"), "HIT 1\nHIT 2\nHIT 3\n").expect("write a.txt");
+        fs::write(dir.path().join("b.txt"), "HIT 4\n").expect("write b.txt");
+        let cfg = ContentSearchConfig {
+            root_path: dir.path().to_path_buf(),
+            regex: Regex::new("HIT").expect("valid regex"),
+            bytes_regex: BytesRegex::new("HIT").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("HIT"),
+            pattern_str: "HIT".to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 3,
+            context_lines: 0,
+        };
+        for run in 0..8 {
+            let result = search_content_impl(&cfg);
+            assert_eq!(result.matches.len(), 3, "run {run}: expected 3 matches");
+            assert!(
+                result.truncated,
+                "run {run}: expected truncated=true when a later file contains an overflow match"
+            );
+        }
     }
 }

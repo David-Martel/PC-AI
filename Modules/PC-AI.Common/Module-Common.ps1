@@ -45,10 +45,14 @@ function Resolve-PcaiAccelerationManifestPath {
     }
 
     $moduleRoot = Split-Path -Parent $PSScriptRoot
-    $candidates = @(
-        (Join-Path $moduleRoot 'PC-AI.Acceleration\PC-AI.Acceleration.psd1'),
-        (Join-Path (Join-Path $env:LOCALAPPDATA 'PowerShell\Modules') 'PC-AI.Acceleration\PC-AI.Acceleration.psd1')
-    )
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $candidates.Add([System.IO.Path]::Combine($moduleRoot, 'PC-AI.Acceleration', 'PC-AI.Acceleration.psd1'))
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $candidates.Add([System.IO.Path]::Combine($env:LOCALAPPDATA, 'PowerShell', 'Modules', 'PC-AI.Acceleration', 'PC-AI.Acceleration.psd1'))
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($HOME)) {
+        $candidates.Add([System.IO.Path]::Combine($HOME, '.local', 'share', 'powershell', 'Modules', 'PC-AI.Acceleration', 'PC-AI.Acceleration.psd1'))
+    }
 
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) {
@@ -166,8 +170,8 @@ function Get-PcaiNativeProbeLocation {
     if (-not $repoRoot) {
         $repoRootCandidates = Get-PcaiNonEmptyCandidates -Candidates @(
             $env:PCAI_ROOT,
-            (Join-Path $env:USERPROFILE 'PC_AI'),
-            (Join-Path $HOME 'PC_AI')
+            $(if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { [System.IO.Path]::Combine($env:USERPROFILE, 'PC_AI') }),
+            $(if (-not [string]::IsNullOrWhiteSpace($HOME)) { [System.IO.Path]::Combine($HOME, 'PC_AI') })
         )
         if ($repoRootCandidates.Count -gt 0) {
             $repoRoot = Find-PcaiProbeExistingPath -Candidates $repoRootCandidates -Directory
@@ -175,12 +179,12 @@ function Get-PcaiNativeProbeLocation {
     }
 
     $dllRoots = @(
-        $(if ($repoRoot) { Join-Path $repoRoot 'bin' }),
-        $(if ($repoRoot) { Join-Path $repoRoot 'Native\PcaiNative\bin\Release\net8.0\win-x64' }),
-        $(if ($repoRoot) { Join-Path $repoRoot '.pcai\build\artifacts\pcai-native' }),
-        $(if ($repoRoot) { Join-Path $repoRoot 'Native\pcai_core\target\release' }),
-        (Join-Path $env:USERPROFILE 'PC_AI\bin')
-    ) | Select-Object -Unique
+        $(if ($repoRoot) { [System.IO.Path]::Combine($repoRoot, 'bin') }),
+        $(if ($repoRoot) { [System.IO.Path]::Combine($repoRoot, 'Native', 'PcaiNative', 'bin', 'Release', 'net8.0', 'win-x64') }),
+        $(if ($repoRoot) { [System.IO.Path]::Combine($repoRoot, '.pcai', 'build', 'artifacts', 'pcai-native') }),
+        $(if ($repoRoot) { [System.IO.Path]::Combine($repoRoot, 'Native', 'pcai_core', 'target', 'release') }),
+        $(if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { [System.IO.Path]::Combine($env:USERPROFILE, 'PC_AI', 'bin') })
+    ) | Where-Object { $_ } | Select-Object -Unique
 
     $nativeRoot = $null
     foreach ($candidateRoot in $dllRoots) {
@@ -211,14 +215,15 @@ function Get-PcaiAccelerationProbe {
 
     $location = Get-PcaiNativeProbeLocation
     $nativeRoot = $location.NativeRoot
+    $userHome = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) { $env:USERPROFILE } elseif (-not [string]::IsNullOrWhiteSpace($HOME)) { $HOME } else { $null }
     $toolSearchRoots = @(
-        (Join-Path $env:USERPROFILE '.cargo\bin'),
-        (Join-Path $env:USERPROFILE 'bin'),
-        (Join-Path $env:USERPROFILE '.local\bin'),
-        (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'),
-        'C:\Program Files\ripgrep',
-        'C:\Program Files\fd'
-    ) | Select-Object -Unique
+        $(if ($userHome) { [System.IO.Path]::Combine($userHome, '.cargo', 'bin') }),
+        $(if ($userHome) { [System.IO.Path]::Combine($userHome, 'bin') }),
+        $(if ($userHome) { [System.IO.Path]::Combine($userHome, '.local', 'bin') }),
+        $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { [System.IO.Path]::Combine($env:LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links') }),
+        $(if ($PSVersionTable.Platform -ne 'Unix') { 'C:\Program Files\ripgrep' }),
+        $(if ($PSVersionTable.Platform -ne 'Unix') { 'C:\Program Files\fd' })
+    ) | Where-Object { $_ } | Select-Object -Unique
 
     $tools = foreach ($toolName in @('rg', 'fd', 'hyperfine')) {
         $toolPath = $null

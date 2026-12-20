@@ -39,47 +39,55 @@ function Get-UsbStatus {
         $results = @()
         $nativeAvailable = $false
 
-        $json = Get-HardwareUsbDevicesNative
-        if ($json) {
-            $nativeDevices = $json | ConvertFrom-Json
-            foreach ($dev in $nativeDevices) {
-                if ($Filter -and $dev.name -notlike "*$Filter*") {
-                    continue
+        $json = $null
+        try {
+            $json = Get-HardwarePnpDevicesNative -Class 'USB'
+            if ($json) {
+                $nativeDevices = $json | ConvertFrom-Json -ErrorAction Stop
+                foreach ($dev in @($nativeDevices)) {
+                    if ($Filter -and $dev.name -notlike "*$Filter*") {
+                        continue
+                    }
+                    $errorCode = if ($null -ne $dev.PSObject.Properties['config_error_code'] -and $null -ne $dev.config_error_code) {
+                        [int]$dev.config_error_code
+                    } elseif ($null -ne $dev.PSObject.Properties['problem_code'] -and $null -ne $dev.problem_code) {
+                        [int]$dev.problem_code
+                    } else {
+                        0
+                    }
+                    if ($OnlyErrors -and $errorCode -eq 0) {
+                        continue
+                    }
+                    $pnpClass = if ($null -ne $dev.PSObject.Properties['pnp_class'] -and -not [string]::IsNullOrEmpty($dev.pnp_class)) {
+                        $dev.pnp_class
+                    } elseif ($null -ne $dev.PSObject.Properties['class_name'] -and -not [string]::IsNullOrEmpty($dev.class_name)) {
+                        $dev.class_name
+                    } else {
+                        'USB'
+                    }
+                    $errorDesc = if ($null -ne $dev.PSObject.Properties['error_summary'] -and -not [string]::IsNullOrEmpty($dev.error_summary)) {
+                        $dev.error_summary
+                    } else {
+                        Format-DeviceErrorCode -ErrorCode $errorCode
+                    }
+                    $results += [PSCustomObject]@{
+                        Name             = $dev.name
+                        PNPClass         = $pnpClass
+                        Status           = $dev.status
+                        ErrorCode        = $errorCode
+                        ErrorDescription = $errorDesc
+                        Severity         = Get-SeverityFromErrorCode -ErrorCode $errorCode
+                        DeviceID         = $dev.device_id
+                        Manufacturer     = $dev.manufacturer
+                    }
                 }
-                $errorCode = if ($null -ne $dev.PSObject.Properties['config_error_code'] -and $null -ne $dev.config_error_code) {
-                    [int]$dev.config_error_code
-                } elseif ($null -ne $dev.PSObject.Properties['problem_code'] -and $null -ne $dev.problem_code) {
-                    [int]$dev.problem_code
-                } else {
-                    0
-                }
-                if ($OnlyErrors -and $errorCode -eq 0) {
-                    continue
-                }
-                $pnpClass = if ($null -ne $dev.PSObject.Properties['pnp_class'] -and -not [string]::IsNullOrEmpty($dev.pnp_class)) {
-                    $dev.pnp_class
-                } elseif ($null -ne $dev.PSObject.Properties['class_name'] -and -not [string]::IsNullOrEmpty($dev.class_name)) {
-                    $dev.class_name
-                } else {
-                    'USB'
-                }
-                $errorDesc = if ($null -ne $dev.PSObject.Properties['error_summary'] -and -not [string]::IsNullOrEmpty($dev.error_summary)) {
-                    $dev.error_summary
-                } else {
-                    Format-DeviceErrorCode -ErrorCode $errorCode
-                }
-                $results += [PSCustomObject]@{
-                    Name             = $dev.name
-                    PNPClass         = $pnpClass
-                    Status           = $dev.status
-                    ErrorCode        = $errorCode
-                    ErrorDescription = $errorDesc
-                    Severity         = Get-SeverityFromErrorCode -ErrorCode $errorCode
-                    DeviceID         = $dev.device_id
-                    Manufacturer     = $dev.manufacturer
-                }
+                $nativeAvailable = $true
             }
-            $nativeAvailable = $true
+        }
+        catch {
+            Write-Verbose "Native USB PnP query failed ($($_.Exception.Message)), falling back to CIM."
+            $results = @()
+            $nativeAvailable = $false
         }
 
         if (-not $nativeAvailable) {
@@ -118,11 +126,4 @@ function Get-UsbStatus {
         Write-Error "Failed to query USB devices: $($_.Exception.Message)"
         return @()
     }
-}
-
-function Get-HardwareUsbDevicesNative {
-    if ($null -ne (Get-Module -Name 'PC-AI.Common' -ErrorAction SilentlyContinue) -and [PcaiNative.HardwareModule]::IsAvailable) {
-        return [PcaiNative.HardwareModule]::GetPnpDevicesJson('USB')
-    }
-    return $null
 }

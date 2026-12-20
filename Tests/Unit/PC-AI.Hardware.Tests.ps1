@@ -322,6 +322,54 @@ Describe "Get-UsbStatus" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {
             $result | Where-Object { $_.ErrorCode -ne 0 } | Should -Not -BeNullOrEmpty
         }
     }
+
+    Context "When native PnP fast-path is active or fails" {
+        It "Should map native USB PnP devices without calling CIM and honor -Filter and -OnlyErrors" {
+            Mock Get-HardwarePnpDevicesNative {
+                '[{"name":"USB4 Root Router","pnp_class":"USB","manufacturer":"Intel","config_error_code":0,"error_summary":"","status":"OK","device_id":"USB4\\ROOT"},{"name":"USB Composite Error Device","pnp_class":"USB","manufacturer":"Acme","config_error_code":43,"error_summary":"Reported problems","status":"Error","device_id":"USB\\ERR"}]'
+            } -ModuleName PC-AI.Hardware
+            Mock Get-CimInstance { throw 'CIM should not be called when native succeeds' } -ModuleName PC-AI.Hardware
+
+            $all = @(Get-UsbStatus)
+            $all | Should -HaveCount 2
+            $all[0].ErrorCode | Should -Be 43
+            Should -Invoke Get-CimInstance -ModuleName PC-AI.Hardware -Exactly -Times 0
+
+            $filtered = @(Get-UsbStatus -Filter 'Root Router')
+            $filtered | Should -HaveCount 1
+            $filtered[0].Name | Should -Be 'USB4 Root Router'
+
+            $errorsOnly = @(Get-UsbStatus -OnlyErrors)
+            $errorsOnly | Should -HaveCount 1
+            $errorsOnly[0].ErrorDescription | Should -Be 'Reported problems'
+        }
+
+        It "Should fall back to CIM when native USB query throws or returns invalid JSON" -ForEach @(
+            @{ Mode = 'throw' },
+            @{ Mode = 'badjson' }
+        ) {
+            if ($Mode -eq 'throw') {
+                Mock Get-HardwarePnpDevicesNative { throw 'Synthetic native failure' } -ModuleName PC-AI.Hardware
+            } else {
+                Mock Get-HardwarePnpDevicesNative { '{not-json' } -ModuleName PC-AI.Hardware
+            }
+            Mock Get-CimInstance {
+                @(New-MockPnPEntity -Name "Fallback USB Hub" -DeviceID "USB\FALLBACK" -Status "OK" -ConfigManagerErrorCode 0)
+            } -ModuleName PC-AI.Hardware
+
+            $result = @(Get-UsbStatus)
+            $result | Should -HaveCount 1
+            $result[0].Name | Should -Be 'Fallback USB Hub'
+            Should -Invoke Get-CimInstance -ModuleName PC-AI.Hardware -Exactly -Times 1
+        }
+
+        It "Should return null from Get-HardwarePnpDevicesNative when PcaiNative.HardwareModule is absent" {
+            InModuleScope PC-AI.Hardware {
+                Mock Get-Module { [pscustomobject]@{ Name = 'PC-AI.Common' } } -ParameterFilter { $Name -eq 'PC-AI.Common' }
+                Get-HardwarePnpDevicesNative -Class 'USB' | Should -BeNullOrEmpty
+            }
+        }
+    }
 }
 
 Describe "Get-NetworkAdapters" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {

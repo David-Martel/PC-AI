@@ -70,6 +70,86 @@ function Invoke-Usb4TraceCommand {
     return $result
 }
 
+function Get-Usb4TraceEventSummary {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$XmlPath)
+
+    $hostRouterGuid = '575BA31F-2B45-58C2-64FD-F5DC757B6137'
+    $deviceRouterGuid = 'AE795D36-2B11-5EFB-C7E0-5D552BC55D6C'
+    $totalEvents = 0
+    $hostRouterEvents = 0
+    $deviceRouterEvents = 0
+    $otherEvents = 0
+
+    $settings = [System.Xml.XmlReaderSettings]::new()
+    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $settings.IgnoreWhitespace = $true
+
+    $reader = $null
+    try {
+        $reader = [System.Xml.XmlReader]::Create($XmlPath, $settings)
+        $inEvent = $false
+        $eventDepth = -1
+        $currentProvider = $null
+        while ($reader.Read()) {
+            if ($reader.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+                if (-not $inEvent -and $reader.LocalName -ceq 'Event') {
+                    if ($reader.IsEmptyElement) {
+                        $totalEvents++
+                        $otherEvents++
+                    }
+                    else {
+                        $inEvent = $true
+                        $eventDepth = $reader.Depth
+                        $currentProvider = $null
+                    }
+                }
+                elseif ($inEvent -and $reader.LocalName -ceq 'Provider' -and $null -eq $currentProvider) {
+                    $guidAttr = $reader.GetAttribute('Guid')
+                    if (-not [string]::IsNullOrWhiteSpace($guidAttr)) {
+                        $currentProvider = $guidAttr.Trim().Trim('{', '}').ToUpperInvariant()
+                    }
+                }
+            }
+            elseif ($inEvent -and $reader.NodeType -eq [System.Xml.XmlNodeType]::EndElement -and
+                $reader.LocalName -ceq 'Event' -and $reader.Depth -eq $eventDepth) {
+                $totalEvents++
+                if ($currentProvider -ceq $hostRouterGuid) {
+                    $hostRouterEvents++
+                }
+                elseif ($currentProvider -ceq $deviceRouterGuid) {
+                    $deviceRouterEvents++
+                }
+                else {
+                    $otherEvents++
+                }
+                $inEvent = $false
+                $eventDepth = -1
+                $currentProvider = $null
+            }
+        }
+    }
+    catch [System.Xml.XmlException] {
+        throw "tracerpt produced malformed XML at ${XmlPath}: $($_.Exception.Message)"
+    }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+    }
+
+    $usb4ProviderEvents = $hostRouterEvents + $deviceRouterEvents
+    $rundownStatus = $(if ($usb4ProviderEvents -gt 0) { 'Captured' } else { 'EmptyRundown' })
+    return [pscustomobject]@{
+        TotalEvents        = $totalEvents
+        HostRouterEvents   = $hostRouterEvents
+        DeviceRouterEvents = $deviceRouterEvents
+        OtherEvents        = $otherEvents
+        Usb4ProviderEvents = $usb4ProviderEvents
+        RundownStatus      = $rundownStatus
+    }
+}
+
 function Invoke-Usb4DiscoveryTraceMain {
     [CmdletBinding(SupportsShouldProcess)]
     param([string]$Directory, [ValidateRange(1, 60)][int]$Seconds = 5,
@@ -105,7 +185,8 @@ function Invoke-Usb4DiscoveryTraceMain {
     }
     $metadata = [ordered]@{ Applied = $false; State = 'Planned'; CollectorName = $name;
         DurationSeconds = $Seconds; MaxMegabytes = $Megabytes; ReportDirectory = $directoryPath;
-        Paths = [pscustomobject]$paths; Providers = $providerLines; Commands = [pscustomobject]$commands
+        Paths = [pscustomobject]$paths; Providers = $providerLines; Commands = [pscustomobject]$commands;
+        EventSummary = $null
     }
     if (-not $EnableApply -or $IsDryRun) { return [pscustomobject]$metadata }
     if (-not $PSCmdlet.ShouldProcess($directoryPath, "Capture $Seconds seconds of USB4 router discovery metadata")) {
@@ -165,6 +246,7 @@ function Invoke-Usb4DiscoveryTraceMain {
     if (-not (Test-Path -LiteralPath $paths.Xml -PathType Leaf) -or (Get-Item -LiteralPath $paths.Xml).Length -eq 0) {
         throw 'tracerpt produced no nonempty XML.'
     }
+    $metadata.EventSummary = Get-Usb4TraceEventSummary -XmlPath $paths.Xml
     $metadata.Applied = $true
     $metadata.State = 'Captured'
     return [pscustomobject]$metadata

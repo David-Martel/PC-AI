@@ -299,7 +299,6 @@ function New-PcaiThunderboltAssessmentReport {
 
     $nativePipeline1 = $null
     $nativePipeline2 = $null
-    $speedupVsCimMedianX = $null
     if ($NativeBenchmark -and $NativeBenchmark.PSObject.Properties['Pipelines']) {
         $p1 = $NativeBenchmark.Pipelines | Where-Object { $_.PipelineName -eq 'Pipeline1_NativeKernelFfi' } | Select-Object -First 1
         $p2 = $NativeBenchmark.Pipelines | Where-Object { $_.PipelineName -eq 'Pipeline2_AsyncMultiplexedHandshake' } | Select-Object -First 1
@@ -312,9 +311,6 @@ function New-PcaiThunderboltAssessmentReport {
                 p95Ms           = [Math]::Round([double]$p1.P95LatencyUs / 1000.0, 2)
                 maxMs           = [Math]::Round([double]$p1.MaxLatencyUs / 1000.0, 2)
                 itemsDiscovered = [int]$p1.ItemsDiscovered
-            }
-            if ($cimStats -and $nativePipeline1.medianMs -gt 0) {
-                $speedupVsCimMedianX = [Math]::Round($cimStats.medianMs / $nativePipeline1.medianMs, 2)
             }
         }
         if ($p2) {
@@ -330,13 +326,16 @@ function New-PcaiThunderboltAssessmentReport {
         }
     }
 
+    # Pipeline1_NativeKernelFfi and the CIM per-adapter probe do not measure identical work,
+    # so leave cross-workload speedup null until parity is explicitly verified (docs/benchmark-admission.md).
     $nativeSummary = [pscustomobject]@{
         status                        = $NativeStatus
         binaryPath                    = $NativeBinaryPath
         statusWallMs                  = if ($NativeStatusWallMs -ge 0) { [Math]::Round($NativeStatusWallMs, 2) } else { $null }
         pipeline1KernelFfi            = $nativePipeline1
         pipeline2AsyncHandshake       = $nativePipeline2
-        kernelFfiSpeedupVsCimMedianX  = $speedupVsCimMedianX
+        workloadParityVerified        = $false
+        kernelFfiSpeedupVsCimMedianX  = $null
     }
 
     $cimSummary = [pscustomobject]@{

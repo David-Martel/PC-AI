@@ -69,7 +69,7 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
         $even.meanMs | Should -Be 25.0
     }
 
-    It 'emits standardized schema with speedup math and preserves legacy top-level keys' {
+    It 'emits standardized schema without cross-workload speedup and preserves legacy top-level keys' {
         $measurements = @(
             [pscustomobject]@{ iteration = 1; durationMs = 150.0 },
             [pscustomobject]@{ iteration = 2; durationMs = 160.0 },
@@ -122,7 +122,8 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
         $report.nativeSummary.status | Should -Be 'Ok'
         $report.nativeSummary.pipeline1KernelFfi.medianMs | Should -Be 15.0
         $report.nativeSummary.pipeline2AsyncHandshake.medianMs | Should -Be 60.0
-        $report.nativeSummary.kernelFfiSpeedupVsCimMedianX | Should -Be 10.0
+        $report.nativeSummary.workloadParityVerified | Should -BeFalse
+        $report.nativeSummary.kernelFfiSpeedupVsCimMedianX | Should -BeNullOrEmpty
         $report.rdmaPreflight.state | Should -Be 'BlockedPrerequisite'
     }
 
@@ -139,6 +140,7 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
         $report.cimSummary.status | Should -Be 'NoUsb4AdapterFound'
         $report.cimSummary.stats | Should -BeNullOrEmpty
         $report.nativeSummary.status | Should -Be 'BinaryNotFound'
+        $report.nativeSummary.workloadParityVerified | Should -BeFalse
         $report.nativeSummary.kernelFfiSpeedupVsCimMedianX | Should -BeNullOrEmpty
     }
 

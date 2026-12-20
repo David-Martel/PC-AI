@@ -22,8 +22,28 @@ class PcaiDriverVersionBackend {
 }
 
 BeforeAll {
-    $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-    Import-Module (Join-Path $repoRoot 'Modules\PC-AI.Gpu\PC-AI.Gpu.psd1') -Force
+    $script:CreatedNvidiaSmiStub = $false
+    $script:CreatedCimStub = $false
+    if (-not (Get-Command 'nvidia-smi.exe' -ErrorAction SilentlyContinue)) {
+        function global:nvidia-smi.exe { throw 'nvidia-smi.exe stub invoked without a mock' }
+        $script:CreatedNvidiaSmiStub = $true
+    }
+    if (-not (Get-Command 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
+        function global:Get-CimInstance { throw 'Get-CimInstance stub invoked without a mock' }
+        $script:CreatedCimStub = $true
+    }
+    . (Join-Path (Join-Path $PSScriptRoot '..') (Join-Path 'Helpers' 'Import-PcaiTestModule.ps1'))
+    $null = Import-PcaiTestModule -Name 'PC-AI.Gpu'
+}
+
+AfterAll {
+    Remove-PcaiTestModule
+    if ($script:CreatedNvidiaSmiStub) {
+        Remove-Item 'Function:\global:nvidia-smi.exe' -ErrorAction SilentlyContinue
+    }
+    if ($script:CreatedCimStub) {
+        Remove-Item 'Function:\global:Get-CimInstance' -ErrorAction SilentlyContinue
+    }
 }
 
 Describe 'Get-NvidiaDriverVersion NVML FFI priority' -Tag 'Unit', 'Gpu', 'Portable' {
@@ -46,7 +66,7 @@ Describe 'Get-NvidiaDriverVersion NVML FFI priority' -Tag 'Unit', 'Gpu', 'Portab
         }
     }
 
-    It 'falls back to nvidia-smi when NVML returns null or throws' {
+    It 'falls back to nvidia-smi when NVML returns null' {
         InModuleScope 'PC-AI.Gpu' {
             [PcaiDriverVersionBackend]::Version = $null
             [PcaiDriverVersionBackend]::MarshalCalls = 0
@@ -62,6 +82,30 @@ Describe 'Get-NvidiaDriverVersion NVML FFI priority' -Tag 'Unit', 'Gpu', 'Portab
             $ver | Should -Be '565.90.07'
             Should -Invoke nvidia-smi.exe -Exactly -Times 1
             Should -Invoke Get-CimInstance -Exactly -Times 0
+        }
+    }
+
+    It 'falls back to nvidia-smi when NVML throws an exception' {
+        InModuleScope 'PC-AI.Gpu' {
+            [PcaiDriverVersionBackend]::Version = '572.83'
+            [PcaiDriverVersionBackend]::MarshalCalls = 0
+            [PcaiDriverVersionBackend]::ThrowOnQuery = $true
+
+            Mock Resolve-PcaiCoreLibDll { 'fixture-core.dll' }
+            Mock Initialize-NvmlInteropType { [PcaiDriverVersionBackend] }
+            Mock Get-Command { [pscustomobject]@{ Name = 'nvidia-smi.exe' } } -ParameterFilter { $Name -eq 'nvidia-smi.exe' }
+            Mock nvidia-smi.exe { $global:LASTEXITCODE = 0; '565.90.07' }
+            Mock Get-CimInstance { throw 'CIM fallback should not occur when nvidia-smi succeeds' }
+
+            try {
+                $ver = Get-NvidiaDriverVersion
+                $ver | Should -Be '565.90.07'
+                Should -Invoke nvidia-smi.exe -Exactly -Times 1
+                Should -Invoke Get-CimInstance -Exactly -Times 0
+            }
+            finally {
+                [PcaiDriverVersionBackend]::ThrowOnQuery = $false
+            }
         }
     }
 

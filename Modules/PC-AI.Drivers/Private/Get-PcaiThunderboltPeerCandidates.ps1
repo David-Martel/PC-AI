@@ -31,11 +31,7 @@ function Get-PcaiThunderboltPeerCandidates {
         return @($ExplicitCandidates)
     }
 
-    try {
-        $resolved = Resolve-PcaiPeerRegistryPath -ExplicitPath $RegistryPath
-    } catch {
-        return @($FallbackCandidates)
-    }
+    $resolved = Resolve-PcaiPeerRegistryPath -ExplicitPath $RegistryPath
 
     if (-not $resolved -or [string]::IsNullOrWhiteSpace($resolved.Path) -or -not (Test-Path -LiteralPath $resolved.Path -PathType Leaf)) {
         return @($FallbackCandidates)
@@ -65,6 +61,23 @@ function Get-PcaiThunderboltPeerCandidates {
     if ($doc -and $doc.PSObject.Properties['fleetPeers'] -and $null -ne $doc.fleetPeers) {
         foreach ($peer in @($doc.fleetPeers)) {
             if ($null -eq $peer) { continue }
+            $isLocalEntry = $false
+            if ($localNorm) {
+                if ($peer.PSObject.Properties['name'] -and $null -ne $peer.name) {
+                    if (([string]$peer.name).Trim().Equals($localNorm, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $isLocalEntry = $true
+                    }
+                }
+                if (-not $isLocalEntry -and $peer.PSObject.Properties['aliases'] -and $null -ne $peer.aliases) {
+                    foreach ($alias in @($peer.aliases)) {
+                        if ($null -ne $alias -and ([string]$alias).Trim().Equals($localNorm, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            $isLocalEntry = $true
+                            break
+                        }
+                    }
+                }
+            }
+            if ($isLocalEntry) { continue }
             if ($peer.PSObject.Properties['name']) {
                 & $addName $peer.name
             }

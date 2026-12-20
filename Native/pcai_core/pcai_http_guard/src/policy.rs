@@ -169,13 +169,13 @@ impl SecurityPolicy {
     where
         S: Clone + Send + Sync + 'static,
     {
-        let mut router = router.layer(from_fn_with_state(self.inner.clone(), bearer_guard));
+        let mut router = router.layer(from_fn_with_state(Arc::clone(&self.inner), bearer_guard));
         if let Some(cors) = self.inner.origins.cors_layer() {
             router = router.layer(cors);
         }
         router
-            .layer(from_fn_with_state(self.inner.clone(), origin_guard))
-            .layer(from_fn_with_state(self.inner.clone(), host_guard))
+            .layer(from_fn_with_state(Arc::clone(&self.inner), origin_guard))
+            .layer(from_fn_with_state(Arc::clone(&self.inner), host_guard))
     }
 }
 

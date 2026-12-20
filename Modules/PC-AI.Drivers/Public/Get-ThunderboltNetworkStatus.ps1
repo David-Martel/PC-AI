@@ -26,6 +26,103 @@
 .OUTPUTS
     PSCustomObject[] with adapter, IP, neighbor, and recommendation details.
 #>
+function New-ThunderboltPnpCimReader {
+    [CmdletBinding()]
+    param()
+
+    if (-not $IsWindows) { return $null }
+
+    $session = $null
+    $queryOptions = $null
+    try {
+        $session = CimCmdlets\New-CimSession -ErrorAction Stop
+        $queryOptions = [Microsoft.Management.Infrastructure.Options.CimOperationOptions]::new()
+        $queryOptions.Timeout = [TimeSpan]::FromSeconds(5)
+    }
+    catch {
+        Write-Verbose "Direct CIM session for PnP ancestry unavailable: $($_.Exception.Message)"
+        if ($null -ne $queryOptions) { $queryOptions.Dispose() }
+        if ($null -ne $session) { $session.Dispose() }
+        return $null
+    }
+
+    return @{
+        GetParent        = {
+            param([string]$DeviceId)
+            $entity = $null
+            $methodParams = $null
+            $methodResult = $null
+            try {
+                $entity = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_PnPEntity', 'root/cimv2')
+                $entity.CimInstanceProperties.Add(
+                    [Microsoft.Management.Infrastructure.CimProperty]::Create(
+                        'DeviceID',
+                        $DeviceId,
+                        [Microsoft.Management.Infrastructure.CimType]::String,
+                        [Microsoft.Management.Infrastructure.CimFlags]::Key
+                    )
+                )
+                $methodParams = [Microsoft.Management.Infrastructure.CimMethodParametersCollection]::new()
+                $methodParams.Add(
+                    [Microsoft.Management.Infrastructure.CimMethodParameter]::Create(
+                        'devicePropertyKeys',
+                        [string[]]@('DEVPKEY_Device_Parent'),
+                        [Microsoft.Management.Infrastructure.CimType]::StringArray,
+                        [Microsoft.Management.Infrastructure.CimFlags]::In
+                    )
+                )
+                $methodResult = $session.InvokeMethod(
+                    'root/cimv2',
+                    $entity,
+                    'GetDeviceProperties',
+                    $methodParams,
+                    $queryOptions
+                )
+                if ($null -ne $methodResult -and $null -ne $methodResult.ReturnValue -and
+                    [uint32]$methodResult.ReturnValue.Value -eq 0) {
+                    $deviceProps = @($methodResult.OutParameters['deviceProperties'].Value)
+                    if ($deviceProps.Count -gt 0 -and $null -ne $deviceProps[0]) {
+                        $dataProp = $deviceProps[0].CimInstanceProperties['Data']
+                        if ($null -ne $dataProp -and $null -ne $dataProp.Value) {
+                            return [string]$dataProp.Value
+                        }
+                    }
+                }
+                return $null
+            }
+            catch {
+                return $null
+            }
+            finally {
+                if ($null -ne $methodResult) { $methodResult.Dispose() }
+                if ($null -ne $methodParams) { $methodParams.Dispose() }
+                if ($null -ne $entity) { $entity.Dispose() }
+            }
+        }.GetNewClosure()
+        GetDockDeviceIds = {
+            $dockIds = [System.Collections.Generic.List[string]]::new()
+            try {
+                foreach ($dockDev in $session.QueryInstances(
+                        'root/cimv2',
+                        'WQL',
+                        "SELECT DeviceID FROM Win32_PnPEntity WHERE Present = TRUE AND DeviceID LIKE 'USB4\\%'",
+                        $queryOptions)) {
+                    $dId = [string]$dockDev.CimInstanceProperties['DeviceID'].Value
+                    if ($dId -and $dId.StartsWith('USB4\VID_', [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $dockIds.Add($dId)
+                    }
+                }
+            }
+            catch { }
+            return $dockIds.ToArray()
+        }.GetNewClosure()
+        Dispose          = {
+            if ($null -ne $queryOptions) { $queryOptions.Dispose() }
+            if ($null -ne $session) { $session.Dispose() }
+        }.GetNewClosure()
+    }
+}
+
 function Get-ThunderboltNetworkStatus {
     [CmdletBinding()]
     [OutputType([PSCustomObject[]])]
@@ -60,7 +157,8 @@ function Get-ThunderboltNetworkStatus {
 
     function Format-WqlStringLiteral {
         param([Parameter(Mandatory)][string]$Value)
-        return $Value.Replace('\', '\\').Replace("'", "''")
+        # WMI WQL escapes backslashes and single quotes with backslash, NOT SQL doubled quotes.
+        return $Value.Replace('\', '\\').Replace("'", "\'")
     }
 
     function Build-WqlOrFilter {
@@ -114,6 +212,16 @@ function Get-ThunderboltNetworkStatus {
             return @(Get-CimInstance @cimParams)
         }
         catch {
+            if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+                Write-Verbose "Filtered CIM query failed for ${Namespace}:${ClassName} ($Filter): $($_.Exception.Message); retrying unfiltered."
+                try {
+                    return @(Get-CimInstance -Namespace $Namespace -ClassName $ClassName -ErrorAction Stop)
+                }
+                catch {
+                    Write-Verbose "Unfiltered CIM fallback failed for ${Namespace}:${ClassName}: $($_.Exception.Message)"
+                    return @()
+                }
+            }
             Write-Verbose "CIM query failed for ${Namespace}:${ClassName}: $($_.Exception.Message)"
             return @()
         }
@@ -240,25 +348,15 @@ function Get-ThunderboltNetworkStatus {
     $observedAtUtc = [datetime]::UtcNow
     $expiresAtUtc = $observedAtUtc.AddSeconds($EvidenceTtlSeconds)
 
-    $needsLivePnpAncestry = $IsWindows -and (@($adapters | Where-Object {
+    $needsLivePnpAncestry = (@($adapters | Where-Object {
                 $propAnc = $_.PSObject.Properties['PnpAncestry']
                 (-not $propAnc -or -not $propAnc.Value) -and -not [string]::IsNullOrWhiteSpace([string]$_.PNPDeviceID)
             })).Count -gt 0
 
-    $pnpSession = $null
-    $pnpQueryOptions = $null
+    $pnpReader = $null
     $cachedDockDeviceIds = $null
     if ($needsLivePnpAncestry) {
-        try {
-            $pnpSession = CimCmdlets\New-CimSession -ErrorAction Stop
-            $pnpQueryOptions = [Microsoft.Management.Infrastructure.Options.CimOperationOptions]::new()
-            $pnpQueryOptions.Timeout = [TimeSpan]::FromSeconds(5)
-        }
-        catch {
-            Write-Verbose "Direct CIM session for PnP ancestry unavailable: $($_.Exception.Message)"
-            $pnpSession = $null
-            $pnpQueryOptions = $null
-        }
+        $pnpReader = New-ThunderboltPnpCimReader
     }
 
     $results = try {
@@ -531,55 +629,8 @@ function Get-ThunderboltNetworkStatus {
             while ($curId -and $depth -lt 10) {
                 $pnpAncestry.Add($curId)
                 $parentVal = $null
-                if ($null -ne $pnpSession) {
-                    $entity = $null
-                    $methodParams = $null
-                    $methodResult = $null
-                    try {
-                        $entity = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_PnPEntity', 'root/cimv2')
-                        $entity.CimInstanceProperties.Add(
-                            [Microsoft.Management.Infrastructure.CimProperty]::Create(
-                                'DeviceID',
-                                $curId,
-                                [Microsoft.Management.Infrastructure.CimType]::String,
-                                [Microsoft.Management.Infrastructure.CimFlags]::Key
-                            )
-                        )
-                        $methodParams = [Microsoft.Management.Infrastructure.CimMethodParametersCollection]::new()
-                        $methodParams.Add(
-                            [Microsoft.Management.Infrastructure.CimMethodParameter]::Create(
-                                'devicePropertyKeys',
-                                [string[]]@('DEVPKEY_Device_Parent'),
-                                [Microsoft.Management.Infrastructure.CimType]::StringArray,
-                                [Microsoft.Management.Infrastructure.CimFlags]::In
-                            )
-                        )
-                        $methodResult = $pnpSession.InvokeMethod(
-                            'root/cimv2',
-                            $entity,
-                            'GetDeviceProperties',
-                            $methodParams,
-                            $pnpQueryOptions
-                        )
-                        if ($null -ne $methodResult -and $null -ne $methodResult.ReturnValue -and
-                            [uint32]$methodResult.ReturnValue.Value -eq 0) {
-                            $deviceProps = @($methodResult.OutParameters['deviceProperties'].Value)
-                            if ($deviceProps.Count -gt 0 -and $null -ne $deviceProps[0]) {
-                                $dataProp = $deviceProps[0].CimInstanceProperties['Data']
-                                if ($null -ne $dataProp -and $null -ne $dataProp.Value) {
-                                    $parentVal = [string]$dataProp.Value
-                                }
-                            }
-                        }
-                    }
-                    catch {
-                        $parentVal = $null
-                    }
-                    finally {
-                        if ($null -ne $methodResult) { $methodResult.Dispose() }
-                        if ($null -ne $methodParams) { $methodParams.Dispose() }
-                        if ($null -ne $entity) { $entity.Dispose() }
-                    }
+                if ($null -ne $pnpReader) {
+                    $parentVal = & $pnpReader.GetParent $curId
                 }
                 $curId = $parentVal
                 $depth++
@@ -606,23 +657,12 @@ function Get-ThunderboltNetworkStatus {
 
         if ($intermediateDockRouters.Count -eq 0 -and $rootRouterId -and $rootRouterId.ToUpperInvariant().Contains('PID_5781')) {
             if ($null -eq $cachedDockDeviceIds) {
-                $dockIds = [System.Collections.Generic.List[string]]::new()
-                if ($null -ne $pnpSession) {
-                    try {
-                        foreach ($dockDev in $pnpSession.QueryInstances(
-                                'root/cimv2',
-                                'WQL',
-                                "SELECT DeviceID FROM Win32_PnPEntity WHERE Present = TRUE AND DeviceID LIKE 'USB4\\%'",
-                                $pnpQueryOptions)) {
-                            $dId = [string]$dockDev.CimInstanceProperties['DeviceID'].Value
-                            if ($dId -and $dId.StartsWith('USB4\VID_', [System.StringComparison]::OrdinalIgnoreCase)) {
-                                $dockIds.Add($dId)
-                            }
-                        }
-                    }
-                    catch { }
+                $cachedDockDeviceIds = if ($null -ne $pnpReader) {
+                    @(& $pnpReader.GetDockDeviceIds)
                 }
-                $cachedDockDeviceIds = $dockIds.ToArray()
+                else {
+                    @()
+                }
             }
             foreach ($dId in $cachedDockDeviceIds) {
                 if ($dId -and -not $intermediateDockRouters.Contains($dId)) {
@@ -700,8 +740,9 @@ function Get-ThunderboltNetworkStatus {
         }
     }
     finally {
-        if ($null -ne $pnpQueryOptions) { $pnpQueryOptions.Dispose() }
-        if ($null -ne $pnpSession) { $pnpSession.Dispose() }
+        if ($null -ne $pnpReader -and $pnpReader.ContainsKey('Dispose') -and $null -ne $pnpReader.Dispose) {
+            & $pnpReader.Dispose
+        }
     }
 
     return @($results | Sort-Object InterfaceAlias, Role)

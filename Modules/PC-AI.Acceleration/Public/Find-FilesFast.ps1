@@ -73,6 +73,10 @@ function Find-FilesFast {
         [switch]$NoIgnore,
 
         [Parameter()]
+        [ValidateRange(0, [int]::MaxValue)]
+        [int]$MaxResults = 0,
+
+        [Parameter()]
         [switch]$PreferNative
     )
 
@@ -88,6 +92,7 @@ function Find-FilesFast {
         exclude      = (@($Exclude) -join ',')
         fullPath     = [bool]$FullPath
         noIgnore     = [bool]$NoIgnore
+        maxResults   = $MaxResults
         preferNative = [bool]$preferNativeSearch
     }
 
@@ -169,6 +174,7 @@ function Find-WithFd {
         [string[]]$Exclude,
         [switch]$FullPath,
         [switch]$NoIgnore,
+        [int]$MaxResults = 0,
         [string]$FdPath
     )
 
@@ -212,6 +218,11 @@ function Find-WithFd {
     if ($MaxDepth -gt 0) {
         $args += '-d'
         $args += $MaxDepth.ToString()
+    }
+
+    if ($MaxResults -gt 0) {
+        $args += '--max-results'
+        $args += $MaxResults.ToString()
     }
 
     # Hidden files
@@ -269,6 +280,7 @@ function Find-WithPcaiNative {
         [string[]]$Exclude,
         [switch]$FullPath,
         [switch]$NoIgnore,
+        [int]$MaxResults = 0,
         [switch]$PreferNative
     )
 
@@ -294,9 +306,16 @@ function Find-WithPcaiNative {
     }
 
     try {
+        $nativeLimit = if (
+            $MaxResults -gt 0 -and
+            $MaxDepth -le 0 -and
+            (-not $Exclude -or $Exclude.Count -eq 0) -and
+            (-not $Type -or $Type -in @('file', 'f')) -and
+            $patterns.Count -eq 1
+        ) { $MaxResults } else { 0 }
         $uniquePaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($pat in $patterns) {
-            $nativeResult = Invoke-PcaiNativeFileSearch -Pattern $pat -Path $resolvedPath -MaxResults 0
+            $nativeResult = Invoke-PcaiNativeFileSearch -Pattern $pat -Path $resolvedPath -MaxResults $nativeLimit
             if ($nativeResult -and $nativeResult.Files) {
                 foreach ($file in @($nativeResult.Files)) {
                     if ($file.Path) {
@@ -333,6 +352,9 @@ function Find-WithPcaiNative {
             $item = New-PcaiPathItem -Path $path -Type 'file'
             if ($item) {
                 $results.Add($item)
+                if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
+                    break
+                }
             }
         }
 
@@ -356,6 +378,7 @@ function Find-WithPcaiNativeManifest {
         [string[]]$Exclude,
         [switch]$FullPath,
         [switch]$NoIgnore,
+        [int]$MaxResults = 0,
         [switch]$PreferNative
     )
 
@@ -365,7 +388,14 @@ function Find-WithPcaiNativeManifest {
     }
 
     try {
-        $manifest = Invoke-PcaiNativeDirectoryManifest -Path $resolvedPath -MaxDepth ([uint32][Math]::Max(0, $MaxDepth))
+        $manifestLimit = if (
+            $MaxResults -gt 0 -and
+            -not $Pattern -and
+            (-not $Extension -or $Extension.Count -eq 0) -and
+            (-not $Exclude -or $Exclude.Count -eq 0) -and
+            -not $Type
+        ) { [uint32]$MaxResults } else { [uint32]0 }
+        $manifest = Invoke-PcaiNativeDirectoryManifest -Path $resolvedPath -MaxDepth ([uint32][Math]::Max(0, $MaxDepth)) -MaxResults $manifestLimit
         if (-not $manifest -or -not $manifest.Entries) {
             return @()
         }
@@ -425,6 +455,9 @@ function Find-WithPcaiNativeManifest {
             $item = New-PcaiPathItem -Path $entry.Path -Type $itemType
             if ($item) {
                 $results.Add($item)
+                if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
+                    break
+                }
             }
         }
 
@@ -447,7 +480,8 @@ function Find-WithGetChildItem {
         [switch]$Hidden,
         [string[]]$Exclude,
         [switch]$FullPath,
-        [switch]$NoIgnore
+        [switch]$NoIgnore,
+        [int]$MaxResults = 0
     )
 
     $params = @{
@@ -490,6 +524,10 @@ function Find-WithGetChildItem {
     # Exclude patterns
     foreach ($exc in $Exclude) {
         $items = $items | Where-Object { $_.FullName -notmatch [regex]::Escape($exc) }
+    }
+
+    if ($MaxResults -gt 0) {
+        $items = $items | Select-Object -First $MaxResults
     }
 
     return $items

@@ -177,7 +177,7 @@ fn remove_ipv6_address_on_interface<R: CommandRunner>(
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only network configuration helper"))]
 fn prefix_len_to_netmask(prefix_len: u8) -> String {
     let clamped = prefix_len.min(32);
     let bits = if clamped == 0 {
@@ -377,7 +377,7 @@ fn rollback_interface_mtu<R: CommandRunner>(
 }
 
 #[derive(Default)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only network configuration helper"))]
 struct InterfaceMetricRollback {
     ipv4: Option<u32>,
     ipv6: Option<u32>,
@@ -491,7 +491,7 @@ enum Ipv6HostRouteRollback {
     /// - Linux: exact `(prefix, dev, metric)` entry (`ip -6 route del <prefix> dev <alias> metric <m>`)
     DeleteCreated { prefix: String, metric: u32 },
     /// Restore the prior metric of a pre-existing Windows on-link `::` route updated via `set route`.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only network configuration helper"))]
     RestoreWindowsOnLinkMetric { prefix: String, previous_metric: u32 },
 }
 
@@ -679,7 +679,7 @@ fn remove_created_ipv6_host_route<R: CommandRunner>(
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only network configuration helper"))]
 fn restore_windows_ipv6_on_link_route_metric<R: CommandRunner>(
     runner: &R,
     if_index: u32,
@@ -1517,7 +1517,7 @@ fn parse_ipv6_host_prefix(token: &str) -> Option<std::net::Ipv6Addr> {
     (prefix_len == 128).then_some(parsed_ip)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only network configuration helper"))]
 fn parse_windows_ipv6_host_routes(
     listing: &str,
     if_index: u32,

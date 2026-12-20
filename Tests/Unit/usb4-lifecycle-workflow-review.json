@@ -1,0 +1,15 @@
+{
+  "SchemaVersion": 1,
+  "ReviewedCommit": "d8390911361593f1da07bc2b113a335901387b68",
+  "ReviewedUtc": "2026-12-20T19:20:29.2716175Z",
+  "Reviewer": "codex-gen9-reclaim",
+  "ReviewerType": "agent",
+  "Disposition": "keep",
+  "Selector": "USB4 lifecycle workflow.requires native checks and reserves ARM64 for explicit dispatch",
+  "HashConvention": "SHA-256 over full UTF-8 files normalized to LF. The test file contains one selector.",
+  "SourceBindings": {
+    ".github/workflows/usb4-lifecycle.yml": "27316e67e68abcc0ef1ca1333fcec5d2b9aa58f4597cd6bd251abfd15f49604d",
+    "Tests/Unit/Usb4LifecycleWorkflow.Tests.ps1": "6d17394caffa76da8e9b1fe7513bf3871cda731b1201dd5c0237868ac3e7f9d2"
+  },
+  "Notes": "Independent review confirmed both OSes, false dispatch default, unconditional native tests and Clippy, and target installation in the optional step. The selector failed on the original workflow and passed after the change."
+}

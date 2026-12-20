@@ -164,4 +164,142 @@ Describe 'Find-ThunderboltPeer optimization contracts' -Tag 'Unit', 'Drivers', '
             $listener.Stop()
         }
     }
+
+    It 'bounds stalled HTTP NTLM identity probes concurrently instead of waiting serially per peer' {
+        Mock Get-CimInstance { @() } -ModuleName PC-AI.Drivers
+
+        $baseListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse('127.0.0.1'), 0)
+        $baseListener.Start()
+        $stallPort = ([System.Net.IPEndPoint]$baseListener.LocalEndpoint).Port
+        $listeners = @($baseListener)
+        $ips = @('127.0.0.1', '127.0.0.2', '127.0.0.3')
+        $acceptTasks = @()
+
+        try {
+            for ($i = 1; $i -lt $ips.Count; $i++) {
+                $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse($ips[$i]), $stallPort)
+                $l.Start()
+                $listeners += $l
+            }
+            # Accept connections on all 3 sockets and intentionally withhold HTTP responses.
+            foreach ($l in $listeners) {
+                $acceptTasks += $l.AcceptTcpClientAsync()
+            }
+
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res = Find-ThunderboltPeer -ComputerNameCandidates $ips -WinRmPort $stallPort -SshPort ($stallPort + 1) -TcpTimeoutMs 250
+            $sw.Stop()
+
+            foreach ($ip in $ips) {
+                $cand = $res.WinRmCandidates | Where-Object { $_.Target -eq $ip }
+                $cand.TcpReachable | Should -BeTrue
+                $cand.PeerHostname | Should -BeNullOrEmpty
+                $cand.PeerNetBiosName | Should -BeNullOrEmpty
+            }
+            # Serial 3 x 1500 ms minimum identity timeouts would exceed 4500 ms; concurrent stays near ~1500 ms.
+            $sw.ElapsedMilliseconds | Should -BeLessThan 3500
+        } finally {
+            foreach ($t in $acceptTasks) {
+                if ($t.IsCompletedSuccessfully -and $t.Result) {
+                    try { $t.Result.Close() } catch { }
+                }
+            }
+            foreach ($l in $listeners) {
+                try { $l.Stop() } catch { }
+            }
+        }
+    }
+
+    It 'decodes NTLM Type 2 identities concurrently across multiple WinRM responders' {
+        Mock Get-CimInstance { @() } -ModuleName PC-AI.Drivers
+
+        function New-TestNtlmType2Header {
+            param([string]$NetBiosName, [string]$DnsName)
+            $ms = [System.IO.MemoryStream]::new()
+            $bw = [System.IO.BinaryWriter]::new($ms)
+            # AvId=1 (MsvAvNbComputerName)
+            $nbBytes = [System.Text.Encoding]::Unicode.GetBytes($NetBiosName)
+            $bw.Write([uint16]1); $bw.Write([uint16]$nbBytes.Length); $bw.Write($nbBytes)
+            # AvId=3 (MsvAvDnsComputerName)
+            $dnsBytes = [System.Text.Encoding]::Unicode.GetBytes($DnsName)
+            $bw.Write([uint16]3); $bw.Write([uint16]$dnsBytes.Length); $bw.Write($dnsBytes)
+            # AvId=0 (MsvAvEOL)
+            $bw.Write([uint16]0); $bw.Write([uint16]0)
+            $tInfo = $ms.ToArray()
+            $bw.Dispose(); $ms.Dispose()
+
+            $buf = [byte[]]::new(48 + $tInfo.Length)
+            [System.Text.Encoding]::ASCII.GetBytes("NTLMSSP`0").CopyTo($buf, 0)
+            [BitConverter]::GetBytes([uint32]2).CopyTo($buf, 8)
+            [BitConverter]::GetBytes([uint16]$tInfo.Length).CopyTo($buf, 40)
+            [BitConverter]::GetBytes([uint16]$tInfo.Length).CopyTo($buf, 42)
+            [BitConverter]::GetBytes([uint32]48).CopyTo($buf, 44)
+            $tInfo.CopyTo($buf, 48)
+            return "Negotiate $([Convert]::ToBase64String($buf))"
+        }
+
+        $baseListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse('127.0.0.1'), 0)
+        $baseListener.Start()
+        $authPort = ([System.Net.IPEndPoint]$baseListener.LocalEndpoint).Port
+        $secondListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse('127.0.0.2'), $authPort)
+        $secondListener.Start()
+
+        $responderSpecs = @(
+            @{ Ip = '127.0.0.1'; Listener = $baseListener; NetBios = 'PEER-ONE'; Dns = 'peer-one.local' },
+            @{ Ip = '127.0.0.2'; Listener = $secondListener; NetBios = 'PEER-TWO'; Dns = 'peer-two.local' }
+        )
+        $workers = @()
+        try {
+            foreach ($spec in $responderSpecs) {
+                $hdr = New-TestNtlmType2Header -NetBiosName $spec.NetBios -DnsName $spec.Dns
+                $respBytes = [System.Text.Encoding]::ASCII.GetBytes(
+                    "HTTP/1.1 401 Unauthorized`r`nWWW-Authenticate: $hdr`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+                )
+                $ps = [PowerShell]::Create()
+                [void]$ps.AddScript({
+                    param($Listener, $ResponseBytes)
+                    try {
+                        # First accept is the TCP reachability probe; second is the HTTP POST identity probe.
+                        for ($n = 0; $n -lt 2; $n++) {
+                            $cli = $Listener.AcceptTcpClient()
+                            try {
+                                $stream = $cli.GetStream()
+                                if ($n -eq 1) {
+                                    $buf = [byte[]]::new(2048)
+                                    $null = $stream.Read($buf, 0, $buf.Length)
+                                    $stream.Write($ResponseBytes, 0, $ResponseBytes.Length)
+                                    $stream.Flush()
+                                }
+                            } finally {
+                                $cli.Close()
+                            }
+                        }
+                    } catch { }
+                }).AddArgument($spec.Listener).AddArgument($respBytes)
+                $handle = $ps.BeginInvoke()
+                $workers += @{ PowerShell = $ps; Handle = $handle }
+            }
+
+            $res = Find-ThunderboltPeer -ComputerNameCandidates @('127.0.0.1', '127.0.0.2') -WinRmPort $authPort -SshPort ($authPort + 1) -TcpTimeoutMs 500
+            $p1 = $res.WinRmCandidates | Where-Object { $_.Target -eq '127.0.0.1' }
+            $p2 = $res.WinRmCandidates | Where-Object { $_.Target -eq '127.0.0.2' }
+            $p1.PeerHostname | Should -Be 'peer-one.local'
+            $p1.PeerNetBiosName | Should -Be 'PEER-ONE'
+            $p2.PeerHostname | Should -Be 'peer-two.local'
+            $p2.PeerNetBiosName | Should -Be 'PEER-TWO'
+        } finally {
+            $baseListener.Stop()
+            $secondListener.Stop()
+            foreach ($w in $workers) {
+                try {
+                    if ($w.Handle.AsyncWaitHandle.WaitOne(2000)) {
+                        $null = $w.PowerShell.EndInvoke($w.Handle)
+                    }
+                } catch { }
+                finally {
+                    $w.PowerShell.Dispose()
+                }
+            }
+        }
+    }
 }

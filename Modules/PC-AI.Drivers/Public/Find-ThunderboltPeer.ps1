@@ -350,61 +350,132 @@ function Find-ThunderboltPeer {
         }
     }
 
-    function Get-WsManNtlmPeerIdentity {
-        param([string]$HostTarget, [int]$Port, [int]$Timeout)
-        $resp = $null
+    function ConvertFrom-WsManNtlmChallenge {
+        param([string]$AuthenticateHeader)
+        if ([string]::IsNullOrWhiteSpace($AuthenticateHeader)) { return $null }
+        if ($AuthenticateHeader -notmatch '(?i)Negotiate\s+([A-Za-z0-9+/=]+)') { return $null }
         try {
-            $type1B64 = 'TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=='
-            $parsedUriIp = $null
-            $uriHost = if ([System.Net.IPAddress]::TryParse($HostTarget, [ref]$parsedUriIp) -and $parsedUriIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
-                "[$HostTarget]"
-            } else {
-                $HostTarget
+            $bytes = [Convert]::FromBase64String($Matches[1])
+            if ($bytes.Length -lt 48) { return $null }
+            $tInfoLen = [int][BitConverter]::ToUInt16($bytes, 40)
+            $tInfoOff = [int][BitConverter]::ToUInt32($bytes, 44)
+            if ($tInfoOff -lt 0 -or $tInfoLen -le 0 -or $tInfoOff -ge $bytes.Length) { return $null }
+            $tInfoEnd = [Math]::Min($tInfoOff + $tInfoLen, $bytes.Length)
+            $pos = $tInfoOff
+            $nbName = $null
+            $dnsName = $null
+            while ($pos + 4 -le $tInfoEnd) {
+                $avId = [BitConverter]::ToUInt16($bytes, $pos)
+                $avLen = [int][BitConverter]::ToUInt16($bytes, $pos + 2)
+                $pos += 4
+                if ($avId -eq 0) { break }
+                if (($pos + $avLen) -le $tInfoEnd) {
+                    if ($avId -eq 1) { $nbName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
+                    elseif ($avId -eq 3) { $dnsName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
+                }
+                $pos += $avLen
             }
-            $req = [System.Net.HttpWebRequest]::Create("http://${uriHost}:${Port}/wsman")
-            $req.Method = 'POST'
-            $req.ContentLength = 0
-            $req.Timeout = [Math]::Max($Timeout, 1500)
-            $req.Headers.Add('Authorization', "Negotiate $type1B64")
-            try {
-                $resp = $req.GetResponse()
-            } catch [System.Net.WebException] {
-                $resp = $_.Exception.Response
-            }
-            if ($resp -and $resp.Headers['WWW-Authenticate'] -match 'Negotiate\s+([A-Za-z0-9+/=]+)') {
-                $bytes = [Convert]::FromBase64String($Matches[1])
-                if ($bytes.Length -ge 48) {
-                    $tInfoLen = [BitConverter]::ToInt16($bytes, 40)
-                    $tInfoOff = [BitConverter]::ToInt32($bytes, 44)
-                    $pos = $tInfoOff
-                    $nbName = $null
-                    $dnsName = $null
-                    while ($pos + 4 -le ($tInfoOff + $tInfoLen) -and $pos + 4 -le $bytes.Length) {
-                        $avId = [BitConverter]::ToUInt16($bytes, $pos)
-                        $avLen = [BitConverter]::ToUInt16($bytes, $pos + 2)
-                        $pos += 4
-                        if ($avId -eq 0) { break }
-                        if (($pos + $avLen) -le $bytes.Length) {
-                            if ($avId -eq 1) { $nbName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
-                            elseif ($avId -eq 3) { $dnsName = [System.Text.Encoding]::Unicode.GetString($bytes, $pos, $avLen) }
-                        }
-                        $pos += $avLen
-                    }
-                    if ($dnsName -or $nbName) {
-                        return [PSCustomObject]@{
-                            NetBiosComputerName = $nbName
-                            DnsComputerName     = $dnsName
-                        }
-                    }
+            if ($dnsName -or $nbName) {
+                return [PSCustomObject]@{
+                    NetBiosComputerName = $nbName
+                    DnsComputerName     = $dnsName
                 }
             }
         } catch { }
-        finally {
-            if ($null -ne $resp) {
-                try { $resp.Close() } catch { }
-            }
-        }
         return $null
+    }
+
+    function Get-WsManNtlmPeerIdentitiesConcurrent {
+        param(
+            [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Targets,
+            [Parameter(Mandatory)][int]$Port,
+            [Parameter(Mandatory)][int]$TimeoutMs,
+            [int]$MaxConcurrency = 8
+        )
+        $results = @{}
+        if ($Targets.Count -eq 0) { return $results }
+
+        $type1B64 = 'TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=='
+        $identityTimeoutMs = [Math]::Max($TimeoutMs, 1500)
+        $handler = [System.Net.Http.HttpClientHandler]::new()
+        $handler.UseProxy = $false
+        $handler.AllowAutoRedirect = $false
+        $client = [System.Net.Http.HttpClient]::new($handler)
+        try {
+            $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+            for ($offset = 0; $offset -lt $Targets.Count; $offset += $MaxConcurrency) {
+                $batchEnd = [Math]::Min($offset + $MaxConcurrency, $Targets.Count)
+                $cts = [System.Threading.CancellationTokenSource]::new($identityTimeoutMs)
+                $batchItems = [System.Collections.Generic.List[hashtable]]::new()
+                $tasks = [System.Collections.Generic.List[System.Threading.Tasks.Task]]::new()
+                try {
+                    for ($i = $offset; $i -lt $batchEnd; $i++) {
+                        $entry = $Targets[$i]
+                        $req = $null
+                        try {
+                            $parsedUriIp = $null
+                            $uriHost = if ([System.Net.IPAddress]::TryParse($entry.HostTarget, [ref]$parsedUriIp) -and $parsedUriIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+                                "[$($entry.HostTarget)]"
+                            } else {
+                                $entry.HostTarget
+                            }
+                            $req = [System.Net.Http.HttpRequestMessage]::new(
+                                [System.Net.Http.HttpMethod]::Post,
+                                "http://${uriHost}:${Port}/wsman"
+                            )
+                            $req.Content = [System.Net.Http.ByteArrayContent]::new([byte[]]::new(0))
+                            [void]$req.Headers.TryAddWithoutValidation('Authorization', "Negotiate $type1B64")
+                            $task = $client.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token)
+                            $batchItems.Add(@{
+                                Key      = $entry.Key
+                                Request  = $req
+                                Task     = $task
+                                Response = $null
+                            })
+                            $tasks.Add($task)
+                        } catch {
+                            if ($null -ne $req) { $req.Dispose() }
+                            $results[$entry.Key] = $null
+                        }
+                    }
+
+                    if ($tasks.Count -gt 0) {
+                        try {
+                            [void][System.Threading.Tasks.Task]::WhenAll($tasks.ToArray()).Wait()
+                        } catch { }
+                    }
+
+                    foreach ($item in $batchItems) {
+                        $identity = $null
+                        if ($item.Task.Status -eq [System.Threading.Tasks.TaskStatus]::RanToCompletion) {
+                            $item.Response = $item.Task.Result
+                            $authValues = $null
+                            if ($item.Response -and $item.Response.Headers.TryGetValues('WWW-Authenticate', [ref]$authValues)) {
+                                foreach ($headerVal in $authValues) {
+                                    $identity = ConvertFrom-WsManNtlmChallenge -AuthenticateHeader $headerVal
+                                    if ($identity) { break }
+                                }
+                            }
+                        }
+                        $results[$item.Key] = $identity
+                    }
+                } finally {
+                    foreach ($item in $batchItems) {
+                        if ($null -ne $item.Response) {
+                            try { $item.Response.Dispose() } catch { }
+                        }
+                        if ($null -ne $item.Request) {
+                            try { $item.Request.Dispose() } catch { }
+                        }
+                    }
+                    $cts.Dispose()
+                }
+            }
+        } finally {
+            $client.Dispose()
+            $handler.Dispose()
+        }
+        return $results
     }
 
     $targetStates = [System.Collections.Generic.List[hashtable]]::new()
@@ -502,21 +573,28 @@ function Find-ThunderboltPeer {
         $probeWatch.Stop()
     }
 
-    $winRmCandidates = @(foreach ($state in $targetStates) {
-        $tcpReachable = [bool]$state.Reachable[$WinRmPort]
-        $sshReachable = [bool]$state.Reachable[$SshPort]
-        $smbReachable = [bool]$state.Reachable[445]
-        $tbShareReachable = [bool]$state.Reachable[6547]
-        $peerIdentity = $null
-
-        if ($tcpReachable) {
+    $identityTargets = [System.Collections.Generic.List[object]]::new()
+    foreach ($state in $targetStates) {
+        if ($state.Reachable[$WinRmPort]) {
             $winRmConnectedHost = if ($state.ConnectedHost[$WinRmPort]) {
                 [string]$state.ConnectedHost[$WinRmPort]
             } else {
                 [string]$state.ConnectAddresses[0]
             }
-            $peerIdentity = Get-WsManNtlmPeerIdentity -HostTarget $winRmConnectedHost -Port $WinRmPort -Timeout $TcpTimeoutMs
+            $identityTargets.Add([PSCustomObject]@{
+                Key        = $state.Target
+                HostTarget = $winRmConnectedHost
+            })
         }
+    }
+    $identitiesByTarget = Get-WsManNtlmPeerIdentitiesConcurrent -Targets $identityTargets.ToArray() -Port $WinRmPort -TimeoutMs $TcpTimeoutMs -MaxConcurrency 8
+
+    $winRmCandidates = @(foreach ($state in $targetStates) {
+        $tcpReachable = [bool]$state.Reachable[$WinRmPort]
+        $sshReachable = [bool]$state.Reachable[$SshPort]
+        $smbReachable = [bool]$state.Reachable[445]
+        $tbShareReachable = [bool]$state.Reachable[6547]
+        $peerIdentity = if ($identitiesByTarget.ContainsKey($state.Target)) { $identitiesByTarget[$state.Target] } else { $null }
 
         [PSCustomObject]@{
             Target                  = $state.Target

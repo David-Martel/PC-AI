@@ -5,6 +5,26 @@ BeforeAll {
     $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:BenchmarkScript = Join-Path $script:RepoRoot 'Tests/Benchmarks/Measure-PcaiThunderboltNetworking.ps1'
     . $script:BenchmarkScript
+
+    if (-not (Get-Command -Name 'Get-CimInstance' -ErrorAction SilentlyContinue)) {
+        function global:Get-CimInstance {
+            param(
+                [string]$Namespace,
+                [string]$ClassName,
+                [string]$Filter
+            )
+            throw "Stub Get-CimInstance invoked without mock ($Namespace/$ClassName/$Filter)"
+        }
+        $script:DefinedCimStub = $true
+    } else {
+        $script:DefinedCimStub = $false
+    }
+}
+
+AfterAll {
+    if ($script:DefinedCimStub) {
+        Remove-Item -Path 'Function:\global:Get-CimInstance' -ErrorAction SilentlyContinue
+    }
 }
 
 Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portable' {
@@ -24,6 +44,13 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
             $node.GetCommandName() -match '^(powershell|powershell\.exe)$'
         }, $true)
         @($legacyCalls).Count | Should -Be 0
+    }
+
+    It 'escapes backslashes and single quotes for WQL string literals' {
+        Format-PcaiWqlStringLiteral -Value 'Ethernet 7' | Should -BeExactly 'Ethernet 7'
+        Format-PcaiWqlStringLiteral -Value "Bob's TB" | Should -BeExactly "Bob\'s TB"
+        Format-PcaiWqlStringLiteral -Value 'A\B' | Should -BeExactly 'A\\B'
+        Format-PcaiWqlStringLiteral -Value "inj\' OR 1=1" | Should -BeExactly "inj\\\' OR 1=1"
     }
 
     It 'computes latency summary stats for odd, even, and empty sample sets' {
@@ -99,7 +126,7 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
         $report.rdmaPreflight.state | Should -Be 'BlockedPrerequisite'
     }
 
-    It 'handles missing USB4 adapters safely without throwing' {
+    It 'handles missing USB4 adapters safely in report builder without throwing' {
         $report = New-PcaiThunderboltAssessmentReport `
             -Alias $null `
             -Iterations 3 `
@@ -113,6 +140,102 @@ Describe 'Measure-PcaiThunderboltNetworking' -Tag 'Unit', 'Benchmarks', 'Portabl
         $report.cimSummary.stats | Should -BeNullOrEmpty
         $report.nativeSummary.status | Should -Be 'BinaryNotFound'
         $report.nativeSummary.kernelFfiSpeedupVsCimMedianX | Should -BeNullOrEmpty
+    }
+
+    It 'selects an active USB4 adapter and filters neighbors with escaped WQL literals' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'MSFT_NetAdapter' -and -not $Filter } {
+            @(
+                [pscustomobject]@{ Name = 'Ethernet 1'; InterfaceDescription = 'Realtek PCIe GbE'; InterfaceOperationalStatus = 1; InterfaceIndex = 5 },
+                [pscustomobject]@{ Name = "Bob's\TB"; InterfaceDescription = 'USB4(TM) P2P Network Adapter'; InterfaceOperationalStatus = 1; InterfaceIndex = 77 }
+            )
+        }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'MSFT_NetAdapter' -and $Filter -eq "Name = 'Bob\'s\\TB'" } {
+            [pscustomobject]@{
+                Name                       = "Bob's\TB"
+                InterfaceDescription       = 'USB4(TM) P2P Network Adapter'
+                InterfaceOperationalStatus = 1
+                PermanentAddress           = '00005E005301'
+                TransmitLinkSpeed          = [uint64]20000000000
+                InterfaceIndex             = 77
+            }
+        }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'MSFT_NetIPAddress' } {
+            @([pscustomobject]@{ IPAddress = 'fe80::200:5eff:fe00:5301'; AddressFamily = 23; PrefixLength = 64 })
+        }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'MSFT_NetNeighbor' } {
+            @(
+                [pscustomobject]@{ IPAddress = 'fe80::200:5eff:fe00:5302'; LinkLayerAddress = '00-00-5E-00-53-02'; State = 5 },
+                [pscustomobject]@{ IPAddress = 'ff02::1'; LinkLayerAddress = '33-33-00-00-00-01'; State = 5 },
+                [pscustomobject]@{ IPAddress = '192.0.2.1'; LinkLayerAddress = '00-00-00-00-00-00'; State = 5 }
+            )
+        }
+
+        if ($IsWindows) {
+            Get-PcaiThunderboltAdapterName | Should -BeExactly "Bob's\TB"
+        } else {
+            Get-PcaiThunderboltAdapterName | Should -BeNullOrEmpty
+        }
+
+        $sample = Get-PcaiThunderboltCimMeasurement -Alias "Bob's\TB" -Iteration 1
+        $sample.localLink.ifIndex | Should -Be 77
+        $sample.addressCount | Should -Be 1
+        $sample.neighborCount | Should -Be 1
+        Should -Invoke Get-CimInstance -Times 1 -ParameterFilter { $ClassName -eq 'MSFT_NetAdapter' -and $Filter -eq "Name = 'Bob\'s\\TB'" }
+    }
+
+    It 'fails closed when native benchmark is missing or no USB4 adapter is found, and allows empty only with -AllowEmpty' {
+        $missingBin = Join-Path $TestDrive 'missing-pcai-tb.exe'
+        {
+            Invoke-PcaiThunderboltAssessment -Iterations 1 -SkipLegacy -PcaiTbPath $missingBin -RepoRoot $TestDrive
+        } | Should -Throw '*does not exist*'
+
+        Mock Resolve-PcaiTbBinary { $null }
+        {
+            Invoke-PcaiThunderboltAssessment -Iterations 1 -SkipLegacy -RepoRoot $TestDrive
+        } | Should -Throw '*BinaryNotFound*'
+
+        $allowedJson = Invoke-PcaiThunderboltAssessment -Iterations 1 -SkipLegacy -AllowEmpty -RepoRoot $TestDrive
+        $allowedObj = $allowedJson | ConvertFrom-Json
+        $allowedObj.schemaVersion | Should -Be 'pcai.thunderbolt-network-assessment/v1'
+        $allowedObj.nativeSummary.status | Should -Be 'BinaryNotFound'
+
+        if ($IsWindows) {
+            Mock Get-PcaiThunderboltAdapterName { $null }
+            {
+                Invoke-PcaiThunderboltAssessment -Iterations 1 -SkipNative -RepoRoot $TestDrive
+            } | Should -Throw '*NoUsb4AdapterFound*'
+        }
+    }
+
+    It 'resolves relative -OutputPath against PowerShell PWD instead of Environment.CurrentDirectory' {
+        $pwdDir = Join-Path $TestDrive 'ps-pwd'
+        $envDir = Join-Path $TestDrive 'env-cwd'
+        New-Item -ItemType Directory -Path $pwdDir, $envDir -Force | Out-Null
+
+        $origPwd = (Get-Location).ProviderPath
+        $origEnvCwd = [System.Environment]::CurrentDirectory
+        try {
+            Set-Location -LiteralPath $pwdDir
+            [System.Environment]::CurrentDirectory = $envDir
+            $null = Invoke-PcaiThunderboltAssessment -Iterations 1 -SkipLegacy -SkipNative -AllowEmpty -OutputPath 'nested/report.json' -RepoRoot $TestDrive
+
+            Test-Path -LiteralPath (Join-Path $pwdDir 'nested/report.json') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $envDir 'nested/report.json') | Should -BeFalse
+        } finally {
+            [System.Environment]::CurrentDirectory = $origEnvCwd
+            Set-Location -LiteralPath $origPwd
+        }
+    }
+
+    It 'supports direct CLI invocation with -AllowEmpty and exits nonzero on missing explicit -PcaiTbPath' {
+        $okOut = & pwsh -NoProfile -File $script:BenchmarkScript -Iterations 1 -SkipLegacy -SkipNative -AllowEmpty
+        $LASTEXITCODE | Should -Be 0
+        $parsed = ($okOut -join [Environment]::NewLine) | ConvertFrom-Json
+        $parsed.schemaVersion | Should -Be 'pcai.thunderbolt-network-assessment/v1'
+
+        $missingBin = Join-Path $TestDrive 'missing-pcai-tb.exe'
+        $null = & pwsh -NoProfile -File $script:BenchmarkScript -Iterations 1 -SkipLegacy -PcaiTbPath $missingBin 2>$null
+        $LASTEXITCODE | Should -Not -Be 0
     }
 
     It 'throws on invalid explicit -PcaiTbPath' {

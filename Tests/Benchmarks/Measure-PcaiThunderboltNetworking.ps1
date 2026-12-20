@@ -41,7 +41,10 @@ param(
     [string]$PcaiTbPath,
 
     [Parameter()]
-    [string]$OutputPath
+    [string]$OutputPath,
+
+    [Parameter()]
+    [switch]$AllowEmpty
 )
 
 Set-StrictMode -Version Latest
@@ -144,6 +147,17 @@ function Resolve-PcaiTbBinary {
     return $null
 }
 
+function Format-PcaiWqlStringLiteral {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Value
+    )
+
+    return $Value.Replace('\', '\\').Replace("'", "\'")
+}
+
 function Get-PcaiThunderboltAdapterName {
     [CmdletBinding()]
     param()
@@ -179,7 +193,7 @@ function Get-PcaiThunderboltCimMeasurement {
         [int]$Iteration
     )
 
-    $escapedAlias = $Alias.Replace("'", "''")
+    $escapedAlias = Format-PcaiWqlStringLiteral -Value $Alias
     $adapterStep = Measure-PcaiStep {
         $raw = Get-CimInstance -Namespace 'root/StandardCimv2' -ClassName 'MSFT_NetAdapter' `
             -Filter "Name = '$escapedAlias'" -ErrorAction Stop |
@@ -366,6 +380,9 @@ function Invoke-PcaiThunderboltAssessment {
         [Parameter()]
         [string]$OutputPath,
 
+        [Parameter()]
+        [switch]$AllowEmpty,
+
         [Parameter(Mandatory)]
         [string]$RepoRoot
     )
@@ -418,9 +435,14 @@ function Invoke-PcaiThunderboltAssessment {
                     throw "pcai-tb benchmark exited with code $LASTEXITCODE"
                 }
                 $benchText = ($benchRaw -join [Environment]::NewLine).Trim()
-                if (-not [string]::IsNullOrWhiteSpace($benchText)) {
-                    $nativeBenchObj = $benchText | ConvertFrom-Json -Depth 12
+                if ([string]::IsNullOrWhiteSpace($benchText)) {
+                    throw 'pcai-tb benchmark produced empty stdout.'
                 }
+                $parsedBench = $benchText | ConvertFrom-Json -Depth 12
+                if (-not $parsedBench -or -not $parsedBench.PSObject.Properties['Pipelines']) {
+                    throw 'pcai-tb benchmark output is missing required Pipelines property.'
+                }
+                $nativeBenchObj = $parsedBench
                 $nativeStatus = 'Ok'
             } catch {
                 $nativeStatus = "Error: $($_.Exception.Message)"
@@ -460,13 +482,23 @@ function Invoke-PcaiThunderboltAssessment {
         -NativeBenchmark $nativeBenchObj `
         -RdmaPreflight $rdmaPreflight
 
+    if (-not $AllowEmpty) {
+        if (-not $SkipLegacy -and ($cimStatus -ne 'Ok' -or @($measurements).Count -eq 0)) {
+            throw "Thunderbolt CIM benchmark did not produce valid measurements (status=$cimStatus, count=$(@($measurements).Count)). Pass -AllowEmpty to permit empty reports."
+        }
+        if (-not $SkipNative -and $nativeStatus -ne 'Ok') {
+            throw "Thunderbolt native pcai-tb benchmark failed (status=$nativeStatus). Pass -AllowEmpty to permit empty reports."
+        }
+    }
+
     $json = $report | ConvertTo-Json -Depth 12
     if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-        $parentDir = Split-Path -Parent $OutputPath
+        $resolvedOutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+        $parentDir = Split-Path -Parent $resolvedOutputPath
         if (-not [string]::IsNullOrWhiteSpace($parentDir) -and -not (Test-Path -LiteralPath $parentDir)) {
             New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
         }
-        [System.IO.File]::WriteAllText($OutputPath, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($resolvedOutputPath, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
     }
 
     return $json
@@ -482,5 +514,6 @@ if ($MyInvocation.InvocationName -ne '.') {
         -IncludeRdmaPreflight:$IncludeRdmaPreflight `
         -PcaiTbPath $PcaiTbPath `
         -OutputPath $OutputPath `
+        -AllowEmpty:$AllowEmpty `
         -RepoRoot $repoRoot
 }

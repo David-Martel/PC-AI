@@ -1,6 +1,7 @@
 //! Test fixtures for the directory walks in `fs` and `performance::disk`.
 //!
-//! Why this exists: both walks use `walkdir` with `follow_links(false)` and drop every walk error, so what they
+//! Why this exists: both walks use `walkdir` with `follow_links(false)` (`performance::disk` skips walk errors,
+//! while `fs` fails on root walk errors and counts/reports subtree errors), so what they
 //! count or rewrite depends on how the crate reports links and unreadable entries. These helpers build those
 //! cases on Windows and Unix, so the same tests can run against any walkdir release and expose a difference.
 

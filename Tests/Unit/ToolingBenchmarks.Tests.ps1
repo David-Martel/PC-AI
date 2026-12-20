@@ -595,6 +595,48 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
             $env:PCAI_ROOT = $savedPcaiRoot
         }
     }
+
+    It "exposes -PreferRepoNative, detects external PCAI_NATIVE_DIR redirects, and wires NativeProvenance" {
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:BenchmarkScript, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+
+        $paramNames = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        $paramNames | Should -Contain 'PreferRepoNative'
+
+        $fnAst = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Resolve-BenchmarkNativeOverride' }, $true)
+        $fnAst | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($fnAst.Extent.Text))
+
+        $repoDir = Join-Path $TestDrive 'repo-checkout'
+        $repoBin = Join-Path $repoDir 'bin'
+        $outsideDir = Join-Path $TestDrive 'outside-bridge'
+        New-Item -ItemType Directory -Path $repoBin, $outsideDir -Force | Out-Null
+
+        # Missing repo DLL -> ShouldOverride is false
+        $missing = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -PreferRepoNative -EnvNativeDir $outsideDir
+        $missing.ShouldOverride | Should -BeFalse
+        $missing.RepoCoreExists | Should -BeFalse
+
+        # Present repo DLL + -PreferRepoNative -> ShouldOverride is true targeting repo bin DLL
+        $coreFile = Join-Path $repoBin 'pcai_core_lib.dll'
+        Set-Content -LiteralPath $coreFile -Value 'fixture' -Encoding UTF8
+        $prefer = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -PreferRepoNative -EnvNativeDir $outsideDir
+        $prefer.ShouldOverride | Should -BeTrue
+        $prefer.TargetCorePath | Should -BeExactly $coreFile
+        $prefer.RedirectedOutsideRepo | Should -BeFalse
+
+        # Without -PreferRepoNative: external redirect flagged true; internal path flagged false
+        $ext = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvNativeDir $outsideDir
+        $ext.RedirectedOutsideRepo | Should -BeTrue
+        $int = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvNativeDir $repoBin
+        $int.RedirectedOutsideRepo | Should -BeFalse
+
+        $scriptText = Get-Content -LiteralPath $script:BenchmarkScript -Raw -Encoding UTF8
+        $scriptText | Should -Match 'NativeProvenance\s*=\s*\$nativeProvenance'
+        $scriptText | Should -Match 'NativeCoreLib:'
+    }
 }
 
 # These benchmark cases invoke the native pcai_core_lib.dll (direct-core-probe, content-search).

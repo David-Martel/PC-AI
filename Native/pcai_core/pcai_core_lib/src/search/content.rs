@@ -185,51 +185,43 @@ fn pack_content_search_result(result: &ContentSearchResult) -> Result<PcaiByteBu
 /// Maximum file size eligible for single-read SIMD whole-file prefiltering.
 const FAST_READ_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Returns `true` if `pattern` contains an inline flag group that clears any flag
-/// (e.g. `(?-m)`, `(?i-m)^Hello`, `(?x-m)^Hello`, `(?i-R)world$`, `(?i-m:^Hello)`).
-fn has_inline_flag_clear(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'(' && bytes[i + 1] == b'?' {
-            let mut j = i + 2;
-            if j < bytes.len() && (bytes[j] == b':' || bytes[j] == b'#' || bytes[j] == b'P') {
-                i = j + 1;
-                continue;
+/// Returns `true` if `haystack` contains every byte of `needle` in order
+/// (not necessarily adjacent). Used to conservatively detect any inline flag
+/// group that clears multiline mode (`m`) even across verbose whitespace or comments.
+fn contains_ordered_bytes(haystack: &str, needle: &[u8]) -> bool {
+    let mut pos = 0;
+    for &b in haystack.as_bytes() {
+        if b == needle[pos] {
+            pos += 1;
+            if pos == needle.len() {
+                return true;
             }
-            while j < bytes.len() {
-                match bytes[j] {
-                    b'-' => return true,
-                    b':' | b')' => break,
-                    _ => j += 1,
-                }
-            }
-            i = j + 1;
-            continue;
         }
-        i += 1;
     }
     false
 }
 
-/// Builds a multiline whole-file prefilter regex that is a safe superset of per-line matching.
+/// Builds a whole-file prefilter regex that is a safe superset of per-line matching.
 /// Returns `None` for whole-input anchors (`\A`, `\z`, `\Z`), end-of-line `$` anchors
 /// (which differ on CRLF when `crlf(false)` is preserved so `.` still matches `\r`),
-/// or patterns clearing inline flags.
+/// or `^`-anchored patterns containing `(`, `?`, `-`, `m` in order (which covers
+/// every valid inline clear of multiline mode including verbose `(?x)( ?-m)`).
+/// Patterns without any line/input anchor compile with identical flags to per-line matching.
 fn build_prefilter_regex(pattern_str: &str) -> Option<BytesRegex> {
     if pattern_str.contains("\\A")
         || pattern_str.contains("\\z")
         || pattern_str.contains("\\Z")
         || pattern_str.contains('$')
-        || has_inline_flag_clear(pattern_str)
     {
         return None;
     }
-    BytesRegexBuilder::new(pattern_str).multi_line(true).build().ok()
+    if pattern_str.contains('^') {
+        if contains_ordered_bytes(pattern_str, b"(?-m") {
+            return None;
+        }
+        return BytesRegexBuilder::new(pattern_str).multi_line(true).build().ok();
+    }
+    BytesRegexBuilder::new(pattern_str).build().ok()
 }
 
 /// Configuration for content search.
@@ -1063,6 +1055,9 @@ mod tests {
         assert!(build_prefilter_regex(r"(?i-m:^Hello)").is_none());
         assert!(build_prefilter_regex(r"(?m-R)world$").is_none());
         assert!(build_prefilter_regex(r"hello$").is_none());
+        assert!(build_prefilter_regex(r"(?x)( ?-m)^Hello").is_none());
+        assert!(build_prefilter_regex("(?x)( # comment\n ? - i m )^Hello").is_none());
+        assert!(build_prefilter_regex(r"^foo-bar").is_some());
     }
 
     #[test]
@@ -1071,6 +1066,9 @@ mod tests {
 
         let inline_file = dir.path().join("inline.txt");
         fs::write(&inline_file, "first\nhello world\n").expect("write inline");
+
+        let verbose_file = dir.path().join("verbose.txt");
+        fs::write(&verbose_file, "first\nHello\n").expect("write verbose");
 
         let cr_file = dir.path().join("cr.txt");
         fs::write(&cr_file, "before\nfoo\rbar\nafter\n").expect("write cr");
@@ -1091,7 +1089,11 @@ mod tests {
         };
 
         let inline_res = search_content_impl(&make_cfg("(?i-m)^hello", 0));
-        assert_eq!(inline_res.total_matches, 2);
+        assert_eq!(inline_res.total_matches, 3);
+
+        let verbose_res = search_content_impl(&make_cfg("(?x)( ?-m)^Hello", 0));
+        assert_eq!(verbose_res.total_matches, 1);
+        assert_eq!(verbose_res.matches[0].line, "Hello");
 
         let dot_res = search_content_impl(&make_cfg("foo.bar", 1));
         assert_eq!(dot_res.total_matches, 1);

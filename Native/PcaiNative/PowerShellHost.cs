@@ -16,8 +16,11 @@ public sealed class PowerShellHost : IDisposable
     public PowerShellHost()
     {
         var iss = InitialSessionState.CreateDefault2();
-        // Allow loading modules from the project
-        iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.RemoteSigned;
+        // Allow loading modules from the project on Windows (SetExecutionPolicy throws PlatformNotSupportedException on Linux/macOS).
+        if (OperatingSystem.IsWindows())
+        {
+            iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.RemoteSigned;
+        }
 
         _runspace = RunspaceFactory.CreateRunspace(iss);
         _runspace.Open();

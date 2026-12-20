@@ -231,12 +231,9 @@ pub fn diff_snapshots(
     events
 }
 
-fn emit_ndjson<W: Write>(writer: &mut W, event: &HotplugEvent, compact: bool) -> Result<()> {
-    let line = if compact {
-        serde_json::to_string(event)?
-    } else {
-        serde_json::to_string_pretty(event)?
-    };
+fn emit_ndjson<W: Write>(writer: &mut W, event: &HotplugEvent, _compact: bool) -> Result<()> {
+    // Always emit single-line JSON so every event conforms to NDJSON framing.
+    let line = serde_json::to_string(event)?;
     writeln!(writer, "{line}")?;
     writer.flush()?;
     Ok(())
@@ -255,6 +252,11 @@ mod backend {
     use std::ptr;
     use std::sync::Arc;
     use tokio::sync::Notify;
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Register_Notification, CM_Unregister_Notification, CM_NOTIFY_ACTION, CM_NOTIFY_EVENT_DATA, CM_NOTIFY_FILTER,
+        CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES, CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE, CR_SUCCESS,
+        HCMNOTIFICATION,
+    };
     use windows_sys::Win32::Foundation::{HANDLE, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         CancelMibChangeNotify2, NotifyIpInterfaceChange, NotifyUnicastIpAddressChange, MIB_IPINTERFACE_ROW,
@@ -268,7 +270,7 @@ mod backend {
         _notification_type: MIB_NOTIFICATION_TYPE,
     ) {
         if !caller_context.is_null() {
-            // SAFETY: Context pointer stays alive until `CancelMibChangeNotify2` returns in `Drop`.
+            // SAFETY: Context pointer stays alive until every callback handle is cancelled in `Drop`.
             let notify = unsafe { &*(caller_context.cast::<Notify>()) };
             notify.notify_one();
         }
@@ -280,20 +282,36 @@ mod backend {
         _notification_type: MIB_NOTIFICATION_TYPE,
     ) {
         if !caller_context.is_null() {
-            // SAFETY: Context pointer stays alive until `CancelMibChangeNotify2` returns in `Drop`.
+            // SAFETY: Context pointer stays alive until every callback handle is cancelled in `Drop`.
             let notify = unsafe { &*(caller_context.cast::<Notify>()) };
             notify.notify_one();
         }
     }
 
+    unsafe extern "system" fn on_device_interface_change(
+        _notify_handle: HCMNOTIFICATION,
+        context: *const c_void,
+        _action: CM_NOTIFY_ACTION,
+        _event_data: *const CM_NOTIFY_EVENT_DATA,
+        _event_data_size: u32,
+    ) -> u32 {
+        if !context.is_null() {
+            // SAFETY: Context pointer stays alive until `CM_Unregister_Notification` succeeds in `Drop`.
+            let notify = unsafe { &*(context.cast::<Notify>()) };
+            notify.notify_one();
+        }
+        0
+    }
+
     pub struct KernelHotplugWatcher {
         if_handle: HANDLE,
         addr_handle: HANDLE,
+        dev_handle: HCMNOTIFICATION,
         context_ptr: *const Notify,
         pub notify: Arc<Notify>,
     }
 
-    // SAFETY: Windows IpHelper handles are process-global opaque handles and `Arc<Notify>` is Send + Sync.
+    // SAFETY: Windows IpHelper/CfgMgr32 handles are process-global opaque handles and `Arc<Notify>` is Send + Sync.
     unsafe impl Send for KernelHotplugWatcher {}
 
     impl KernelHotplugWatcher {
@@ -302,8 +320,9 @@ mod backend {
             let context_ptr = Arc::into_raw(Arc::clone(&notify));
             let mut if_handle: HANDLE = ptr::null_mut();
             let mut addr_handle: HANDLE = ptr::null_mut();
+            let mut dev_handle: HCMNOTIFICATION = ptr::null_mut();
 
-            // SAFETY: `context_ptr` remains valid until `Drop` cancels both callbacks before freeing it.
+            // SAFETY: `context_ptr` remains valid until `Drop` cancels all callbacks before freeing it.
             let rc_if = unsafe {
                 NotifyIpInterfaceChange(
                     AF_UNSPEC,
@@ -314,12 +333,12 @@ mod backend {
                 )
             };
             if rc_if != NO_ERROR {
-                // SAFETY: Neither callback was registered, so reclaim the raw `Arc`.
+                // SAFETY: No callback was registered, so reclaim the raw `Arc`.
                 unsafe { drop(Arc::from_raw(context_ptr)) };
                 anyhow::bail!("NotifyIpInterfaceChange failed with Win32 error {rc_if}");
             }
 
-            // SAFETY: `context_ptr` remains valid until `Drop` (or error cleanup below) cancels both callbacks.
+            // SAFETY: `context_ptr` remains valid until `Drop` (or error cleanup below) cancels all callbacks.
             let rc_addr = unsafe {
                 NotifyUnicastIpAddressChange(
                     AF_UNSPEC,
@@ -330,21 +349,45 @@ mod backend {
                 )
             };
             if rc_addr != NO_ERROR {
-                // SAFETY: Reclaim `context_ptr` only if `CancelMibChangeNotify2` succeeds with
-                // `NO_ERROR`. If cancellation fails, intentionally leak the `Arc` so a still-live
-                // Win32 callback cannot dereference freed memory.
+                // SAFETY: Reclaim `context_ptr` only when cancellation returns `NO_ERROR`.
                 unsafe {
-                    let cancel_rc = CancelMibChangeNotify2(if_handle);
-                    if cancel_rc == NO_ERROR {
+                    if CancelMibChangeNotify2(if_handle) == NO_ERROR {
                         drop(Arc::from_raw(context_ptr));
                     }
                 }
                 anyhow::bail!("NotifyUnicastIpAddressChange failed with Win32 error {rc_addr}");
             }
 
+            // Subscribe to device-interface arrivals/removals so USB4 hub-only changes wake the watcher.
+            let mut filter: CM_NOTIFY_FILTER = unsafe { std::mem::zeroed() };
+            filter.cbSize = std::mem::size_of::<CM_NOTIFY_FILTER>() as u32;
+            filter.Flags = CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES;
+            filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+            // SAFETY: `filter` is properly sized/initialized and `context_ptr` lives until unregister succeeds.
+            let rc_dev = unsafe {
+                CM_Register_Notification(
+                    &filter,
+                    context_ptr.cast(),
+                    Some(on_device_interface_change),
+                    &mut dev_handle,
+                )
+            };
+            if rc_dev != CR_SUCCESS {
+                // SAFETY: Reclaim `context_ptr` only when both prior cancellations succeed.
+                unsafe {
+                    let ok_if = CancelMibChangeNotify2(if_handle) == NO_ERROR;
+                    let ok_addr = CancelMibChangeNotify2(addr_handle) == NO_ERROR;
+                    if ok_if && ok_addr {
+                        drop(Arc::from_raw(context_ptr));
+                    }
+                }
+                anyhow::bail!("CM_Register_Notification failed with CONFIGRET {rc_dev}");
+            }
+
             Ok(Self {
                 if_handle,
                 addr_handle,
+                dev_handle,
                 context_ptr,
                 notify,
             })
@@ -362,11 +405,14 @@ mod backend {
 
     impl Drop for KernelHotplugWatcher {
         fn drop(&mut self) {
-            // SAFETY: Cancel both callbacks synchronously and reclaim `context_ptr` ONLY when
-            // every cancellation returns `NO_ERROR`; otherwise intentionally leak the `Arc` so
-            // no live Win32 callback can execute against freed memory.
+            // SAFETY: Cancel all three callbacks synchronously and reclaim `context_ptr` ONLY when
+            // every cancellation succeeds; otherwise intentionally leak the `Arc` so no live
+            // Win32/CfgMgr32 callback can execute against freed memory.
             unsafe {
                 let mut all_cancelled = true;
+                if !self.dev_handle.is_null() && CM_Unregister_Notification(self.dev_handle) != CR_SUCCESS {
+                    all_cancelled = false;
+                }
                 if !self.if_handle.is_null() && CancelMibChangeNotify2(self.if_handle) != NO_ERROR {
                     all_cancelled = false;
                 }
@@ -396,37 +442,80 @@ mod backend {
     }
 
     pub struct KernelHotplugWatcher {
-        async_fd: AsyncFd<RawNetlink>,
+        route_fd: AsyncFd<RawNetlink>,
+        uevent_fd: AsyncFd<RawNetlink>,
+    }
+
+    fn bind_netlink_socket(protocol: libc::c_int, groups: u32, label: &str) -> Result<AsyncFd<RawNetlink>> {
+        // SAFETY: Standard Linux AF_NETLINK nonblocking socket creation and bind.
+        unsafe {
+            let fd = libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                protocol,
+            );
+            if fd < 0 {
+                anyhow::bail!("{label} socket failed: {}", std::io::Error::last_os_error());
+            }
+            let owned = OwnedFd::from_raw_fd(fd);
+            let mut sa: libc::sockaddr_nl = std::mem::zeroed();
+            sa.nl_family = libc::AF_NETLINK as u16;
+            sa.nl_groups = groups;
+            let rc = libc::bind(
+                owned.as_raw_fd(),
+                (&sa as *const libc::sockaddr_nl).cast(),
+                std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+            );
+            if rc != 0 {
+                anyhow::bail!("{label} bind failed: {}", std::io::Error::last_os_error());
+            }
+            Ok(AsyncFd::new(RawNetlink(owned))?)
+        }
+    }
+
+    fn drain_netlink_guard(
+        guard: &mut tokio::io::unix::AsyncFdReadyGuard<'_, RawNetlink>,
+        label: &str,
+    ) -> Result<bool> {
+        let mut buf = [0u8; 4096];
+        let mut saw_packet = false;
+        loop {
+            // SAFETY: Reading from our owned nonblocking netlink descriptor into stack buffer.
+            let n = unsafe { libc::recv(guard.get_inner().as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0 {
+                saw_packet = true;
+                continue;
+            }
+            if n == 0 {
+                guard.clear_ready();
+                break;
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::WouldBlock {
+                guard.clear_ready();
+                break;
+            }
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            // Per netlink(7), ENOBUFS means kernel events were dropped; keep draining
+            // queued packets until WouldBlock so congestion clears, then trigger a resync snapshot.
+            if err.raw_os_error() == Some(libc::ENOBUFS) {
+                saw_packet = true;
+                continue;
+            }
+            guard.clear_ready();
+            return Err(anyhow::anyhow!("{label} recv failed: {err}"));
+        }
+        Ok(saw_packet)
     }
 
     impl KernelHotplugWatcher {
         pub fn register() -> Result<Self> {
-            // SAFETY: Standard Linux NETLINK_ROUTE nonblocking socket creation and bind.
-            unsafe {
-                let fd = libc::socket(
-                    libc::AF_NETLINK,
-                    libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                    libc::NETLINK_ROUTE,
-                );
-                if fd < 0 {
-                    anyhow::bail!("NETLINK_ROUTE socket failed: {}", std::io::Error::last_os_error());
-                }
-                let owned = OwnedFd::from_raw_fd(fd);
-                let mut sa: libc::sockaddr_nl = std::mem::zeroed();
-                sa.nl_family = libc::AF_NETLINK as u16;
-                sa.nl_groups = (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV6_IFADDR) as u32;
-                let rc = libc::bind(
-                    owned.as_raw_fd(),
-                    (&sa as *const libc::sockaddr_nl).cast(),
-                    std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
-                );
-                if rc != 0 {
-                    anyhow::bail!("NETLINK_ROUTE bind failed: {}", std::io::Error::last_os_error());
-                }
-                Ok(Self {
-                    async_fd: AsyncFd::new(RawNetlink(owned))?,
-                })
-            }
+            let route_groups = (libc::RTMGRP_LINK | libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV6_IFADDR) as u32;
+            let route_fd = bind_netlink_socket(libc::NETLINK_ROUTE, route_groups, "NETLINK_ROUTE")?;
+            let uevent_fd = bind_netlink_socket(libc::NETLINK_KOBJECT_UEVENT, 1, "NETLINK_KOBJECT_UEVENT")?;
+            Ok(Self { route_fd, uevent_fd })
         }
 
         pub fn trigger_source(&self) -> &'static str {
@@ -435,48 +524,29 @@ mod backend {
 
         pub async fn wait_for_change(&self) -> Result<()> {
             loop {
-                let mut guard = self
-                    .async_fd
-                    .readable()
-                    .await
-                    .map_err(|e| anyhow::anyhow!("NETLINK_ROUTE async readiness failed: {e}"))?;
-                let mut buf = [0u8; 4096];
-                let mut saw_packet = false;
-                loop {
-                    // SAFETY: Reading from our owned nonblocking netlink descriptor into stack buffer.
-                    let n = unsafe { libc::recv(guard.get_inner().as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
-                    if n > 0 {
-                        saw_packet = true;
-                        continue;
+                tokio::select! {
+                    route_res = self.route_fd.readable() => {
+                        let mut guard = route_res
+                            .map_err(|e| anyhow::anyhow!("NETLINK_ROUTE async readiness failed: {e}"))?;
+                        if drain_netlink_guard(&mut guard, "NETLINK_ROUTE")? {
+                            return Ok(());
+                        }
                     }
-                    if n == 0 {
-                        guard.clear_ready();
-                        break;
+                    uevent_res = self.uevent_fd.readable() => {
+                        let mut guard = uevent_res
+                            .map_err(|e| anyhow::anyhow!("NETLINK_KOBJECT_UEVENT async readiness failed: {e}"))?;
+                        if drain_netlink_guard(&mut guard, "NETLINK_KOBJECT_UEVENT")? {
+                            return Ok(());
+                        }
                     }
-                    let err = std::io::Error::last_os_error();
-                    if err.kind() == std::io::ErrorKind::WouldBlock {
-                        guard.clear_ready();
-                        break;
-                    }
-                    if err.kind() == std::io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    // Per netlink(7), ENOBUFS means kernel events were dropped; keep draining
-                    // queued packets until WouldBlock so the socket clears congestion and
-                    // readiness stays accurate, then trigger a resync snapshot.
-                    if err.raw_os_error() == Some(libc::ENOBUFS) {
-                        saw_packet = true;
-                        continue;
-                    }
-                    guard.clear_ready();
-                    return Err(anyhow::anyhow!("NETLINK_ROUTE recv failed: {err}"));
-                }
-                if saw_packet {
-                    return Ok(());
                 }
             }
         }
     }
+}
+
+fn remaining_before(deadline: Option<Instant>) -> Option<Duration> {
+    deadline.map(|end| end.saturating_duration_since(Instant::now()))
 }
 
 /// Runs the zero-polling hotplug watcher loop, emitting NDJSON events to stdout.
@@ -530,7 +600,15 @@ pub async fn run_watch(opts: WatchOptions, registry_path: Option<&Path>) -> Resu
 
         let trigger_instant = Instant::now();
         if !debounce.is_zero() {
-            tokio::time::sleep(debounce).await;
+            let sleep_for = match remaining_before(deadline) {
+                Some(rem) if rem.is_zero() => break,
+                Some(rem) => debounce.min(rem),
+                None => debounce,
+            };
+            tokio::time::sleep(sleep_for).await;
+        }
+        if remaining_before(deadline).is_some_and(|rem| rem.is_zero()) {
+            break;
         }
         let next = collect_platform_snapshot(opts.include_disconnected)?;
         let reaction_us = trigger_instant.elapsed().as_micros() as u64;
@@ -552,27 +630,42 @@ pub async fn run_watch(opts: WatchOptions, registry_path: Option<&Path>) -> Resu
             });
 
         if should_discover {
-            let peers = match discover_thunderbolt_peers_with_options(
-                opts.include_disconnected,
-                opts.timeout_ms,
-                false,
-                opts.fast_identify,
-                registry_path,
-            )
-            .await
-            {
-                Ok(found) => found,
-                Err(err) => {
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({
-                            "level": "warn",
-                            "component": "pcai-tb watch",
-                            "event": "discover_failed",
-                            "error": err.to_string(),
-                        })
-                    );
-                    Vec::new()
+            let rem = remaining_before(deadline);
+            let peers = if rem.is_some_and(|r| r.is_zero()) {
+                Vec::new()
+            } else {
+                let effective_timeout_ms = match rem {
+                    Some(r) => opts.timeout_ms.min(r.as_millis().max(1) as u64),
+                    None => opts.timeout_ms,
+                };
+                let fut = discover_thunderbolt_peers_with_options(
+                    opts.include_disconnected,
+                    effective_timeout_ms,
+                    false,
+                    opts.fast_identify,
+                    registry_path,
+                );
+                let result = match rem {
+                    Some(r) => match tokio::time::timeout(r, fut).await {
+                        Ok(inner) => inner,
+                        Err(_) => Ok(Vec::new()),
+                    },
+                    None => fut.await,
+                };
+                match result {
+                    Ok(found) => found,
+                    Err(err) => {
+                        eprintln!(
+                            "{}",
+                            serde_json::json!({
+                                "level": "warn",
+                                "component": "pcai-tb watch",
+                                "event": "discover_failed",
+                                "error": err.to_string(),
+                            })
+                        );
+                        Vec::new()
+                    }
                 }
             };
             if !peers.is_empty() {
@@ -626,6 +719,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: Vec::new(),
+            topology_path_class: None,
             addresses: vec![AdapterAddressEntry {
                 address: addr.to_string(),
                 address_family: "IPv4".to_string(),
@@ -720,6 +816,55 @@ mod tests {
         assert!(!is_hub_device("thunderbolt/0-0:1.1"));
         assert!(!is_hub_device("thunderbolt/1-301:3.1"));
         assert!(!is_hub_device("thunderbolt/1-301.0"));
+    }
+
+    #[test]
+    fn test_emit_ndjson_always_single_line() {
+        let ev = HotplugEvent {
+            observed_at_utc: "2026-12-20T00:00:00Z".to_string(),
+            kind: HotplugEventKind::InitialSnapshot,
+            trigger_source: "test".to_string(),
+            reaction_latency_us: 42,
+            interface_alias: Some("Ethernet 7".to_string()),
+            adapter_guid: None,
+            mac_address: None,
+            interface_index: Some(7),
+            detail: "adapters=1".to_string(),
+            discovered_peers: Vec::new(),
+        };
+        let mut buf = Vec::new();
+        emit_ndjson(&mut buf, &ev, false).expect("emit non-compact ndjson");
+        let text = String::from_utf8(buf).expect("valid utf8");
+        assert_eq!(text.lines().count(), 1, "NDJSON event must be a single line: {text:?}");
+        let parsed: HotplugEvent = serde_json::from_str(text.trim()).expect("parse back HotplugEvent");
+        assert_eq!(parsed.reaction_latency_us, 42);
+    }
+
+    #[tokio::test]
+    async fn test_run_watch_deadline_bounds_large_debounce() {
+        let start = Instant::now();
+        let emitted = run_watch(
+            WatchOptions {
+                duration_secs: Some(1),
+                debounce_ms: 60_000,
+                max_events: None,
+                emit_initial: true,
+                discover: false,
+                fast_identify: false,
+                include_disconnected: false,
+                timeout_ms: 250,
+                compact: false,
+            },
+            None,
+        )
+        .await
+        .expect("run_watch completes within deadline");
+        assert!(emitted >= 1);
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "run_watch overran 1s deadline with 60s debounce: {:?}",
+            start.elapsed()
+        );
     }
 
     #[cfg(target_os = "windows")]

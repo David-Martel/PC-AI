@@ -1607,6 +1607,9 @@ mod tests {
             xdomain_peer_device_name: Some("example-peer-b".to_string()),
             xdomain_peer_unique_id: Some("uid-123".to_string()),
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: Vec::new(),
+            topology_path_class: None,
             addresses: vec![
                 AdapterAddressEntry {
                     address: "192.0.2.5".to_string(),
@@ -1757,6 +1760,9 @@ mod tests {
             xdomain_peer_device_name: None,
             xdomain_peer_unique_id: None,
             external_owner: None,
+            pnp_instance_id: None,
+            parent_hub_chain: Vec::new(),
+            topology_path_class: None,
             addresses: vec![AdapterAddressEntry {
                 address: "192.0.2.5".to_string(),
                 address_family: "IPv4".to_string(),

@@ -185,21 +185,51 @@ fn pack_content_search_result(result: &ContentSearchResult) -> Result<PcaiByteBu
 /// Maximum file size eligible for single-read SIMD whole-file prefiltering.
 const FAST_READ_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Builds a multiline/CRLF whole-file prefilter regex that is a safe superset of per-line matching.
-/// Returns `None` for whole-input anchors (`\A`, `\z`, `\Z`) or patterns toggling inline flags (`(?-`).
+/// Returns `true` if `pattern` contains an inline flag group that clears any flag
+/// (e.g. `(?-m)`, `(?i-m)^Hello`, `(?x-m)^Hello`, `(?i-R)world$`, `(?i-m:^Hello)`).
+fn has_inline_flag_clear(pattern: &str) -> bool {
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'(' && bytes[i + 1] == b'?' {
+            let mut j = i + 2;
+            if j < bytes.len() && (bytes[j] == b':' || bytes[j] == b'#' || bytes[j] == b'P') {
+                i = j + 1;
+                continue;
+            }
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'-' => return true,
+                    b':' | b')' => break,
+                    _ => j += 1,
+                }
+            }
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Builds a multiline whole-file prefilter regex that is a safe superset of per-line matching.
+/// Returns `None` for whole-input anchors (`\A`, `\z`, `\Z`), end-of-line `$` anchors
+/// (which differ on CRLF when `crlf(false)` is preserved so `.` still matches `\r`),
+/// or patterns clearing inline flags.
 fn build_prefilter_regex(pattern_str: &str) -> Option<BytesRegex> {
     if pattern_str.contains("\\A")
         || pattern_str.contains("\\z")
         || pattern_str.contains("\\Z")
-        || pattern_str.contains("(?-")
+        || pattern_str.contains('$')
+        || has_inline_flag_clear(pattern_str)
     {
         return None;
     }
-    BytesRegexBuilder::new(pattern_str)
-        .multi_line(true)
-        .crlf(true)
-        .build()
-        .ok()
+    BytesRegexBuilder::new(pattern_str).multi_line(true).build().ok()
 }
 
 /// Configuration for content search.
@@ -1028,6 +1058,56 @@ mod tests {
         assert!(build_prefilter_regex(r"\AHello").is_none());
         assert!(build_prefilter_regex(r"Hello\z").is_none());
         assert!(build_prefilter_regex(r"(?-m)^Hello").is_none());
+        assert!(build_prefilter_regex(r"(?i-m)^Hello").is_none());
+        assert!(build_prefilter_regex(r"(?x-m)^Hello").is_none());
+        assert!(build_prefilter_regex(r"(?i-m:^Hello)").is_none());
+        assert!(build_prefilter_regex(r"(?m-R)world$").is_none());
+        assert!(build_prefilter_regex(r"hello$").is_none());
+    }
+
+    #[test]
+    fn test_search_content_inline_flags_embedded_cr_and_crlf() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+
+        let inline_file = dir.path().join("inline.txt");
+        fs::write(&inline_file, "first\nhello world\n").expect("write inline");
+
+        let cr_file = dir.path().join("cr.txt");
+        fs::write(&cr_file, "before\nfoo\rbar\nafter\n").expect("write cr");
+
+        let crlf_file = dir.path().join("crlf.txt");
+        fs::write(&crlf_file, "alpha\r\nhello\r\n").expect("write crlf");
+
+        let make_cfg = |pat: &str, ctx: u32| ContentSearchConfig {
+            root_path: dir.path().to_path_buf(),
+            regex: Regex::new(pat).expect("valid regex"),
+            bytes_regex: BytesRegex::new(pat).expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex(pat),
+            pattern_str: pat.to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 0,
+            context_lines: ctx,
+        };
+
+        let inline_res = search_content_impl(&make_cfg("(?i-m)^hello", 0));
+        assert_eq!(inline_res.total_matches, 2);
+
+        let dot_res = search_content_impl(&make_cfg("foo.bar", 1));
+        assert_eq!(dot_res.total_matches, 1);
+        assert_eq!(dot_res.matches[0].before, vec!["before"]);
+        assert_eq!(dot_res.matches[0].after, vec!["after"]);
+
+        let anchored_cr = search_content_impl(&make_cfg("^foo.*bar$", 1));
+        assert_eq!(anchored_cr.total_matches, 1);
+
+        let crlf_end = search_content_impl(&make_cfg("hello$", 0));
+        assert_eq!(crlf_end.total_matches, 1);
+        assert_eq!(crlf_end.matches[0].line, "hello");
+
+        let crlf_full = search_content_impl(&make_cfg("^hello$", 0));
+        assert_eq!(crlf_full.total_matches, 1);
+        assert_eq!(crlf_full.matches[0].line, "hello");
     }
 
     #[test]

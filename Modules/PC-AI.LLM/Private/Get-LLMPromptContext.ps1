@@ -11,7 +11,11 @@ function Get-LLMPromptContext {
         [string]$AnalysisType = 'Quick'
     )
 
-    $projectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    $projectRoot = if ($script:ModuleRoot) {
+        Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
+    } else {
+        Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+    }
 
     # 1. Collect Metadata
     $metadata = @{

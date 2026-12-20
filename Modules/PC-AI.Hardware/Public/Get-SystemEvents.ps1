@@ -47,22 +47,46 @@ function Get-SystemEvents {
         $results = @()
         $nativeAvailable = $false
 
-        # Attempt to use Native Core if available
-        $json = Get-HardwareSystemEventsNative -Days $Days -MaxEvents $MaxEvents
-        if ($json) {
-            $nativeEvents = $json | ConvertFrom-Json
-            foreach ($ev in $nativeEvents) {
-                $results += [PSCustomObject]@{
-                    TimeCreated  = [DateTime]::Parse($ev.time_created)
-                    ProviderName = $ev.provider_name
-                    Id           = $ev.id
-                    Level        = $ev.level_display
-                    Severity     = $ev.severity
-                    Message      = $ev.message
-                    FullMessage  = $ev.full_message
+        # Attempt to use Native Core if available (native query filters Levels 1-3 only;
+        # use Get-WinEvent when -IncludeInfo requests Level 4 events).
+        if (-not $IncludeInfo) {
+            $json = Get-HardwareSystemEventsNative -Days $Days -MaxEvents $MaxEvents
+            if ($json) {
+                $nativeEvents = $json | ConvertFrom-Json
+                foreach ($ev in $nativeEvents) {
+                    $eventId = if ($null -ne $ev.PSObject.Properties['event_id'] -and $null -ne $ev.event_id) {
+                        $ev.event_id
+                    } else {
+                        $ev.id
+                    }
+                    $levelDisplay = if ($null -ne $ev.PSObject.Properties['level_display'] -and -not [string]::IsNullOrEmpty($ev.level_display)) {
+                        $ev.level_display
+                    } else {
+                        switch ($ev.level) {
+                            1 { 'Critical' }
+                            2 { 'Error' }
+                            3 { 'Warning' }
+                            4 { 'Information' }
+                            default { $ev.severity }
+                        }
+                    }
+                    $fullMessage = if ($null -ne $ev.PSObject.Properties['full_message'] -and -not [string]::IsNullOrEmpty($ev.full_message)) {
+                        $ev.full_message
+                    } else {
+                        $ev.message
+                    }
+                    $results += [PSCustomObject]@{
+                        TimeCreated  = [DateTime]::Parse($ev.time_created)
+                        ProviderName = $ev.provider_name
+                        Id           = $eventId
+                        Level        = $levelDisplay
+                        Severity     = $ev.severity
+                        Message      = $ev.message
+                        FullMessage  = $fullMessage
+                    }
                 }
+                $nativeAvailable = $true
             }
-            $nativeAvailable = $true
         }
 
         if (-not $nativeAvailable) {

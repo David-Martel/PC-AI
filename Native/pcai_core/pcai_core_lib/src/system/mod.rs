@@ -5,7 +5,7 @@
 use serde::Serialize;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
-use sysinfo::{Components, Disks, Networks, System};
+use sysinfo::{Components, CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
 
 use crate::string::PcaiStringBuffer;
 use crate::PcaiStatus;
@@ -125,39 +125,55 @@ fn read_cpu_usage_from(
 /// Returns the [`PcaiStatus`] mapped from the sysinfo error when the system, disk,
 /// network or component probe cannot be created (all fallible since sysinfo 0.40).
 pub fn get_system_summary() -> Result<SystemSummary, PcaiStatus> {
-    let mut sys = System::new_all()?;
-    sys.refresh_all();
+    let summary_refresh = RefreshKind::nothing()
+        .with_memory(MemoryRefreshKind::nothing().with_ram())
+        .with_cpu(CpuRefreshKind::nothing());
 
-    let disks_list = Disks::new_with_refreshed_list()?;
-    let disks = disks_list
-        .iter()
-        .map(|d| DiskInfo {
-            name: d.name().to_string_lossy().into_owned(),
-            mount_point: d.mount_point().to_string_lossy().into_owned(),
-            total_gb: d.total_space() as f64 / 1_000_000_000.0,
-            available_gb: d.available_space() as f64 / 1_000_000_000.0,
-            is_removable: d.is_removable(),
-        })
-        .collect();
+    let (sys, disks, networks, temperatures) = std::thread::scope(|scope| {
+        let disks_handle = scope.spawn(|| -> Result<Vec<DiskInfo>, PcaiStatus> {
+            let disks_list = Disks::new_with_refreshed_list()?;
+            Ok(disks_list
+                .iter()
+                .map(|d| DiskInfo {
+                    name: d.name().to_string_lossy().into_owned(),
+                    mount_point: d.mount_point().to_string_lossy().into_owned(),
+                    total_gb: d.total_space() as f64 / 1_000_000_000.0,
+                    available_gb: d.available_space() as f64 / 1_000_000_000.0,
+                    is_removable: d.is_removable(),
+                })
+                .collect())
+        });
 
-    let networks_list = Networks::new_with_refreshed_list()?;
-    let networks = networks_list
-        .iter()
-        .map(|(name, data)| NetworkInfo {
-            interface: name.to_string_lossy().into_owned(),
-            received_kb: data.received() / 1024,
-            transmitted_kb: data.transmitted() / 1024,
-        })
-        .collect();
+        let networks_handle = scope.spawn(|| -> Result<Vec<NetworkInfo>, PcaiStatus> {
+            let networks_list = Networks::new_with_refreshed_list()?;
+            Ok(networks_list
+                .iter()
+                .map(|(name, data)| NetworkInfo {
+                    interface: name.to_string_lossy().into_owned(),
+                    received_kb: data.received() / 1024,
+                    transmitted_kb: data.transmitted() / 1024,
+                })
+                .collect())
+        });
 
-    let components_list = Components::new_with_refreshed_list()?;
-    let temperatures = components_list
-        .iter()
-        .map(|c| ComponentTemp {
-            label: c.label().to_string(),
-            celsius: c.temperature().filter(|value| value.is_finite()),
-        })
-        .collect();
+        let components_handle = scope.spawn(|| -> Result<Vec<ComponentTemp>, PcaiStatus> {
+            let components_list = Components::new_with_refreshed_list()?;
+            Ok(components_list
+                .iter()
+                .map(|c| ComponentTemp {
+                    label: c.label().to_string(),
+                    celsius: c.temperature().filter(|value| value.is_finite()),
+                })
+                .collect())
+        });
+
+        let sys_res = System::new_with_specifics(summary_refresh).map_err(PcaiStatus::from);
+        let disks_res = disks_handle.join().unwrap_or(Err(PcaiStatus::InternalError));
+        let networks_res = networks_handle.join().unwrap_or(Err(PcaiStatus::InternalError));
+        let components_res = components_handle.join().unwrap_or(Err(PcaiStatus::InternalError));
+
+        Ok::<_, PcaiStatus>((sys_res?, disks_res?, networks_res?, components_res?))
+    })?;
 
     Ok(SystemSummary {
         os_name: System::name().unwrap_or_default(),
@@ -428,7 +444,9 @@ mod measurement_tests {
     fn system_summary_builds_on_a_supported_host() {
         let summary = get_system_summary().expect("summary builds on a supported host");
         assert!(summary.cpu_count > 0);
+        assert!(!summary.cpu_brand.is_empty(), "cpu_brand must stay populated");
         assert!(summary.memory_total_gb > 0.0);
+        assert!(!summary.hostname.is_empty(), "hostname must stay populated");
     }
 
     /// Protects: CPU usage is `None` until a real sampling interval has elapsed.

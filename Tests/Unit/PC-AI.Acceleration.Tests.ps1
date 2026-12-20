@@ -91,3 +91,56 @@ Describe "PC-AI.Acceleration single-parse import contract" -Tag 'Unit', 'Acceler
         } | Should -Not -Throw
     }
 }
+
+Describe 'Get-ProcessesFast acceleration routing' -Tag 'Unit', 'Acceleration', 'Fast', 'Portable' {
+    It 'defaults to pcai-perf CLI when PCAI_PREFER_RUST_CLI is unset or empty' {
+        $saved = $env:PCAI_PREFER_RUST_CLI
+        try {
+            Remove-Item Env:PCAI_PREFER_RUST_CLI -ErrorAction SilentlyContinue
+            Mock Get-PcaiPerfToolPath { 'C:\fake\pcai-perf.exe' } -ModuleName PC-AI.Acceleration
+            Mock Get-ProcessesWithPcaiPerf {
+                @([pscustomobject]@{ Pid = 42; Name = 'pwsh.exe'; Cpu = 1.5; MemoryMb = 128 })
+            } -ModuleName PC-AI.Acceleration
+            Mock Get-ProcessesParallel { throw 'Unexpected fallback to Get-ProcessesParallel' } -ModuleName PC-AI.Acceleration
+
+            $rows = @(Get-ProcessesFast -Top 5 -SortBy cpu)
+            $rows.Count | Should -Be 1
+            $rows[0].Name | Should -BeExactly 'pwsh.exe'
+            Should -Invoke Get-ProcessesWithPcaiPerf -ModuleName PC-AI.Acceleration -Times 1 -ParameterFilter {
+                $Top -eq 5 -and $SortBy -eq 'cpu' -and $ToolPath -eq 'C:\fake\pcai-perf.exe'
+            }
+        } finally {
+            if ($null -eq $saved) {
+                Remove-Item Env:PCAI_PREFER_RUST_CLI -ErrorAction SilentlyContinue
+            } else {
+                $env:PCAI_PREFER_RUST_CLI = $saved
+            }
+        }
+    }
+
+    It 'bypasses pcai-perf CLI when PCAI_PREFER_RUST_CLI is set to 0' {
+        $saved = $env:PCAI_PREFER_RUST_CLI
+        try {
+            $env:PCAI_PREFER_RUST_CLI = '0'
+            Mock Get-PcaiPerfToolPath { 'C:\fake\pcai-perf.exe' } -ModuleName PC-AI.Acceleration
+            Mock Get-ProcessesWithPcaiPerf { throw 'Should not invoke pcai-perf when PCAI_PREFER_RUST_CLI=0' } -ModuleName PC-AI.Acceleration
+            Mock Initialize-PcaiNative { $false } -ModuleName PC-AI.Acceleration
+            Mock Get-ProcessesWithNative {
+                @([pscustomobject]@{ Pid = 77; Name = 'native.exe'; Cpu = 2.0; MemoryMb = 64 })
+            } -ModuleName PC-AI.Acceleration
+            Mock Get-ProcessesParallel {
+                @([pscustomobject]@{ Pid = 99; Name = 'parallel.exe'; Cpu = 0.5; MemoryMb = 32 })
+            } -ModuleName PC-AI.Acceleration
+
+            $rows = @(Get-ProcessesFast -Top 5 -SortBy cpu)
+            $rows.Count | Should -Be 1
+            Should -Invoke Get-ProcessesWithPcaiPerf -ModuleName PC-AI.Acceleration -Times 0
+        } finally {
+            if ($null -eq $saved) {
+                Remove-Item Env:PCAI_PREFER_RUST_CLI -ErrorAction SilentlyContinue
+            } else {
+                $env:PCAI_PREFER_RUST_CLI = $saved
+            }
+        }
+    }
+}

@@ -4,7 +4,7 @@ use windows_sys::core::GUID;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows_sys::Win32::Foundation::*;
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct UsbDeviceDetail {
     pub name: String,
     pub hardware_id: String,
@@ -18,17 +18,15 @@ pub struct UsbDeviceDetail {
     pub help_url: String,
 }
 
+/// Returns `true` if a PnP device belongs to a USB enumerator or carries a `USB\` hardware ID.
+pub(crate) fn is_usb_device(enumerator: &str, hardware_id: &str) -> bool {
+    let enum_upper = enumerator.to_ascii_uppercase();
+    let hwid_upper = hardware_id.to_ascii_uppercase();
+    enum_upper == "USB" || enum_upper == "USBVIDEO" || enum_upper.contains("USB") || hwid_upper.starts_with("USB\\")
+}
+
 pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
     let mut devices = Vec::new();
-
-    /* GUID for USB Devices
-    // {A5DCBF10-6530-11D2-901F-00C04FB951ED}
-    let guid = GUID {
-        data1: 0xA5DCBF10,
-        data2: 0x6530,
-        data3: 0x11D2,
-        data4: [0x90, 0x1F, 0x00, 0xC0, 0x4F, 0xB9, 0x51, 0xED],
-    }; */
 
     // SAFETY: `SetupDiGetClassDevsW` returns `INVALID_HANDLE_VALUE` or a valid `HDEVINFO`; `dev_info_data`
     // has `cbSize` set, all queried properties pass valid handles, and `SetupDiDestroyDeviceInfoList` frees `h_dev_info`.
@@ -55,27 +53,30 @@ pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
 
         let mut i = 0;
         while SetupDiEnumDeviceInfo(h_dev_info, i, &mut dev_info_data) != 0 {
-            // Filter for USB devices only - check enumerator and hardware ID prefix
             let enumerator = get_device_property(h_dev_info, &mut dev_info_data, SPDRP_ENUMERATOR_NAME);
             let hardware_id = get_device_property(h_dev_info, &mut dev_info_data, SPDRP_HARDWAREID);
 
-            let is_usb = enumerator == "USB"
-                || enumerator == "USBVIDEO"
-                || enumerator.contains("USB")
-                || hardware_id.starts_with("USB\\")
-                || hardware_id.starts_with("HDAUDIO\\"); // Match NVIDIA Audio if possible
-
-            if !is_usb {
+            if !is_usb_device(&enumerator, &hardware_id) {
                 i += 1;
                 continue;
             }
+
+            let (drv_ver, drv_date, _drv_provider) = super::pnp::get_driver_metadata(h_dev_info, &mut dev_info_data);
 
             let mut detail = UsbDeviceDetail {
                 name: "Unknown".to_string(),
                 hardware_id,
                 manufacturer: "Unknown".to_string(),
-                driver_version: "Unknown".to_string(),
-                driver_date: "Unknown".to_string(),
+                driver_version: if drv_ver.is_empty() {
+                    "Unknown".to_string()
+                } else {
+                    drv_ver
+                },
+                driver_date: if drv_date.is_empty() {
+                    "Unknown".to_string()
+                } else {
+                    drv_date
+                },
                 install_date: "Unknown".to_string(),
                 status: "Unknown".to_string(),
                 config_error_code: 0,
@@ -83,7 +84,6 @@ pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
                 help_url: "".to_string(),
             };
 
-            // Get Friendly Name
             detail.name = get_device_property(h_dev_info, &mut dev_info_data, SPDRP_FRIENDLYNAME);
             if detail.name == "Unknown" {
                 detail.name = get_device_property(h_dev_info, &mut dev_info_data, SPDRP_DEVICEDESC);
@@ -91,7 +91,6 @@ pub fn collect_usb_diagnostics() -> Vec<UsbDeviceDetail> {
 
             detail.manufacturer = get_device_property(h_dev_info, &mut dev_info_data, SPDRP_MFG);
 
-            // Get Status / Error Code
             let mut status: u32 = 0;
             let mut problem_code: u32 = 0;
             if CM_Get_DevNode_Status(&mut status, &mut problem_code, dev_info_data.DevInst, 0) == 0 {
@@ -141,5 +140,20 @@ unsafe fn get_device_property(h_dev_info: HDEVINFO, dev_info_data: *mut SP_DEVIN
         String::from_utf16_lossy(&buffer[..len])
     } else {
         "Unknown".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_usb_device_accepts_usb_and_rejects_hdaudio() {
+        assert!(is_usb_device("USB", r"USB\VID_8087&PID_0033"));
+        assert!(is_usb_device("USBVIDEO", r"USB\VID_04F2&PID_B751&MI_00"));
+        assert!(is_usb_device("USBSTOR", r"USBSTOR\Disk&Ven_SanDisk"));
+        assert!(is_usb_device("Unknown", r"usb\vid_1234&pid_5678"));
+        assert!(!is_usb_device("HDAUDIO", r"HDAUDIO\FUNC_01&VEN_10DE&DEV_00A4"));
+        assert!(!is_usb_device("PCI", r"PCI\VEN_10DE&DEV_28E0"));
     }
 }

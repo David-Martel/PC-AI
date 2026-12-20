@@ -461,7 +461,19 @@ impl ParallelVisitor for ContentSearchVisitor {
 
         self.local_files_scanned += 1;
 
-        let outcome = match search_file_buffered(path, &self.config, &mut self.file_buf) {
+        let match_limit = if self.config.collect_matches && self.config.max_results > 0 {
+            let stored = self.shared.stored_matches.load(Ordering::Relaxed);
+            if stored >= self.config.max_results {
+                return WalkState::Quit;
+            }
+            Some(
+                usize::try_from(self.config.max_results.saturating_sub(stored).saturating_add(1)).unwrap_or(usize::MAX),
+            )
+        } else {
+            None
+        };
+
+        let outcome = match search_file_buffered(path, &self.config, &mut self.file_buf, match_limit) {
             Ok(outcome) => outcome,
             Err(_) => return WalkState::Continue,
         };
@@ -521,6 +533,11 @@ fn execute_content_search(config: &ContentSearchConfig, collect_matches: bool) -
         .git_global(false)
         .git_exclude(false);
 
+    if collect_matches && config.max_results > 0 && config.max_results <= 256 {
+        // Avoid full thread-pool startup overhead for small bounded queries.
+        builder.threads(2);
+    }
+
     let mut visitor_builder = ContentSearchVisitorBuilder {
         shared: shared.clone(),
         config: ContentSearchWorkerConfig::from_config(config, collect_matches),
@@ -568,14 +585,15 @@ fn search_file_buffered(
     path: &Path,
     config: &ContentSearchWorkerConfig,
     file_buf: &mut Vec<u8>,
+    match_limit: Option<usize>,
 ) -> std::io::Result<SearchFileOutcome> {
     let mut file = File::open(path)?;
     let len = match file.metadata() {
         Ok(meta) => meta.len(),
-        Err(_) => return search_file_streaming(path, config),
+        Err(_) => return search_file_streaming(path, config, match_limit),
     };
     if len > FAST_READ_LIMIT_BYTES {
-        return search_file_streaming(path, config);
+        return search_file_streaming(path, config, match_limit);
     }
 
     file_buf.clear();
@@ -642,6 +660,9 @@ fn search_file_buffered(
                         before: Vec::new(),
                         after: Vec::new(),
                     });
+                    if match_limit.is_some_and(|limit| matches.len() >= limit) {
+                        break;
+                    }
                 }
             }
         }
@@ -667,6 +688,9 @@ fn search_file_buffered(
                         before,
                         after,
                     });
+                    if match_limit.is_some_and(|limit| matches.len() >= limit) {
+                        break;
+                    }
                 }
             }
         }
@@ -683,7 +707,11 @@ fn trim_line_endings(buffer: &mut Vec<u8>) {
     }
 }
 
-fn search_file_streaming(path: &Path, config: &ContentSearchWorkerConfig) -> std::io::Result<SearchFileOutcome> {
+fn search_file_streaming(
+    path: &Path,
+    config: &ContentSearchWorkerConfig,
+    match_limit: Option<usize>,
+) -> std::io::Result<SearchFileOutcome> {
     let file = File::open(path)?;
     let mut reader = BufReader::with_capacity(64 * 1024, file); // 64KB buffer
     let mut matches = Vec::new();
@@ -719,6 +747,9 @@ fn search_file_streaming(path: &Path, config: &ContentSearchWorkerConfig) -> std
                         before: Vec::new(),
                         after: Vec::new(),
                     });
+                    if match_limit.is_some_and(|limit| matches.len() >= limit) {
+                        break;
+                    }
                 }
             }
         }
@@ -748,6 +779,9 @@ fn search_file_streaming(path: &Path, config: &ContentSearchWorkerConfig) -> std
                         before,
                         after,
                     });
+                    if match_limit.is_some_and(|limit| matches.len() >= limit) {
+                        break;
+                    }
                 }
             }
         }
@@ -763,7 +797,7 @@ fn search_file_streaming(path: &Path, config: &ContentSearchWorkerConfig) -> std
 )]
 fn search_file(path: &Path, config: &ContentSearchConfig) -> std::io::Result<Vec<ContentMatch>> {
     let worker_config = ContentSearchWorkerConfig::from_config(config, true);
-    Ok(search_file_streaming(path, &worker_config)?.matches)
+    Ok(search_file_streaming(path, &worker_config, None)?.matches)
 }
 
 /// Returns only statistics without the match list.
@@ -1031,8 +1065,8 @@ mod tests {
                 context_lines: 0,
             };
             let worker = ContentSearchWorkerConfig::from_config(&cfg, true);
-            let streaming = search_file_streaming(&file_path, &worker).expect("streaming succeeds");
-            let buffered = search_file_buffered(&file_path, &worker, &mut buf).expect("buffered succeeds");
+            let streaming = search_file_streaming(&file_path, &worker, None).expect("streaming succeeds");
+            let buffered = search_file_buffered(&file_path, &worker, &mut buf, None).expect("buffered succeeds");
             assert_eq!(
                 buffered.total_matches, streaming.total_matches,
                 "count mismatch for {pat}"
@@ -1134,5 +1168,74 @@ mod tests {
         assert_eq!(result.total_matches, 1);
         assert_eq!(result.matches[0].before, vec!["before"]);
         assert_eq!(result.matches[0].after, vec!["after"]);
+    }
+
+    #[test]
+    fn test_search_content_exact_max_results_not_truncated() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        fs::write(dir.path().join("a.txt"), "HIT 1\nHIT 2\nHIT 3\n").expect("write a.txt");
+        let cfg = ContentSearchConfig {
+            root_path: dir.path().to_path_buf(),
+            regex: Regex::new("HIT").expect("valid regex"),
+            bytes_regex: BytesRegex::new("HIT").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("HIT"),
+            pattern_str: "HIT".to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 3,
+            context_lines: 0,
+        };
+        let result = search_content_impl(&cfg);
+        assert_eq!(result.matches.len(), 3);
+        assert_eq!(result.total_matches, 3);
+        assert!(!result.truncated);
+    }
+
+    #[test]
+    fn test_search_content_single_file_early_exit_on_max_results() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        let body = (0..500).map(|i| format!("HIT line {i}\n")).collect::<String>();
+        fs::write(dir.path().join("many.txt"), body).expect("write many.txt");
+        let cfg = ContentSearchConfig {
+            root_path: dir.path().to_path_buf(),
+            regex: Regex::new("HIT").expect("valid regex"),
+            bytes_regex: BytesRegex::new("HIT").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("HIT"),
+            pattern_str: "HIT".to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 5,
+            context_lines: 0,
+        };
+        let result = search_content_impl(&cfg);
+        assert_eq!(result.matches.len(), 5);
+        assert!(result.truncated);
+        assert!(
+            result.total_matches <= 6,
+            "expected early exit at max_results + 1 sentinel, got {}",
+            result.total_matches
+        );
+    }
+
+    #[test]
+    fn test_search_content_multi_file_max_results_truncated() {
+        let dir = TempDir::new().expect("failed to create temp dir");
+        for i in 0..10 {
+            fs::write(dir.path().join(format!("f{i}.txt")), "HIT a\nHIT b\nHIT c\n").expect("write file");
+        }
+        let cfg = ContentSearchConfig {
+            root_path: dir.path().to_path_buf(),
+            regex: Regex::new("HIT").expect("valid regex"),
+            bytes_regex: BytesRegex::new("HIT").expect("valid bytes regex"),
+            prefilter_regex: build_prefilter_regex("HIT"),
+            pattern_str: "HIT".to_string(),
+            file_matcher: None,
+            file_pattern_str: None,
+            max_results: 5,
+            context_lines: 0,
+        };
+        let result = search_content_impl(&cfg);
+        assert_eq!(result.matches.len(), 5);
+        assert!(result.truncated);
     }
 }

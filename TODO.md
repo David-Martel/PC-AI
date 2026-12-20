@@ -659,10 +659,10 @@ the policy now means what it says and the backlog is visible instead of silent.
   (description/readme/keywords/categories). Low value while these crates stay
   unpublished; either add the metadata or close as won't-fix.
 - [x] `clone_on_ref_ptr` -- flipped to `"warn"` in
-  `Native/pcai_core/Cargo.toml`; replaced all 47 `Arc::clone` sites across
-  9 files (`pcai_core_lib`, `pcai_http_guard`, `pcai_inference`,
-  `pcai_media_server`, `pcai_media`, `pcai_tb_cli`), verified at 0 warnings
-  under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
+  `Native/pcai_core/Cargo.toml`; replaced all 49 `Arc::clone` sites across
+  10 files (`pcai_core_lib`, `pcai_http_guard`, `pcai_inference` including
+  `mistralrs-backend`, `pcai_media_server`, `pcai_media`, `pcai_tb_cli`),
+  verified at 0 warnings under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
   (plus `pcai-inference --no-default-features --features server,ffi` and
   `pcai_core_lib --features nvml`).
 - [x] `redundant_imports` -- flipped to `"warn"` in

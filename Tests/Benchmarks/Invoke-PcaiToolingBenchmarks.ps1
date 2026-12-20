@@ -1191,7 +1191,7 @@ function Get-ToolingCaseBenchmarks {
             $interfaceAlias = [string](Get-ConfigValue -Case $Case -Defaults $Defaults -Name 'interfaceAlias')
 
             $scriptBlock = {
-                & pwsh -NoLogo -NoProfile -File $benchmarkScript -InterfaceAlias $interfaceAlias | Out-Null
+                & pwsh -NoLogo -NoProfile -File $benchmarkScript -InterfaceAlias $interfaceAlias -SkipNative | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Thunderbolt benchmark child failed: $LASTEXITCODE" }
             }.GetNewClosure()
 

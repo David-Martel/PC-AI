@@ -1,0 +1,30 @@
+{
+  "$schema": "./machine-profile.schema.json",
+  "schemaVersion": 1,
+  "hostName": "dtm-p1gen7",
+  "baseline": {
+    "manufacturer": "LENOVO",
+    "model": "21KV0014US",
+    "processor": "Intel(R) Core(TM) Ultra 7 155H",
+    "source": "Remote bounded CIM inventory on dtm-p1gen7 (16C/22T, 63.5 GiB RAM), 2026-12-19; live inventory remains authoritative"
+  },
+  "expectedHardware": [
+    {
+      "name": "NVIDIA RTX 2000 Ada Generation Laptop GPU",
+      "source": "Win32_VideoController observation on dtm-p1gen7, 2026-12-19",
+      "lastReportedPresence": "Present",
+      "connection": "PCIe"
+    },
+    {
+      "name": "Intel(R) Arc(TM) Pro Graphics",
+      "source": "Win32_VideoController observation on dtm-p1gen7, 2026-12-19",
+      "lastReportedPresence": "Present",
+      "connection": "Integrated"
+    }
+  ],
+  "statedPowerPath": null,
+  "buildPolicy": {
+    "maxNativeBuildJobs": 2,
+    "source": "Observed 0.5-3.0 GiB free physical RAM on 63.5 GiB host during interactive workloads on 2026-12-19; keep local native builds capped at 2 jobs."
+  }
+}

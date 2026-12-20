@@ -44,14 +44,38 @@ function Get-DeviceErrors {
         if ($json) {
             $nativeDevices = $json | ConvertFrom-Json
             foreach ($dev in $nativeDevices) {
-                if ($IncludeOK -or $dev.problem_code -ne 0) {
+                $errorCode = if ($null -ne $dev.PSObject.Properties['config_error_code'] -and $null -ne $dev.config_error_code) {
+                    $dev.config_error_code
+                } elseif ($null -ne $dev.PSObject.Properties['problem_code'] -and $null -ne $dev.problem_code) {
+                    $dev.problem_code
+                } else {
+                    0
+                }
+                if ($IncludeOK -or [int]$errorCode -ne 0) {
+                    $pnpClass = if ($null -ne $dev.PSObject.Properties['pnp_class'] -and -not [string]::IsNullOrEmpty($dev.pnp_class)) {
+                        $dev.pnp_class
+                    } else {
+                        $dev.class_name
+                    }
+                    $errorDescription = if ($null -ne $dev.PSObject.Properties['error_summary'] -and -not [string]::IsNullOrEmpty($dev.error_summary)) {
+                        $dev.error_summary
+                    } elseif ($null -ne $dev.PSObject.Properties['problem_description'] -and -not [string]::IsNullOrEmpty($dev.problem_description)) {
+                        $dev.problem_description
+                    } else {
+                        Format-DeviceErrorCode -ErrorCode $errorCode
+                    }
+                    $severity = if ($null -ne $dev.PSObject.Properties['severity'] -and -not [string]::IsNullOrEmpty($dev.severity)) {
+                        $dev.severity
+                    } else {
+                        Get-SeverityFromErrorCode -ErrorCode $errorCode
+                    }
                     $results += [PSCustomObject]@{
                         Name             = $dev.name
-                        PNPClass         = $dev.class_name
+                        PNPClass         = $pnpClass
                         Manufacturer     = $dev.manufacturer
-                        ErrorCode        = $dev.problem_code
-                        ErrorDescription = $dev.problem_description
-                        Severity         = $dev.severity
+                        ErrorCode        = $errorCode
+                        ErrorDescription = $errorDescription
+                        Severity         = $severity
                         Status           = $dev.status
                         DeviceID         = $dev.device_id
                     }

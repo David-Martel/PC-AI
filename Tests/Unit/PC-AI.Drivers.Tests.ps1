@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Unit tests for PC-AI.Drivers module
 
@@ -1286,6 +1286,44 @@ Describe "Get-NetworkDiscoverySnapshot" -Tag 'Unit', 'Drivers', 'Thunderbolt', '
             $eth.NeighborCount | Should -Be 1
         }
     }
+
+    Context "Multicast neighbor filtering" {
+        It "Filters 230.x-239.x multicast neighbor addresses such as SSDP 239.255.255.250" {
+            Mock Get-CimInstance {
+                param($ClassName, $Namespace)
+                switch ($ClassName) {
+                    'Win32_NetworkAdapter' {
+                        @([PSCustomObject]@{
+                            Index = 1; Name = 'Ethernet Adapter'; NetConnectionID = 'Ethernet'
+                            Description = 'Ethernet'; PhysicalAdapter = $true; NetEnabled = $true
+                            MACAddress = '00-11-22-33-44-55'; Speed = 1000000000; PNPDeviceID = 'PCI\VEN_1'
+                        })
+                    }
+                    'Win32_NetworkAdapterConfiguration' {
+                        @([PSCustomObject]@{
+                            Index = 1; IPAddress = @('192.0.2.2'); DefaultIPGateway = $null
+                            DNSServerSearchOrder = $null; DHCPEnabled = $true; DHCPServer = $null
+                        })
+                    }
+                    'MSFT_NetIPInterface' {
+                        @([PSCustomObject]@{ InterfaceAlias = 'Ethernet'; AddressFamily = 2; InterfaceMetric = 25; NlMtu = 1500 })
+                    }
+                    'MSFT_NetNeighbor' {
+                        @(
+                            [PSCustomObject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '192.0.2.3'; LinkLayerAddress = '11-22-33-44-55-66'; State = 'Reachable' },
+                            [PSCustomObject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '239.255.255.250'; LinkLayerAddress = '01-00-5E-7F-FF-FA'; State = 'Permanent' },
+                            [PSCustomObject]@{ InterfaceAlias = 'Ethernet'; IPAddress = '224.0.0.251'; LinkLayerAddress = '01-00-5E-00-00-FB'; State = 'Permanent' }
+                        )
+                    }
+                    default { return @() }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            $snap = Get-NetworkDiscoverySnapshot
+            $eth = $snap.Adapters | Where-Object Name -eq 'Ethernet Adapter'
+            $eth.NeighborCount | Should -Be 1
+        }
+    }
 }
 
 # ─── Find-ThunderboltPeer ────────────────────────────────────────────────────
@@ -1464,6 +1502,45 @@ Describe "Find-ThunderboltPeer" -Tag 'Unit', 'Drivers', 'Thunderbolt', 'Portable
             $res.ApipaRouteConflicts.Count | Should -Be 1
             $res.ApipaRouteConflicts[0].ConflictingInterfaceAlias | Should -Be 'vEthernet (WSL)'
             $res.ApipaRouteConflicts[0].ConflictingInterfaceIndex | Should -Be 15
+        }
+
+        It "Skips redundant TCP probes for unresolved hostname candidates within one shared DNS deadline" {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res = Find-ThunderboltPeer -ComputerNameCandidates @('nonexistent-1.invalid', 'nonexistent-2.invalid') -TcpTimeoutMs 1500
+            $sw.Stop()
+            $hostRes = @($res.NameResolution | Where-Object { $_.Target -like '*.invalid' })
+            $hostRes.Count | Should -Be 2
+            foreach ($nr in $hostRes) {
+                $nr.Resolved | Should -BeFalse
+            }
+            $hostCands = @($res.WinRmCandidates | Where-Object { $_.Target -like '*.invalid' })
+            $hostCands.Count | Should -Be 2
+            foreach ($cand in $hostCands) {
+                $cand.TcpReachable | Should -BeFalse
+                $cand.SshReachable | Should -BeFalse
+                $cand.SmbReachable | Should -BeFalse
+                $cand.ThunderboltShareChannel | Should -BeFalse
+            }
+            # Sequential DNS (2 x 1500ms) + TCP (4 x 1500ms) would exceed 6s; shared deadline + skip must stay well under.
+            $sw.ElapsedMilliseconds | Should -BeLessThan 4000
+        }
+
+        It "Probes IPv6 loopback literals and dual-stack hostnames across all resolved addresses" {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::IPv6Loopback, 0)
+            $listener.Start()
+            $ephemeralPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+            try {
+                $resV6 = Find-ThunderboltPeer -ComputerNameCandidates @('::1') -WinRmPort $ephemeralPort -TcpTimeoutMs 500
+                ($resV6.NameResolution | Where-Object Target -eq '::1').Resolved | Should -BeTrue
+                ($resV6.WinRmCandidates | Where-Object Target -eq '::1').TcpReachable | Should -BeTrue
+
+                $resDual = Find-ThunderboltPeer -ComputerNameCandidates @('localhost') -WinRmPort $ephemeralPort -TcpTimeoutMs 500
+                ($resDual.NameResolution | Where-Object Target -eq 'localhost').Resolved | Should -BeTrue
+                ($resDual.WinRmCandidates | Where-Object Target -eq 'localhost').TcpReachable | Should -BeTrue
+            }
+            finally {
+                $listener.Stop()
+            }
         }
     }
 }
@@ -2450,6 +2527,133 @@ The following sleep states are not available on this system:
             $report.ModernStandby.S0LowPowerIdleState | Should -Be 'Unknown'
             $report.ModernStandby.S0LowPowerIdleConnectedSupported | Should -BeNullOrEmpty
             $report.ModernStandby.EventLogAvailable | Should -BeFalse
+        }
+    }
+
+    Context 'Dynamic Thunderbolt peer candidates and CIM filter scoping' {
+        It 'loads fleetPeers names, aliases, and peers keys from registry while excluding local host' {
+            InModuleScope 'PC-AI.Drivers' {
+                $regPath = Join-Path $TestDrive 'thunderbolt-peers.json'
+                @{
+                    schemaVersion = 1
+                    ulaPrefix     = 'fd00:db8:1'
+                    fleetPeers    = @(
+                        @{ name = 'example-local'; aliases = @('local-alias') },
+                        @{ name = 'example-peer-a'; aliases = @('peer-a-alt', 'example-peer-a') }
+                    )
+                    peers         = @{
+                        'example-peer-b' = @{ localAddress = '192.0.2.1'; peerAddress = '192.0.2.2'; prefixLength = 30 }
+                        'example-local'  = @{ localAddress = '192.0.2.5'; peerAddress = '192.0.2.6'; prefixLength = 30 }
+                    }
+                } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $regPath -Encoding UTF8
+
+                $loaded = @(Get-PcaiThunderboltPeerCandidates -RegistryPath $regPath -LocalHostname 'example-local' -FallbackCandidates @('fallback.invalid'))
+                $loaded | Should -Not -Contain 'local-alias'
+                $loaded | Should -Contain 'example-peer-a'
+                $loaded | Should -Contain 'peer-a-alt'
+                $loaded | Should -Contain 'example-peer-b'
+                $loaded | Should -Not -Contain 'example-local'
+                $loaded | Should -Not -Contain 'fallback.invalid'
+                ($loaded | Where-Object { $_ -eq 'example-peer-a' }).Count | Should -Be 1
+            }
+        }
+
+        It 'fails closed when PCAI_TB_REGISTRY points to a missing file' {
+            InModuleScope 'PC-AI.Drivers' {
+                $missingEnv = Join-Path $TestDrive 'env-missing-peers.json'
+                $saved = $env:PCAI_TB_REGISTRY
+                try {
+                    $env:PCAI_TB_REGISTRY = $missingEnv
+                    { Get-PcaiThunderboltPeerCandidates -FallbackCandidates @('fallback.invalid') } |
+                        Should -Throw '*PCAI_TB_REGISTRY*'
+                } finally {
+                    $env:PCAI_TB_REGISTRY = $saved
+                }
+            }
+        }
+
+        It 'scopes Find-ThunderboltPeer CIM queries to InterfaceIndex 95 and loads registry peers when ComputerNameCandidates is omitted' {
+            $regPath = Join-Path $TestDrive 'find-peer-registry.json'
+            @{
+                schemaVersion = 1
+                fleetPeers    = @(
+                    @{ name = [Environment]::MachineName; aliases = @('self-alias.invalid') },
+                    @{ name = 'peer-from-registry.invalid'; aliases = @() }
+                )
+                peers         = @{}
+            } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $regPath -Encoding UTF8
+
+            $script:ObservedIpFilter = $null
+            $script:ObservedNeighborFilter = $null
+
+            Mock Get-CimInstance {
+                param($Namespace, $ClassName, $Filter)
+                switch ($ClassName) {
+                    'Win32_NetworkAdapter' {
+                        @([pscustomobject]@{
+                            Name           = 'USB4(TM) P2P Network Adapter'
+                            Description    = 'USB4(TM) P2P Network Adapter'
+                            NetConnectionID = 'Ethernet 95'
+                            NetEnabled     = $true
+                            MACAddress     = '00-00-5E-00-53-95'
+                            Speed          = [uint64]20000000000
+                            Index          = 12
+                            InterfaceIndex = 95
+                            PNPDeviceID    = 'USB4\PROT_USB4NET\95'
+                        })
+                    }
+                    'Win32_PnPEntity' { @() }
+                    'MSFT_NetIPAddress' {
+                        $script:ObservedIpFilter = $Filter
+                        @([pscustomobject]@{
+                            InterfaceIndex = 95
+                            InterfaceAlias = 'Ethernet 95'
+                            AddressFamily  = 23
+                            IPAddress      = 'fe80::200:5eff:fe00:5395'
+                            PrefixLength   = 64
+                        })
+                    }
+                    'MSFT_NetNeighbor' {
+                        $script:ObservedNeighborFilter = $Filter
+                        @()
+                    }
+                    default { @() }
+                }
+            } -ModuleName PC-AI.Drivers
+
+            $saved = $env:PCAI_TB_REGISTRY
+            try {
+                $env:PCAI_TB_REGISTRY = $regPath
+                $res = Find-ThunderboltPeer -TcpTimeoutMs 250
+            } finally {
+                $env:PCAI_TB_REGISTRY = $saved
+            }
+
+            $script:ObservedIpFilter | Should -BeExactly 'InterfaceIndex = 95'
+            $script:ObservedNeighborFilter | Should -BeExactly 'InterfaceIndex = 95'
+            $res.NameResolution.Target | Should -Contain 'peer-from-registry.invalid'
+            $res.NameResolution.Target | Should -Not -Contain 'self-alias.invalid'
+        }
+
+        It 'respects explicit candidate overrides including empty array and falls back when registry is missing' {
+            InModuleScope 'PC-AI.Drivers' {
+                $explicit = @(Get-PcaiThunderboltPeerCandidates -ExplicitCandidates @('custom.invalid') -FallbackCandidates @('fallback.invalid'))
+                $explicit | Should -Be @('custom.invalid')
+
+                $empty = @(Get-PcaiThunderboltPeerCandidates -ExplicitCandidates @() -FallbackCandidates @('fallback.invalid'))
+                $empty.Count | Should -Be 0
+
+                $missing = Join-Path $TestDrive 'missing-peers.json'
+                $fb = @(Get-PcaiThunderboltPeerCandidates -RegistryPath $missing -FallbackCandidates @('fallback.invalid'))
+                $fb | Should -Be @('fallback.invalid')
+            }
+        }
+
+        It 'builds sorted deduplicated WQL InterfaceIndex filters for 1 and multiple USB4 adapters' {
+            InModuleScope 'PC-AI.Drivers' {
+                Get-PcaiInterfaceIndexFilter -InterfaceIndexes @(77) | Should -BeExactly 'InterfaceIndex = 77'
+                Get-PcaiInterfaceIndexFilter -InterfaceIndexes @(77, 22, 77) | Should -BeExactly 'InterfaceIndex = 22 OR InterfaceIndex = 77'
+            }
         }
     }
 }

@@ -262,6 +262,42 @@ Describe "Get-DiskHealth" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {
             { Get-DiskHealth -ErrorAction Stop } | Should -Throw
         }
     }
+
+    Context "When native disk telemetry reports duplicate disk models" {
+        It "Should match CIM disks by DeviceID first and preserve each drive size" {
+            Mock Get-HardwareDiskHealthNative {
+                '[{"device_id":"\\\\.\\PHYSICALDRIVE0","model":"Samsung SSD 990 PRO","serial_number":"S0","status":"OK","smart_capable":true,"smart_status_ok":true,"health_data_available":true,"health_source":"IOCTL_STORAGE_PREDICT_FAILURE","severity":"OK"},{"device_id":"\\\\.\\PHYSICALDRIVE1","model":"Samsung SSD 990 PRO","serial_number":"S1","status":"OK","smart_capable":true,"smart_status_ok":true,"health_data_available":true,"health_source":"IOCTL_STORAGE_PREDICT_FAILURE","severity":"OK"}]'
+            } -ModuleName PC-AI.Hardware
+            Mock Get-CimInstance {
+                @(
+                    [PSCustomObject]@{ DeviceID = '\\.\PHYSICALDRIVE0'; Model = 'Samsung SSD 990 PRO'; Size = 1000GB; Partitions = 3; MediaType = 'Fixed hard disk media'; InterfaceType = 'SCSI' },
+                    [PSCustomObject]@{ DeviceID = '\\.\PHYSICALDRIVE1'; Model = 'Samsung SSD 990 PRO'; Size = 2000GB; Partitions = 1; MediaType = 'Fixed hard disk media'; InterfaceType = 'SCSI' }
+                )
+            } -ModuleName PC-AI.Hardware
+
+            $result = @(Get-DiskHealth)
+            $result | Should -HaveCount 2
+            ($result | Where-Object { $_.DeviceID -eq '\\.\PHYSICALDRIVE0' }).SizeGB | Should -Be 1000
+            ($result | Where-Object { $_.DeviceID -eq '\\.\PHYSICALDRIVE1' }).SizeGB | Should -Be 2000
+        }
+
+        It "Should skip ambiguous model fallback when DeviceID does not match" {
+            Mock Get-HardwareDiskHealthNative {
+                '[{"device_id":"\\\\.\\PHYSICALDRIVE9","model":"Samsung SSD 990 PRO","serial_number":"S9","status":"OK","smart_capable":true,"smart_status_ok":true,"health_data_available":true,"health_source":"IOCTL_STORAGE_PREDICT_FAILURE","severity":"OK"}]'
+            } -ModuleName PC-AI.Hardware
+            Mock Get-CimInstance {
+                @(
+                    [PSCustomObject]@{ DeviceID = '\\.\PHYSICALDRIVE0'; Model = 'Samsung SSD 990 PRO'; Size = 1000GB; Partitions = 3; MediaType = 'Fixed hard disk media'; InterfaceType = 'SCSI' },
+                    [PSCustomObject]@{ DeviceID = '\\.\PHYSICALDRIVE1'; Model = 'Samsung SSD 990 PRO'; Size = 2000GB; Partitions = 1; MediaType = 'Fixed hard disk media'; InterfaceType = 'SCSI' }
+                )
+            } -ModuleName PC-AI.Hardware
+
+            $result = @(Get-DiskHealth)
+            $result | Should -HaveCount 1
+            $result[0].DeviceID | Should -Be '\\.\PHYSICALDRIVE9'
+            $result[0].SizeGB | Should -Be 0
+        }
+    }
 }
 
 Describe "Get-UsbStatus" -Tag 'Unit', 'Hardware', 'Fast', 'Portable' {

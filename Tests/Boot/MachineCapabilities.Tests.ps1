@@ -85,17 +85,28 @@ Describe 'Machine capability script safety' -Tag 'Boot', 'Unit' {
         Should -Invoke Get-CimInstance -Exactly -Times 0
     }
 
-    It 'ships valid profiles with user expectations separated from unknown dtm-work identity and power' {
-        foreach ($name in @('dtm-super-nuc', 'dtm-work')) {
+    It 'ships valid profiles for all five fleet hosts with observed baselines separated from power policy' {
+        foreach ($name in @('dtm-p1gen9', 'dtm-super-nuc', 'dtm-work', 'dtm-p1gen7', 'dtm-carbon-two')) {
             $path = Join-Path $script:RepoRoot "Config\machine-profiles\$name.json"
             Get-Content -LiteralPath $path -Raw | Test-Json -SchemaFile $script:ProfileSchema -ErrorAction Stop | Should -BeTrue
         }
         $work = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'Config\machine-profiles\dtm-work.json') -Raw | ConvertFrom-Json
-        $work.baseline.processor | Should -BeNullOrEmpty
-        $work.baseline.model | Should -BeNullOrEmpty
+        $work.baseline.processor | Should -Match 'i9-9980XE'
         $work.statedPowerPath | Should -BeNullOrEmpty
-        $work.expectedHardware[0].name | Should -Be 'NVIDIA A2000'
-        $work.expectedHardware[0].lastReportedPresence | Should -Be 'Unknown'
+        $work.expectedHardware[0].name | Should -Be 'NVIDIA Quadro RTX 4000'
+        $work.expectedHardware[0].lastReportedPresence | Should -Be 'Present'
+        $work.buildPolicy.maxNativeBuildJobs | Should -Be 12
+
+        $gen7 = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'Config\machine-profiles\dtm-p1gen7.json') -Raw | ConvertFrom-Json
+        $gen7.baseline.model | Should -Be '21KV0014US'
+        $gen7.statedPowerPath | Should -BeNullOrEmpty
+        $gen7.buildPolicy.maxNativeBuildJobs | Should -Be 2
+
+        $carbon = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'Config\machine-profiles\dtm-carbon-two.json') -Raw | ConvertFrom-Json
+        $carbon.baseline.model | Should -Be '21HMCTO1WW'
+        $carbon.statedPowerPath | Should -BeNullOrEmpty
+        $carbon.buildPolicy.maxNativeBuildJobs | Should -Be 4
+
         $nuc = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'Config\machine-profiles\dtm-super-nuc.json') -Raw | ConvertFrom-Json
         $nuc.statedPowerPath.activeAdapter.maximumWatts | Should -Be 100
         $nuc.statedPowerPath.oemReference.maximumWatts | Should -Be 120

@@ -2,10 +2,23 @@
   "$schema": "./machine-profile.schema.json",
   "schemaVersion": 1,
   "hostName": "dtm-work",
-  "baseline": { "manufacturer": null, "model": null, "processor": null, "source": "Not yet observed on this host" },
+  "baseline": {
+    "manufacturer": "System manufacturer",
+    "model": "System Product Name",
+    "processor": "Intel(R) Core(TM) i9-9980XE CPU @ 3.00GHz",
+    "source": "Remote bounded CIM inventory on dtm-work (18C/36T, 127.7 GiB RAM), 2026-12-19; live inventory remains authoritative"
+  },
   "expectedHardware": [
-    { "name": "NVIDIA A2000", "source": "User statement, 2026-10-11", "lastReportedPresence": "Unknown", "connection": "Unknown" }
+    {
+      "name": "NVIDIA Quadro RTX 4000",
+      "source": "Win32_VideoController observation on dtm-work, 2026-12-19",
+      "lastReportedPresence": "Present",
+      "connection": "PCIe"
+    }
   ],
   "statedPowerPath": null,
-  "buildPolicy": { "maxNativeBuildJobs": 2, "source": "Conservative provisional policy; CPU, chassis and power path unverified" }
+  "buildPolicy": {
+    "maxNativeBuildJobs": 12,
+    "source": "Observed 18C/36T i9-9980XE and 127.7 GiB RAM (47.6 GiB free) on 2026-12-19; cap at 12 jobs to retain headroom for AgentHub and WSL CI runners."
+  }
 }

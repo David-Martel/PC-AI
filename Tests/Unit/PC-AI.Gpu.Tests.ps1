@@ -218,7 +218,13 @@ Describe 'PC-AI.Gpu Module' -Tag 'Unit', 'Gpu', 'Fast', 'Portable' {
             # is false and the mock below is never reached, leaving
             # SideBySideCount at 0. That made this assertion pass only on a
             # machine that happens to have CUDA installed.
-            Mock -CommandName Test-Path -ModuleName 'PC-AI.Gpu' -ParameterFilter { $Path -eq 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA' } -MockWith { $true }
+            Mock -CommandName Test-Path -ModuleName 'PC-AI.Gpu' -MockWith {
+                $target = if ($LiteralPath) { $LiteralPath } else { $Path }
+                if ($target -eq 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA') {
+                    return $true
+                }
+                return ([System.IO.File]::Exists($target) -or [System.IO.Directory]::Exists($target))
+            }
             Mock -CommandName Get-ChildItem -ModuleName 'PC-AI.Gpu' -ParameterFilter { $Path -eq 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA' } -MockWith {
                 @(
                     [pscustomobject]@{ Name = 'v13.1' },
@@ -251,6 +257,7 @@ Describe 'PC-AI.Gpu Module' -Tag 'Unit', 'Gpu', 'Fast', 'Portable' {
             $csvLines = $script:NvidiaSmiUtilizationCsv -split "`r?`n" | Where-Object { $_ -ne '' }
             InModuleScope 'PC-AI.Gpu' -Parameters @{ CsvLines = $csvLines } {
                 param($CsvLines)
+                Mock Resolve-PcaiCoreLibDll { $null }
                 Mock Get-Command { [pscustomobject]@{ Source = 'nvidia-smi.exe' } } -ParameterFilter { $Name -eq 'nvidia-smi.exe' }
                 Mock nvidia-smi.exe { $CsvLines }
                 $result = @(Get-NvidiaGpuUtilization)

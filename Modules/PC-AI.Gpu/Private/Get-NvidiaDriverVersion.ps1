@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 
 function Get-NvidiaDriverVersion {
 <#
@@ -8,9 +8,9 @@ function Get-NvidiaDriverVersion {
 .DESCRIPTION
     Queries the driver version in priority order:
 
-      1. nvidia-smi.exe --query-gpu=driver_version (fastest, most accurate)
-      2. Win32_VideoController CIM class filtered to NVIDIA adapters (fallback
-         when nvidia-smi is not on PATH or fails)
+      1. NVML FFI via pcai_core_lib.dll (pcai_driver_version) — zero subprocess overhead
+      2. nvidia-smi.exe --query-gpu=driver_version (fallback when NVML FFI is unavailable)
+      3. Win32_VideoController CIM class filtered to NVIDIA adapters (final fallback)
 
     The returned version string uses the standard NVIDIA dotted format, e.g.
     "572.83" or "565.90.07". Returns $null when no NVIDIA driver is detected.
@@ -28,7 +28,25 @@ function Get-NvidiaDriverVersion {
 
     $ErrorActionPreference = 'Stop'
 
-    # --- Primary: nvidia-smi ---
+    # --- Primary: NVML FFI via pcai_core_lib.dll ---
+    $coreDll = Resolve-PcaiCoreLibDll
+    if ($coreDll) {
+        try {
+            $t = Initialize-NvmlInteropType -DllPath $coreDll
+            $verPtr = $t::pcai_driver_version()
+            $ver = $t::MarshalAndFree($verPtr)
+            if (-not [string]::IsNullOrWhiteSpace($ver)) {
+                $trimmed = $ver.Trim()
+                Write-Verbose "Driver version from NVML FFI: $trimmed"
+                return $trimmed
+            }
+        }
+        catch {
+            Write-Verbose "NVML FFI driver version query failed: $($_.Exception.Message) — falling back to nvidia-smi."
+        }
+    }
+
+    # --- Fallback 1: nvidia-smi ---
     $nvidiaSmi = $null
     $smiCandidates = @(
         'nvidia-smi.exe',

@@ -16,7 +16,7 @@
     Observe and record, but never remediate.
 
 .PARAMETER Detector
-    Run only these detectors (task, disk, postgres, process, cert, runner, workflow).
+    Run only these detectors (task, disk, postgres, process, cert, host, runner, workflow).
 
 .PARAMETER DryRun
     Run the detectors and print their observations with no side effect: no ledger, state, spool,

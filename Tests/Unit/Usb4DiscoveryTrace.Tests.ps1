@@ -16,6 +16,7 @@ Describe 'USB4 trace planning is inert' {
         $result.State | Should -Be Planned
         $result.Applied | Should -BeFalse
         $result.ReportDirectory | Should -BeNullOrEmpty
+        $result.EventSummary | Should -BeNullOrEmpty
         Should -Invoke Invoke-Usb4TraceNative -Times 0
         Should -Invoke Start-Sleep -Times 0
         Should -Invoke New-Item -Times 0
@@ -66,6 +67,7 @@ Describe 'USB4 trace planning is inert' {
         $result = & (Join-Path $repoRoot 'Tools/SystemScripts/Networking/Invoke-Usb4DiscoveryTrace.ps1') -ReportDirectory $directory -Apply -DryRun
         $result.State | Should -Be Planned
         $result.Applied | Should -BeFalse
+        $result.EventSummary | Should -BeNullOrEmpty
         Test-Path -LiteralPath $directory | Should -BeFalse
         Should -Invoke Invoke-Usb4TraceNative -Times 0
         Should -Invoke New-Item -Times 0
@@ -97,6 +99,7 @@ Describe 'USB4 trace application and failure cleanup' {
         $script:usb4EtlPath = ''
         $script:usb4SuffixEtl = $false
         $script:usb4SecondEtl = $false
+        $script:usb4DecodeXml = '<Events><Event /></Events>'
         Mock Test-Usb4TraceAdministrator { $true }
         Mock Start-Sleep {}
         Mock Invoke-Usb4TraceNative {
@@ -114,7 +117,7 @@ Describe 'USB4 trace application and failure cleanup' {
                 if ($script:usb4SecondEtl) { [IO.File]::WriteAllBytes(($script:usb4EtlPath -replace '\.etl$', '_000002.etl'), [byte[]]@(4, 5, 6)) }
                 [IO.File]::WriteAllBytes(($script:usb4EtlPath -replace '\.etl$', '_foreign.etl'), [byte[]]@(7, 8, 9))
             }
-            if ($step -eq 'decode') { [IO.File]::WriteAllText($Arguments[2], '<Events><Event /></Events>') }
+            if ($step -eq 'decode') { [IO.File]::WriteAllText($Arguments[2], $script:usb4DecodeXml) }
             return [pscustomobject]@{ ExitCode = 0; StandardOutput = "$step succeeded"; StandardError = '' }
         }
     }
@@ -215,6 +218,43 @@ Describe 'USB4 trace application and failure cleanup' {
         $script:usb4Calls[4].Arguments[0] | Should -Be delete
         $log = @(Get-ChildItem -LiteralPath $directory -Filter '*.native.jsonl')
         (Get-Content -LiteralPath $log[0].FullName | Select-Object -Last 1 | ConvertFrom-Json).ExitCode | Should -Be 9
+    }
+    It 'reports EmptyRundown when decoded XML contains no USB4 provider events' {
+        $script:usb4DecodeXml = '<Events><Event /></Events>'
+        $result = Invoke-Usb4DiscoveryTraceMain -Directory (Join-Path $TestDrive 'emptyrundown') -EnableApply
+        $result.Applied | Should -BeTrue
+        $result.State | Should -Be Captured
+        $result.EventSummary.TotalEvents | Should -Be 1
+        $result.EventSummary.HostRouterEvents | Should -Be 0
+        $result.EventSummary.DeviceRouterEvents | Should -Be 0
+        $result.EventSummary.OtherEvents | Should -Be 1
+        $result.EventSummary.Usb4ProviderEvents | Should -Be 0
+        $result.EventSummary.RundownStatus | Should -Be 'EmptyRundown'
+    }
+    It 'counts mixed-provider Windows Event XML with default namespace and varied GUID casing' {
+        $script:usb4DecodeXml = @'
+<Events xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <Event><System><Provider Guid="575ba31f-2b45-58c2-64fd-f5dc757b6137" /></System></Event>
+  <Event><System><Provider Guid="{575BA31F-2B45-58C2-64FD-F5DC757B6137}" /></System></Event>
+  <Event><System><Provider Guid="{AE795D36-2B11-5EFB-C7E0-5D552BC55D6C}" /></System></Event>
+  <Event><System><Provider Guid="{00000000-0000-0000-0000-000000000001}" /></System></Event>
+</Events>
+'@
+        $result = Invoke-Usb4DiscoveryTraceMain -Directory (Join-Path $TestDrive 'mixedevents') -EnableApply
+        $result.Applied | Should -BeTrue
+        $result.State | Should -Be Captured
+        $result.EventSummary.TotalEvents | Should -Be 4
+        $result.EventSummary.HostRouterEvents | Should -Be 2
+        $result.EventSummary.DeviceRouterEvents | Should -Be 1
+        $result.EventSummary.OtherEvents | Should -Be 1
+        $result.EventSummary.Usb4ProviderEvents | Should -Be 3
+        $result.EventSummary.RundownStatus | Should -Be 'Captured'
+    }
+    It 'throws on malformed tracerpt XML after collector cleanup without claiming capture' {
+        $script:usb4DecodeXml = '<Events><Event'
+        { Invoke-Usb4DiscoveryTraceMain -Directory (Join-Path $TestDrive 'malformedxml') -EnableApply } | Should -Throw '*malformed XML*'
+        $script:usb4Calls[4].Arguments[0] | Should -Be delete
+        $script:usb4Calls[-1].FilePath | Should -Be 'tracerpt.exe'
     }
 }
 

@@ -577,13 +577,15 @@ jobs:
           }
       - name: Run .NET test projects
         shell: pwsh
+        env:
+          VSTEST_CONNECTION_TIMEOUT: '180'
         run: |
           $tests = @(Get-ChildItem -Path Native -Recurse -Filter *.Tests.csproj |
               Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })
           if ($tests.Count -lt 1) { throw "Expected at least 1 .NET test project, found 0" }
           foreach ($t in $tests) {
               Write-Host "== $($t.Name)" -ForegroundColor Cyan
-              dotnet test $t.FullName -c Release --nologo -v minimal
+              dotnet test $t.FullName -c Release --no-build --nologo -v minimal
               if ($LASTEXITCODE -ne 0) { throw "dotnet test failed: $($t.Name)" }
           }
 

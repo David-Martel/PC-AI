@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Enumerates all installed NVIDIA GPUs and returns structured hardware metadata.
@@ -111,6 +111,11 @@ public static class $($script:NvmlInteropTypeName) {
     // the pointer with pcai_free_string().
     [DllImport(@"$escapedPath", CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr pcai_gpu_info_json();
+
+    // Returns a heap-allocated JSON object of GpuUtilization for one GPU index.
+    // Caller must free the pointer with pcai_free_string().
+    [DllImport(@"$escapedPath", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr pcai_gpu_utilization_json(uint deviceIndex);
 
     // Returns a heap-allocated driver version string. Caller must free with
     // pcai_free_string().

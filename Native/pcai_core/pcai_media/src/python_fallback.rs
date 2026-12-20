@@ -205,7 +205,8 @@ print(json.dumps({"text": f"stub:{request['prompt']}"}))
         )
         .expect("write stub");
 
-        env::set_var(PYTHON_EXECUTABLE_ENV, "python");
+        let python_bin = if cfg!(windows) { "python" } else { "python3" };
+        env::set_var(PYTHON_EXECUTABLE_ENV, python_bin);
         env::set_var(PYTHON_SCRIPT_ENV, &script_path);
 
         let image_path = dir.path().join("test.png");

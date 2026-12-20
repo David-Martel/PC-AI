@@ -67,12 +67,17 @@ function Resolve-PcaiPath {
     }
 
     if (-not $root -and (Get-Command Resolve-PcaiRepoRoot -ErrorAction SilentlyContinue)) {
-        $root = Resolve-PcaiRepoRoot -StartPath $PSScriptRoot
+        $startPath = if ($script:ModuleRoot) { $script:ModuleRoot } else { $PSScriptRoot }
+        $root = Resolve-PcaiRepoRoot -StartPath $startPath
     }
 
-    if (-not $root -and $PSScriptRoot) {
+    if (-not $root -and ($script:ModuleRoot -or $PSScriptRoot)) {
         # Private -> PC-AI.LLM -> Modules -> repo root
-        $moduleDerivedRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+        $moduleDerivedRoot = if ($script:ModuleRoot) {
+            Split-Path -Parent (Split-Path -Parent $script:ModuleRoot)
+        } else {
+            Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+        }
         $root = Find-PcaiRoot -StartPath $moduleDerivedRoot
         if (-not $root) {
             $root = $moduleDerivedRoot

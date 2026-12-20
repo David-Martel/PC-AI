@@ -40,26 +40,66 @@ Describe 'PC-AI.Hardware Native Integration' {
 	}
 
 	Context 'Get-SystemEvents' {
-		It 'Should return sampled hardware events from native module' {
-			# Mock the native internal helper
-			Mock Get-HardwareSystemEventsNative -MockWith { return '[{"time_created":"2026-01-31T08:00:00Z","provider_name":"disk","id":11,"level":2,"severity":"Error","message":"Mock error"}]' } -ModuleName 'PC-AI.Hardware'
+		It 'Should return sampled hardware events matching native Rust event_log schema' {
+			# Mock using canonical Rust EventLogEntry JSON keys
+			Mock Get-HardwareSystemEventsNative -MockWith { return '[{"time_created":"2026-12-19T08:00:00Z","provider_name":"disk","event_id":11,"level":2,"level_display":"Error","severity":"Error","message":"Controller error","full_message":"Controller error on Harddisk1"}]' } -ModuleName 'PC-AI.Hardware'
 
 			$result = Get-SystemEvents -Days 1
 			$result | Should -Not -BeNullOrEmpty
 			$result[0].ProviderName | Should -Be 'disk'
 			$result[0].Id | Should -Be 11
+			$result[0].Level | Should -Be 'Error'
+			$result[0].FullMessage | Should -Be 'Controller error on Harddisk1'
+		}
+
+		It 'Should map legacy event_id-only payloads without dropping fields' {
+			Mock Get-HardwareSystemEventsNative -MockWith { return '[{"time_created":"2026-12-19T09:00:00Z","provider_name":"nvme","event_id":51,"level":3,"severity":"Warning","message":"Paging error"}]' } -ModuleName 'PC-AI.Hardware'
+
+			$result = Get-SystemEvents -Days 1
+			$result | Should -Not -BeNullOrEmpty
+			$result[0].Id | Should -Be 51
+			$result[0].Level | Should -Be 'Warning'
+			$result[0].FullMessage | Should -Be 'Paging error'
+		}
+
+		It 'Should bypass native Levels 1-3 sampler when -IncludeInfo is requested' {
+			Mock Get-HardwareSystemEventsNative -MockWith { return '[{"time_created":"2026-12-19T09:00:00Z","provider_name":"disk","event_id":11,"level":2,"severity":"Error","message":"Should not be called"}]' } -ModuleName 'PC-AI.Hardware'
+			Mock Get-WinEvent -MockWith {
+				return @([PSCustomObject]@{
+						TimeCreated      = [datetime]'2026-12-19T10:00:00Z'
+						ProviderName     = 'disk'
+						Id               = 153
+						Level            = 4
+						LevelDisplayName = 'Information'
+						Message          = 'Info event'
+					})
+			} -ModuleName 'PC-AI.Hardware'
+
+			$result = Get-SystemEvents -Days 1 -IncludeInfo
+			Should -Invoke Get-HardwareSystemEventsNative -Times 0 -ModuleName 'PC-AI.Hardware'
+			$result | Should -Not -BeNullOrEmpty
+			$result[0].Id | Should -Be 153
+			$result[0].Severity | Should -Be 'Info'
 		}
 	}
 
 	Context 'Get-DeviceErrors' {
-		It 'Should return devices with errors from native PnP logic' {
-			# Mock the native internal helper
-			Mock Get-HardwarePnpDevicesNative -MockWith { return '[{"name":"Broken Device","class_name":"DiskDrive","manufacturer":"BadVendor","problem_code":43,"problem_description":"Windows has stopped this device because it has reported problems.","severity":"Error","status":"Error","device_id":"PCI\\123"}]' } -ModuleName 'PC-AI.Hardware'
+		It 'Should exclude healthy devices and map failing devices from canonical Rust PnpDeviceDetail schema' {
+			# Canonical Rust schema has config_error_code/pnp_class/error_summary (no problem_code/class_name/severity).
+			Mock Get-HardwarePnpDevicesNative -MockWith {
+				return '[
+					{"name":"Healthy Device","pnp_class":"USB","manufacturer":"GoodVendor","config_error_code":0,"error_summary":"","status":"OK","device_id":"USB\\OK"},
+					{"name":"Broken Device","pnp_class":"DiskDrive","manufacturer":"BadVendor","config_error_code":43,"error_summary":"Windows has stopped this device because it has reported problems.","status":"Error: CM_PROB_FAILED_POST_START","device_id":"PCI\\123"}
+				]'
+			} -ModuleName 'PC-AI.Hardware'
 
-			$result = Get-DeviceErrors
-			$result | Should -Not -BeNullOrEmpty
+			$result = @(Get-DeviceErrors)
+			$result.Count | Should -Be 1
 			$result[0].Name | Should -Be 'Broken Device'
+			$result[0].PNPClass | Should -Be 'DiskDrive'
 			$result[0].ErrorCode | Should -Be 43
+			$result[0].ErrorDescription | Should -Be 'Windows has stopped this device because it has reported problems.'
+			$result[0].Severity | Should -Not -BeNullOrEmpty
 		}
 	}
 }

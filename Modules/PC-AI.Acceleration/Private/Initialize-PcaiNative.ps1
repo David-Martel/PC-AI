@@ -308,10 +308,11 @@ function Initialize-PcaiNative {
     $script:PcaiNativeRid = $rid
 
     # Resolve the repo root first so moved checkouts do not depend on ~/PC_AI.
+    $startRoot = if ($script:ModuleRoot) { $script:ModuleRoot } else { Split-Path -Parent $PSScriptRoot }
     $repoRoot = $null
     if (Get-Command Resolve-PcaiRepoRoot -ErrorAction SilentlyContinue) {
         try {
-            $repoRoot = Resolve-PcaiRepoRoot -StartPath $PSScriptRoot
+            $repoRoot = Resolve-PcaiRepoRoot -StartPath $startRoot
         } catch {}
     }
     if (-not $repoRoot -and $env:PCAI_ROOT -and (Test-Path $env:PCAI_ROOT)) {
@@ -319,7 +320,7 @@ function Initialize-PcaiNative {
     }
     if (-not $repoRoot) {
         try {
-            $repoRoot = (Join-Path $PSScriptRoot '..\..\..' | Resolve-Path -ErrorAction Stop).Path
+            $repoRoot = (Join-Path $startRoot '..\..' | Resolve-Path -ErrorAction Stop).Path
         } catch {}
     }
     if (-not $repoRoot) {

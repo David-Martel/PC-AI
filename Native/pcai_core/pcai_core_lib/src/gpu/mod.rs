@@ -80,22 +80,24 @@ pub struct GpuUtilization {
     pub gpu_util_pct: u32,
     /// Fraction of time the GPU memory interface was active (0–100 %).
     pub mem_util_pct: u32,
-    /// Encoder engine utilization (0–100 %).
-    pub encoder_util_pct: u32,
-    /// Decoder engine utilization (0–100 %).
-    pub decoder_util_pct: u32,
+    /// Encoder engine utilization (0–100 %), or `None` if unavailable.
+    pub encoder_util_pct: Option<u32>,
+    /// Decoder engine utilization (0–100 %), or `None` if unavailable.
+    pub decoder_util_pct: Option<u32>,
     /// Framebuffer memory currently in use, in mebibytes.
     pub memory_used_mb: u64,
     /// Framebuffer memory currently free, in mebibytes.
     pub memory_free_mb: u64,
-    /// GPU die temperature in degrees Celsius.
-    pub temperature_c: u32,
-    /// Instantaneous board power draw in watts.
-    pub power_draw_watts: f64,
-    /// Current SM (shader multiprocessor) clock in MHz.
-    pub clock_sm_mhz: u32,
-    /// Current memory clock in MHz.
-    pub clock_mem_mhz: u32,
+    /// GPU die temperature in degrees Celsius, or `None` if unavailable.
+    pub temperature_c: Option<u32>,
+    /// Instantaneous board power draw in watts, or `None` if unavailable.
+    pub power_draw_watts: Option<f64>,
+    /// Primary fan speed percentage (0–100 %), or `None` if unavailable.
+    pub fan_speed_pct: Option<u32>,
+    /// Current SM (shader multiprocessor) clock in MHz, or `None` if unavailable.
+    pub clock_sm_mhz: Option<u32>,
+    /// Current memory clock in MHz, or `None` if unavailable.
+    pub clock_mem_mhz: Option<u32>,
 }
 
 // ── NVML singleton ────────────────────────────────────────────────────────────
@@ -360,39 +362,31 @@ fn query_gpu_utilization(device: &nvml_wrapper::Device<'_>) -> Result<GpuUtiliza
         .utilization_rates()
         .context("Failed to query NVML utilization rates")?;
 
-    let (encoder_util, _) = device
-        .encoder_utilization()
-        .map(|e| (e.utilization, e.sampling_period))
-        .unwrap_or((0, 0));
-
-    let (decoder_util, _) = device
-        .decoder_utilization()
-        .map(|d| (d.utilization, d.sampling_period))
-        .unwrap_or((0, 0));
+    let encoder_util_pct = device.encoder_utilization().ok().map(|e| e.utilization);
+    let decoder_util_pct = device.decoder_utilization().ok().map(|d| d.utilization);
 
     let memory_info = device.memory_info().context("Failed to query NVML memory info")?;
 
-    let temperature_c = device.temperature(TemperatureSensor::Gpu).unwrap_or(0);
-
-    let power_draw_watts = device.power_usage().map(|mw| f64::from(mw) / 1000.0).unwrap_or(0.0);
-
+    let temperature_c = device.temperature(TemperatureSensor::Gpu).ok();
+    let power_draw_watts = device.power_usage().ok().map(|mw| f64::from(mw) / 1000.0);
+    let fan_speed_pct = device.fan_speed(0).ok();
     let clock_sm_mhz = device
         .clock(Clock::SM, nvml_wrapper::enum_wrappers::device::ClockId::Current)
-        .unwrap_or(0);
-
+        .ok();
     let clock_mem_mhz = device
         .clock(Clock::Memory, nvml_wrapper::enum_wrappers::device::ClockId::Current)
-        .unwrap_or(0);
+        .ok();
 
     Ok(GpuUtilization {
         gpu_util_pct: utilization.gpu,
         mem_util_pct: utilization.memory,
-        encoder_util_pct: encoder_util,
-        decoder_util_pct: decoder_util,
+        encoder_util_pct,
+        decoder_util_pct,
         memory_used_mb: memory_info.used / (1024 * 1024),
         memory_free_mb: memory_info.free / (1024 * 1024),
         temperature_c,
         power_draw_watts,
+        fan_speed_pct,
         clock_sm_mhz,
         clock_mem_mhz,
     })
@@ -438,21 +432,51 @@ mod tests {
         let util = GpuUtilization {
             gpu_util_pct: 95,
             mem_util_pct: 80,
-            encoder_util_pct: 0,
-            decoder_util_pct: 0,
+            encoder_util_pct: Some(0),
+            decoder_util_pct: Some(0),
             memory_used_mb: 6000,
             memory_free_mb: 2192,
-            temperature_c: 82,
-            power_draw_watts: 150.0,
-            clock_sm_mhz: 2400,
-            clock_mem_mhz: 9001,
+            temperature_c: Some(82),
+            power_draw_watts: Some(150.0),
+            fan_speed_pct: Some(45),
+            clock_sm_mhz: Some(2400),
+            clock_mem_mhz: Some(9001),
         };
 
         let json = serde_json::to_string(&util).expect("GpuUtilization should serialise");
         assert!(json.contains("\"gpu_util_pct\":95"));
         assert!(json.contains("\"encoder_util_pct\":0"));
+        assert!(json.contains("\"temperature_c\":82"));
+        assert!(json.contains("\"power_draw_watts\":150.0"));
+        assert!(json.contains("\"fan_speed_pct\":45"));
         assert!(json.contains("\"clock_sm_mhz\":2400"));
         assert!(json.contains("\"clock_mem_mhz\":9001"));
+    }
+
+    #[test]
+    fn gpu_utilization_unavailable_sensors_serialize_as_null() {
+        let util = GpuUtilization {
+            gpu_util_pct: 10,
+            mem_util_pct: 5,
+            encoder_util_pct: None,
+            decoder_util_pct: None,
+            memory_used_mb: 512,
+            memory_free_mb: 7680,
+            temperature_c: None,
+            power_draw_watts: None,
+            fan_speed_pct: None,
+            clock_sm_mhz: None,
+            clock_mem_mhz: None,
+        };
+
+        let json = serde_json::to_string(&util).expect("GpuUtilization should serialise");
+        assert!(json.contains("\"encoder_util_pct\":null"));
+        assert!(json.contains("\"decoder_util_pct\":null"));
+        assert!(json.contains("\"temperature_c\":null"));
+        assert!(json.contains("\"power_draw_watts\":null"));
+        assert!(json.contains("\"fan_speed_pct\":null"));
+        assert!(json.contains("\"clock_sm_mhz\":null"));
+        assert!(json.contains("\"clock_mem_mhz\":null"));
     }
 
     /// Vec<GpuInfo> serialises to a JSON array, matching the FFI contract.

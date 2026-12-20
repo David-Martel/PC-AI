@@ -79,7 +79,13 @@ function Get-DiskHealth {
         if ($nativeAvailable) {
             # Supplement native results with CIM metadata (Size, Partitions, etc.)
             foreach ($res in $resultList) {
-                $cimDisk = $cimDisks | Where-Object { $_.DeviceID -eq $res.DeviceID -or $_.Model -eq $res.Model }
+                $cimDisk = @($cimDisks | Where-Object { $_.DeviceID -eq $res.DeviceID }) | Select-Object -First 1
+                if (-not $cimDisk -and -not [string]::IsNullOrWhiteSpace($res.Model)) {
+                    $modelMatches = @($cimDisks | Where-Object { $_.Model -eq $res.Model })
+                    if ($modelMatches.Count -eq 1) {
+                        $cimDisk = $modelMatches[0]
+                    }
+                }
                 if ($cimDisk) {
                     $res.Model = $cimDisk.Model
                     $res.SizeGB = if ($cimDisk.Size) { [math]::Round($cimDisk.Size / 1GB, 2) } else { 0 }

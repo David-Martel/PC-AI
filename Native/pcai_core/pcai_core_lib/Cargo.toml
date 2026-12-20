@@ -10,13 +10,16 @@ rust-version.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "pcai-verify-candle"
+path = "src/bin/pcai_verify_candle.rs"
+
 [dependencies]
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 log.workspace = true
-env_logger.workspace = true
 chrono.workspace = true
 regex.workspace = true
 globset.workspace = true
@@ -24,13 +27,8 @@ ignore.workspace = true
 num_cpus.workspace = true
 sysinfo.workspace = true
 sha2.workspace = true
-hex.workspace = true
-memmap2.workspace = true
 walkdir.workspace = true
-base64.workspace = true
-reqwest.workspace = true
-tokio.workspace = true
-thiserror.workspace = true
+thiserror = { workspace = true, optional = true }
 parking_lot.workspace = true
 path-slash.workspace = true
 dunce.workspace = true
@@ -41,7 +39,7 @@ nvml-wrapper = { version = "0.13", optional = true }
 [features]
 default = []
 functiongemma = ["dep:rust-functiongemma-train"]
-nvml = ["dep:nvml-wrapper"]
+nvml = ["dep:nvml-wrapper", "dep:thiserror"]
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true
@@ -66,6 +64,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_Networking_WinSock",

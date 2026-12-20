@@ -5,7 +5,7 @@ use pcai_tb::configure::{
     unregister_local_thunderbolt_fabric,
 };
 use pcai_tb::fabric_plan::{build_plan, FabricObservation, FabricPlan};
-use pcai_tb::handshake::discover_thunderbolt_peers;
+use pcai_tb::handshake::discover_thunderbolt_peers_with_options;
 use pcai_tb::identity::{load_peer_registry, resolve_peer_identity};
 use pcai_tb::lifecycle::run_usb4_lifecycle_evaluation;
 use pcai_tb::platform::collect_platform_snapshot;
@@ -29,6 +29,7 @@ SUBCOMMANDS:
   status          Inspect USB4/Thunderbolt controllers, P2P adapters, MTU, and neighbors via kernel FFI
   identity        Compute deterministic SHA-256 IPv6 LLA, ULA, and commutative pairwise /30 IPv4
   discover        Run async multiplexed peer discovery (NTLM Type-2 AV_PAIR + SSH banner + NDP/ARP)
+  watch           Event-driven USB4 hotplug watcher (Windows IpHelper notify / Linux NETLINK_ROUTE; emits NDJSON)
   register        Configure local deterministic LLA/ULA, MTU=62000, and per-port /128 ULA host routes
   unregister      Plan (or with --apply, remove) the addresses and /128 routes that register owns; MTU/metric untouched
   lifecycle       Evaluate USB4 lifecycle states (asleep/disconnected/probing/ready), TTL, standby 506/507, and stale route withdrawal
@@ -70,6 +71,12 @@ COMMON OPTIONS:
   --assign-pairwise-ipv4     Also assign deterministic /30 IPv4 address during register
   --include-disconnected     Include disconnected/down USB4 P2P adapters
   --include-unreachable      Include unreachable candidate slots in discover output
+  --fast                     Race WinRM NTLM Type-2 against SSH banner and return on first verified identity
+  --debounce-ms <ms>         Hotplug watch debounce window in milliseconds (default: 150)
+  --max-events <n>           Maximum hotplug watch events to emit before exiting
+  --duration-secs <n>        Maximum hotplug watch duration in seconds before exiting
+  --discover                 Run peer discovery automatically when watch sees adapter/address changes
+  --emit-initial             Emit an initial snapshot summary event when watch starts
   --skip-legacy              Skip the slow PowerShell CIM baseline during benchmark
   --compact                  Emit compact single-line JSON instead of pretty JSON",
         env::consts::OS,
@@ -117,6 +124,12 @@ pub struct ParsedCliArgs {
     pub assign_pairwise_ipv4: bool,
     pub include_disconnected: bool,
     pub include_unreachable: bool,
+    pub fast: bool,
+    pub debounce_ms: u64,
+    pub max_events: Option<usize>,
+    pub duration_secs: Option<u64>,
+    pub discover_on_event: bool,
+    pub emit_initial: bool,
     pub skip_legacy: bool,
     pub compact: bool,
 }
@@ -145,6 +158,12 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
         assign_pairwise_ipv4: false,
         include_disconnected: false,
         include_unreachable: false,
+        fast: false,
+        debounce_ms: 150,
+        max_events: None,
+        duration_secs: None,
+        discover_on_event: false,
+        emit_initial: false,
         skip_legacy: false,
         compact: false,
     };
@@ -243,6 +262,42 @@ pub fn parse_cli_args(args: &[String]) -> Result<ParsedCliArgs> {
             "--assign-pairwise-ipv4" => parsed.assign_pairwise_ipv4 = true,
             "--include-disconnected" => parsed.include_disconnected = true,
             "--include-unreachable" => parsed.include_unreachable = true,
+            "--fast" => parsed.fast = true,
+            "--debounce-ms" => {
+                let val = require_arg_value(args, i, flag)?;
+                let n: u64 = val
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("Invalid integer for '{flag}': '{val}' ({e})"))?;
+                if n > 60_000 {
+                    anyhow::bail!("Option '{flag}' must be between 0 and 60000 ms (got {n})");
+                }
+                parsed.debounce_ms = n;
+                i += 1;
+            }
+            "--max-events" => {
+                let val = require_arg_value(args, i, flag)?;
+                let n: usize = val
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("Invalid integer for '{flag}': '{val}' ({e})"))?;
+                if n == 0 {
+                    anyhow::bail!("Option '{flag}' must be at least 1");
+                }
+                parsed.max_events = Some(n);
+                i += 1;
+            }
+            "--duration-secs" => {
+                let val = require_arg_value(args, i, flag)?;
+                let n: u64 = val
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("Invalid integer for '{flag}': '{val}' ({e})"))?;
+                if n == 0 {
+                    anyhow::bail!("Option '{flag}' must be at least 1");
+                }
+                parsed.duration_secs = Some(n);
+                i += 1;
+            }
+            "--discover" => parsed.discover_on_event = true,
+            "--emit-initial" => parsed.emit_initial = true,
             "--skip-legacy" => parsed.skip_legacy = true,
             "--compact" => parsed.compact = true,
             other => {
@@ -495,8 +550,8 @@ async fn main() -> Result<()> {
     }
 
     match parsed.subcommand.as_str() {
-        "status" | "identity" | "discover" | "register" | "unregister" | "lifecycle" | "switch" | "verify-custody"
-        | "observe" | "vnv" | "benchmark" | "install" => {
+        "status" | "identity" | "discover" | "watch" | "register" | "unregister" | "lifecycle" | "switch"
+        | "verify-custody" | "observe" | "vnv" | "benchmark" | "install" => {
             load_peer_registry(parsed.registry.as_deref())?;
         }
         other => {
@@ -522,14 +577,32 @@ async fn main() -> Result<()> {
             emit_json(&id, parsed.compact)?;
         }
         "discover" => {
-            let peers = discover_thunderbolt_peers(
+            let peers = discover_thunderbolt_peers_with_options(
                 parsed.include_disconnected,
                 parsed.timeout_ms,
                 parsed.include_unreachable,
+                parsed.fast,
                 parsed.registry.as_deref(),
             )
             .await?;
             emit_json(&peers, parsed.compact)?;
+        }
+        "watch" => {
+            pcai_tb::watch::run_watch(
+                pcai_tb::watch::WatchOptions {
+                    debounce_ms: parsed.debounce_ms,
+                    max_events: parsed.max_events,
+                    duration_secs: parsed.duration_secs,
+                    discover: parsed.discover_on_event,
+                    fast_identify: parsed.fast,
+                    timeout_ms: parsed.timeout_ms,
+                    include_disconnected: parsed.include_disconnected,
+                    emit_initial: parsed.emit_initial,
+                    compact: parsed.compact,
+                },
+                parsed.registry.as_deref(),
+            )
+            .await?;
         }
         "register" => {
             if parsed.computer.is_some() {

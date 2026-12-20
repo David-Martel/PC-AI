@@ -614,27 +614,43 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         $outsideDir = Join-Path $TestDrive 'outside-bridge'
         New-Item -ItemType Directory -Path $repoBin, $outsideDir -Force | Out-Null
 
-        # Missing repo DLL -> ShouldOverride is false
-        $missing = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -PreferRepoNative -EnvNativeDir $outsideDir
+        # Missing repo DLL + -PreferRepoNative -> ShouldOverride is false, RedirectedOutsideRepo stays true
+        $missing = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -PreferRepoNative -EnvNativeDir $outsideDir -CoreFileName 'pcai_core_lib.dll'
         $missing.ShouldOverride | Should -BeFalse
         $missing.RepoCoreExists | Should -BeFalse
+        $missing.RedirectedOutsideRepo | Should -BeTrue
+
+        # Default cross-platform core library filename matches host OS
+        $hostDefault = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir
+        $expectedHostFile = if ($IsWindows) { 'pcai_core_lib.dll' } elseif ($IsMacOS) { 'libpcai_core_lib.dylib' } else { 'libpcai_core_lib.so' }
+        $hostDefault.CoreFileName | Should -BeExactly $expectedHostFile
+
+        # External PCAI_CORE_LIB_PATH triggers RedirectedOutsideRepo even when PCAI_NATIVE_DIR is empty
+        $outsideCore = Join-Path $outsideDir 'pcai_core_lib.dll'
+        $extCore = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvCoreLibPath $outsideCore -CoreFileName 'pcai_core_lib.dll'
+        $extCore.RedirectedOutsideRepo | Should -BeTrue
+        $extCore.CoreLibOutsideRepo | Should -BeTrue
 
         # Present repo DLL + -PreferRepoNative -> ShouldOverride is true targeting repo bin DLL
         $coreFile = Join-Path $repoBin 'pcai_core_lib.dll'
         Set-Content -LiteralPath $coreFile -Value 'fixture' -Encoding UTF8
-        $prefer = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -PreferRepoNative -EnvNativeDir $outsideDir
+        $prefer = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -PreferRepoNative -EnvNativeDir $outsideDir -EnvCoreLibPath $outsideCore -CoreFileName 'pcai_core_lib.dll'
         $prefer.ShouldOverride | Should -BeTrue
         $prefer.TargetCorePath | Should -BeExactly $coreFile
         $prefer.RedirectedOutsideRepo | Should -BeFalse
 
         # Without -PreferRepoNative: external redirect flagged true; internal path flagged false
-        $ext = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvNativeDir $outsideDir
+        $ext = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvNativeDir $outsideDir -CoreFileName 'pcai_core_lib.dll'
         $ext.RedirectedOutsideRepo | Should -BeTrue
-        $int = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvNativeDir $repoBin
+        $int = Resolve-BenchmarkNativeOverride -RepoRoot $repoDir -EnvNativeDir $repoBin -CoreFileName 'pcai_core_lib.dll'
         $int.RedirectedOutsideRepo | Should -BeFalse
 
         $scriptText = Get-Content -LiteralPath $script:BenchmarkScript -Raw -Encoding UTF8
         $scriptText | Should -Match 'NativeProvenance\s*=\s*\$nativeProvenance'
+        $scriptText | Should -Match 'EffectiveEnvNativeDir\s*=\s*\[System\.Environment\]::GetEnvironmentVariable\(''PCAI_NATIVE_DIR'''
+        $scriptText | Should -Match 'EffectiveEnvCoreLibPath\s*=\s*\[System\.Environment\]::GetEnvironmentVariable\(''PCAI_CORE_LIB_PATH'''
+        $scriptText | Should -Match '\$nativeAdmitted'
+        $scriptText | Should -Match 'CoreLibraryPath\s*=\s*if\s*\(\$nativeAdmitted'
         $scriptText | Should -Match 'NativeCoreLib:'
     }
 }

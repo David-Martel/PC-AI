@@ -1246,31 +1246,51 @@ function Resolve-BenchmarkNativeOverride {
 
         [string]$EnvCoreLibPath,
 
-        [string]$CoreFileName = 'pcai_core_lib.dll'
+        [string]$CoreFileName
     )
 
-    $repoCore = Join-Path (Join-Path $RepoRoot 'bin') $CoreFileName
-    $hasRepoCore = Test-Path -LiteralPath $repoCore -PathType Leaf
-    $outsideRepo = $false
-
-    if (-not [string]::IsNullOrWhiteSpace($EnvNativeDir)) {
-        try {
-            $repoFull = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-            $envFull = [System.IO.Path]::GetFullPath($EnvNativeDir).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-            $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-            $sep = [System.IO.Path]::DirectorySeparatorChar
-            $inside = $envFull.Equals($repoFull, $cmp) -or $envFull.StartsWith("$repoFull$sep", $cmp)
-            $outsideRepo = -not $inside
-        } catch {
-            $outsideRepo = $true
+    if ([string]::IsNullOrWhiteSpace($CoreFileName)) {
+        $CoreFileName = if ($IsWindows) {
+            'pcai_core_lib.dll'
+        } elseif ($IsMacOS) {
+            'libpcai_core_lib.dylib'
+        } else {
+            'libpcai_core_lib.so'
         }
     }
 
+    $repoCore = Join-Path (Join-Path $RepoRoot 'bin') $CoreFileName
+    $hasRepoCore = Test-Path -LiteralPath $repoCore -PathType Leaf
+
+    $repoFull = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $cmp = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+
+    $testOutsideRepo = {
+        param([string]$CandidatePath)
+        if ([string]::IsNullOrWhiteSpace($CandidatePath)) { return $false }
+        try {
+            $candFull = [System.IO.Path]::GetFullPath($CandidatePath).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+            $inside = $candFull.Equals($repoFull, $cmp) -or $candFull.StartsWith("$repoFull$sep", $cmp)
+            return (-not $inside)
+        } catch {
+            return $true
+        }
+    }
+
+    $nativeDirOutside = & $testOutsideRepo $EnvNativeDir
+    $coreLibOutside = & $testOutsideRepo $EnvCoreLibPath
+    $shouldOverride = [bool]($PreferRepoNative -and $hasRepoCore)
+    $anyOutside = $nativeDirOutside -or $coreLibOutside
+
     [PSCustomObject]@{
-        ShouldOverride        = [bool]($PreferRepoNative -and $hasRepoCore)
-        TargetCorePath        = $(if ($PreferRepoNative -and $hasRepoCore) { $repoCore } else { $null })
+        ShouldOverride        = $shouldOverride
+        TargetCorePath        = $(if ($shouldOverride) { $repoCore } else { $null })
+        CoreFileName          = $CoreFileName
         RepoCoreExists        = $hasRepoCore
-        RedirectedOutsideRepo = [bool](-not $PreferRepoNative -and -not [string]::IsNullOrWhiteSpace($EnvNativeDir) -and $outsideRepo)
+        RedirectedOutsideRepo = [bool]($anyOutside -and (-not $shouldOverride))
+        NativeDirOutsideRepo  = $nativeDirOutside
+        CoreLibOutsideRepo    = $coreLibOutside
         EnvNativeDir          = $EnvNativeDir
         EnvCoreLibPath        = $EnvCoreLibPath
     }
@@ -1289,7 +1309,11 @@ $nativeOverride = Resolve-BenchmarkNativeOverride `
     -EnvCoreLibPath ([System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process'))
 
 if ($nativeOverride.RedirectedOutsideRepo) {
-    Write-Warning "PCAI_NATIVE_DIR ('$($nativeOverride.EnvNativeDir)') redirects native DLL resolution outside RepoRoot '$PcaiRoot'. Pass -PreferRepoNative to benchmark the checkout's bin/ artifact."
+    if ($PreferRepoNative -and -not $nativeOverride.RepoCoreExists) {
+        Write-Warning "-PreferRepoNative was specified, but '$($nativeOverride.CoreFileName)' was not found under '$PcaiRoot\bin'. External env override remains active (PCAI_NATIVE_DIR='$($nativeOverride.EnvNativeDir)', PCAI_CORE_LIB_PATH='$($nativeOverride.EnvCoreLibPath)')."
+    } else {
+        Write-Warning "External native library override redirects resolution outside RepoRoot '$PcaiRoot' (PCAI_NATIVE_DIR='$($nativeOverride.EnvNativeDir)', PCAI_CORE_LIB_PATH='$($nativeOverride.EnvCoreLibPath)'). Pass -PreferRepoNative to benchmark the checkout's bin/ artifact."
+    }
 }
 
 $savedCoreLibOverride = [System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process')
@@ -1436,13 +1460,20 @@ try {
 } catch {
     $nativeStatus = $null
 }
+$nativeAdmitted = [bool](
+    $nativeStatus -and
+    $nativeStatus.PSObject.Properties['Available'] -and $nativeStatus.Available -and
+    $nativeStatus.PSObject.Properties['CoreAvailable'] -and $nativeStatus.CoreAvailable
+)
 $nativeProvenance = [PSCustomObject]@{
-    PreferRepoNative      = [bool]$PreferRepoNative
-    CoreLibraryPath       = if ($nativeStatus -and $nativeStatus.PSObject.Properties['CoreLibraryPath']) { $nativeStatus.CoreLibraryPath } else { $null }
-    WrapperPath           = if ($nativeStatus -and $nativeStatus.PSObject.Properties['WrapperPath']) { $nativeStatus.WrapperPath } else { $null }
-    ArtifactHash          = if ($nativeStatus -and $nativeStatus.PSObject.Properties['ArtifactHash']) { $nativeStatus.ArtifactHash } else { $null }
-    RedirectedOutsideRepo = $nativeOverride.RedirectedOutsideRepo
-    EffectiveEnvNativeDir = $nativeOverride.EnvNativeDir
+    PreferRepoNative        = [bool]$PreferRepoNative
+    Admitted                = $nativeAdmitted
+    CoreLibraryPath         = if ($nativeAdmitted -and $nativeStatus.PSObject.Properties['CoreLibraryPath']) { $nativeStatus.CoreLibraryPath } else { $null }
+    WrapperPath             = if ($nativeAdmitted -and $nativeStatus.PSObject.Properties['WrapperPath']) { $nativeStatus.WrapperPath } else { $null }
+    ArtifactHash            = if ($nativeAdmitted -and $nativeStatus.PSObject.Properties['ArtifactHash']) { $nativeStatus.ArtifactHash } else { $null }
+    RedirectedOutsideRepo   = $nativeOverride.RedirectedOutsideRepo
+    EffectiveEnvNativeDir   = [System.Environment]::GetEnvironmentVariable('PCAI_NATIVE_DIR', 'Process')
+    EffectiveEnvCoreLibPath = [System.Environment]::GetEnvironmentVariable('PCAI_CORE_LIB_PATH', 'Process')
 }
 
 $sourceHead = (& git -C $PcaiRoot rev-parse HEAD).Trim()

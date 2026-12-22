@@ -161,7 +161,23 @@ Import-Module -Name $ManifestPath -Force -ErrorAction Stop
 $env:PATH = "$DupDir;$DupDir"
 $persistent = Get-PathDuplicates -Target Both
 $combined = Get-PathDuplicates -Target Both -IncludeProcess
+# Exercise the labels from pcai_core_lib/src/system/path.rs with the same
+# counts used to classify the PowerShell summary. Preserve the raw report.
+$cases = @(
+    @{ health_status = 'Minor Issues'; duplicate_count = 1 }
+    @{ health_status = 'NeedsAttention'; cross_duplicate_count = 1 }
+    @{ health_status = 'NeedsAttention'; non_existent_count = 6 }
+    @{ health_status = 'Minor Issues'; duplicate_count = 6 }
+)
+$checks = foreach ($case in $cases) {
+    $case += @{ user_entries = @(); machine_entries = @(); issues = @(); duplicates = @() }
+    [PcaiNative.PcaiCore]::Report = $case | ConvertTo-Json -Compress
+    $analysis = Get-PathDuplicates -Target Both -IncludeProcess
+    "$($analysis.NativeReport.health_status)/$($analysis.Summary.HealthStatus)"
+}
 [PSCustomObject]@{
+    DefaultSummary = $persistent.Summary.HealthStatus
+    Classifications = @($checks)
     NativeDefault = $persistent.NativeReport.health_status
     NativeCombined = $combined.NativeReport.health_status
     ProcessByDefault = ($null -ne $persistent.ProcessPath)
@@ -177,6 +193,13 @@ $combined = Get-PathDuplicates -Target Both -IncludeProcess
         $payload = ($rawOutput -join "`n") | ConvertFrom-Json
         $payload.NativeDefault | Should -Be 'Healthy'
         $payload.NativeCombined | Should -Be 'Healthy'
+        $payload.DefaultSummary | Should -Be 'Healthy'
+        $payload.Classifications | Should -Be @(
+            'Minor Issues/Needs Attention'
+            'NeedsAttention/Needs Attention'
+            'NeedsAttention/Needs Cleanup'
+            'Minor Issues/Needs Cleanup'
+        )
         $payload.ProcessByDefault | Should -Be $false
         $payload.ProcessSource | Should -Be 'Process'
         $payload.Duplicates | Should -HaveCount 1

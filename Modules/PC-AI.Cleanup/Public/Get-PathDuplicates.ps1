@@ -18,7 +18,8 @@ function Get-PathDuplicates {
 
     .PARAMETER IncludeProcess
         Analyze the current process PATH separately from the persistent User and
-        Machine paths. The summary still covers only the persistent paths.
+        Machine paths. Summary.HealthStatus uses Healthy, Needs Attention or Needs Cleanup
+        for the selected backend's counts. NativeReport preserves the original backend label.
 
     .EXAMPLE
         Get-PathDuplicates
@@ -56,6 +57,14 @@ function Get-PathDuplicates {
 
     Write-Verbose "Analyzing PATH environment variable (Target: $Target)"
     Write-CleanupLog -Message "Starting PATH analysis (Target: $Target)" -Level Info
+
+    # Use the same thresholds for both backends. NativeReport retains the
+    # original status string, including "Minor Issues" and "NeedsAttention".
+    function Get-PathHealthStatus([int]$Duplicates, [int]$Missing, [int]$CrossDuplicates) {
+        if ($Duplicates -gt 5 -or $Missing -gt 5) { return 'Needs Cleanup' }
+        if ($Duplicates -gt 0 -or $Missing -gt 0 -or $CrossDuplicates -gt 0) { return 'Needs Attention' }
+        return 'Healthy'
+    }
 
     # Helper function to analyze a single PATH
     function Analyze-PathVariable {
@@ -228,7 +237,7 @@ function Get-PathDuplicates {
                 ProcessPath     = $processAnalysis
                 CrossDuplicates = [System.Collections.Generic.List[PSObject]]::new()
                 Summary         = [PSCustomObject]@{
-                    HealthStatus         = $report.health_status
+                    HealthStatus         = Get-PathHealthStatus $report.duplicate_count $report.non_existent_count $report.cross_duplicate_count
                     TotalDuplicates      = $report.duplicate_count
                     TotalNonExistent     = $report.non_existent_count
                     TotalCrossDuplicates = $report.cross_duplicate_count
@@ -339,13 +348,7 @@ function Get-PathDuplicates {
         $recommendations.Add("$totalEmpty empty PATH entries found - will be removed during repair")
     }
 
-    $healthStatus = 'Healthy'
-    if ($totalDuplicates -gt 0 -or $totalNonExistent -gt 0 -or $result.CrossDuplicates.Count -gt 0) {
-        $healthStatus = 'Needs Attention'
-    }
-    if ($totalDuplicates -gt 5 -or $totalNonExistent -gt 5) {
-        $healthStatus = 'Needs Cleanup'
-    }
+    $healthStatus = Get-PathHealthStatus $totalDuplicates $totalNonExistent $result.CrossDuplicates.Count
 
     $result.Summary = [PSCustomObject]@{
         HealthStatus         = $healthStatus

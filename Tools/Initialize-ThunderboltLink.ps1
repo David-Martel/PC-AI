@@ -115,5 +115,5 @@ $profile = if ($profileJson) { $profileJson | ConvertFrom-Json } else { $null }
     IPv4              = @($ipv4)
     ConnectionProfile = $profile
     SuggestedPeerIP   = $env:PCAI_USB4_PEER_ADDRESS
-    RemoteBootstrap   = 'C:\codedev\PC_AI\Tools\Bootstrap-ThunderboltPeerRemote.ps1'
+    RemoteBootstrap   = 'C:\codedev\PC-AI\Tools\Bootstrap-ThunderboltPeerRemote.ps1'
 }

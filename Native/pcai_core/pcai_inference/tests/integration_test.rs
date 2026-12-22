@@ -62,16 +62,16 @@ macro_rules! require_model {
 }
 
 // Re-export common utilities (used in feature-gated tests)
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "used by feature-gated integration tests")]
 use common::{find_test_model, has_test_model};
 
 /// Mock backend for testing without real models
-#[allow(dead_code)]
+#[allow(dead_code, reason = "mock backend used by feature-gated integration tests")]
 struct MockBackend {
     loaded: bool,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "mock backend used by feature-gated integration tests")]
 impl MockBackend {
     fn new() -> Self {
         Self { loaded: false }
@@ -642,7 +642,7 @@ mod ffi_tests {
 
 #[cfg(feature = "llamacpp")]
 #[tokio::test]
-#[ignore]
+#[ignore = "requires a local GGUF test model; run explicitly with --ignored"]
 async fn stress_test_sequential_generations() {
     use pcai_inference_lib::backends::llamacpp::LlamaCppBackend;
 
@@ -671,7 +671,7 @@ async fn stress_test_sequential_generations() {
 
 #[cfg(all(feature = "llamacpp", feature = "mistralrs-backend"))]
 #[tokio::test]
-#[ignore]
+#[ignore = "requires a local GGUF test model and both llamacpp and mistralrs backends; run explicitly with --ignored"]
 async fn stress_test_backend_switching() {
     require_model!();
 

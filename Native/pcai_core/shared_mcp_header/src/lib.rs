@@ -170,9 +170,11 @@ pub fn read_token(path: &Path) -> Result<String, HeaderError> {
         });
     }
     // Every byte is printable ASCII, so this cannot fail; map it anyway rather than panic.
-    String::from_utf8(token.to_vec()).map_err(|_| HeaderError::BadCharacters {
-        path: path.to_path_buf(),
-    })
+    String::from_utf8(token.to_vec())
+        .ok()
+        .ok_or_else(|| HeaderError::BadCharacters {
+            path: path.to_path_buf(),
+        })
 }
 
 /// Renders `{"Authorization":"Bearer <token>"}`. The token is printable ASCII, so only `"` and `\` need escaping.

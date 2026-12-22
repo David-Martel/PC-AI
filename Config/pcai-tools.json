@@ -221,7 +221,7 @@
 				"module": "PC-AI.Hardware",
 				"cmdlet": "Get-UsbStatus",
 				"params": {
-					"ErrorsOnly": "$errors_only"
+					"OnlyErrors": "$errors_only"
 				}
 			}
 		},
@@ -564,7 +564,7 @@
 				"module": "PC-AI.Virtualization",
 				"cmdlet": "Set-PCaiServiceState",
 				"params": {
-					"Service": "$service",
+					"Name": "$service",
 					"Action": "Start"
 				}
 			}
@@ -589,7 +589,7 @@
 				"module": "PC-AI.Virtualization",
 				"cmdlet": "Set-PCaiServiceState",
 				"params": {
-					"Service": "$service",
+					"Name": "$service",
 					"Action": "Stop"
 				},
 				"is_destructive": true
@@ -615,7 +615,7 @@
 				"module": "PC-AI.Virtualization",
 				"cmdlet": "Set-PCaiServiceState",
 				"params": {
-					"Service": "$service",
+					"Name": "$service",
 					"Action": "Restart"
 				}
 			}
@@ -800,9 +800,9 @@
 			},
 			"pcai_mapping": {
 				"module": "PC-AI.Evaluation",
-				"cmdlet": "Invoke-EvaluationSuite",
+				"cmdlet": "Invoke-PcaiEvaluation",
 				"params": {
-					"Suite": "$suite_name",
+					"SuiteName": "$suite_name",
 					"Dataset": "$dataset",
 					"Metrics": "$metrics"
 				}

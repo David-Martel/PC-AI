@@ -1729,7 +1729,7 @@ mod tests {
         let rec = Arc::new(Recording(Mutex::new(Vec::new())));
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
         for f in dns_lookups(
-            rec.clone(),
+            Arc::clone(&rec) as Arc<dyn NameResolver>,
             "dtm-p1gen9",
             22,
             &all,
@@ -1748,7 +1748,15 @@ mod tests {
             .all(|n| n.ends_with('.') && n != "dtm-p1gen9" && n != "dtm-p1gen9."));
         // --path usb4 resolves nothing.
         rec.0.lock().unwrap().clear();
-        assert!(dns_lookups(rec.clone(), "dtm-p1gen9", 22, &[PathClass::Usb4], "a", "b").is_empty());
+        assert!(dns_lookups(
+            Arc::clone(&rec) as Arc<dyn NameResolver>,
+            "dtm-p1gen9",
+            22,
+            &[PathClass::Usb4],
+            "a",
+            "b"
+        )
+        .is_empty());
     }
 
     // Protects: `connect` refuses an IP literal as the host. Detects: generated or hand-written
@@ -1987,7 +1995,7 @@ mod tests {
         };
         let dialer = FakeDialer::new(&[("[fe80::5e:53:1%6]:22", wrong), ("[2001:db8::9]:22", good(10, 30))]);
         let win = race(
-            dialer.clone(),
+            Arc::clone(&dialer),
             vec![
                 cand(
                     "[fe80::5e:53:1%6]:22",
@@ -2032,7 +2040,7 @@ mod tests {
         ]);
         let started = Instant::now();
         let win = race(
-            dialer.clone(),
+            Arc::clone(&dialer),
             Vec::new(),
             vec![Box::pin(async {
                 vec![
@@ -2064,7 +2072,7 @@ mod tests {
     async fn usb4_link_local_is_preferred_when_it_connects() {
         let dialer = FakeDialer::new(&[("[fe80::5e:53:1%23]:22", good(40, 100)), ("192.0.2.9:22", good(1, 1))]);
         let win = race(
-            dialer.clone(),
+            Arc::clone(&dialer),
             vec![cand(
                 "[fe80::5e:53:1%23]:22",
                 PathClass::Usb4,
@@ -2090,7 +2098,7 @@ mod tests {
     async fn no_pinned_key_fails_closed_without_connecting() {
         let dialer = FakeDialer::new(&[("192.0.2.9:22", good(1, 1))]);
         let err = race(
-            dialer.clone(),
+            Arc::clone(&dialer),
             vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)],
             Vec::new(),
             &PinnedKeys::default(),
@@ -2124,7 +2132,7 @@ mod tests {
         ]);
         let started = Instant::now();
         let win = race(
-            dialer.clone(),
+            Arc::clone(&dialer),
             vec![
                 cand(
                     "[fe80::5e:53:1%6]:22",
@@ -2171,7 +2179,7 @@ mod tests {
         };
         let started = Instant::now();
         let win = race(
-            dialer.clone(),
+            Arc::clone(&dialer),
             vec![
                 cand(primary, PathClass::Usb4, CandidateSource::Usb4ShortLinkLocal),
                 cand(hedge, PathClass::Lan, CandidateSource::LanDns),
@@ -2220,7 +2228,7 @@ mod tests {
             ]);
             let started = Instant::now();
             let win = race(
-                dialer.clone(),
+                Arc::clone(&dialer),
                 vec![
                     cand(primary, PathClass::Usb4, CandidateSource::Usb4ShortLinkLocal),
                     cand(hedge, PathClass::Lan, CandidateSource::LanDns),

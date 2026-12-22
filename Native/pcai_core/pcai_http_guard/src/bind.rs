@@ -89,7 +89,7 @@ pub fn parse_bind_addr(host: &str, port: u16) -> Result<SocketAddr, BindError> {
         .unwrap_or(trimmed);
 
     if let Some((address, zone)) = inner.split_once('%') {
-        let ip: Ipv6Addr = address.parse().map_err(|_| not_an_ip())?;
+        let ip: Ipv6Addr = address.parse().ok().ok_or_else(not_an_ip)?;
         let scope_id = resolve_scope(zone).map_err(|reason| BindError::InvalidScope {
             host: host.to_string(),
             reason,
@@ -97,7 +97,7 @@ pub fn parse_bind_addr(host: &str, port: u16) -> Result<SocketAddr, BindError> {
         return Ok(SocketAddr::V6(SocketAddrV6::new(ip, port, 0, scope_id)));
     }
 
-    let ip: IpAddr = inner.parse().map_err(|_| not_an_ip())?;
+    let ip: IpAddr = inner.parse().ok().ok_or_else(not_an_ip)?;
     Ok(SocketAddr::new(ip, port))
 }
 

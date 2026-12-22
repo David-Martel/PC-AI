@@ -289,7 +289,7 @@ function Get-PcaiCloudMountStorageObservation {
     param([string]$ImagePath)
     $helper = Join-Path $script:PcaiCloudMountSourceRoot 'Tools/Repair-CloudCacheMount.ps1'
     if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256 -ErrorAction Stop).Hash -ne
-        '1F7E3876EDED10CD6ED9B7F974F30D3AEC02391AF237524633A445D14A8825B6') { throw 'Reviewed helper bytes changed.' }
+        'B2EB3B31972FDD20D1042DFE902C6457BDD0422B47960711FFDC81A3A3776D36') { throw 'Reviewed helper bytes changed.' }
     . $helper
     $lease = Get-PcaiCloudMountBackingLease $ImagePath
     try {
@@ -308,7 +308,7 @@ function Get-PcaiCloudMountSnapshot {
     param($Request)
     $helper = Join-Path $script:PcaiCloudMountSourceRoot 'Tools/Repair-CloudCacheMount.ps1'
     if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256 -ErrorAction Stop).Hash -ne
-        '1F7E3876EDED10CD6ED9B7F974F30D3AEC02391AF237524633A445D14A8825B6') { throw 'Reviewed helper bytes changed.' }
+        'B2EB3B31972FDD20D1042DFE902C6457BDD0422B47960711FFDC81A3A3776D36') { throw 'Reviewed helper bytes changed.' }
     . $helper
     Initialize-PcaiCloudMountNative
     $lease = Get-PcaiCloudMountBackingLease $Request.VhdPath

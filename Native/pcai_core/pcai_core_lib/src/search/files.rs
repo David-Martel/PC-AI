@@ -171,7 +171,7 @@ fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
-    u32::try_from(value).map_err(|_| PcaiStatus::OutOfMemory)
+    u32::try_from(value).ok().ok_or(PcaiStatus::OutOfMemory)
 }
 
 fn pack_file_search_result(result: &FileSearchResult) -> Result<PcaiByteBuffer, PcaiStatus> {
@@ -263,13 +263,13 @@ impl FileSearchConfig {
 
         // SAFETY: `pattern` was checked non-null above; FFI caller guarantees a valid NUL-terminated C string.
         let c_str = unsafe { CStr::from_ptr(pattern) };
-        let pattern_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
+        let pattern_str = c_str.to_str().ok().ok_or(PcaiStatus::InvalidUtf8)?;
 
         if pattern_str.is_empty() {
             return Err(PcaiStatus::InvalidArgument);
         }
 
-        let glob = Glob::new(pattern_str).map_err(|_| PcaiStatus::InvalidArgument)?;
+        let glob = Glob::new(pattern_str).ok().ok_or(PcaiStatus::InvalidArgument)?;
 
         Ok(Self {
             root_path: root,
@@ -329,7 +329,7 @@ struct FileSearchVisitorBuilder {
 impl<'s> ParallelVisitorBuilder<'s> for FileSearchVisitorBuilder {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
         Box::new(FileSearchVisitor {
-            shared: self.shared.clone(),
+            shared: Arc::clone(&self.shared),
             config: self.config.clone(),
             local_files_scanned: 0,
             local_files_matched: 0,
@@ -445,7 +445,7 @@ fn execute_file_search(config: &FileSearchConfig, collect_files: bool) -> FileSe
     };
 
     let mut visitor_builder = FileSearchVisitorBuilder {
-        shared: shared.clone(),
+        shared: Arc::clone(&shared),
         config: FileSearchWorkerConfig {
             matcher: config.matcher.clone(),
             max_results: config.max_results,
@@ -527,7 +527,7 @@ struct DirectoryManifestVisitorBuilder {
 impl<'s> ParallelVisitorBuilder<'s> for DirectoryManifestVisitorBuilder {
     fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
         Box::new(DirectoryManifestVisitor {
-            shared: self.shared.clone(),
+            shared: Arc::clone(&self.shared),
             config: self.config.clone(),
             local_entries_returned: 0,
             local_file_count: 0,
@@ -674,7 +674,7 @@ fn execute_directory_manifest(config: &DirectoryManifestConfig, collect_entries:
     };
 
     let mut visitor_builder = DirectoryManifestVisitorBuilder {
-        shared: shared.clone(),
+        shared: Arc::clone(&shared),
         config: DirectoryManifestWorkerConfig {
             root_path: config.root_path.clone(),
             max_depth: config.max_depth,

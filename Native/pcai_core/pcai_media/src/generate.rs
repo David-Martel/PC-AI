@@ -71,7 +71,7 @@ impl candle_nn::var_builder::SimpleBackend for WeightMetadataProbe {
         let mut shapes = self
             .shapes
             .lock()
-            .map_err(|_| candle_core::Error::Msg("metadata probe lock poisoned".into()))?;
+            .map_err(|err| candle_core::Error::Msg(format!("metadata probe lock poisoned: {err}")))?;
         if let Some(previous) = shapes.insert(name.to_string(), shape.dims().to_vec()) {
             if previous != shape.dims() {
                 candle_core::bail!("constructor requested conflicting shapes for '{name}'");
@@ -104,8 +104,8 @@ fn required_generation_metadata(config: &JanusConfig, quantized_llama: bool) -> 
     let shapes = Arc::new(Mutex::new(BTreeMap::new()));
     let queried_presence = Arc::new(AtomicBool::new(false));
     let probe = WeightMetadataProbe {
-        shapes: shapes.clone(),
-        queried_presence: queried_presence.clone(),
+        shapes: Arc::clone(&shapes),
+        queried_presence: Arc::clone(&queried_presence),
         scalar: Tensor::zeros((), DType::F32, &Device::Cpu)?,
     };
     let builder = VarBuilder::from_backend(Box::new(probe), DType::F32, Device::Cpu);
@@ -118,7 +118,7 @@ fn required_generation_metadata(config: &JanusConfig, quantized_llama: bool) -> 
     );
     let mut shapes = shapes
         .lock()
-        .map_err(|_| anyhow::anyhow!("metadata probe lock poisoned"))?
+        .map_err(|err| anyhow::anyhow!("metadata probe lock poisoned: {err}"))?
         .clone();
     shapes.retain(|name, _| !name.starts_with("aligner.") && !(quantized_llama && name.starts_with("language_model.")));
     Ok(shapes)
@@ -329,7 +329,7 @@ impl GenerationPipeline {
         let variables = varmap
             .data()
             .lock()
-            .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?;
+            .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?;
         for (name, variable) in variables.iter() {
             let group = if name.starts_with("aligner.") {
                 &understanding
@@ -339,7 +339,7 @@ impl GenerationPipeline {
             group
                 .data()
                 .lock()
-                .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?
+                .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?
                 .insert(name.clone(), variable.clone());
         }
         drop(variables);
@@ -347,7 +347,7 @@ impl GenerationPipeline {
         let has_aligner = !understanding
             .data()
             .lock()
-            .map_err(|_| anyhow::anyhow!("VarMap lock poisoned"))?
+            .map_err(|err| anyhow::anyhow!("VarMap lock poisoned: {err}"))?
             .is_empty();
         let aligner_loaded = if has_aligner {
             match hub::load_weights(&understanding, shards, dtype, device) {
@@ -1174,7 +1174,10 @@ impl GenerationPipeline {
     // parameter count no longer trips clippy's `too_many_arguments` threshold,
     // and `#[expect]` is unfulfilled under `-D warnings`. Keeping `#[allow]` so
     // a future refactor that re-grows the signature doesn't fail the build.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "kept to guard against signature growth in speculative decode helper"
+    )]
     fn speculative_generate_loop(
         &self,
         prefill_hidden: Option<Tensor>,
@@ -1750,7 +1753,7 @@ mod tests {
         let queried_presence = Arc::new(AtomicBool::new(false));
         let probe = WeightMetadataProbe {
             shapes: Arc::new(Mutex::new(BTreeMap::new())),
-            queried_presence: queried_presence.clone(),
+            queried_presence: Arc::clone(&queried_presence),
             scalar: Tensor::zeros((), DType::F32, &Device::Cpu).unwrap(),
         };
         let tensor = probe

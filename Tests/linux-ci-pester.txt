@@ -30,6 +30,7 @@ SetupJobRustAction.Tests.ps1
 CargoTools.Tests.ps1
 Compare-ProcessListPerformance.Tests.ps1
 FunctionGemmaPreparation.Tests.ps1
+FfiMediaTestContract.Tests.ps1
 FunctionGemmaConfig.Tests.ps1
 GitOpsPesterBootstrap.Tests.ps1
 Initialize-CudaEnvironment.Tests.ps1
@@ -40,6 +41,7 @@ EvaluationSmokeWorkflow.Tests.ps1
 NativeReleaseWorkflow.Tests.ps1
 PowerShellReleaseWorkflow.Tests.ps1
 LlamaDeviceBenchmark.Tests.ps1
+ModuleImportLoader.Tests.ps1
 LLM-ErrorHandling.Tests.ps1
 LLM-Fallback.Tests.ps1
 LLM-Logging.Tests.ps1
@@ -58,6 +60,8 @@ PcaiLinkHealth.Tests.ps1
 ScheduledTaskPriority.Tests.ps1
 ScheduledTaskPriorityBackup.Tests.ps1
 PcaiRuntimeDiscoveryIsolation.Tests.ps1
+PcaiRustToolStatus.Tests.ps1
+PcaiToolsMappingContract.Tests.ps1
 PcaiUsb4RdmaReadiness.Tests.ps1
 PcaiUsb4SmbDirectCapability.Tests.ps1
 PrebuiltCargoAudit.Tests.ps1
@@ -106,3 +110,12 @@ GitRepoHygiene.Tests.ps1
 
 # Release sync -h/--help/-DryRun/-WhatIf contract with isolated temp roots and zero writes.
 Sync-PowerShellModuleRelease.Tests.ps1
+
+# Anti-tautology AST guard and cross-platform Portable unit suites verified on Linux pwsh 7.6.7.
+NoTautologicalTests.Tests.ps1
+PcaiCommonCmdletShadowing.Tests.ps1
+PcaiOriginBearerHeader.Tests.ps1
+PcaiPathCompressionContracts.Tests.ps1
+PcaiServiceHealthContracts.Tests.ps1
+RuntimeConfigNoRoslyn.Tests.ps1
+Usb4LifecycleWorkflow.Tests.ps1

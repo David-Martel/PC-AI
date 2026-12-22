@@ -42,7 +42,10 @@
 //! )
 //! ```
 
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "extern C FFI entry points validate raw pointers with null checks before dereference"
+)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -3186,7 +3189,7 @@ mod tests {
                 .join(format!("out{index}.png"))
                 .to_string_lossy()
                 .into_owned();
-            let (active, peak) = (active.clone(), peak.clone());
+            let (active, peak) = (Arc::clone(&active), Arc::clone(&peak));
             workers.push(std::thread::spawn(move || {
                 execute_async_request(id, output, move || {
                     let now = active.fetch_add(1, AtomicOrdering::SeqCst) + 1;
@@ -3227,7 +3230,7 @@ mod tests {
                 entered_tx.send(()).expect("test is listening");
                 release_rx
                     .recv_timeout(std::time::Duration::from_secs(10))
-                    .map_err(|_| anyhow::anyhow!("test never released the generation"))?;
+                    .map_err(|err| anyhow::anyhow!("test never released the generation: {err}"))?;
                 mock_image()
             });
         });
@@ -3236,7 +3239,7 @@ mod tests {
             .expect("first generation must start");
 
         let queued_out = tmp.path().join("queued.png").to_string_lossy().into_owned();
-        let flag = ran_queued.clone();
+        let flag = Arc::clone(&ran_queued);
         let second = std::thread::spawn(move || {
             execute_async_request(queued, queued_out, move || {
                 flag.store(true, AtomicOrdering::SeqCst);
@@ -3781,9 +3784,9 @@ mod tests {
         }
         fn probe(&self) -> Probe {
             Probe {
-                slot: self.slot.clone(),
-                drops: self.drops.clone(),
-                dropped_under_lock: self.dropped_under_lock.clone(),
+                slot: Arc::clone(&self.slot),
+                drops: Arc::clone(&self.drops),
+                dropped_under_lock: Arc::clone(&self.dropped_under_lock),
             }
         }
         fn drops(&self) -> usize {
@@ -3804,15 +3807,15 @@ mod tests {
         let rig = ProbeRig::new();
         let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        let slot = rig.slot.clone();
-        let gate = rig.gate.clone();
+        let slot = Arc::clone(&rig.slot);
+        let gate = Arc::clone(&rig.gate);
         let probe = rig.probe();
         let loader = std::thread::spawn(move || {
             load_into_slot(&slot, &gate, move || {
                 started_tx.send(()).unwrap();
                 release_rx
                     .recv_timeout(std::time::Duration::from_secs(10))
-                    .map_err(|_| anyhow::anyhow!("test never released the load"))?;
+                    .map_err(|err| anyhow::anyhow!("test never released the load: {err}"))?;
                 Ok(probe)
             })
         });
@@ -3820,7 +3823,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("load starts");
 
-        let slot = rig.slot.clone();
+        let slot = Arc::clone(&rig.slot);
         finishes_within("slot shutdown", move || slot_shutdown(&slot));
 
         release_tx.send(()).unwrap();
@@ -3879,10 +3882,10 @@ mod tests {
         calls: &Arc<std::sync::atomic::AtomicUsize>,
     ) -> std::thread::JoinHandle<anyhow::Result<LoadOutcome>> {
         let (admitted_tx, admitted_rx) = std::sync::mpsc::channel::<()>();
-        let slot = rig.slot.clone();
-        let gate = rig.gate.clone();
+        let slot = Arc::clone(&rig.slot);
+        let gate = Arc::clone(&rig.gate);
         let probe = rig.probe();
-        let calls = calls.clone();
+        let calls = Arc::clone(calls);
         let handle = std::thread::spawn(move || {
             load_into_slot_observed(
                 &slot,
@@ -3914,7 +3917,7 @@ mod tests {
         let loader = spawn_queued_load(&rig, &calls);
 
         // Shutdown takes only the slot lock, so it runs while the load waits.
-        let slot = rig.slot.clone();
+        let slot = Arc::clone(&rig.slot);
         finishes_within("slot shutdown with a queued load", move || slot_shutdown(&slot));
         drop(generation);
 
@@ -3936,7 +3939,7 @@ mod tests {
         let rig = ProbeRig::new();
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let generation = lock_gate(&rig.gate);
-        let slot = rig.slot.clone();
+        let slot = Arc::clone(&rig.slot);
         finishes_within("slot shutdown", move || slot_shutdown(&slot));
         let loader = spawn_queued_load(&rig, &calls);
         drop(generation);
@@ -4052,7 +4055,7 @@ mod tests {
                 entered_tx.send(()).expect("test is listening");
                 release_rx
                     .recv_timeout(std::time::Duration::from_secs(10))
-                    .map_err(|_| io::Error::other("test never released the rename"))?;
+                    .map_err(|err| io::Error::other(format!("test never released the rename: {err}")))?;
                 fs::rename(staged, target)
             });
         });

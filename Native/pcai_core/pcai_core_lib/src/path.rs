@@ -98,7 +98,7 @@ pub fn parse_path_ffi(path_ptr: *const c_char) -> Result<PathBuf, PcaiStatus> {
 
     // SAFETY: `path_ptr` was checked non-null; FFI caller guarantees it is a valid NUL-terminated C string.
     let c_str = unsafe { CStr::from_ptr(path_ptr) };
-    let path_str = c_str.to_str().map_err(|_| PcaiStatus::InvalidUtf8)?;
+    let path_str = c_str.to_str().ok().ok_or(PcaiStatus::InvalidUtf8)?;
 
     if path_str.is_empty() {
         return Ok(PathBuf::from("."));

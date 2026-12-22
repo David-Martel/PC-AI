@@ -14,15 +14,19 @@ $script:ModuleRoot = $PSScriptRoot
 # Module-level tool cache
 $script:RustToolCache = @{}
 $script:ToolPaths = @{
-    rg       = $null
-    fd       = $null
-    bat      = $null
-    procs    = $null
+    rg          = $null
+    fd          = $null
+    bat         = $null
+    procs       = $null
     'pcai-perf' = $null
-    tokei    = $null
-    sd       = $null
-    eza      = $null
-    hyperfine = $null
+    tokei       = $null
+    sd          = $null
+    eza         = $null
+    hyperfine   = $null
+    dust        = $null
+    btm         = $null
+    'agent-bus' = $null
+    rtk         = $null
 }
 $script:PcaiQueryCache = [PSCustomObject]@{
     MaxEntries = 128
@@ -30,13 +34,28 @@ $script:PcaiQueryCache = [PSCustomObject]@{
 }
 
 # Initialize tool detection on module load
-$script:SearchPaths = @(
-    "$env:USERPROFILE\.cargo\bin"
-    "$env:USERPROFILE\bin"
-    "$env:USERPROFILE\.local\bin"
-    "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
-    "C:\Program Files\ripgrep"
-)
+$pcaiUserHome = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    $env:USERPROFILE
+} elseif (-not [string]::IsNullOrWhiteSpace($env:HOME)) {
+    $env:HOME
+} elseif (-not [string]::IsNullOrWhiteSpace($HOME)) {
+    $HOME
+} else {
+    $null
+}
+$searchPathsList = [System.Collections.Generic.List[string]]::new()
+if ($pcaiUserHome) {
+    $searchPathsList.Add((Join-Path $pcaiUserHome '.cargo/bin'))
+    $searchPathsList.Add((Join-Path $pcaiUserHome 'bin'))
+    $searchPathsList.Add((Join-Path $pcaiUserHome '.local/bin'))
+}
+if ($IsWindows) {
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $searchPathsList.Add((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'))
+    }
+    $searchPathsList.Add('C:\Program Files\ripgrep')
+}
+$script:SearchPaths = @($searchPathsList)
 
 function Get-PcaiCacheKey {
     [CmdletBinding()]
@@ -146,6 +165,13 @@ function Resolve-PcaiPath {
         [string]$Path = '.'
     )
 
+    if ($Path -and
+        [System.IO.Path]::IsPathFullyQualified($Path) -and
+        $Path.IndexOfAny([char[]]@('*', '?')) -lt 0 -and
+        ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path))) {
+        return [System.IO.Path]::GetFullPath($Path)
+    }
+
     $resolved = Resolve-Path -Path $Path -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($resolved) {
         return $resolved.Path
@@ -198,23 +224,25 @@ function New-PcaiPathItem {
 
 # Dot-source function files through a single combined parse so cold import pays
 # one parse/AMSI pass instead of one per script file.
-$PublicPath = Join-Path $PSScriptRoot 'Public'
-$PrivatePath = Join-Path $PSScriptRoot 'Private'
-$scriptFiles = @(
-    foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
-        if (-not (Test-Path -LiteralPath $scriptDirectory -PathType Container)) {
-            continue
-        }
-        Get-ChildItem -LiteralPath $scriptDirectory -Filter '*.ps1' -File -ErrorAction SilentlyContinue |
-            Sort-Object -Property Name
+$PublicPath = [System.IO.Path]::Combine($PSScriptRoot, 'Public')
+$PrivatePath = [System.IO.Path]::Combine($PSScriptRoot, 'Private')
+$scriptFiles = [System.Collections.Generic.List[string]]::new()
+foreach ($scriptDirectory in @($PrivatePath, $PublicPath)) {
+    if (-not [System.IO.Directory]::Exists($scriptDirectory)) {
+        continue
     }
-)
+    $foundFiles = [System.IO.Directory]::GetFiles($scriptDirectory, '*.ps1')
+    [Array]::Sort($foundFiles, [System.StringComparer]::OrdinalIgnoreCase)
+    $scriptFiles.AddRange($foundFiles)
+}
 if ($scriptFiles.Count -gt 0) {
-    $combinedSource = [System.Text.StringBuilder]::new(163840)
+    $combinedSource = [System.Text.StringBuilder]::new(196608)
     foreach ($scriptFile in $scriptFiles) {
-        $content = [System.IO.File]::ReadAllText($scriptFile.FullName)
+        $content = [System.IO.File]::ReadAllText($scriptFile)
         # Per-file #Requires directives cannot appear mid-script; the module header enforces PowerShell 7.0.
-        $content = [regex]::Replace($content, '(?m)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        if ($content.Contains('#Requires', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $content = [regex]::Replace($content, '(?im)^\s*#Requires\b[^\r\n]*\r?\n?', '')
+        }
         [void]$combinedSource.AppendLine($content)
     }
     . ([scriptblock]::Create($combinedSource.ToString()))

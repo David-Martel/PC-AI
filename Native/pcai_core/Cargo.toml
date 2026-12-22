@@ -139,10 +139,10 @@ suspicious = { level = "warn", priority = -1 }
 cargo = { level = "allow", priority = -1 }     # 25 sites (publish metadata; crates are unpublished)
 pedantic = { level = "allow", priority = -1 }  # ~800 sites
 # Deferred individual lints, with measured counts (2026-12-19, default workspace --all-targets).
-allow_attributes_without_reason = "allow"  # 74 sites
-clone_on_ref_ptr = "allow"                 # 63 sites
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
 empty_drop = "warn"
-map_err_ignore = "allow"                   # 69 sites
+map_err_ignore = "warn"
 undocumented_unsafe_blocks = "warn"
 unused_result_ok = "warn"
 

@@ -169,13 +169,13 @@ impl SecurityPolicy {
     where
         S: Clone + Send + Sync + 'static,
     {
-        let mut router = router.layer(from_fn_with_state(self.inner.clone(), bearer_guard));
+        let mut router = router.layer(from_fn_with_state(Arc::clone(&self.inner), bearer_guard));
         if let Some(cors) = self.inner.origins.cors_layer() {
             router = router.layer(cors);
         }
         router
-            .layer(from_fn_with_state(self.inner.clone(), origin_guard))
-            .layer(from_fn_with_state(self.inner.clone(), host_guard))
+            .layer(from_fn_with_state(Arc::clone(&self.inner), origin_guard))
+            .layer(from_fn_with_state(Arc::clone(&self.inner), host_guard))
     }
 }
 
@@ -231,7 +231,7 @@ fn check_host(allowed: &HostAllowList, request: &Request) -> Result<(), HostReje
         if host_headers.next().is_some() {
             return Err(HostRejection::Malformed);
         }
-        let text = value.to_str().map_err(|_| HostRejection::Malformed)?;
+        let text = value.to_str().ok().ok_or(HostRejection::Malformed)?;
         keys.push((text, parse_authority_host(text).ok_or(HostRejection::Malformed)?));
     }
     if let Some(authority) = request.uri().authority() {

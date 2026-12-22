@@ -336,7 +336,7 @@ impl MistralRsBackend {
             });
         }
 
-        let model = self.model.as_ref().ok_or(Error::ModelNotLoaded)?.clone();
+        let model = Arc::clone(self.model.as_ref().ok_or(Error::ModelNotLoaded)?);
         tracing::debug!("Streaming response for prompt (length: {})", request.prompt.len());
 
         let builder = Self::build_chat_request(&request);
@@ -482,7 +482,7 @@ impl InferenceBackend for MistralRsBackend {
     }
 
     async fn generate(&self, request: GenerateRequest) -> Result<GenerateResponse> {
-        let model = self.model.as_ref().ok_or(Error::ModelNotLoaded)?.clone();
+        let model = Arc::clone(self.model.as_ref().ok_or(Error::ModelNotLoaded)?);
 
         tracing::debug!("Generating response for prompt (length: {})", request.prompt.len());
 

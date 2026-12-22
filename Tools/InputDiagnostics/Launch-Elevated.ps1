@@ -3,7 +3,7 @@
 .SYNOPSIS
     Generic non-elevated launcher: runs any -File elevated via UAC, waits, and prints
     the elevated log. Target script must self-transcript and write
-    C:\codedev\PC_AI\Logs\elevated\last-run.txt with its log path (as the toolkit's
+    C:\codedev\PC-AI\Logs\elevated\last-run.txt with its log path (as the toolkit's
     elevated scripts do).
 .PARAMETER Script      Full path to the elevated target script.
 .PARAMETER WhatIfPass  Append -WhatIf to the target.
@@ -12,7 +12,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Script,[switch]$WhatIfPass,[int]$WaitSeconds=120)
 
-$marker = 'C:\codedev\PC_AI\Logs\elevated\last-run.txt'
+$marker = 'C:\codedev\PC-AI\Logs\elevated\last-run.txt'
 New-Item -ItemType Directory -Path (Split-Path $marker) -Force | Out-Null
 Remove-Item $marker -ErrorAction SilentlyContinue
 

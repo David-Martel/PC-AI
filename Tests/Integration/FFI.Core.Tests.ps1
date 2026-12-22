@@ -91,7 +91,8 @@ Describe "PCAI Core Native Library - Phase 1 Foundation" -Tag "FFI", "Core", "Ph
 
             $dllPath = Get-DllPath "pcai_core_lib.dll"
             if (Test-Path $dllPath) {
-                $true | Should -Be $true
+                (Test-Path -LiteralPath $dllPath) | Should -BeTrue
+                (Get-Item -LiteralPath $dllPath).Length | Should -BeGreaterThan 10KB
             }
             else {
                 Set-ItResult -Skipped -Because "DLL not built (run .\Native\build.ps1 first)"
@@ -256,14 +257,8 @@ public static class PcaiCoreTest
                 Set-ItResult -Skipped -Because "DLL not available"
             }
             else {
-                try {
-                    # This should be a no-op, not crash
-                    [PcaiCoreTest]::pcai_free_string([IntPtr]::Zero)
-                    $true | Should -Be $true
-                }
-                catch {
-                    throw "P/Invoke call crashed: $_"
-                }
+                # This should be a no-op, not crash
+                { [PcaiCoreTest]::pcai_free_string([IntPtr]::Zero) } | Should -Not -Throw
             }
         }
     }

@@ -401,11 +401,15 @@ Still open:
   argument to parameter 'Content' because it is an empty string". Whoever owns
   the provider refactor should finish this -- it needs the response shape, not
   more guessing.
-- [ ] `Tests\Integration\FFI.Media.Tests.ps1` exercises the real media FFI and
+- [x] `Tests\Integration\FFI.Media.Tests.ps1` exercises the real media FFI and
   fails when `pcai_media.dll` is absent, which is always true on CI. It needs
   the same treatment `PC-AI.Media.Tests.ps1` received: detect and skip rather
   than fail, so an unbuilt optional component reads as "not exercised" instead
-  of "broken".
+  of "broken". — done 2026-12-20: added `BeforeDiscovery` detection of
+  `PcaiNative.dll` and `pcai_media.dll`, `-Skip:(-not $script:HasMediaDll)` on
+  `Lifecycle`/`Model Loading`/`Error Handling` and `IsAvailable`, guarded
+  `AfterEach` on `$script:MediaDllAvailable`, removed fall-through
+  `Skip-IfNoDll`, and added `Tests/Unit/FfiMediaTestContract.Tests.ps1`.
 - [ ] `PC-AI.Drivers` (2) and `PC-AI.Gpu` (2) have assertion-level failures that
   are genuinely per-test, not systemic. The GPU ones mock `nvidia-smi.exe` as a
   command, which is worth checking against how the module actually invokes it.
@@ -598,10 +602,10 @@ CI gate counts `skipped` as passing.
   results before `rust-linux` finished (all 24 checks subsequently passed).
   Update the merge autopilot to wait for `ci-gate` to reach a terminal state
   before issuing a missing-CI `REQUEST CHANGES`.
-- [ ] **`Deploy/rust-functiongemma-train/Cargo.toml` lint-inheritance warning**:
+- [x] **`Deploy/rust-functiongemma-train/Cargo.toml` lint-inheritance warning**:
   `cargo clippy` warns `missing [lints] to inherit [workspace.lints]` because
   `Deploy/Cargo.toml` defines no `[workspace.lints]` table. Either add a shared
-  table in `Deploy/Cargo.toml` or declare intent explicitly.
+  table in `Deploy/Cargo.toml` or declare intent explicitly. — done in `c5958bdd` (#671)
 - [ ] **Offline fleet checkout audit (`dtm-super-nuc`)**: host timed out on
   Tailscale (`100.64.0.7`), LAN, and mDNS on 2026-12-19. Audit and fast-forward
   its `PC-AI` checkout once powered on.
@@ -654,18 +658,37 @@ the policy now means what it says and the backlog is visible instead of silent.
 - [ ] `clippy::cargo` -- 25 sites, all missing publish metadata
   (description/readme/keywords/categories). Low value while these crates stay
   unpublished; either add the metadata or close as won't-fix.
-- [ ] `clone_on_ref_ptr` -- 63 sites (re-measured 2026-12-19, default workspace `--all-targets`; previously 21).
+- [x] `clone_on_ref_ptr` -- flipped to `"warn"` in
+  `Native/pcai_core/Cargo.toml`; replaced all 49 `Arc::clone` sites across
+  10 files (`pcai_core_lib`, `pcai_http_guard`, `pcai_inference` including
+  `mistralrs-backend`, `pcai_media_server`, `pcai_media`, `pcai_tb_cli`),
+  verified at 0 warnings under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
+  (plus `pcai-inference --no-default-features --features server,ffi` and
+  `pcai_core_lib --features nvml`).
 - [x] `redundant_imports` -- flipped to `"warn"` in
   `Native/pcai_core/Cargo.toml`; removed 19 default-workspace and 6
   `server,ffi` redundant `use` imports (2026-12-19), verified at 0 warnings
   under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
   (both default and `--no-default-features --features server,ffi`).
-- [ ] `map_err_ignore` -- 69 sites discarding the original error (re-measured 2026-12-19, default workspace `--all-targets`; previously 17).
-- [ ] `allow_attributes_without_reason` -- 74 sites (re-measured 2026-12-19, default workspace `--all-targets`; previously 6).
+- [x] `map_err_ignore` -- flipped to `"warn"` in `Native/pcai_core/Cargo.toml`;
+  resolved all 36 unique sites across 16 files (`pcai_core_lib`,
+  `pcai_http_guard`, `shared_mcp_header`, `pcai_media`, `pcai_media_server`,
+  `shared_mcp_bridge`, `pcai_tb_cli`) by preserving error details in
+  formatted errors or using `.ok().ok_or(...)`/`.ok().ok_or_else(...)` for
+  status/enum conversions without payloads. Verified at 0 warnings under
+  default, `pcai_core_lib --features nvml`, and `pcai-inference
+  --no-default-features --features server,ffi` Clippy `-D warnings`.
+- [x] `allow_attributes_without_reason` -- flipped to `"warn"` in
+  `Native/pcai_core/Cargo.toml`; added explicit `reason = "..."` to all 40
+  active `#[allow]`/`#![expect]` sites across 12 files (plus removed obsolete
+  `#[allow(unused_mut)]` in `pcai_tb_cli/src/switch.rs`), verified at 0
+  warnings under `cargo clippy -- -D warnings -A clippy::type_complexity`
+  across default workspace, `pcai-inference --features server,ffi`,
+  `pcai-inference --features mistralrs-backend`, and `pcai_core_lib --features nvml`.
 - [x] `trivial_numeric_casts` (2 default `INVALID_HANDLE_VALUE` sites + 2 `server,ffi` cross-platform `c_char` sites replaced with `[u8; 3]` + `.cast::<c_char>()`) and `unused_result_ok` (1 `std::fs::remove_file` test cleanup changed to `let _ =`) -- flipped to `"warn"` in `Native/pcai_core/Cargo.toml` (2026-12-19), verified at 0 warnings under default and `server,ffi` Clippy `-D warnings`.
 
 Two related defects were fixed in the same pass: repo `clippy.toml` declared
-`msrv = "1.75.0"` while the workspace declares `rust-version = "1.85"`, and
+`msrv = "1.75.0"` while the workspace declares `rust-version = "1.95"`, and
 clippy was silently using the lower one; and `clippy::string_to_string` was
 still listed although upstream removed it in favour of `implicit_clone`.
 
@@ -711,8 +734,8 @@ still listed although upstream removed it in favour of `implicit_clone`.
 - [ ] Explore large-context offload for `pcai_inference` and FunctionGemma:
   KV-cache offload, chunked softmax attention, CUDA memory pool behavior, and
   GPUDirect Storage where hardware and drivers support it. — duplicate of llm.TODO.md:39 (also 41, 43 and 45)
-- [ ] Match FunctionGemma runtime chat-template behavior to training/evaluation
-  assumptions. — duplicate of llm.TODO.md:30
+- [x] Match FunctionGemma runtime chat-template behavior to training/evaluation
+  assumptions. — done in `7b71b700` (#583); duplicate of llm.TODO.md:30
 - [ ] Port Python dataset/schema unit coverage into the Rust FunctionGemma
   training/runtime surface. — duplicate of llm.TODO.md:32
 - [ ] Preserve evaluation baselines when prompts, routing, model defaults, or

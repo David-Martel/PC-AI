@@ -165,11 +165,11 @@ struct AppState {
 type SharedState = Arc<RwLock<AppState>>;
 
 async fn acquire_inference(state: &SharedState) -> Result<OwnedSemaphorePermit, (StatusCode, String)> {
-    let admission = state.read().await.inference_admission.clone();
-    admission.acquire_owned().await.map_err(|_| {
+    let admission = Arc::clone(&state.read().await.inference_admission);
+    admission.acquire_owned().await.map_err(|err| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            "inference admission closed".to_string(),
+            format!("inference admission closed: {err}"),
         )
     })
 }
@@ -605,7 +605,7 @@ mod tests {
             understanding.as_mut().poll(&mut Context::from_waker(Waker::noop())),
             Poll::Pending
         ));
-        let response = tokio::time::timeout(std::time::Duration::from_secs(1), health(State(state.clone())))
+        let response = tokio::time::timeout(std::time::Duration::from_secs(1), health(State(Arc::clone(&state))))
             .await
             .expect("health must remain responsive during inference and queued admission")
             .into_response();
@@ -640,11 +640,7 @@ mod tests {
         let (status, message) = failing_inference(&state).await.unwrap_err();
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(message.contains("injected inference failure"));
-        assert!(state
-            .read()
-            .await
-            .inference_admission
-            .clone()
+        assert!(Arc::clone(&state.read().await.inference_admission)
             .try_acquire_owned()
             .is_ok());
     }
@@ -663,7 +659,7 @@ mod tests {
         };
         let generation = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            generate_image(State(state.clone()), Json(request)),
+            generate_image(State(Arc::clone(&state)), Json(request)),
         )
         .await
         .expect("invalid generation must not wait for admission");
@@ -676,7 +672,7 @@ mod tests {
         };
         let understanding = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            understand_image(State(state.clone()), Json(request)),
+            understand_image(State(Arc::clone(&state)), Json(request)),
         )
         .await
         .expect("invalid understanding must not wait for admission");

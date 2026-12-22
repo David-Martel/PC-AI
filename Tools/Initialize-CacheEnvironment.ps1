@@ -15,6 +15,67 @@ param(
     [switch]$Quiet
 )
 
+function Resolve-PcaiAccessibleCacheDir {
+    [CmdletBinding()]
+    param(
+        [string]$CandidatePath,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('sccache', 'ccache')]
+        [string]$Tool
+    )
+
+    $fallback = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $suffix = if ($Tool -eq 'sccache') { 'RustCache\sccache' } else { 'pcai\ccache' }
+        Join-Path $env:LOCALAPPDATA $suffix
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:XDG_CACHE_HOME)) {
+        Join-Path $env:XDG_CACHE_HOME "pcai/$Tool"
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        Join-Path $env:USERPROFILE ".cache/$Tool"
+    } elseif (-not [string]::IsNullOrWhiteSpace($HOME)) {
+        Join-Path $HOME ".cache/pcai/$Tool"
+    } else {
+        Join-Path ([System.IO.Path]::GetTempPath()) "pcai-$Tool"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($CandidatePath)) {
+        return [PSCustomObject]@{
+            Path         = $fallback
+            Redirected   = $false
+            OriginalPath = $null
+        }
+    }
+
+    $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $accessible = $true
+    if ($CandidatePath -match '^[A-Za-z]:[\\/]') {
+        if ($isWindowsHost) {
+            $accessible = [System.IO.Directory]::Exists($CandidatePath.Substring(0, 3))
+        } else {
+            $accessible = $false
+        }
+    } else {
+        $root = [System.IO.Path]::GetPathRoot($CandidatePath)
+        if (-not [string]::IsNullOrWhiteSpace($root)) {
+            $accessible = [System.IO.Directory]::Exists($root)
+        }
+    }
+
+    if (-not $accessible) {
+        return [PSCustomObject]@{
+            Path         = $fallback
+            Redirected   = $true
+            OriginalPath = $CandidatePath
+        }
+    }
+
+    return [PSCustomObject]@{
+        Path         = $CandidatePath
+        Redirected   = $false
+        OriginalPath = $null
+    }
+}
+
 function Initialize-CacheEnvironment {
     [CmdletBinding()]
     param(
@@ -25,6 +86,8 @@ function Initialize-CacheEnvironment {
     $result = [PSCustomObject]@{
         SccacheEnabled           = $false
         CcacheEnabled            = $false
+        SccacheDir               = $null
+        CcacheDir                = $null
         CargoIncrementalDisabled = ($env:CARGO_INCREMENTAL -eq '0')
         CmakeLauncher            = $null
         Notes                    = @()
@@ -44,6 +107,14 @@ function Initialize-CacheEnvironment {
     $sccacheCmd = Get-Command sccache -ErrorAction SilentlyContinue
     $disableSccache = $env:SCCACHE_DISABLE -eq '1'
     if (-not $disableSccache -and $sccacheCmd) {
+        if (-not [string]::IsNullOrWhiteSpace($env:SCCACHE_DIR)) {
+            $resolvedSccache = Resolve-PcaiAccessibleCacheDir -CandidatePath $env:SCCACHE_DIR -Tool 'sccache'
+            if ($resolvedSccache.Redirected) {
+                $env:SCCACHE_DIR = $resolvedSccache.Path
+                $result.Notes += "Redirected inaccessible SCCACHE_DIR '$($resolvedSccache.OriginalPath)' to '$($resolvedSccache.Path)'."
+            }
+            $result.SccacheDir = $env:SCCACHE_DIR
+        }
         if (-not $env:RUSTC_WRAPPER) { $env:RUSTC_WRAPPER = 'sccache' }
         if (-not $env:SCCACHE_SERVER_PORT) { $env:SCCACHE_SERVER_PORT = '4226' }
         if (-not $env:SCCACHE_CACHE_COMPRESSION) { $env:SCCACHE_CACHE_COMPRESSION = 'zstd' }
@@ -62,13 +133,11 @@ function Initialize-CacheEnvironment {
     $ccacheCmd = Get-Command ccache -ErrorAction SilentlyContinue
     if ($ccacheCmd) {
         $result.CcacheEnabled = $true
-        if (-not $env:CCACHE_DIR) {
-            $baseDir = if ($env:LOCALAPPDATA) {
-                Join-Path $env:LOCALAPPDATA 'pcai\ccache'
-            } else {
-                Join-Path $env:USERPROFILE '.cache\ccache'
-            }
-            $env:CCACHE_DIR = $baseDir
+        $resolvedCcache = Resolve-PcaiAccessibleCacheDir -CandidatePath $env:CCACHE_DIR -Tool 'ccache'
+        $env:CCACHE_DIR = $resolvedCcache.Path
+        $result.CcacheDir = $resolvedCcache.Path
+        if ($resolvedCcache.Redirected) {
+            $result.Notes += "Redirected inaccessible CCACHE_DIR '$($resolvedCcache.OriginalPath)' to '$($resolvedCcache.Path)'."
         }
         if (-not $env:CCACHE_BASEDIR) {
             $repoRoot = Split-Path -Parent $PSScriptRoot

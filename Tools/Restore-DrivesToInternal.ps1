@@ -199,9 +199,9 @@ foreach ($i in ($items | Sort-Object { (Get-Item -LiteralPath $_.Src).Length }))
     }
 
     $exe = 'C:\Program Files\PowerShell\7\pwsh.exe'
-    $args = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "C:\codedev\PC_AI\Tools\Mount-PersistentVHDX.ps1" ' +
+    $args = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "C:\codedev\PC-AI\Tools\Mount-PersistentVHDX.ps1" ' +
     ('-VhdPath "{0}" -TaskName "{1}" -ExpectedState Volume -StartupDelaySeconds {2} -WaitForVhdSeconds 120 ' -f $dst, $i.Task, $i.StartupDelay) +
-    ('-LogRoot "C:\codedev\PC_AI\Tools\..\Logs\VHDMount" -ExpectedVolumeLabel "{0}" -ExpectedDriveLetter {1} -ExpectedFileSystem NTFS' -f $i.Label, $i.Letter)
+    ('-LogRoot "C:\codedev\PC-AI\Tools\..\Logs\VHDMount" -ExpectedVolumeLabel "{0}" -ExpectedDriveLetter {1} -ExpectedFileSystem NTFS' -f $i.Label, $i.Letter)
     if ($PSCmdlet.ShouldProcess($i.Task, 'repoint scheduled task to T:')) {
         $tr = New-ScheduledTaskTrigger -AtStartup; $tr.Delay = $i.Delay
         Set-ScheduledTask -TaskName $i.Task -Trigger $tr -Action (New-ScheduledTaskAction -Execute $exe -Argument $args) | Out-Null

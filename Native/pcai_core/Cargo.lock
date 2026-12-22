@@ -3084,6 +3084,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5491,7 +5500,7 @@ dependencies = [
  "candle-nn 0.9.2",
  "candle-transformers 0.9.2",
  "clap",
- "itertools 0.14.0",
+ "itertools 0.16.0",
  "memmap2 0.9.12",
  "mimalloc",
  "rand 0.10.2",

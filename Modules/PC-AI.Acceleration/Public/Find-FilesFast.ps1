@@ -12,7 +12,8 @@
     Root path to search from
 
 .PARAMETER Pattern
-    Filename pattern (supports regex)
+    Filename regex, or a simple *.ext glob for native extension searches.
+    Regex matching uses fd or PowerShell even when native search is preferred.
 
 .PARAMETER Extension
     File extension(s) to filter by
@@ -102,8 +103,15 @@ function Find-FilesFast {
     }
 
     $nativeAvailable = $false
+    # Native search treats the input as a glob and ignores it when extensions
+    # are supplied. Never accept those results for a regex or a combined filter.
+    $isExtensionGlob = $Pattern -match '^\*\.[a-zA-Z0-9_.-]+$'
+    if ($isExtensionGlob) {
+        # Manifest, fd and Get-ChildItem must keep the same suffix constraint.
+        $suffixRegex = [regex]::Escape($Pattern.Substring(1)) + '$'
+    }
     $supportsNativeSemantics =
-        ($Pattern -or $Extension) -and
+        ((-not $Pattern -and $Extension) -or ($isExtensionGlob -and -not $Extension)) -and
         -not $Hidden -and
         -not $NoIgnore -and
         -not ($Type -and $Type -notin @('file', 'f'))
@@ -135,6 +143,7 @@ function Find-FilesFast {
         }
 
         if ($supportsNativeManifestFallback) {
+            if ($isExtensionGlob) { $nativeParams.Pattern = $suffixRegex }
             $manifestResults = Find-WithPcaiNativeManifest @nativeParams
             if ($null -ne $manifestResults) {
                 $results = if ($manifestResults -is [System.Array]) { $manifestResults } else { @($manifestResults) }
@@ -154,6 +163,7 @@ function Find-FilesFast {
         }
     }
 
+    if ($isExtensionGlob) { $forwardParams.Pattern = $suffixRegex }
     if ($useFd) {
         $results = @(Find-WithFd @forwardParams -FdPath $fdPath)
         return @(Set-PcaiCachedValue -Key $cacheKey -Value $results)

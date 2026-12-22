@@ -97,6 +97,32 @@ Describe 'Find-FilesFast native wrapper contracts' -Tag 'Unit', 'Acceleration', 
         @($nonSuccess | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('alpha.ps1', 'gamma.ps1')
     }
 
+    # Protects regex matches from empty glob results and detects ignored combined filters.
+    # Needs the portable fixture above. See Find-FilesFast.ps1, supportsNativeSemantics.
+    It 'keeps regex searches on a regex backend for <pattern> with extension <extension>' -ForEach @(
+        @{ pattern = 'alph'; extension = $null }
+        @{ pattern = '^alpha\.ps1$'; extension = 'ps1' }
+    ) {
+        Mock Get-RustToolPath { $null }
+        Mock Invoke-PcaiNativeFileSearch { [pscustomobject]@{ IsSuccess = $true; Files = @() } }
+
+        $query = @{ Path = $script:FixtureDir; Pattern = $pattern }
+        if ($extension) { $query.Extension = $extension }
+        $found = @(Find-FilesFast @query)
+        $found | Should -HaveCount 1
+        $found[0].Name | Should -BeExactly 'alpha.ps1'
+        Should -Invoke Invoke-PcaiNativeFileSearch -Exactly -Times 0
+    }
+
+    It 'keeps an extension glob usable when native and fd are unavailable' {
+        Mock Invoke-PcaiNativeFileSearch { $null }
+        Mock Get-RustToolPath { $null }
+        $found = @(Find-FilesFast -Path $script:FixtureDir -Pattern '*.ps1')
+        @($found.Name | Sort-Object) | Should -Be @('alpha.ps1', 'gamma.ps1')
+        $mixed = @(Find-FilesFast -Path $script:FixtureDir -Pattern '*.ps1' -Extension 'log')
+        $mixed | Should -HaveCount 0
+    }
+
     It 'returns empty without calling fd for a valid zero-match native result' {
         Mock Get-RustToolPath { throw 'fd lookup must not run for valid empty native result' }
         Mock Invoke-PcaiNativeFileSearch { [pscustomobject]@{ IsSuccess = $true; Files = @() } }

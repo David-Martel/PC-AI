@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "4294d3f2a7465e0918b91f87f367fa39d9f5634b",
+  "reviewedAtUtc": "2026-12-22",
+  "reviewer": "codex-p1gen9-reliability",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source files and each complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "567b7b7fa596c503956cd946cb73d635e6055ce2bc475877ab7b6558c51ac9a5",
+    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "1994b376e70b83e16e1364c53f9b1259eae508a9fe9dfad8cc04333acdf63f46",
+    "docs/usb4/fleet-storage.md": "fb6d5ea92c8083f8dee52c5917a27d6e8ade0da83a2ae3e71b3e21a8dbb7ecc1"
+  },
+  "selectors": [
+    {
+      "selector": "learns the configured peer with one source-bound probe and changes only its SMB constraint",
+      "sha256": "12bea239cc5584ec05696bd0021c2608157899c02287f6ef25dc1eb48c774608",
+      "disposition": "keep",
+      "reviewScope": "Requires one probe from the configured address to the configured peer and port, with only the expected SMB pin."
+    },
+    {
+      "selector": "never probes or assigns an address for <Case>",
+      "sha256": "20dde71c3c42256e697310a62e0fcf9f59c7d81b0292439598ecef5c8b3e358d",
+      "disposition": "keep",
+      "reviewScope": "Rejects ambiguous adapter selection, missing or conflicting source and route evidence, and any dry-run probe."
+    },
+    {
+      "selector": "keeps the configured address and restores fallback after <Case>",
+      "sha256": "32f92df8527bddb05959bf2957c593713c64b8a3b257d4f9c56d8b6ae0bd9f0e",
+      "disposition": "keep",
+      "reviewScope": "Rechecks the peer, address and route after the probe. A changed route, lost links, wrong or ambiguous peer and connection failure must preserve the address and release a stale pin."
+    }
+  ],
+  "validation": {
+    "baseline": "The first regression run failed five of 62 tests against the original script. With no peer MAC, the task never attempted recovery. With an ambiguous MAC, it picked the first adapter.",
+    "candidate": "All 67 tests passed, including five additional route and neighbor controls. The read-only route helper agreed with the known adapter on a Windows host with two links up.",
+    "scope": "Mocked NetTCPIP, SMB and TCP decisions plus a passive check of real Windows route selection. No live repair or deployment of this change.",
+    "breakingBehavior": "No prior assertion or gate was relaxed. The new cases require a bounded recovery attempt only with an existing verified on-link source."
+  }
+}

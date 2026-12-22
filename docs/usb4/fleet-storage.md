@@ -180,8 +180,8 @@ and scripts.
 
 **The repair task keeps the USB4 path after re-enumeration.** Each run:
 
-- finds the Up USB4 adapter that has the NUC's USB4 MAC in its neighbor cache,
-  or the only Up USB4 adapter;
+- finds the unique Up USB4 adapter with the NUC's cached MAC, or the only
+  Up USB4 adapter;
 - re-adds the address on it and checks for a TCP connection to the NUC's SMB
   port from that address;
 - if that check fails, removes any address it added and the constraint, so a
@@ -190,7 +190,21 @@ and scripts.
 - when no adapter qualifies, removes the constraint, and `N:` keeps working
   over the tailnet.
 
-It logs to `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
+**After a reboot with several USB4 links up**, the configured address can
+survive while the neighbor cache is empty. Waiting for the MAC before
+contacting the peer then leaves the share on the tailnet indefinitely.
+When no link has a usable peer entry, the task looks for one existing
+Preferred /30 address on an Up USB4 adapter. Windows must select that exact
+source and adapter with an on-link /30 route to the peer. The task makes
+one TCP connection attempt from that address to the configured SMB port
+(three-second timeout), then checks the route and address again. It pins
+SMB only if the peer IP now has the expected Reachable MAC on that adapter
+alone. This recovery never assigns or moves an address. Ambiguous results
+and failures leave the tailnet available. A dry run skips the probe and
+reports the fallback decision.
+
+The default log is `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
+Check the scheduled task's `-LogPath` for a deployment override.
 
 **Source and peer file.** The script is tracked at
 [`Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1`](../../Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1)

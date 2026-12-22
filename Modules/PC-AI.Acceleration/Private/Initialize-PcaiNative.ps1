@@ -693,7 +693,13 @@ function Invoke-PcaiNativeContentSearch {
     }
 
     $resolvedPath = if ($Path) {
-        Resolve-Path $Path | Select-Object -ExpandProperty Path
+        if ([System.IO.Path]::IsPathFullyQualified($Path) -and
+            $Path.IndexOfAny([char[]]@('*', '?')) -lt 0 -and
+            ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path))) {
+            [System.IO.Path]::GetFullPath($Path)
+        } else {
+            (Resolve-Path -Path $Path)[0].Path
+        }
     } else {
         $null
     }
@@ -704,7 +710,6 @@ function Invoke-PcaiNativeContentSearch {
 
     $result = [PcaiNative.PcaiSearch]::SearchContent($Pattern, $resolvedPath, $FilePattern, [uint32]$MaxResults, [uint32]$ContextLines)
     return $result
-    return $null
 }
 
 function Invoke-PcaiNativeSystemInfo {

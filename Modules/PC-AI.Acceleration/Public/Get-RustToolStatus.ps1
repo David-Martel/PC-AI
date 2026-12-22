@@ -26,21 +26,24 @@ function Get-RustToolStatus {
     [OutputType([PSCustomObject[]])]
     param(
         [Parameter()]
-        [ValidateSet('rg', 'fd', 'bat', 'procs', 'tokei', 'sd', 'eza', 'hyperfine', 'dust', 'btm', 'All')]
+        [ValidateSet('rg', 'fd', 'bat', 'procs', 'pcai-perf', 'tokei', 'sd', 'eza', 'hyperfine', 'dust', 'btm', 'agent-bus', 'rtk', 'All')]
         [string]$Tool = 'All'
     )
 
     $toolInfo = @{
-        rg        = @{ Name = 'ripgrep';    Use = 'Fast text search (grep replacement)';     VersionArg = '--version' }
-        fd        = @{ Name = 'fd';         Use = 'Fast file finder (find replacement)';     VersionArg = '--version' }
-        bat       = @{ Name = 'bat';        Use = 'Cat with syntax highlighting';            VersionArg = '--version' }
-        procs     = @{ Name = 'procs';      Use = 'Modern process viewer (ps replacement)';  VersionArg = '--version' }
-        tokei     = @{ Name = 'tokei';      Use = 'Code statistics';                         VersionArg = '--version' }
-        sd        = @{ Name = 'sd';         Use = 'Fast find & replace (sed replacement)';   VersionArg = '--version' }
-        eza       = @{ Name = 'eza';        Use = 'Modern ls replacement';                   VersionArg = '--version' }
-        hyperfine = @{ Name = 'hyperfine';  Use = 'Command benchmarking';                    VersionArg = '--version' }
-        dust      = @{ Name = 'dust';       Use = 'Disk usage analyzer (du replacement)';    VersionArg = '--version' }
-        btm       = @{ Name = 'bottom';     Use = 'System monitor (htop replacement)';       VersionArg = '--version' }
+        rg          = @{ Name = 'ripgrep';   Use = 'Fast text search (grep replacement)';     VersionArg = '--version' }
+        fd          = @{ Name = 'fd';        Use = 'Fast file finder (find replacement)';     VersionArg = '--version' }
+        bat         = @{ Name = 'bat';       Use = 'Cat with syntax highlighting';            VersionArg = '--version' }
+        procs       = @{ Name = 'procs';     Use = 'Modern process viewer (ps replacement)';  VersionArg = '--version' }
+        'pcai-perf' = @{ Name = 'pcai-perf'; Use = 'PC-AI native performance CLI';            VersionArg = $null }
+        tokei       = @{ Name = 'tokei';     Use = 'Code statistics';                         VersionArg = '--version' }
+        sd          = @{ Name = 'sd';        Use = 'Fast find & replace (sed replacement)';   VersionArg = '--version' }
+        eza         = @{ Name = 'eza';       Use = 'Modern ls replacement';                   VersionArg = '--version' }
+        hyperfine   = @{ Name = 'hyperfine'; Use = 'Command benchmarking';                    VersionArg = '--version' }
+        dust        = @{ Name = 'dust';      Use = 'Disk usage analyzer (du replacement)';    VersionArg = '--version' }
+        btm         = @{ Name = 'bottom';    Use = 'System monitor (htop replacement)';       VersionArg = '--version' }
+        'agent-bus' = @{ Name = 'agent-bus'; Use = 'Fleet agent-bus coordination CLI';        VersionArg = '--version' }
+        rtk         = @{ Name = 'rtk';       Use = 'Rust Token Killer CLI output compressor'; VersionArg = '--version' }
     }
 
     $toolsToCheck = if ($Tool -eq 'All') { $toolInfo.Keys } else { @($Tool) }
@@ -49,17 +52,25 @@ function Get-RustToolStatus {
     foreach ($t in $toolsToCheck) {
         $info = $toolInfo[$t]
         $path = Get-RustToolPath -ToolName $t
-        $available = $null -ne $path -and (Test-Path $path)
+        $available = $null -ne $path -and (Test-Path -LiteralPath $path -PathType Leaf)
         $version = $null
 
-        if ($available) {
+        if ($available -and $info.VersionArg) {
             try {
-                $versionOutput = & $path $info.VersionArg 2>&1 | Select-Object -First 1
-                if ($versionOutput -match '[\d]+\.[\d]+\.[\d]+') {
-                    $version = $Matches[0]
+                $global:LASTEXITCODE = 0
+                $rawOutput = @(& $path $info.VersionArg 2>&1)
+                $exitCode = $LASTEXITCODE
+                $versionOutput = $rawOutput | Select-Object -First 1
+                if ($exitCode -eq 0) {
+                    if ($versionOutput -match '[\d]+\.[\d]+\.[\d]+') {
+                        $version = $Matches[0]
+                    }
+                    elseif ($versionOutput) {
+                        $version = $versionOutput.ToString().Trim()
+                    }
                 }
-                elseif ($versionOutput) {
-                    $version = $versionOutput.ToString().Trim()
+                else {
+                    $version = 'Unknown'
                 }
             }
             catch {
@@ -86,14 +97,15 @@ function Get-AcceleratedFunction {
     param([string]$Tool)
 
     $mapping = @{
-        rg        = @('Search-LogsFast', 'Search-ContentFast', 'Get-SystemEvents')
-        fd        = @('Find-FilesFast', 'Find-DuplicatesFast')
-        procs     = @('Get-ProcessesFast', 'Get-ProcessPerformance')
-        dust      = @('Get-DiskUsageFast', 'Get-DiskSpace')
-        tokei     = @('Get-CodeStatistics')
-        hyperfine = @('Measure-CommandPerformance', 'Compare-ToolPerformance')
-        bat       = @('Show-FileWithHighlighting')
-        eza       = @('Get-DirectoryListingFast')
+        rg          = @('Search-LogsFast', 'Search-ContentFast', 'Get-SystemEvents')
+        fd          = @('Find-FilesFast', 'Find-DuplicatesFast')
+        procs       = @('Get-ProcessesFast', 'Get-ProcessPerformance')
+        'pcai-perf' = @('Get-ProcessesFast', 'Get-DiskUsageFast')
+        dust        = @('Get-DiskUsageFast', 'Get-DiskSpace')
+        tokei       = @('Get-CodeStatistics')
+        hyperfine   = @('Measure-CommandPerformance', 'Compare-ToolPerformance')
+        bat         = @('Show-FileWithHighlighting')
+        eza         = @('Get-DirectoryListingFast')
     }
 
     if ($mapping.ContainsKey($Tool)) {

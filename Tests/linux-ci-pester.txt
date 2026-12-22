@@ -61,6 +61,7 @@ PcaiLinkHealth.Tests.ps1
 ScheduledTaskPriority.Tests.ps1
 ScheduledTaskPriorityBackup.Tests.ps1
 PcaiRuntimeDiscoveryIsolation.Tests.ps1
+PcaiRustToolStatus.Tests.ps1
 PcaiToolsMappingContract.Tests.ps1
 PcaiUsb4RdmaReadiness.Tests.ps1
 PcaiUsb4SmbDirectCapability.Tests.ps1

@@ -83,7 +83,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Parsed, String> 
         }
     }
     let [service, url] = <[String; 2]>::try_from(positional)
-        .map_err(|_| "exactly two arguments are required: SERVICE and URL".to_string())?;
+        .ok()
+        .ok_or_else(|| "exactly two arguments are required: SERVICE and URL".to_string())?;
     Ok(Parsed::Run(Config {
         dir,
         service,

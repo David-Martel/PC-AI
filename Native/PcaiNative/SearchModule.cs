@@ -338,6 +338,20 @@ public sealed class ContentMatch
 }
 
 /// <summary>
+/// Pre-projected content match tailored for PowerShell callers without per-match script allocation.
+/// </summary>
+public sealed class ProjectedContentMatch
+{
+    public string Path { get; init; } = "";
+    public ulong LineNumber { get; init; }
+    public string Line { get; init; } = "";
+    public int Column { get; init; }
+    public string Tool { get; init; } = "pcai_native";
+    public string Before { get; init; } = "";
+    public string After { get; init; } = "";
+}
+
+/// <summary>
 /// Complete result of a content search operation.
 /// </summary>
 public sealed class ContentSearchResult
@@ -540,34 +554,59 @@ public static class PcaiSearch
             return null;
         }
 
-        var entryCount = checked((int)header.EntryCount);
-        var entries = new ContentMatch[entryCount];
-        var compactEntries = new ContentSearchCompactEntry[entries.Length];
-
-        for (var i = 0; i < compactEntries.Length; i++) {
-            if (!TryReadStruct<ContentSearchCompactEntry>(data, ref offset, out compactEntries[i])) {
+        int entryCount;
+        int entrySize = Marshal.SizeOf<ContentSearchCompactEntry>();
+        int entriesBytes;
+        int stringBytes;
+        try {
+            entryCount = checked((int)header.EntryCount);
+            if (entryCount < 0) {
+                return null;
+            }
+            entriesBytes = checked(entryCount * entrySize);
+            stringBytes = checked((int)header.StringBytes);
+            if (stringBytes < 0 || offset + entriesBytes + stringBytes > data.Length) {
                 return null;
             }
         }
-
-        if (!TrySlice(data, offset, checked((int)header.StringBytes), out var stringData)) {
+        catch (OverflowException) {
             return null;
         }
 
-        for (var i = 0; i < compactEntries.Length; i++) {
-            var entry = compactEntries[i];
-            if (!TryReadUtf8String(stringData, entry.PathOffset, entry.PathLength, out var path) ||
-                !TryReadUtf8String(stringData, entry.LineOffset, entry.LineLength, out var line)) {
+        var stringData = data.Slice(offset + entriesBytes, stringBytes);
+        var entries = new List<ContentMatch>(entryCount);
+        uint lastPathOffset = 0;
+        uint lastPathLength = 0;
+        string? lastPath = null;
+
+        for (var i = 0; i < entryCount; i++) {
+            if (!TryReadStruct<ContentSearchCompactEntry>(data, ref offset, out var entry)) {
                 return null;
             }
 
-            entries[i] = new ContentMatch {
+            string path;
+            if (lastPath is not null && entry.PathOffset == lastPathOffset && entry.PathLength == lastPathLength) {
+                path = lastPath;
+            } else {
+                if (!TryReadUtf8String(stringData, entry.PathOffset, entry.PathLength, out path)) {
+                    return null;
+                }
+                lastPathOffset = entry.PathOffset;
+                lastPathLength = entry.PathLength;
+                lastPath = path;
+            }
+
+            if (!TryReadUtf8String(stringData, entry.LineOffset, entry.LineLength, out var line)) {
+                return null;
+            }
+
+            entries.Add(new ContentMatch {
                 Path = path,
                 LineNumber = entry.LineNumber,
                 Line = line,
                 Before = new List<string>(),
                 After = new List<string>()
-            };
+            });
         }
 
         return new ContentSearchResult {
@@ -578,9 +617,58 @@ public static class PcaiSearch
             FilesMatched = header.FilesMatched,
             TotalMatches = header.TotalMatches,
             ElapsedMs = header.ElapsedMs,
-            Matches = new List<ContentMatch>(entries),
+            Matches = entries,
             Truncated = header.Truncated != 0
         };
+    }
+
+    /// <summary>
+    /// Projects native content search matches directly into PowerShell-compatible DTOs in compiled code.
+    /// </summary>
+    public static ProjectedContentMatch[] ProjectMatches(
+        ContentSearchResult? result,
+        int maxResults = 0,
+        bool includeContext = false,
+        string tool = "pcai_native")
+    {
+        var source = result?.Matches;
+        if (source is null || source.Count == 0) {
+            return Array.Empty<ProjectedContentMatch>();
+        }
+
+        var limit = maxResults > 0 && source.Count > maxResults ? maxResults : source.Count;
+        var projected = new ProjectedContentMatch[limit];
+        var written = 0;
+
+        for (var i = 0; i < source.Count && written < limit; i++) {
+            var match = source[i];
+            if (match is null) {
+                continue;
+            }
+
+            var before = includeContext && match.Before is { Count: > 0 }
+                ? string.Join('\n', match.Before)
+                : string.Empty;
+            var after = includeContext && match.After is { Count: > 0 }
+                ? string.Join('\n', match.After)
+                : string.Empty;
+
+            projected[written++] = new ProjectedContentMatch {
+                Path = match.Path,
+                LineNumber = match.LineNumber,
+                Line = match.Line,
+                Column = 0,
+                Tool = tool,
+                Before = before,
+                After = after
+            };
+        }
+
+        if (written < projected.Length) {
+            Array.Resize(ref projected, written);
+        }
+
+        return projected;
     }
 
     // =========================================================================

@@ -14,15 +14,19 @@ $script:ModuleRoot = $PSScriptRoot
 # Module-level tool cache
 $script:RustToolCache = @{}
 $script:ToolPaths = @{
-    rg       = $null
-    fd       = $null
-    bat      = $null
-    procs    = $null
+    rg          = $null
+    fd          = $null
+    bat         = $null
+    procs       = $null
     'pcai-perf' = $null
-    tokei    = $null
-    sd       = $null
-    eza      = $null
-    hyperfine = $null
+    tokei       = $null
+    sd          = $null
+    eza         = $null
+    hyperfine   = $null
+    dust        = $null
+    btm         = $null
+    'agent-bus' = $null
+    rtk         = $null
 }
 $script:PcaiQueryCache = [PSCustomObject]@{
     MaxEntries = 128
@@ -30,13 +34,28 @@ $script:PcaiQueryCache = [PSCustomObject]@{
 }
 
 # Initialize tool detection on module load
-$script:SearchPaths = @(
-    "$env:USERPROFILE\.cargo\bin"
-    "$env:USERPROFILE\bin"
-    "$env:USERPROFILE\.local\bin"
-    "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
-    "C:\Program Files\ripgrep"
-)
+$pcaiUserHome = if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    $env:USERPROFILE
+} elseif (-not [string]::IsNullOrWhiteSpace($env:HOME)) {
+    $env:HOME
+} elseif (-not [string]::IsNullOrWhiteSpace($HOME)) {
+    $HOME
+} else {
+    $null
+}
+$searchPathsList = [System.Collections.Generic.List[string]]::new()
+if ($pcaiUserHome) {
+    $searchPathsList.Add((Join-Path $pcaiUserHome '.cargo/bin'))
+    $searchPathsList.Add((Join-Path $pcaiUserHome 'bin'))
+    $searchPathsList.Add((Join-Path $pcaiUserHome '.local/bin'))
+}
+if ($IsWindows) {
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $searchPathsList.Add((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'))
+    }
+    $searchPathsList.Add('C:\Program Files\ripgrep')
+}
+$script:SearchPaths = @($searchPathsList)
 
 function Get-PcaiCacheKey {
     [CmdletBinding()]
@@ -145,6 +164,13 @@ function Resolve-PcaiPath {
     param(
         [string]$Path = '.'
     )
+
+    if ($Path -and
+        [System.IO.Path]::IsPathFullyQualified($Path) -and
+        $Path.IndexOfAny([char[]]@('*', '?')) -lt 0 -and
+        ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path))) {
+        return [System.IO.Path]::GetFullPath($Path)
+    }
 
     $resolved = Resolve-Path -Path $Path -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($resolved) {

@@ -112,7 +112,8 @@ fn run() -> Result<()> {
         .map(|argument| {
             argument
                 .into_string()
-                .map_err(|_| anyhow::anyhow!("Arguments must be valid Unicode"))
+                .ok()
+                .ok_or_else(|| anyhow::anyhow!("Arguments must be valid Unicode"))
         })
         .collect::<Result<_>>()?;
     match parse_cli_args(&arguments)? {

@@ -142,7 +142,7 @@ pedantic = { level = "allow", priority = -1 }  # ~800 sites
 allow_attributes_without_reason = "warn"
 clone_on_ref_ptr = "warn"
 empty_drop = "warn"
-map_err_ignore = "allow"                   # 69 sites
+map_err_ignore = "warn"
 undocumented_unsafe_blocks = "warn"
 unused_result_ok = "warn"
 

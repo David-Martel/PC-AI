@@ -231,7 +231,7 @@ fn check_host(allowed: &HostAllowList, request: &Request) -> Result<(), HostReje
         if host_headers.next().is_some() {
             return Err(HostRejection::Malformed);
         }
-        let text = value.to_str().map_err(|_| HostRejection::Malformed)?;
+        let text = value.to_str().ok().ok_or(HostRejection::Malformed)?;
         keys.push((text, parse_authority_host(text).ok_or(HostRejection::Malformed)?));
     }
     if let Some(authority) = request.uri().authority() {

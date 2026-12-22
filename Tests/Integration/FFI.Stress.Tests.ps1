@@ -269,7 +269,7 @@ public static class PcaiStressTest
         return exceptionCount;
     }
 }
-"@ -ErrorAction SilentlyContinue
+"@
     }
 }
 
@@ -286,12 +286,16 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
                 Set-ItResult -Skipped -Because "DLL not available"
             } else {
                 $cycles = 100
-                {
-                    for ($i = 0; $i -lt $cycles; $i++) {
-                        [PcaiStressTest]::pcai_init("invalid_backend_$i")
-                        [PcaiStressTest]::pcai_shutdown()
-                    }
-                } | Should -Not -Throw
+                $initCodes = [System.Collections.Generic.List[int]]::new($cycles)
+                for ($i = 0; $i -lt $cycles; $i++) {
+                    $initCodes.Add([PcaiStressTest]::pcai_init("invalid_backend_$i"))
+                    [PcaiStressTest]::pcai_shutdown()
+                }
+                $initCodes.Count | Should -Be $cycles
+                @($initCodes | Where-Object { $_ -ge 0 }).Count | Should -Be 0 -Because "all invalid backend init calls should return a negative error code"
+                if ([PcaiStressTest]::HasIsInitialized()) {
+                    [PcaiStressTest]::pcai_is_initialized() | Should -Be 0 -Because "engine should not remain initialized after shutdown"
+                }
             }
         }
 
@@ -299,11 +303,22 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
             if (-not $DllAvailable) {
                 Set-ItResult -Skipped -Because "DLL not available"
             } else {
-                {
-                    for ($i = 0; $i -lt 500; $i++) {
-                        [PcaiStressTest]::pcai_shutdown()
+                for ($i = 0; $i -lt 500; $i++) {
+                    [PcaiStressTest]::pcai_shutdown()
+                }
+                if ([PcaiStressTest]::HasIsInitialized()) {
+                    [PcaiStressTest]::pcai_is_initialized() | Should -Be 0 -Because "shutdown must leave engine uninitialized"
+                    [PcaiStressTest]::pcai_is_model_loaded() | Should -Be 0 -Because "shutdown must leave no model loaded"
+                } else {
+                    $ptr = [PcaiStressTest]::pcai_generate("post-shutdown check", 1, 0.1)
+                    try {
+                        $ptr | Should -Be ([IntPtr]::Zero) -Because "generate after shutdown must return null"
+                    } finally {
+                        if ($ptr -ne [IntPtr]::Zero) {
+                            [PcaiStressTest]::pcai_free_string($ptr)
+                        }
                     }
-                } | Should -Not -Throw
+                }
             }
         }
 
@@ -387,11 +402,14 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
             if (-not $DllAvailable) {
                 Set-ItResult -Skipped -Because "DLL not available"
             } else {
-                {
-                    for ($i = 0; $i -lt 1000; $i++) {
-                        [PcaiStressTest]::pcai_init($null)
-                    }
-                } | Should -Not -Throw
+                $codes = [System.Collections.Generic.List[int]]::new(1000)
+                for ($i = 0; $i -lt 1000; $i++) {
+                    $codes.Add([PcaiStressTest]::pcai_init($null))
+                }
+                $codes.Count | Should -Be 1000
+                $uniqueCodes = @($codes | Sort-Object -Unique)
+                $uniqueCodes.Count | Should -Be 1 -Because "null backend init should return a consistent error code"
+                $uniqueCodes[0] | Should -BeLessThan 0 -Because "null backend init should return a negative error code"
             }
         }
 
@@ -474,11 +492,12 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
             if (-not $DllAvailable) {
                 Set-ItResult -Skipped -Because "DLL not available"
             } else {
-                {
-                    for ($i = 0; $i -lt 1000; $i++) {
-                        [PcaiStressTest]::pcai_free_string([IntPtr]::Zero)
-                    }
-                } | Should -Not -Throw
+                $errorCodeBefore = [PcaiStressTest]::pcai_last_error_code()
+                for ($i = 0; $i -lt 1000; $i++) {
+                    [PcaiStressTest]::pcai_free_string([IntPtr]::Zero)
+                }
+                [PcaiStressTest]::pcai_last_error_code() | Should -Be $errorCodeBefore -Because "freeing null should not alter last error code"
+                [PcaiStressTest]::pcai_version() | Should -Not -Be ([IntPtr]::Zero) -Because "FFI state should remain valid after freeing null"
             }
         }
 
@@ -486,12 +505,14 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
             if (-not $DllAvailable) {
                 Set-ItResult -Skipped -Because "DLL not available"
             } else {
+                $checkedMessages = 0
                 $invalidMessages = 0
                 for ($i = 0; $i -lt 200; $i++) {
                     [PcaiStressTest]::pcai_init("bad_backend_$i")
 
                     $errPtr = [PcaiStressTest]::pcai_last_error()
                     if ($errPtr -ne [IntPtr]::Zero) {
+                        $checkedMessages++
                         $msg = [System.Runtime.InteropServices.Marshal]::PtrToStringAnsi($errPtr)
                         if ([string]::IsNullOrEmpty($msg) -or $msg.Contains([char]0xFFFD)) {
                             $invalidMessages++
@@ -499,6 +520,7 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
                     }
                 }
 
+                $checkedMessages | Should -Be 200 -Because "each invalid backend init should populate pcai_last_error"
                 $invalidMessages | Should -Be 0 -Because "all error messages should be valid strings"
             }
         }
@@ -582,10 +604,8 @@ Describe "PCAI Inference FFI - Stress Tests" -Tag "FFI", "Stress" {
             } else {
                 [PcaiStressTest]::pcai_shutdown()
                 $namePtr = [PcaiStressTest]::pcai_get_backend_name()
-                if ($namePtr -ne [IntPtr]::Zero) {
-                    $name = [System.Runtime.InteropServices.Marshal]::PtrToStringAnsi($namePtr)
-                    ($null -eq $name -or $name -eq "" -or $name -eq "none") | Should -BeTrue
-                }
+                $name = if ($namePtr -eq [IntPtr]::Zero) { '' } else { [System.Runtime.InteropServices.Marshal]::PtrToStringAnsi($namePtr) }
+                $name | Should -BeIn @('', 'none') -Because "backend name must be empty or 'none' when not initialized"
             }
         }
     }

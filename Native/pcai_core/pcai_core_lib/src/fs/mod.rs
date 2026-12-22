@@ -93,7 +93,8 @@ unsafe fn c_str_to_str<'a>(ptr: *const c_char) -> Result<&'a str, PcaiStatus> {
     // SAFETY: Caller guarantees `ptr` is a valid, NUL-terminated C string living at least `'a`.
     unsafe { CStr::from_ptr(ptr) }
         .to_str()
-        .map_err(|_| PcaiStatus::InvalidUtf8)
+        .ok()
+        .ok_or(PcaiStatus::InvalidUtf8)
 }
 
 fn create_backup(path: &Path) -> std::io::Result<()> {

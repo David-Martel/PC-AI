@@ -3230,7 +3230,7 @@ mod tests {
                 entered_tx.send(()).expect("test is listening");
                 release_rx
                     .recv_timeout(std::time::Duration::from_secs(10))
-                    .map_err(|_| anyhow::anyhow!("test never released the generation"))?;
+                    .map_err(|err| anyhow::anyhow!("test never released the generation: {err}"))?;
                 mock_image()
             });
         });
@@ -3815,7 +3815,7 @@ mod tests {
                 started_tx.send(()).unwrap();
                 release_rx
                     .recv_timeout(std::time::Duration::from_secs(10))
-                    .map_err(|_| anyhow::anyhow!("test never released the load"))?;
+                    .map_err(|err| anyhow::anyhow!("test never released the load: {err}"))?;
                 Ok(probe)
             })
         });
@@ -4055,7 +4055,7 @@ mod tests {
                 entered_tx.send(()).expect("test is listening");
                 release_rx
                     .recv_timeout(std::time::Duration::from_secs(10))
-                    .map_err(|_| io::Error::other("test never released the rename"))?;
+                    .map_err(|err| io::Error::other(format!("test never released the rename: {err}")))?;
                 fs::rename(staged, target)
             });
         });

@@ -642,7 +642,7 @@ mod ffi_tests {
 
 #[cfg(feature = "llamacpp")]
 #[tokio::test]
-#[ignore]
+#[ignore = "requires a local GGUF test model; run explicitly with --ignored"]
 async fn stress_test_sequential_generations() {
     use pcai_inference_lib::backends::llamacpp::LlamaCppBackend;
 
@@ -671,7 +671,7 @@ async fn stress_test_sequential_generations() {
 
 #[cfg(all(feature = "llamacpp", feature = "mistralrs-backend"))]
 #[tokio::test]
-#[ignore]
+#[ignore = "requires a local GGUF test model and both llamacpp and mistralrs backends; run explicitly with --ignored"]
 async fn stress_test_backend_switching() {
     require_model!();
 

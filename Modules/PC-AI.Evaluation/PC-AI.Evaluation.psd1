@@ -20,6 +20,7 @@
         # Core Evaluation
         'New-EvaluationSuite'
         'Invoke-EvaluationSuite'
+        'Invoke-PcaiEvaluation'
         'Get-EvaluationResults'
 
         # Metrics

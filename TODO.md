@@ -602,10 +602,10 @@ CI gate counts `skipped` as passing.
   results before `rust-linux` finished (all 24 checks subsequently passed).
   Update the merge autopilot to wait for `ci-gate` to reach a terminal state
   before issuing a missing-CI `REQUEST CHANGES`.
-- [ ] **`Deploy/rust-functiongemma-train/Cargo.toml` lint-inheritance warning**:
+- [x] **`Deploy/rust-functiongemma-train/Cargo.toml` lint-inheritance warning**:
   `cargo clippy` warns `missing [lints] to inherit [workspace.lints]` because
   `Deploy/Cargo.toml` defines no `[workspace.lints]` table. Either add a shared
-  table in `Deploy/Cargo.toml` or declare intent explicitly.
+  table in `Deploy/Cargo.toml` or declare intent explicitly. — done in `c5958bdd` (#671)
 - [ ] **Offline fleet checkout audit (`dtm-super-nuc`)**: host timed out on
   Tailscale (`100.64.0.7`), LAN, and mDNS on 2026-12-19. Audit and fast-forward
   its `PC-AI` checkout once powered on.
@@ -670,7 +670,14 @@ the policy now means what it says and the backlog is visible instead of silent.
   `server,ffi` redundant `use` imports (2026-12-19), verified at 0 warnings
   under `cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity`
   (both default and `--no-default-features --features server,ffi`).
-- [ ] `map_err_ignore` -- 69 sites discarding the original error (re-measured 2026-12-19, default workspace `--all-targets`; previously 17).
+- [x] `map_err_ignore` -- flipped to `"warn"` in `Native/pcai_core/Cargo.toml`;
+  resolved all 36 unique sites across 16 files (`pcai_core_lib`,
+  `pcai_http_guard`, `shared_mcp_header`, `pcai_media`, `pcai_media_server`,
+  `shared_mcp_bridge`, `pcai_tb_cli`) by preserving error details in
+  formatted errors or using `.ok().ok_or(...)`/`.ok().ok_or_else(...)` for
+  status/enum conversions without payloads. Verified at 0 warnings under
+  default, `pcai_core_lib --features nvml`, and `pcai-inference
+  --no-default-features --features server,ffi` Clippy `-D warnings`.
 - [x] `allow_attributes_without_reason` -- flipped to `"warn"` in
   `Native/pcai_core/Cargo.toml`; added explicit `reason = "..."` to all 40
   active `#[allow]`/`#![expect]` sites across 12 files (plus removed obsolete
@@ -681,7 +688,7 @@ the policy now means what it says and the backlog is visible instead of silent.
 - [x] `trivial_numeric_casts` (2 default `INVALID_HANDLE_VALUE` sites + 2 `server,ffi` cross-platform `c_char` sites replaced with `[u8; 3]` + `.cast::<c_char>()`) and `unused_result_ok` (1 `std::fs::remove_file` test cleanup changed to `let _ =`) -- flipped to `"warn"` in `Native/pcai_core/Cargo.toml` (2026-12-19), verified at 0 warnings under default and `server,ffi` Clippy `-D warnings`.
 
 Two related defects were fixed in the same pass: repo `clippy.toml` declared
-`msrv = "1.75.0"` while the workspace declares `rust-version = "1.85"`, and
+`msrv = "1.75.0"` while the workspace declares `rust-version = "1.95"`, and
 clippy was silently using the lower one; and `clippy::string_to_string` was
 still listed although upstream removed it in favour of `implicit_clone`.
 
@@ -727,8 +734,8 @@ still listed although upstream removed it in favour of `implicit_clone`.
 - [ ] Explore large-context offload for `pcai_inference` and FunctionGemma:
   KV-cache offload, chunked softmax attention, CUDA memory pool behavior, and
   GPUDirect Storage where hardware and drivers support it. — duplicate of llm.TODO.md:39 (also 41, 43 and 45)
-- [ ] Match FunctionGemma runtime chat-template behavior to training/evaluation
-  assumptions. — duplicate of llm.TODO.md:30
+- [x] Match FunctionGemma runtime chat-template behavior to training/evaluation
+  assumptions. — done in `7b71b700` (#583); duplicate of llm.TODO.md:30
 - [ ] Port Python dataset/schema unit coverage into the Rust FunctionGemma
   training/runtime surface. — duplicate of llm.TODO.md:32
 - [ ] Preserve evaluation baselines when prompts, routing, model defaults, or

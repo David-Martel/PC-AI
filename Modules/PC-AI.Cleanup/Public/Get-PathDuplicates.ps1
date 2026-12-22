@@ -17,7 +17,8 @@ function Get-PathDuplicates {
         Which PATH to analyze: 'User', 'Machine', or 'Both'. Default is 'Both'.
 
     .PARAMETER IncludeProcess
-        Also include the current process PATH (combined view).
+        Analyze the current process PATH separately from the persistent User and
+        Machine paths. The summary still covers only the persistent paths.
 
     .EXAMPLE
         Get-PathDuplicates
@@ -38,6 +39,7 @@ function Get-PathDuplicates {
         PSCustomObject with properties:
         - UserPath: Analysis of User PATH
         - MachinePath: Analysis of Machine PATH
+        - ProcessPath: Analysis of the process PATH when requested, otherwise null
         - CrossDuplicates: Paths duplicated between User and Machine
         - Summary: Overall statistics and recommendations
     #>
@@ -141,11 +143,19 @@ function Get-PathDuplicates {
         }
     }
 
+    # Native reports cover persistent entries only. Analyze the requested
+    # process snapshot once, before either backend builds its report.
+    $processAnalysis = $null
+    if ($IncludeProcess) {
+        $processAnalysis = Analyze-PathVariable -PathValue $env:PATH -Source 'Process'
+        Write-Verbose "Process PATH: $($processAnalysis.TotalEntries) entries"
+    }
+
     $result = [PSCustomObject]@{
         Timestamp       = Get-Date
         UserPath        = $null
         MachinePath     = $null
-        ProcessPath     = $null
+        ProcessPath     = $processAnalysis
         CrossDuplicates = [System.Collections.Generic.List[PSObject]]::new()
         Summary         = $null
     }
@@ -215,7 +225,7 @@ function Get-PathDuplicates {
                     EntriesWithTrailingSlash = @($report.issues | Where-Object { $_.source -eq 'Machine' -and $_.issue_type -eq 'TrailingSlash' })
                     AllEntries               = @($report.machine_entries | ForEach-Object { Map-NativeEntry $_ $report.issues })
                 }
-                ProcessPath     = $null # Native analysis focused on persistent PATH
+                ProcessPath     = $processAnalysis
                 CrossDuplicates = [System.Collections.Generic.List[PSObject]]::new()
                 Summary         = [PSCustomObject]@{
                     HealthStatus         = $report.health_status
@@ -263,13 +273,6 @@ function Get-PathDuplicates {
         $machinePathValue = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
         $result.MachinePath = Analyze-PathVariable -PathValue $machinePathValue -Source 'Machine'
         Write-Verbose "Machine PATH: $($result.MachinePath.TotalEntries) entries, $($result.MachinePath.Duplicates.Count) duplicates"
-    }
-
-    # Analyze Process PATH if requested
-    if ($IncludeProcess) {
-        $processPathValue = $env:PATH
-        $result.ProcessPath = Analyze-PathVariable -PathValue $processPathValue -Source 'Process'
-        Write-Verbose "Process PATH: $($result.ProcessPath.TotalEntries) entries"
     }
 
     # Find cross-duplicates (paths in both User and Machine)

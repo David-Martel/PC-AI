@@ -371,6 +371,9 @@ Describe "Multi-Module Workflow" -Tag 'Integration', 'E2E', 'Slow' {
             $diskSpace[0].PercentFree | Should -BeLessThan 15  # Low space
         }
 
+        # Protects report generation when an earlier FFI suite loaded PcaiCore.
+        # Detects missing process duplicates. Needs the PowerShell 7 report modules.
+        # Exercises Modules/PC-AI.Cleanup/Public/Get-PathDuplicates.ps1.
         It "Step 3: Should analyze PATH for duplicates" {
             $originalPath = $env:PATH
             try {
@@ -386,6 +389,8 @@ Describe "Multi-Module Workflow" -Tag 'Integration', 'E2E', 'Slow' {
             $pathDupes.Summary.HealthStatus | Should -BeIn @('Healthy', 'Needs Attention', 'Needs Cleanup')
             $pathDupes.UserPath | Should -Not -BeNullOrEmpty
             $pathDupes.MachinePath | Should -Not -BeNullOrEmpty
+            $pathDupes.ProcessPath.Source | Should -Be 'Process'
+            $pathDupes.ProcessPath.TotalEntries | Should -Be 3
             $pathDupes.ProcessPath.Duplicates.Count | Should -BeGreaterOrEqual 1
             @($pathDupes.ProcessPath.Duplicates.OriginalValue) | Should -Contain 'C:\Windows\System32'
         }
@@ -454,11 +459,7 @@ Describe "Cross-Module Data Flow" -Tag 'Integration', 'DataFlow' {
 }
 
 AfterAll {
-    # Clean up test output
-    if (Test-Path $script:TestOutputPath) {
-        Remove-Item $script:TestOutputPath -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
+    # Pester owns the test output directory under TestDrive.
     # Remove modules
     @(
         'PC-AI.Hardware'

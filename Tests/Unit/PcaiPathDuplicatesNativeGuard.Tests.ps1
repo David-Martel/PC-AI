@@ -2,15 +2,21 @@
 
 <#
 .SYNOPSIS
-    Regression test proving Get-PathDuplicates falls back cleanly when PcaiNative.PcaiCore is unloaded.
+    Verify Get-PathDuplicates with and without a loaded native backend.
 
 .DESCRIPTION
-    Executes Get-PathDuplicates in a fresh PowerShell process with PCAI_DISABLE_NATIVE unset
-    so the native type guard is exercised directly against an environment without PcaiNative.dll.
+    Each test uses a fresh PowerShell process with PCAI_DISABLE_NATIVE unset.
+    The loaded case uses an in-memory stub to exercise the early native return in
+    Modules/PC-AI.Cleanup/Public/Get-PathDuplicates.ps1 without requiring PcaiNative.dll.
 #>
 
 Describe 'Get-PathDuplicates native type guard' -Tag 'Unit', 'Cleanup', 'Fast' {
     BeforeAll {
+        # Launch the same edition on Windows PowerShell 5.1 and PowerShell 7.
+        $childName = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' }
+                     elseif ($IsWindows) { 'pwsh.exe' }
+                     else { 'pwsh' }
+        $script:ChildPowerShell = Join-Path $PSHOME $childName
         $script:CleanupManifestPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.Cleanup\PC-AI.Cleanup.psd1')).ProviderPath
         $script:FixtureRoot = Join-Path $TestDrive 'path-dupes-guard'
         $script:DupDir = Join-Path $script:FixtureRoot 'dup-bin'
@@ -21,6 +27,9 @@ Describe 'Get-PathDuplicates native type guard' -Tag 'Unit', 'Cleanup', 'Fast' {
         New-Item -ItemType Directory -Path $script:OtherDir -Force | Out-Null
     }
 
+    # Protects PATH diagnostics without PcaiNative.dll. Detects missing-type errors
+    # and lost process entries. Needs a fresh Windows PowerShell 5.1 or pwsh process.
+    # Exercises Modules/PC-AI.Cleanup/Public/Get-PathDuplicates.ps1.
     It 'falls back cleanly without TypeNotFound and detects duplicate PATH entries in a fresh process' {
         $childScript = @'
 param(
@@ -31,6 +40,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = $PSScriptRoot
 Remove-Item Env:PCAI_DISABLE_NATIVE -ErrorAction SilentlyContinue
 
 $typeBefore = 'PcaiNative.PcaiCore' -as [type]
@@ -64,7 +74,7 @@ $typeAfter = 'PcaiNative.PcaiCore' -as [type]
         $childScriptPath = Join-Path $script:FixtureRoot 'run-child.ps1'
         [System.IO.File]::WriteAllText($childScriptPath, $childScript, [System.Text.UTF8Encoding]::new($false))
 
-        $rawOutput = & ([Environment]::ProcessPath) -NoProfile -NonInteractive -File $childScriptPath `
+        $rawOutput = & $script:ChildPowerShell -NoProfile -NonInteractive -File $childScriptPath `
             -ManifestPath $script:CleanupManifestPath `
             -DupDir $script:DupDir `
             -OtherDir $script:OtherDir `
@@ -91,6 +101,9 @@ $typeAfter = 'PcaiNative.PcaiCore' -as [type]
         $payload.ProcessEmptyEntries | Should -Be 1
     }
 
+    # Protects user-only diagnostics. Detects an unexpected machine scan or native
+    # dependency. Needs a fresh Windows PowerShell 5.1 or pwsh process.
+    # Exercises Modules/PC-AI.Cleanup/Public/Get-PathDuplicates.ps1.
     It 'supports Target User without loading PcaiNative.PcaiCore' {
         $childScript = @'
 param(
@@ -98,6 +111,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = $PSScriptRoot
 Remove-Item Env:PCAI_DISABLE_NATIVE -ErrorAction SilentlyContinue
 
 if ($null -ne ('PcaiNative.PcaiCore' -as [type])) {
@@ -117,7 +131,7 @@ $result = Get-PathDuplicates -Target User
         $childScriptPath = Join-Path $script:FixtureRoot 'run-user-child.ps1'
         [System.IO.File]::WriteAllText($childScriptPath, $childScript, [System.Text.UTF8Encoding]::new($false))
 
-        $rawOutput = & ([Environment]::ProcessPath) -NoProfile -NonInteractive -File $childScriptPath `
+        $rawOutput = & $script:ChildPowerShell -NoProfile -NonInteractive -File $childScriptPath `
             -ManifestPath $script:CleanupManifestPath 2>&1
         $exitCode = $LASTEXITCODE
 
@@ -126,5 +140,46 @@ $result = Get-PathDuplicates -Target User
         $payload.HasUserPath | Should -Be $true
         $payload.HasMachinePath | Should -Be $false
         $payload.HealthStatus | Should -BeIn @('Healthy', 'Needs Attention', 'Needs Cleanup')
+    }
+
+    # Protects -IncludeProcess after a native core loads. Detects early returns
+    # that drop the process snapshot. Needs a fresh shell with Add-Type.
+    # Exercises Modules/PC-AI.Cleanup/Public/Get-PathDuplicates.ps1.
+    It 'retains native persistent analysis and includes duplicate process entries only on request' {
+        $childScript = @'
+param([string]$ManifestPath, [string]$DupDir)
+$ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = $PSScriptRoot
+Remove-Item Env:PCAI_DISABLE_NATIVE -ErrorAction SilentlyContinue
+Add-Type -Namespace PcaiNative -Name PcaiCore -MemberDefinition '
+    public static bool IsAvailable = true;
+    public static string Report;
+    public static string AnalyzePathJson() { return Report; }
+'
+[PcaiNative.PcaiCore]::Report = '{"health_status":"Healthy","user_entries":[],"machine_entries":[],"issues":[],"duplicates":[]}'
+Import-Module -Name $ManifestPath -Force -ErrorAction Stop
+$env:PATH = "$DupDir;$DupDir"
+$persistent = Get-PathDuplicates -Target Both
+$combined = Get-PathDuplicates -Target Both -IncludeProcess
+[PSCustomObject]@{
+    NativeDefault = $persistent.NativeReport.health_status
+    NativeCombined = $combined.NativeReport.health_status
+    ProcessByDefault = ($null -ne $persistent.ProcessPath)
+    ProcessSource = $combined.ProcessPath.Source
+    Duplicates = @($combined.ProcessPath.Duplicates | ForEach-Object { $_.OriginalValue })
+} | ConvertTo-Json -Compress
+'@
+        $childScriptPath = Join-Path $script:FixtureRoot 'run-native-child.ps1'
+        [System.IO.File]::WriteAllText($childScriptPath, $childScript, [System.Text.UTF8Encoding]::new($false))
+        $rawOutput = & $script:ChildPowerShell -NoProfile -NonInteractive -File $childScriptPath `
+            -ManifestPath $script:CleanupManifestPath -DupDir $script:DupDir 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($rawOutput -join "`n")
+        $payload = ($rawOutput -join "`n") | ConvertFrom-Json
+        $payload.NativeDefault | Should -Be 'Healthy'
+        $payload.NativeCombined | Should -Be 'Healthy'
+        $payload.ProcessByDefault | Should -Be $false
+        $payload.ProcessSource | Should -Be 'Process'
+        $payload.Duplicates | Should -HaveCount 1
+        $payload.Duplicates[0] | Should -Be $script:DupDir
     }
 }

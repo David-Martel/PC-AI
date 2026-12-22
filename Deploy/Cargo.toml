@@ -57,7 +57,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 minijinja = "3"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 hf-hub = "0.3"
-safetensors = "0.4"
+safetensors = "0.8"
 candle-core = "0.9.2"
 candle-nn = "0.9.2"
 candle-transformers = "0.9.2"

@@ -12,7 +12,8 @@
     Root path to search from
 
 .PARAMETER Pattern
-    Filename pattern (supports regex)
+    Filename regex, or a simple *.ext glob for native extension searches.
+    Regex matching uses fd or PowerShell even when native search is preferred.
 
 .PARAMETER Extension
     File extension(s) to filter by
@@ -102,8 +103,15 @@ function Find-FilesFast {
     }
 
     $nativeAvailable = $false
+    # Native search treats the input as a glob and ignores it when extensions
+    # are supplied. Never accept those results for a regex or a combined filter.
+    $isExtensionGlob = $Pattern -match '^\*\.[a-zA-Z0-9_.-]+$'
+    if ($isExtensionGlob) {
+        # Manifest, fd and Get-ChildItem must keep the same suffix constraint.
+        $suffixRegex = [regex]::Escape($Pattern.Substring(1)) + '$'
+    }
     $supportsNativeSemantics =
-        ($Pattern -or $Extension) -and
+        ((-not $Pattern -and $Extension) -or ($isExtensionGlob -and -not $Extension)) -and
         -not $Hidden -and
         -not $NoIgnore -and
         -not ($Type -and $Type -notin @('file', 'f'))
@@ -114,29 +122,33 @@ function Find-FilesFast {
         (($Type -and $Type -in @('directory', 'd')) -or $MaxDepth -gt 0 -or (-not $Pattern -and -not $Extension))
 
     if ($preferNativeSearch -and ($supportsNativeSemantics -or $supportsNativeManifestFallback)) {
-        $nativeProbe = Get-Command -Name 'Test-PcaiNativeAvailable' -ErrorAction SilentlyContinue
-        if ($nativeProbe) {
-            try {
-                $nativeAvailable = Test-PcaiNativeAvailable
-            }
-            catch {
-                $nativeAvailable = $false
-            }
+        try {
+            $nativeAvailable = Test-PcaiNativeAvailable
+        }
+        catch {
+            $nativeAvailable = $false
         }
     }
 
     if ($nativeAvailable) {
-        $nativeResults = Find-WithPcaiNative @PSBoundParameters
-        if ($null -ne $nativeResults) {
-            $results = @($nativeResults)
-            return @(Set-PcaiCachedValue -Key $cacheKey -Value $results)
+        $nativeParams = @{} + $PSBoundParameters
+        $nativeParams['Path'] = $resolvedPath
+        if ($supportsNativeSemantics) {
+            $nativeResults = Find-WithPcaiNative @nativeParams
+            if ($null -ne $nativeResults) {
+                $results = if ($nativeResults -is [System.Array]) { $nativeResults } else { @($nativeResults) }
+                $null = Set-PcaiCachedValue -Key $cacheKey -Value $results
+                return $results
+            }
         }
 
         if ($supportsNativeManifestFallback) {
-            $manifestResults = Find-WithPcaiNativeManifest @PSBoundParameters
+            if ($isExtensionGlob) { $nativeParams.Pattern = $suffixRegex }
+            $manifestResults = Find-WithPcaiNativeManifest @nativeParams
             if ($null -ne $manifestResults) {
-                $results = @($manifestResults)
-                return @(Set-PcaiCachedValue -Key $cacheKey -Value $results)
+                $results = if ($manifestResults -is [System.Array]) { $manifestResults } else { @($manifestResults) }
+                $null = Set-PcaiCachedValue -Key $cacheKey -Value $results
+                return $results
             }
         }
     }
@@ -151,6 +163,7 @@ function Find-FilesFast {
         }
     }
 
+    if ($isExtensionGlob) { $forwardParams.Pattern = $suffixRegex }
     if ($useFd) {
         $results = @(Find-WithFd @forwardParams -FdPath $fdPath)
         return @(Set-PcaiCachedValue -Key $cacheKey -Value $results)
@@ -284,10 +297,20 @@ function Find-WithPcaiNative {
         [switch]$PreferNative
     )
 
-    $resolvedPath = Resolve-PcaiPath -Path $Path
+    $resolvedPath = if (
+        $Path -and
+        [System.IO.Path]::IsPathFullyQualified($Path) -and
+        $Path.IndexOfAny([char[]]@('*', '?')) -lt 0 -and
+        ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path))
+    ) {
+        [System.IO.Path]::GetFullPath($Path)
+    }
+    else {
+        Resolve-PcaiPath -Path $Path
+    }
 
     if (-not $resolvedPath) {
-        return @()
+        return ,@()
     }
 
     $patterns = @()
@@ -302,34 +325,79 @@ function Find-WithPcaiNative {
     }
 
     if ($patterns.Count -eq 0) {
-        return @()
+        return ,@()
     }
 
     try {
-        $nativeLimit = if (
-            $MaxResults -gt 0 -and
-            $MaxDepth -le 0 -and
-            (-not $Exclude -or $Exclude.Count -eq 0) -and
-            (-not $Type -or $Type -in @('file', 'f')) -and
-            $patterns.Count -eq 1
-        ) { $MaxResults } else { 0 }
+        $hasExclude = $Exclude -and $Exclude.Count -gt 0
+        $isFileOnlyOrUnspecified = -not $Type -or $Type -in @('file', 'f')
+        if ($patterns.Count -eq 1 -and -not $hasExclude -and $MaxDepth -le 0 -and $isFileOnlyOrUnspecified) {
+            $nativeLimit = if ($MaxResults -gt 0) { $MaxResults } else { 0 }
+            $nativeResult = Invoke-PcaiNativeFileSearch -Pattern $patterns[0] -Path $resolvedPath -MaxResults $nativeLimit
+            if ($null -eq $nativeResult) {
+                return $null
+            }
+            $isSuccessProp = $nativeResult.PSObject.Properties['IsSuccess']
+            if ($isSuccessProp -and -not [bool]$isSuccessProp.Value) {
+                return $null
+            }
+            if (-not $nativeResult.Files) {
+                return ,[System.IO.FileInfo[]]::new(0)
+            }
+
+            $rawFiles = if ($nativeResult.Files -is [System.Collections.IList]) {
+                $nativeResult.Files
+            }
+            else {
+                @($nativeResult.Files)
+            }
+            $rawCount = $rawFiles.Count
+            $take = if ($MaxResults -gt 0 -and $rawCount -gt $MaxResults) { $MaxResults } else { $rawCount }
+            $out = [System.IO.FileInfo[]]::new($take)
+            $outIndex = 0
+            for ($i = 0; $i -lt $rawCount -and $outIndex -lt $take; $i++) {
+                $file = $rawFiles[$i]
+                if ($file -and $file.Path) {
+                    $out[$outIndex] = [System.IO.FileInfo]::new([string]$file.Path)
+                    $outIndex++
+                }
+            }
+            if ($outIndex -lt $take) {
+                [Array]::Resize([ref]$out, $outIndex)
+            }
+            return ,$out
+        }
+
         $uniquePaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($pat in $patterns) {
-            $nativeResult = Invoke-PcaiNativeFileSearch -Pattern $pat -Path $resolvedPath -MaxResults $nativeLimit
-            if ($nativeResult -and $nativeResult.Files) {
-                foreach ($file in @($nativeResult.Files)) {
-                    if ($file.Path) {
+            $nativeResult = Invoke-PcaiNativeFileSearch -Pattern $pat -Path $resolvedPath -MaxResults 0
+            if ($null -eq $nativeResult) {
+                return $null
+            }
+            $isSuccessProp = $nativeResult.PSObject.Properties['IsSuccess']
+            if ($isSuccessProp -and -not [bool]$isSuccessProp.Value) {
+                return $null
+            }
+            if ($nativeResult.Files) {
+                $rawFiles = if ($nativeResult.Files -is [System.Collections.IList]) {
+                    $nativeResult.Files
+                }
+                else {
+                    @($nativeResult.Files)
+                }
+                foreach ($file in $rawFiles) {
+                    if ($file -and $file.Path) {
                         $null = $uniquePaths.Add([string]$file.Path)
                     }
                 }
             }
         }
         if ($uniquePaths.Count -eq 0) {
-            return @()
+            return ,[System.IO.FileInfo[]]::new(0)
         }
 
-        if ($Type -and $Type -notin @('file', 'f')) {
-            return @()
+        if (-not $isFileOnlyOrUnspecified) {
+            return ,[System.IO.FileInfo[]]::new(0)
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -349,16 +417,13 @@ function Find-WithPcaiNative {
                 continue
             }
 
-            $item = New-PcaiPathItem -Path $path -Type 'file'
-            if ($item) {
-                $results.Add($item)
-                if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
-                    break
-                }
+            $results.Add([System.IO.FileInfo]::new($path))
+            if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
+                break
             }
         }
 
-        return @($results)
+        return ,$results.ToArray()
     }
     catch {
         Write-Verbose "PCAI native file search failed, falling back. $_"
@@ -382,9 +447,19 @@ function Find-WithPcaiNativeManifest {
         [switch]$PreferNative
     )
 
-    $resolvedPath = Resolve-PcaiPath -Path $Path
+    $resolvedPath = if (
+        $Path -and
+        [System.IO.Path]::IsPathFullyQualified($Path) -and
+        $Path.IndexOfAny([char[]]@('*', '?')) -lt 0 -and
+        ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path))
+    ) {
+        [System.IO.Path]::GetFullPath($Path)
+    }
+    else {
+        Resolve-PcaiPath -Path $Path
+    }
     if (-not $resolvedPath) {
-        return @()
+        return ,@()
     }
 
     try {
@@ -396,8 +471,15 @@ function Find-WithPcaiNativeManifest {
             -not $Type
         ) { [uint32]$MaxResults } else { [uint32]0 }
         $manifest = Invoke-PcaiNativeDirectoryManifest -Path $resolvedPath -MaxDepth ([uint32][Math]::Max(0, $MaxDepth)) -MaxResults $manifestLimit
-        if (-not $manifest -or -not $manifest.Entries) {
-            return @()
+        if ($null -eq $manifest) {
+            return $null
+        }
+        $isSuccessProp = $manifest.PSObject.Properties['IsSuccess']
+        if ($isSuccessProp -and -not [bool]$isSuccessProp.Value) {
+            return $null
+        }
+        if (-not $manifest.Entries) {
+            return ,@()
         }
 
         $requestedType = switch ($Type) {
@@ -408,7 +490,13 @@ function Find-WithPcaiNativeManifest {
         $normalizedExts = @($Extension | ForEach-Object { ".$(($_.TrimStart('*').TrimStart('.')).ToLowerInvariant())" } | Where-Object { $_ -ne '.' })
         $results = [System.Collections.Generic.List[object]]::new()
 
-        foreach ($entry in @($manifest.Entries)) {
+        $rawEntries = if ($manifest.Entries -is [System.Collections.IList]) {
+            $manifest.Entries
+        }
+        else {
+            @($manifest.Entries)
+        }
+        foreach ($entry in $rawEntries) {
             if (-not $entry -or [string]::IsNullOrWhiteSpace($entry.Path)) {
                 continue
             }
@@ -430,7 +518,12 @@ function Find-WithPcaiNativeManifest {
             }
 
             if ($normalizedExts.Count -gt 0) {
-                $entryExt = if ($entry.Extension) { [string]$entry.Extension } else { [System.IO.Path]::GetExtension($entry.Path) }
+                $entryExt = if ($entry.Extension) {
+                    $extVal = [string]$entry.Extension
+                    if ($extVal.StartsWith('.')) { $extVal } else { ".$extVal" }
+                } else {
+                    [System.IO.Path]::GetExtension($entry.Path)
+                }
                 if ([string]::IsNullOrWhiteSpace($entryExt)) {
                     continue
                 }
@@ -451,17 +544,19 @@ function Find-WithPcaiNativeManifest {
                 continue
             }
 
-            $itemType = if ([string]::Equals($entry.EntryType, 'directory', [System.StringComparison]::OrdinalIgnoreCase)) { 'directory' } else { 'file' }
-            $item = New-PcaiPathItem -Path $entry.Path -Type $itemType
-            if ($item) {
-                $results.Add($item)
-                if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
-                    break
-                }
+            $item = if ([string]::Equals($entry.EntryType, 'directory', [System.StringComparison]::OrdinalIgnoreCase)) {
+                [System.IO.DirectoryInfo]::new($entry.Path)
+            }
+            else {
+                [System.IO.FileInfo]::new($entry.Path)
+            }
+            $results.Add($item)
+            if ($MaxResults -gt 0 -and $results.Count -ge $MaxResults) {
+                break
             }
         }
 
-        return @($results)
+        return ,$results.ToArray()
     }
     catch {
         Write-Verbose "PCAI native manifest search failed, falling back. $_"

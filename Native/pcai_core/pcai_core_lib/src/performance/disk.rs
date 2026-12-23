@@ -13,7 +13,6 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use walkdir::WalkDir;
 
 /// FFI-safe disk usage statistics
 #[repr(C)]
@@ -193,11 +192,7 @@ fn calculate_dir_size(path: &Path) -> (u64, u64) {
     let mut size = 0u64;
     let mut count = 0u64;
 
-    for entry in WalkDir::new(path)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
+    for entry in crate::fs::bounded_walk(path).into_iter().filter_map(|e| e.ok()) {
         if entry.file_type().is_file() {
             if let Ok(metadata) = entry.metadata() {
                 size += metadata.len();
@@ -389,6 +384,203 @@ mod tests {
                 drive.used_bytes,
                 drive.total_bytes.saturating_sub(drive.available_bytes)
             );
+        }
+    }
+
+    // Why the tests below exist: `calculate_dir_size` walks with `walkdir` (`follow_links(false)`) and drops every
+    // walk error, so the totals it reports depend on how the crate reports links and unreadable entries. Each
+    // test names the wrong number a change would produce.
+    mod walk {
+        use super::*;
+        use crate::fs::walk_fixtures::{dir_symlink, file_symlink, make_unreadable, ready};
+
+        fn put(path: &Path, len: usize) {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent directory");
+            }
+            fs::write(path, vec![b'x'; len]).expect("write fixture file");
+        }
+
+        /// Protects calculate_dir_size against silently dropping deep files on descriptor exhaustion.
+        /// Linux sh limits only the child test process. A success marker proves it actually ran.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn deep_walk_counts_all_files_with_32_descriptors() {
+            const CHILD: &str = "PCAI_LOW_FD_WALK_CHILD";
+            if std::env::var_os(CHILD).is_some() {
+                let tmp = TempDir::new().expect("temp dir");
+                let mut deep = tmp.path().to_path_buf();
+                for _ in 0..96 {
+                    deep.push("x");
+                    put(&deep.join("leaf"), 1);
+                }
+                assert_eq!(calculate_dir_size(tmp.path()), (96, 96));
+                println!("counted 96 deep files");
+                return;
+            }
+
+            let out = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    r#"ulimit -n 32 && exec "$1" deep_walk_counts_all_files_with_32_descriptors --nocapture"#,
+                    "sh",
+                ])
+                .arg(std::env::current_exe().expect("unit test binary"))
+                .env(CHILD, "1")
+                .output()
+                .expect("start a low-descriptor child");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("counted 96 deep files"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        /// Wrong number if this changes: files or bytes missing, or directories counted as files.
+        #[test]
+        fn counts_every_file_at_every_depth_and_no_directories() {
+            let tmp = TempDir::new().expect("temp dir");
+            put(&tmp.path().join("a.bin"), 10);
+            put(&tmp.path().join("sub/b.bin"), 200);
+            put(&tmp.path().join("sub/deep/c.bin"), 3000);
+            fs::create_dir_all(tmp.path().join("empty")).expect("empty directory");
+
+            assert_eq!(calculate_dir_size(tmp.path()), (3210, 3));
+            // Totals are sums, so the order the walk yields entries in must not matter: a second call agrees.
+            assert_eq!(calculate_dir_size(tmp.path()), (3210, 3));
+        }
+
+        /// Wrong number if this changes: a link counts its target's size twice, or the link's own bytes.
+        #[test]
+        fn a_file_symlink_is_not_counted() {
+            let tmp = TempDir::new().expect("temp dir");
+            put(&tmp.path().join("outside.bin"), 5000);
+            let root = tmp.path().join("root");
+            put(&root.join("real.bin"), 100);
+            if ready(
+                file_symlink(&tmp.path().join("outside.bin"), &root.join("link.bin")),
+                "a_file_symlink",
+            )
+            .is_none()
+            {
+                return;
+            }
+
+            assert_eq!(calculate_dir_size(&root), (100, 1));
+        }
+
+        /// Wrong number if this changes: the size of another directory tree is added to this one.
+        #[test]
+        fn a_directory_symlink_is_not_descended() {
+            let tmp = TempDir::new().expect("temp dir");
+            put(&tmp.path().join("outside/big.bin"), 9000);
+            let root = tmp.path().join("root");
+            put(&root.join("real.bin"), 100);
+            if ready(
+                dir_symlink(&tmp.path().join("outside"), &root.join("link")),
+                "a_directory_symlink",
+            )
+            .is_none()
+            {
+                return;
+            }
+
+            assert_eq!(calculate_dir_size(&root), (100, 1));
+        }
+
+        /// Wrong number if this changes: a link to an ancestor loops, or counts the same files again.
+        #[test]
+        fn a_symlink_loop_terminates_and_counts_each_file_once() {
+            let tmp = TempDir::new().expect("temp dir");
+            let root = tmp.path().join("root");
+            put(&root.join("sub/real.bin"), 100);
+            if ready(dir_symlink(&root, &root.join("sub/back")), "a_symlink_loop").is_none() {
+                return;
+            }
+
+            assert_eq!(calculate_dir_size(&root), (100, 1));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_junction_is_not_descended() {
+            use crate::fs::walk_fixtures::junction;
+            let tmp = TempDir::new().expect("temp dir");
+            put(&tmp.path().join("outside/big.bin"), 9000);
+            let root = tmp.path().join("root");
+            put(&root.join("real.bin"), 100);
+            if ready(
+                junction(&tmp.path().join("outside"), &root.join("junction")),
+                "a_junction",
+            )
+            .is_none()
+            {
+                return;
+            }
+
+            assert_eq!(calculate_dir_size(&root), (100, 1));
+        }
+
+        /// The root may itself be a link. Wrong number if a release stops following it: zero files, silently.
+        #[test]
+        fn a_root_that_is_a_directory_symlink_is_walked() {
+            let tmp = TempDir::new().expect("temp dir");
+            put(&tmp.path().join("real/a.bin"), 100);
+            put(&tmp.path().join("real/sub/b.bin"), 20);
+            let link = tmp.path().join("link");
+            if ready(
+                dir_symlink(&tmp.path().join("real"), &link),
+                "a_root_that_is_a_directory_symlink",
+            )
+            .is_none()
+            {
+                return;
+            }
+
+            assert_eq!(calculate_dir_size(&link), (120, 2));
+        }
+
+        /// The error is dropped today, so an unreadable directory contributes nothing and does not stop its
+        /// readable siblings. Wrong number if this changes: the walk aborts early, or the total drops to zero.
+        #[test]
+        fn an_unreadable_directory_contributes_nothing_and_stops_nothing() {
+            let tmp = TempDir::new().expect("temp dir");
+            let root = tmp.path().join("root");
+            put(&root.join("a_first.bin"), 10);
+            put(&root.join("open/b.bin"), 200);
+            put(&root.join("z_last.bin"), 3000);
+            put(&root.join("locked/hidden.bin"), 40000);
+            let Some(locked_guard) = ready(make_unreadable(&root.join("locked")), "an_unreadable_directory") else {
+                return;
+            };
+
+            assert_eq!(calculate_dir_size(&root), (3210, 3));
+            drop(locked_guard);
+        }
+
+        /// A root that does not exist yields no entries, not a panic: the total is zero.
+        #[test]
+        fn a_missing_root_counts_nothing() {
+            let tmp = TempDir::new().expect("temp dir");
+            assert_eq!(calculate_dir_size(&tmp.path().join("missing")), (0, 0));
+        }
+
+        /// Wrong number if this changes: files below a path longer than the classic Windows limit (260
+        /// characters) drop out of the walk. The root is canonicalised, which gives the `\\?\` form on Windows.
+        #[test]
+        fn files_below_a_path_longer_than_max_path_are_counted() {
+            let tmp = TempDir::new().expect("temp dir");
+            let root = tmp.path().canonicalize().expect("canonical root");
+            let mut deep = root.clone();
+            for _ in 0..8 {
+                deep.push("d".repeat(40));
+            }
+            assert!(deep.as_os_str().len() > 300, "the fixture must exceed MAX_PATH");
+            put(&deep.join("far.bin"), 700);
+            put(&root.join("near.bin"), 5);
+
+            assert_eq!(calculate_dir_size(&root), (705, 2));
         }
     }
 }

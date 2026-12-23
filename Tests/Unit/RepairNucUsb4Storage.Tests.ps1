@@ -36,6 +36,14 @@ BeforeAll {
             [switch]$RealLogger
         )
         $script:World = @{ Adapters = $Adapters; Neighbors = $Neighbors; Constraints = $Constraints; Addresses = $Addresses; Reachable = $Reachable; TentativePolls = $TentativePolls; Polls = 0 }
+        $script:World.Route = @(
+            [pscustomobject]@{ InterfaceIndex = 21; IPAddress = '192.0.2.1' }
+            [pscustomobject]@{ InterfaceIndex = 21; DestinationPrefix = '192.0.2.0/30'; NextHop = '0.0.0.0' }
+        )
+        foreach ($entry in $Addresses) {
+            if (!$entry.PSObject.Properties['AddressState']) { $entry | Add-Member NoteProperty AddressState Preferred }
+            if (!$entry.PSObject.Properties['PrefixLength']) { $entry | Add-Member NoteProperty PrefixLength 30 }
+        }
         $script:Calls = [System.Collections.Generic.List[string]]::new()
         $script:Sleeps = 0
         Mock Get-NetAdapter { $script:World.Adapters }
@@ -61,10 +69,13 @@ BeforeAll {
             $address = $IPAddress | Select-Object -First 1
             $script:World.Addresses | Where-Object { $_.IPAddress -eq $address }
         } -ParameterFilter { $null -eq $InterfaceIndex }
-        Mock Remove-NetIPAddress { $script:Calls.Add('Remove-NetIPAddress') }
+        Mock Remove-NetIPAddress {
+            $script:Calls.Add('Remove-NetIPAddress')
+            $script:World.Addresses = @($script:World.Addresses | Where-Object IPAddress -ne $script:Config.LocalIp)
+        }
         Mock New-NetIPAddress {
             $script:Calls.Add("New-NetIPAddress $InterfaceIndex $IPAddress/$PrefixLength")
-            $script:World.Addresses = @($script:World.Addresses) + [pscustomobject]@{ InterfaceIndex = [int]$InterfaceIndex; IPAddress = $IPAddress; InterfaceAlias = 'new'; TentativePolls = $script:World.TentativePolls }
+            $script:World.Addresses = @($script:World.Addresses) + [pscustomobject]@{ InterfaceIndex = [int]$InterfaceIndex; IPAddress = $IPAddress; InterfaceAlias = 'new'; AddressState = 'Preferred'; PrefixLength = [int]$PrefixLength; TentativePolls = $script:World.TentativePolls }
         }
         Mock Remove-SmbMultichannelConstraint { $script:Calls.Add("Remove-SmbMultichannelConstraint $ServerName") }
         Mock New-SmbMultichannelConstraint { $script:Calls.Add("New-SmbMultichannelConstraint $ServerName $InterfaceIndex") }
@@ -292,6 +303,47 @@ Describe 'Invoke-NucUsb4StorageRepair' {
             Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') }
             Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
             Should -Invoke Test-NucSmbReachable -Times 1 -Exactly -ParameterFilter { $LocalIp -eq '192.0.2.1' -and $PeerIp -eq '192.0.2.2' -and $Port -eq 445 }
+        }
+
+        # Protects the SMB pin from an indirect route even when the cached MAC selects the cable.
+        # Needs mocked Find-NetRoute and TCP in Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1.
+        It 'rejects <Case> on a preselected link and releases only the stale constraint' -ForEach @(
+            @{ Case = 'routed host override'; Probes = 0 }
+            @{ Case = 'gateway on sole uncached link'; Probes = 0 }
+            @{ Case = 'route changed during probe'; Probes = 1 }
+            @{ Case = 'cached MAC on another IP'; Probes = 1 }
+            @{ Case = 'unidentified peer'; Probes = 1 }
+        ) {
+            $local = [pscustomobject]@{ InterfaceIndex = 21; IPAddress = $script:Config.LocalIp }
+            $pin = [pscustomobject]@{ ServerName = $script:Config.Server; InterfaceIndex = 21 }
+            Initialize-World -Adapters @($script:Adapter) -Addresses @($local) -Constraints @($pin) -Neighbors @{ 21 = @($script:Config.PeerMac) }
+            switch ($Case) {
+                'routed host override' {
+                    $script:World.Route[1].DestinationPrefix = '192.0.2.2/32'
+                    $script:World.Route[1].NextHop = '192.0.2.9'
+                }
+                'gateway on sole uncached link' {
+                    $script:World.Neighbors = @{}
+                    $script:World.Route[1].NextHop = '192.0.2.9'
+                }
+                'route changed during probe' {
+                    Mock Test-NucSmbReachable { $script:World.Route[1].InterfaceIndex = 11; $true }
+                }
+                'cached MAC on another IP' { $script:World.OtherIp = $true }
+                'unidentified peer' { $script:World.Neighbors = @{} }
+            }
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            Should -Invoke Test-NucSmbReachable -Times $Probes -Exactly
+            $script:Calls | Should -Be @('Remove-SmbMultichannelConstraint storage-peer.example')
+        }
+
+        # Protects the direct-only starting policy. Detects implicit transit permission.
+        # Needs the shipped Config/usb4-route-policy.example.json and its v1 schema.
+        It 'ships a valid empty transit list for direct storage' {
+            $policy = Get-Content (Join-Path $PSScriptRoot '../../Config/usb4-route-policy.example.json') -Raw | ConvertFrom-Json
+            $policy.schema | Should -BeExactly 'pcai.usb4-route-policy/v1'
+            ($policy.transit_hosts -is [array]) | Should -BeTrue
+            $policy.transit_hosts.Count | Should -Be 0
         }
 
         It 'withdraws the address it added and the constraint when the peer is unreachable' {

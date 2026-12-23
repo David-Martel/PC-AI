@@ -1,14 +1,16 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "4294d3f2a7465e0918b91f87f367fa39d9f5634b",
-  "reviewedAtUtc": "2026-12-22",
-  "reviewer": "codex-p1gen9-reliability",
+  "sourceBaseline": "16ccd95f8cb0c29978a699ba845fb9748bbbadd2",
+  "reviewedAtUtc": "2026-12-23",
+  "reviewer": "codex / benchaudit",
   "reviewerType": "independent technical agent",
   "hashConvention": "SHA-256 of UTF-8 LF source files and each complete Pester It CommandAst extent.",
   "sourceBindings": {
-    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "567b7b7fa596c503956cd946cb73d635e6055ce2bc475877ab7b6558c51ac9a5",
-    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "1994b376e70b83e16e1364c53f9b1259eae508a9fe9dfad8cc04333acdf63f46",
-    "docs/usb4/fleet-storage.md": "fb6d5ea92c8083f8dee52c5917a27d6e8ade0da83a2ae3e71b3e21a8dbb7ecc1"
+    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "025e8974da680a0c829872e62af0ad286f3808279300c90d865961d8e8835dfe",
+    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "04ee8dfd946a26584c1c019d8e3c28fc6319f3feabf3fa7a86611eb0e3b65574",
+    "docs/usb4/fleet-storage.md": "7a1ee962555901117442b97aab6d909c7fb1237cfdc841d9324653be6cff3c0d",
+    "Config/usb4-route-policy.example.json": "6d603bb196641ec4d3c80b6f884d9a93d183802f2728a2f116a23618cbfeedda",
+    "docs/usb4/multi-hop-routing.md": "edc151fc7073712aed99a8aa00bca19736cbb9934f55875b0ff6116975e6c69d"
   },
   "selectors": [
     {
@@ -28,12 +30,24 @@
       "sha256": "32f92df8527bddb05959bf2957c593713c64b8a3b257d4f9c56d8b6ae0bd9f0e",
       "disposition": "keep",
       "reviewScope": "Rechecks the peer, address and route after the probe. A changed route, lost links, wrong or ambiguous peer and connection failure must preserve the address and release a stale pin."
+    },
+    {
+      "selector": "rejects <Case> on a preselected link and releases only the stale constraint",
+      "sha256": "22edd5ed4fe87b202d8dfcb94d74f92689067747e3da4f17cce74400c8d20697",
+      "disposition": "keep",
+      "reviewScope": "Verify zero probes on indirect routes, one probe on direct links and fallback when the route changes or the IP and MAC cannot be confirmed."
+    },
+    {
+      "selector": "ships a valid empty transit list for direct storage",
+      "sha256": "24c0ebb61015a2fdaffeb72ac004cde46ebd55bf4d2effef1fe7abfc4ab78cde",
+      "disposition": "keep",
+      "reviewScope": "Verify the shipped v1 example includes an array and grants no implicit transit permission."
     }
   ],
   "validation": {
-    "baseline": "The first regression run failed five of 62 tests against the original script. With no peer MAC, the task never attempted recovery. With an ambiguous MAC, it picked the first adapter.",
-    "candidate": "All 67 tests passed, including five additional route and neighbor controls. The read-only route helper agreed with the known adapter on a Windows host with two links up.",
-    "scope": "Mocked NetTCPIP, SMB and TCP decisions plus a passive check of real Windows route selection. No live repair or deployment of this change.",
-    "breakingBehavior": "No prior assertion or gate was relaxed. The new cases require a bounded recovery attempt only with an existing verified on-link source."
+    "baseline": "The original implementation passed 67 tests and failed all six new cases.",
+    "candidate": "All 73 tests passed in Windows PowerShell Core with Pester 5.7.1.",
+    "scope": "Offline NetTCPIP and SMB mocks plus the example JSON. Independent source review covered all five selector groups.",
+    "breakingBehavior": "A TCP reply without matching direct route and neighbor evidence no longer qualifies. Existing private transit policies are unchanged."
   }
 }

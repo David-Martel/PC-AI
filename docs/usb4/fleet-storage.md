@@ -27,7 +27,12 @@ dtm-p1gen9 "Ethernet 22" ==USB4== "Ethernet 3" dtm-super-nuc "Ethernet" ==USB4==
   to dtm-super-nuc's end of that /30. SSH uses the link-local alias
   `dtm-super-nuc-usb4` in `~/.ssh/config.local.d/73-nuc-usb4.conf`.
 
-## Measured throughput
+## Historical throughput
+
+Keep storage and benchmarks on verified direct links. A Windows forwarding host
+restarted during a routed transfer. Earlier rates do not establish that the
+forwarding path is safe under load. Keep an independent management connection
+and leave the [transit list](multi-hop-routing.md) empty during recovery.
 
 All runs went from dtm-p1gen9 on 2026-11-30. The NUC's CI runner load during
 the runs was not recorded. iperf3 used 4 streams for 10 s. The SMB runs copied a 4 GiB file of random
@@ -164,7 +169,7 @@ use the NUC scratch share for disposable transfers.
 | Mapping on dtm-p1gen9 | `net use N: \\dtm-super-nuc\fleet-bulk /persistent:yes`, using the stored `dtm-super-nuc` credential. The mapping was absent on 2026-12-11 (no drive and no persistent entry); see [fleet SMB shares](../networking/fleet-smb-shares.md) | `net use N: /delete` |
 | Route pinning on dtm-p1gen9 | `New-SmbMultichannelConstraint -ServerName dtm-super-nuc -InterfaceAlias <USB4 adapter>` | `Remove-SmbMultichannelConstraint -ServerName dtm-super-nuc` |
 | Address on dtm-p1gen9 | dtm-p1gen9's half of the /30, on the USB4 adapter | `Get-NetIPAddress -InterfaceAlias <USB4 adapter> -PrefixOrigin Manual -PrefixLength 30 \| Remove-NetIPAddress` |
-| Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `~/.machine/Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |
+| Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `%ProgramData%\pcai-usb4-storage\Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |
 | Hosts entry on dtm-p1gen9 | `dtm-super-nuc-tb` mapped to the NUC end of the /30, for ping, iperf3 and diagnostics. SMB under this name does not authenticate; use `\\dtm-super-nuc`. Backup at `hosts.bak-before-fleet-bulk` | delete the line |
 
 **Why the share is mapped under the bare name.** The mapping uses
@@ -189,6 +194,12 @@ and scripts.
 - otherwise re-points the constraint at that adapter;
 - when no adapter qualifies, removes the constraint, and `N:` keeps working
   over the tailnet.
+
+Even with a cached MAC or a single active link, the task requires the configured
+source, interface and on-link prefix before contacting SMB. After the probe it
+checks the path again and requires the configured peer IP and Reachable MAC on
+that adapter alone. A gateway or a more specific host route fails this check.
+The task releases the stale constraint and withdraws only an address it just added.
 
 **After a reboot with several USB4 links up**, the configured address can
 survive while the neighbor cache is empty. Waiting for the MAC before

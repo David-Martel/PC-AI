@@ -186,17 +186,91 @@ jobs:
       run:
         working-directory: Native/pcai_core
     steps:
+      # A PR's synthetic merge and both parents fit in depth two. Inspect
+      # them locally, then restore the exact PR head for native checks.
       - uses: actions/checkout@v7
+        id: inspect-merge
+        if: github.event_name == 'pull_request'
+        # A superseded merge ref can expire. Only this optional checkout may
+        # fail. Its failure requires the original head checkout and full Rust.
+        continue-on-error: true
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify isolated machine maintenance
+        id: scope
+        if: github.event_name == 'pull_request' && steps.inspect-merge.outcome == 'success'
+        working-directory: .
+        shell: pwsh
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_COUNT: ${{ github.event.pull_request.changed_files }}
+        run: |
+          function Test-MachineMaintenance {
+            param($Base, $Head, $Merge, $HeadTree, $Commit, [string[]]$Rows, [string]$Count)
+            foreach ($id in $Base, $Head, $Merge, $HeadTree) {
+              if ($id -cnotmatch '^[0-9a-f]{40}$') { return $false }
+            }
+            if ($Commit -cne "$Merge $Base $Head $HeadTree" -or !$Rows -or $Count -cne [string]$Rows.Count) { return $false }
+
+            $scripts = @()
+            $companions = @()
+            foreach ($row in $Rows) {
+              if ($row -cnotmatch '^:(?:100644 100644 [0-9a-f]{40} [0-9a-f]{40} M|000000 100644 0{40} [0-9a-f]{40} A)\t(.+)$') { return $false }
+              $path = $Matches[1]
+              if ($path -cmatch '^Tools/SystemScripts/Machine/([A-Za-z][A-Za-z0-9-]*)\.psm?1$') {
+                $scripts += $Matches[1].Replace('-', '')
+              } elseif ($path -cmatch '^Tests/Unit/([A-Za-z][A-Za-z0-9-]*)(?:\.Tests\.ps1|-review\.json)$') {
+                $companions += $Matches[1].Replace('-', '')
+              } elseif ($path -cnotmatch '^(?:docs/usb4/[a-z0-9-]+\.md|docs/MACHINE_PATH_POLICY\.md|Tools/SystemScripts/README\.md)$') {
+                return $false
+              }
+            }
+            foreach ($name in $companions) { if ($name -notin $scripts) { return $false } }
+            return $scripts.Count -gt 0
+          }
+
+          # Missing evidence emits neither output. The next checkout restores
+          # the original event revision and all native checks remain mandatory.
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            foreach ($revision in $env:PR_HEAD, $env:PR_BASE, $env:GITHUB_SHA) {
+              if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing PR revision' }
+            }
+            $commit = git --no-replace-objects show --no-patch --format='%H %P %T' HEAD
+            $tree = git --no-replace-objects rev-parse --verify "$env:PR_HEAD^{tree}"
+            $rows = @(git --no-replace-objects diff-tree --raw -r --no-commit-id --no-abbrev --no-renames --ignore-submodules=none $env:PR_BASE $env:GITHUB_SHA)
+            $maintenance = Test-MachineMaintenance $env:PR_BASE $env:PR_HEAD $env:GITHUB_SHA $tree $commit $rows $env:PR_COUNT
+            if ($maintenance) {
+              Write-Host 'Verified machine-only PR. Native inputs unchanged. Main pushes always run Rust.'
+              'machine_only=true' >> $env:GITHUB_OUTPUT
+            } else {
+              git switch --detach $env:PR_HEAD
+              if ((git rev-parse HEAD) -ceq $env:PR_HEAD) { 'head_ready=true' >> $env:GITHUB_OUTPUT }
+            }
+          } catch {
+            Write-Warning 'Could not prove the PR scope or restore the head. Checking out the event revision for full Rust checks.'
+            return
+          }
+
+      - uses: actions/checkout@v7
+        if: steps.scope.outputs.head_ready != 'true' && steps.scope.outputs.machine_only != 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Set up job-local Rust
+        if: steps.scope.outputs.machine_only != 'true'
         uses: ./.github/actions/setup-job-rust
         with:
           components: clippy,rustfmt
 
       - name: Tool versions
+        if: steps.scope.outputs.machine_only != 'true'
         run: |
           rustc --version
           cargo --version
@@ -204,19 +278,23 @@ jobs:
           sccache --version
 
       - name: rustfmt
+        if: steps.scope.outputs.machine_only != 'true'
         run: cargo fmt --all --check
 
       - name: Clippy (warnings are errors)
+        if: steps.scope.outputs.machine_only != 'true'
         run: cargo clippy --workspace --all-targets --no-deps --locked -- -D warnings -A clippy::type_complexity
 
       - name: Tests (nextest)
+        if: steps.scope.outputs.machine_only != 'true'
         run: cargo nextest run --profile linux-ci --workspace --no-default-features --features server,ffi --locked --no-fail-fast
 
       - name: Doctests (nextest does not run them)
+        if: steps.scope.outputs.machine_only != 'true'
         run: cargo test --doc --workspace --no-default-features --features server,ffi --locked
 
       - name: sccache statistics
-        if: always()
+        if: always() && steps.scope.outputs.machine_only != 'true'
         run: sccache --show-stats
 
   # Protects: the required ci-gate includes both GitOps fixture platforms.

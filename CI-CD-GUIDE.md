@@ -201,6 +201,22 @@ required.
 | `rust-linux` | `cargo fmt --check`, clippy (`-D warnings`), `cargo nextest run` and `cargo test --doc` for `Native/pcai_core` with `--no-default-features --features server,ffi` | `Tests/Invoke-PortableTests.ps1` sections RustFmt, RustClippy, Rust |
 | `ci-gate` | fails unless every job above succeeded; runs on a hosted runner because it checks out nothing, and on `pc-ai-local` it queued a median of 8 minutes behind other jobs | single check name for this workflow |
 
+**Machine maintenance PRs.** The [Linux workflow](.github/workflows/linux-ci.yml) still requires a successful
+`rust-linux` job. For a trusted PR, it reads the merge commit and both parents from one depth-two checkout.
+The parent IDs must match the event's base and head in order, and the merge and head trees must match.
+It compares the base and merge locally with rename detection off and checks the path count against the event.
+Only these changes can omit the native build and tests:
+
+- At least one regular PowerShell script or module directly under `Tools/SystemScripts/Machine/`.
+- Optional `Tests/Unit/` Pester suites or `-review.json` files whose names match a changed script after dropping
+  hyphens and ignoring case, plus Markdown directly under `docs/usb4/`, `docs/MACHINE_PATH_POLICY.md` or
+  `Tools/SystemScripts/README.md`.
+
+Only additions and modifications of non-executable regular files qualify. Other changes, renames, missing evidence
+and Git inspection errors keep full Rust validation on the PR head. Push and manual runs always check Rust.
+The Windows workflow and the Linux aggregate gate are unchanged. If native builds begin reading any of these
+maintenance files, remove them from the classifier and extend the [scope tests](Tests/Unit/LinuxCiGate.Tests.ps1).
+
 The `pester-lint` job requires an executed test and rejects test, fixture and discovery failures even when Pester
 returns a successful process exit for an empty selection. The
 [execution contract](Tests/Unit/LinuxPesterExecution.Tests.ps1) exercises the actual workflow step with pinned Pester.

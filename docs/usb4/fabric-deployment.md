@@ -39,6 +39,12 @@ or Tailscale management alias may reach a peer to start a benchmark listener.
 Benchmark data uses the numeric peer address and an explicit local source on
 USB4. The mixed Windows/Linux benchmark requires on-link routes in both
 directions before reporting USB4 goodput, including for its sequential trials.
+The [Windows/Linux runner](../../Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1)
+checks each receiver summary for a positive integer byte count, at least 80% of the
+requested duration and a reported bit rate within 1% of the rate calculated from
+bytes and elapsed time. If a trial fails, the runner stops and returns no partial
+results. The [offline tests](../../Tests/Unit/ThunderboltLinuxPeer.Tests.ps1)
+cover early stops, missing fields and inconsistent rates in both benchmark modes.
 The [direct-route review correction](../../Tests/Unit/thunderbolt-linux-peer-direct-route-review.json)
 records the revised test selectors and their review disposition.
 Compare physical USB4 and overlay counter deltas when both interfaces are active.

@@ -6,6 +6,9 @@ Inspect, prepare, configure or benchmark an isolated Linux Thunderbolt peer.
 Uses existing key-authenticated LAN SSH with strict host-key checking. Specify a
 reviewed -Peer profile. Status is read-only. Mutations require -Apply and ShouldProcess approval. No gateway, DNS,
 WinRM, global firewall or Thunderbolt security changes are made.
+Each receiver must report positive whole bytes over at least 80% of the requested
+duration and a rate consistent with those bytes and seconds to within 1%.
+A failed trial stops the benchmark and suppresses partial results.
 .PARAMETER ConfigPath
 Peer registry holding the reviewed `peers` profiles. When omitted: PCAI_TB_REGISTRY, then the per-OS default
 (Windows ~/.machine/thunderbolt-peers.json; elsewhere $XDG_CONFIG_HOME/pcai/thunderbolt-peers.json, then ~/.machine/thunderbolt-peers.json). The repository
@@ -473,24 +476,38 @@ function Invoke-TbBenchmark {
         if ($json -isnot [pscustomobject]) { throw 'iperf3 did not return a JSON result object.' }
         if ($json.PSObject.Properties['error']) { throw "iperf3 reported: $($json.error)" }
         $result = [ordered]@{ Direction = $mode.Direction; Measurement = $json }
+        $rates = [ordered]@{}
+        $summaryNames = [ordered]@{}
+        $label = if ($FullDuplex) { 'full-duplex' } else { $mode.Direction }
         if ($FullDuplex) {
-            $rates = [ordered]@{}
-            $summaryNames = [ordered]@{ WindowsToLinux = 'sum_received'; LinuxToWindows = 'sum_received_bidir_reverse' }
-            $end = if ($json.PSObject.Properties['end']) { $json.end }
-            foreach ($direction in $summaryNames.Keys) {
-                $name = $summaryNames[$direction]
-                $property = if ($end -is [pscustomobject]) { $end.PSObject.Properties[$name] }
-                if (-not $property -or $property.Value -isnot [pscustomobject]) { throw "iperf3 full-duplex JSON is missing end.$name." }
-                $row = $property.Value
-                foreach ($field in 'bits_per_second', 'bytes', 'seconds') {
-                    $value = if ($row.PSObject.Properties[$field]) { $row.$field }
-                    if (($value -isnot [int] -and $value -isnot [long] -and $value -isnot [double]) -or
-                        -not [double]::IsFinite([double]$value) -or $value -le 0) {
-                        throw "iperf3 full-duplex JSON has invalid end.$name.$field."
-                    }
+            $summaryNames.WindowsToLinux = 'sum_received'
+            $summaryNames.LinuxToWindows = 'sum_received_bidir_reverse'
+        } else {
+            # A separate reverse trial also uses the ordinary receiver key.
+            $summaryNames[$mode.Direction] = 'sum_received'
+        }
+        $end = $json.PSObject.Properties['end']
+        foreach ($direction in $summaryNames.Keys) {
+            $name = $summaryNames[$direction]
+            $property = if ($end -and $end.Value -is [pscustomobject]) { $end.Value.PSObject.Properties[$name] }
+            if (-not $property -or $property.Value -isnot [pscustomobject]) { throw "iperf3 $label JSON is missing end.$name." }
+            $row = $property.Value
+            foreach ($field in 'bits_per_second', 'bytes', 'seconds') {
+                $member = $row.PSObject.Properties[$field]
+                if (-not $member) { throw "iperf3 $label JSON is missing end.$name.$field." }
+                $value = $member.Value
+                if (($value -isnot [int] -and $value -isnot [long] -and ($field -eq 'bytes' -or $value -isnot [double])) -or
+                    -not [double]::IsFinite([double]$value) -or $value -le 0) {
+                    throw "iperf3 $label JSON has invalid end.$name.$field."
                 }
-                $rates[$direction] = $row.bits_per_second
             }
+            # Match the receiver checks in Tests/Hardware/usb4_tcp_hil.py.
+            if ($row.seconds -lt (4 * $Seconds / 5.0)) { throw "iperf3 $label end.$name stopped early." }
+            $ratio = (8.0 * $row.bytes / $row.seconds) / $row.bits_per_second
+            if ($ratio -lt 0.99 -or $ratio -gt 1.01) { throw "iperf3 $label end.$name rate disagrees with byte total." }
+            $rates[$direction] = $row.bits_per_second
+        }
+        if ($FullDuplex) {
             $result.ReceiverBitsPerSecond = [pscustomobject]$rates
             $result.Iperf3Version = [pscustomobject]@{ Windows = $clientVersion; Linux = $serverVersion }
         }

@@ -56,7 +56,7 @@ Describe 'Thunderbolt TCP benchmark modes' -Tag 'Unit', 'Portable' {
     # Needs: mocked process and inventory providers; no network transport.
     # Breadcrumb: Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1, Invoke-TbBenchmark.
     It 'keeps the default benchmark as forward and reverse trials' {
-        Mock Invoke-TbBenchmarkTrial { '{"end":{"sum_received":{"bits_per_second":20}}}' }
+        Mock Invoke-TbBenchmarkTrial { '{"end":{"sum_received":{"bits_per_second":8000,"bytes":4000,"seconds":4}}}' }
         $result = @(Invoke-TbBenchmark @session)
         $result.Count | Should -Be 2
         $result[0].Direction | Should -Be 'WindowsToLinux'
@@ -65,6 +65,49 @@ Describe 'Thunderbolt TCP benchmark modes' -Tag 'Unit', 'Portable' {
         Should -Invoke Invoke-TbBenchmarkTrial -Times 1 -Exactly -ParameterFilter { $ClientOptions -contains '-R' }
         Should -Invoke Invoke-TbNative -Times 0 -Exactly
         Should -Invoke Invoke-TbSsh -Times 0 -Exactly
+    }
+
+    # Protects complete benchmark results. Detects partial output and extra traffic after a failed leg.
+    # Needs mocked trials in Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1 (Invoke-TbBenchmark).
+    It 'rejects <Case> without publishing a result or starting another leg' -ForEach @(
+        @{ Case = 'missing receiver'; Row = 'null' }
+        @{ Case = 'rate only'; Row = '{"bits_per_second":8000}' }
+        @{ Case = 'zero bytes'; Row = '{"bits_per_second":8000,"bytes":0,"seconds":4}' }
+        @{ Case = 'fractional bytes'; Row = '{"bits_per_second":8001,"bytes":4000.5,"seconds":4}' }
+        @{ Case = 'array rate'; Row = '{"bits_per_second":[8000],"bytes":4000,"seconds":4}' }
+        @{ Case = 'boolean duration'; Row = '{"bits_per_second":8000,"bytes":4000,"seconds":true}' }
+        @{ Case = 'early stop'; Row = '{"bits_per_second":8000,"bytes":3100,"seconds":3.1}' }
+        @{ Case = 'inconsistent rate'; Row = '{"bits_per_second":9000,"bytes":4000,"seconds":4}' }
+        @{ Case = 'reverse failure'; Row = 'null' }
+        @{ Case = 'short duplex reverse'; Row = '{"bits_per_second":8000,"bytes":100,"seconds":0.1}' }
+        @{ Case = 'inconsistent duplex reverse'; Row = '{"bits_per_second":7000,"bytes":4000,"seconds":4}' }
+    ) {
+        $duplex = $Case -like '*duplex*'
+        $good = '{"bits_per_second":8000,"bytes":4000,"seconds":4}'
+        Mock Invoke-TbBenchmarkTrial {
+            if ($duplex) { return '{"end":{"sum_received":' + $good + ',"sum_received_bidir_reverse":' + $Row + '}}' }
+            if ($Case -eq 'reverse failure' -and $ClientOptions -notcontains '-R') { return '{"end":{"sum_received":' + $good + '}}' }
+            return '{"end":{"sum_received":' + $Row + '}}'
+        }
+        $published = [Collections.Generic.List[object]]::new()
+        $expected = if ($duplex) { '*end.sum_received_bidir_reverse*' } else { '*end.sum_received*' }
+        { Invoke-TbBenchmark @session -FullDuplex:$duplex | ForEach-Object { $published.Add($_) } } | Should -Throw $expected
+        $published.Count | Should -Be 0
+        $trials = if ($Case -eq 'reverse failure') { 2 } else { 1 }
+        Should -Invoke Invoke-TbBenchmarkTrial -Times $trials -Exactly
+    }
+
+    # Protects the duration boundary from rounding errors. Detects rejection of a complete receiver sample.
+    # Needs mocked receiver output in Tools/SystemScripts/Networking/Invoke-ThunderboltLinuxPeer.ps1 (Invoke-TbBenchmark).
+    It 'accepts consistent receiver summaries at 80 percent of <Requested> seconds' -ForEach @(
+        @{ Requested = 4; Payload = '{"end":{"sum_received":{"bits_per_second":8000,"bytes":3200,"seconds":3.2}}}' }
+        @{ Requested = 3; Payload = '{"end":{"sum_received":{"bits_per_second":8000,"bytes":2400,"seconds":2.4}}}' }
+    ) {
+        $session.Seconds = $Requested
+        Mock Invoke-TbBenchmarkTrial { $Payload }
+        $result = @(Invoke-TbBenchmark @session)
+        $result.Count | Should -Be 2
+        $result[1].Measurement.end.sum_received.bytes | Should -Be ($Requested * 800)
     }
 
     # Protects: true simultaneous tests launch one source-bound client and report rates from both receivers.

@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "a74da4dbc3f06e3730456db3a270f63937d01469",
+  "reviewedAtUtc": "2026-12-23",
+  "reviewer": "codex-gen9-walk-verification",
+  "reviewerType": "Independent test assessor. The original test author was Claude.",
+  "scope": "Technical assessment of the existing filesystem regression selectors only. The dependency decision remains with the independent review gate.",
+  "evidence": "../../docs/walkdir-validation.md",
+  "hashConvention": "SHA-256 over UTF-8 LF. Each selector starts at indentation before its first attribute and ends at the function closing brace without the trailing newline. Any changed source binding invalidates the review.",
+  "protects": [
+    "fs::tests exercises pcai_replace_in_files and verifies both output contents and reported counts.",
+    "performance::disk::tests::walk exercises calculate_dir_size and checks byte totals and file counts."
+  ],
+  "breakingBehavior": "Removing or weakening a selector would admit its documented failure. No assertions, setup or skips changed in this assessment.",
+  "sourceBindings": {
+    "Native/pcai_core/pcai_core_lib/src/fs/mod.rs": "f174c679ba1fb732dc30c4c40c384305bdafaac7b8dbf90fcaeadb1b70669c80",
+    "Native/pcai_core/pcai_core_lib/src/performance/disk.rs": "062477099366c16b69416401dec9ffaa36ef4fa8970171136a8fb025e122e053",
+    "Native/pcai_core/pcai_core_lib/src/fs/walk_fixtures.rs": "fb6ec4d20d7601b76fc48dfdda1bfd5581ff99033a241f830581213376450bb4",
+    "Native/pcai_core/Cargo.toml": "12b83d0ecd62b288fc6120d33851cd2259096700db9a632c6c880cfe9063550e",
+    "Native/pcai_core/Cargo.lock": "bbf30d2c8b725c0e9e564398abfa25b0f0d500082835de65c8e49db4ddc2fdb6"
+  },
+  "selectors": [
+    {
+      "selector": "fs::tests::rewrites_matching_files_at_every_depth_and_nothing_else",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "47f4cc80a307876c11a629e494a55c692b778bcd64caf0def2a3556b109ff6de",
+      "needs": "A writable temporary directory",
+      "detects": "A shallow walk misses nested text or changes a file outside the glob.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::totals_do_not_depend_on_walk_order",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "02b1e39882424b4331051d125b3a2feed2e68e927622de06b20b5c84370a0a05",
+      "needs": "A writable temporary directory",
+      "detects": "Reordering visits changes the rewrite totals across two identical sets of files.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::a_file_symlink_is_neither_followed_nor_counted",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "5e8197992d265c57b3e9c3534f8878a0f6747c59c054f37840c2635f917fba99",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Following the file link rewrites the external sentinel or raises the scan count above one.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::a_directory_symlink_is_not_descended",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "45c146323aa2ddcc98c2fd33178c49e59b729a2fc4cc38781a9a1fad45b7bfab",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Following a linked directory reaches an external file and changes the count or its contents.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::a_symlink_loop_terminates_and_counts_each_file_once",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "b1f4ed9b915c7194d8fe3a65a30d9a790471bddda51bd456eb3cf4d193788f38",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Traversing a backlink double counts the one real file or fails to terminate.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::a_junction_is_not_descended",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "72e7d7bdcf6887e1df2603b9b808128fe73699c037e33c66e384682b7d8660ab",
+      "needs": "Windows with permission to create a directory junction",
+      "detects": "Following a Windows junction includes a file outside the selected tree.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::a_root_that_is_a_directory_symlink_is_walked",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "5e4aea41f9473cec3a40b0942b36de74bd8cc08bdaba869883a8384a0544920f",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Skipping the explicitly selected root link loses the two files behind it.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::an_unreadable_directory_does_not_stop_its_readable_siblings",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "6d945562fe913365c9c0a63d7cc8eebad6239d5288d39ec3199753795b05471d",
+      "needs": "An account that can deny itself access to the child directory",
+      "detects": "Stopping at the denied subtree misses accessible siblings or rewrites the hidden sentinel.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "fs::tests::files_below_a_path_longer_than_max_path_are_found",
+      "source": "Native/pcai_core/pcai_core_lib/src/fs/mod.rs",
+      "sha256": "846b379b7f0e6fbb37fb5d709cbe9585b5d0a3e839ff71956d11ae77cf3cd7f4",
+      "needs": "A writable temporary directory",
+      "detects": "Truncation beyond 300 characters loses the deep match.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::counts_every_file_at_every_depth_and_no_directories",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "1f08826c84597370c4fe8820d8ada8404bf49d106cbf8bf4199b3d550fd09d4f",
+      "needs": "A writable temporary directory",
+      "detects": "Including directory metadata or skipping files changes the 3210-byte, three-file total.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::a_file_symlink_is_not_counted",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "843f57a00d95bcb098082fca7c22ca5ce2fa83991020ca7ef5fa58b5c8412239",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Counting a linked external file inflates the 100-byte, one-file total.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::a_directory_symlink_is_not_descended",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "f073e41d3733796294f02ec575a2ecb58eebb79d854325adf837ac2a0c680853",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Following a linked directory reaches an external file and changes the count or its contents.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::a_symlink_loop_terminates_and_counts_each_file_once",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "ef9c8202bc861656a6cffc272de6eeaf50a1e7025720e18ae8dd648ce4ee8bb6",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Traversing a backlink double counts the one real file or fails to terminate.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::a_junction_is_not_descended",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "3af65f92806d54efc98aa2034b5166e83e4a64a06fc2fc964edb91f0c4695c61",
+      "needs": "Windows with permission to create a directory junction",
+      "detects": "Following a Windows junction includes a file outside the selected tree.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::a_root_that_is_a_directory_symlink_is_walked",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "d153113d97fc3a65dfcfe08129cf980112281cf3b5ae0ca8ee37a9dc67d33424",
+      "needs": "A host that permits creating the symlink fixture",
+      "detects": "Skipping the explicitly selected root link loses the two files behind it.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::an_unreadable_directory_contributes_nothing_and_stops_nothing",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "bdb31c3dfc71113f4f74a07ea05ac302b222b0d68989bbc81cac902bd9cd9120",
+      "needs": "An account that can deny itself access to the child directory",
+      "detects": "Aborting on a denied path or adding its contents changes the 3210-byte, three-file total.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::a_missing_root_counts_nothing",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "0cd304a71059d98f9d1a799c724eb9b4d5afa739a592ac2f0fe693a458c0c37a",
+      "needs": "A writable temporary directory",
+      "detects": "A missing root panics or returns a nonzero size or count.",
+      "disposition": "keep"
+    },
+    {
+      "selector": "performance::disk::tests::walk::files_below_a_path_longer_than_max_path_are_counted",
+      "source": "Native/pcai_core/pcai_core_lib/src/performance/disk.rs",
+      "sha256": "87490d11f2511e8f2cf9175b9f877ad724a0929b889083edd9373dc1ceca4422",
+      "needs": "A writable temporary directory",
+      "detects": "Missing the deep 700-byte file leaves five bytes instead of 705.",
+      "disposition": "keep"
+    }
+  ]
+}

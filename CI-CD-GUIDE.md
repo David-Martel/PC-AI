@@ -35,6 +35,14 @@ The validator cannot see enabled state offline, so re-check with `gh workflow li
           build-llamacpp, integration-tests, dotnet-build, deploy-runtime, gate
 ```
 
+In [Windows CI](.github/workflows/ci.yml), Pester and lint can start together.
+Waiting for lint delayed Pester by a median of 4 minutes 8 seconds across
+five December runs, including [#699](https://github.com/David-Martel/PC-AI/actions/runs/51212438304).
+Pester may now use runner time even when lint fails. Integration waits for
+both jobs and the DLL build. The Windows gate checks both results directly.
+The [dispatch tests](Tests/Unit/WindowsCiDispatch.Tests.ps1) and their
+[review](Tests/Unit/windows-ci-dispatch-review.json) cover these dependencies.
+
 `tooling-automation` and [Evaluation Smoke](#evaluation-smoke-manual) run on demand.
 NVIDIA Stack Validation also runs for GPU changes and accepts manual dispatch.
 

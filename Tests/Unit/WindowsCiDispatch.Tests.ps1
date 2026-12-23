@@ -36,11 +36,22 @@ BeforeAll {
         if ($cancel -ne "`${{ github.event_name == 'pull_request' }}") {
             $found.Add('only superseded pull_request runs may be cancelled')
         }
-        $jobs = [regex]::Matches($Text, '(?ms)^  [a-z-]+:\r?\n    name: [^\r\n]+\r?\n(?<body>.*?)(?=^  [a-z-]+:\r?\n|\z)')
+        $jobs = [regex]::Matches($Text, '(?ms)^  (?<id>[a-z-]+):\r?\n    name: [^\r\n]+\r?\n(?<body>.*?)(?=^  [a-z-]+:\r?\n|\z)')
         if ($jobs.Count -le 1) { $found.Add('no jobs found; the check would pass vacuously') }
+        $bodies = @{}
         foreach ($job in $jobs) {
+            $bodies[$job.Groups['id'].Value] = $job.Groups['body'].Value
             if ($job.Groups['body'].Value -notmatch '(?m)^    timeout-minutes: [1-9]\d*\s*$') { $found.Add('a job has no time budget') }
         }
+        # Protect the parallel start in ci.yml and keep both results blocking downstream.
+        $inputs = [regex]::Match([string]$bodies['integration-tests'], '(?m)^    needs: \[([^\r\n]+)\]').Groups[1].Value -split ',\s*'
+        foreach ($id in 'powershell-lint', 'powershell-test') {
+            if (!$bodies[$id] -or $bodies[$id] -match '(?m)^    needs:') { $found.Add("$id must start independently") }
+            if ($inputs -notcontains $id) { $found.Add("integration requires $id") }
+            if (!$bodies['gate'] -or $bodies['gate'] -notmatch "(?m)^      - $id\s*$" -or
+                !$bodies['gate'].Contains("needs.$id.result")) { $found.Add("gate requires $id") }
+        }
+        if ($inputs -notcontains 'build-llamacpp') { $found.Add('integration requires native build') }
         return , $found
     }
 }
@@ -69,6 +80,11 @@ Describe 'Windows CI trigger policy' -Tag 'Unit', 'Portable' {
         @{ Name = 'cancelling push runs'; From = "(?m)^  cancel-in-progress: [^\r\n]+"; To = '  cancel-in-progress: true'; Needle = 'only superseded' }
         @{ Name = 'one group for every push'; From = '(?m)^  group: [^\r\n]+'; To = '  group: windows-ci-${{ github.ref }}'; Needle = 'key PRs by number' }
         @{ Name = 'a job without a timeout'; From = '(?m)^    timeout-minutes: \d+\r?\n'; To = ''; Needle = 'time budget' }
+        # Detect serial execution or lost build, lint and test dependencies using only the real workflow.
+        @{ Name = 'serialized Pester'; From = '(?m)^    name: PowerShell Tests\r?\n'; To = "`$0    needs: powershell-lint`n"; Needle = 'powershell-test must start independently' }
+        @{ Name = 'integration before lint'; From = '(?m)^    needs: \[build-llamacpp, powershell-lint,'; To = '    needs: [build-llamacpp,'; Needle = 'integration requires powershell-lint' }
+        @{ Name = 'integration before build'; From = '(?m)^    needs: \[build-llamacpp, powershell-lint,'; To = '    needs: [powershell-lint,'; Needle = 'integration requires native build' }
+        @{ Name = 'unexamined test result'; From = 'needs\.powershell-test\.result'; To = 'needs.powershell-lint.result'; Needle = 'gate requires powershell-test' }
     ) {
         $mutated = [regex]::new($From).Replace($script:workflow, $To, 1)
         $mutated | Should -Not -Be $script:workflow -Because 'the mutation must change the file'

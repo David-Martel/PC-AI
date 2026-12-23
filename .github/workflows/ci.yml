@@ -260,8 +260,8 @@ jobs:
       # transient service fault.
       #
       # The cost was not just a red badge. build-llamacpp declares
-      # `needs: rust-test`, and integration-tests declares `needs:
-      # [build-llamacpp, powershell-test]` -- so the failure skipped
+      # `needs: rust-test`, and integration-tests needs that build.
+      # The failure skipped
       # build-llamacpp directly and integration-tests through it. One flaky
       # diagnostic upload suppressed the two most expensive real checks in the
       # workflow and then failed the gate on their absence. Coverage enforcement
@@ -279,7 +279,7 @@ jobs:
     name: PowerShell Tests
     runs-on: windows-latest
     timeout-minutes: 60
-    needs: powershell-lint
+    # No lint outputs are needed here. Integration and gate still require both jobs.
     steps:
       - uses: actions/checkout@v7
         with:
@@ -486,7 +486,7 @@ jobs:
     name: Integration Tests
     runs-on: windows-latest
     timeout-minutes: 30
-    needs: [build-llamacpp, powershell-test]
+    needs: [build-llamacpp, powershell-lint, powershell-test]
     steps:
       - uses: actions/checkout@v7
         with:

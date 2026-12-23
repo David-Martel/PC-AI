@@ -5,7 +5,21 @@ change files. The [disk usage walk](../Native/pcai_core/pcai_core_lib/src/perfor
 counts bytes and files. Both must follow an explicitly selected root link
 without descending through links inside the tree. The [fixture helpers](../Native/pcai_core/pcai_core_lib/src/fs/walk_fixtures.rs)
 construct the links, junctions and denied subtrees used by the
-[18 recorded selectors](../Tests/Unit/walkdir-review.json).
+[recorded selectors](../Tests/Unit/walkdir-review.json).
+
+## Descriptor budget
+
+Both operations call `fs::bounded_walk`. Walkdir 3 defaults to keeping
+directories open down the entire path. A limit of ten restores the version
+2 budget per walk. Concurrent walks still share the process limit.
+
+On Linux, run `cargo test --locked -p pcai_core_lib --lib deep_walk_counts_all_files_with_32_descriptors`
+from `Native/pcai_core`. Only the child test process runs under a 32-descriptor
+limit. With one byte in each of 96 nested directories, the uncapped 3.1.1
+walk reported 28 bytes in 28 files. The first error was at depth 29.
+Both 2.5.1 and capped 3.1.1 counted all 96. With the normal descriptor
+limit all three walks counted 96. The regression tests the counting helper.
+It does not cover how the public disk usage wrapper selects top-level links.
 
 ## Dependency boundary
 

@@ -13,7 +13,6 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use walkdir::WalkDir;
 
 /// FFI-safe disk usage statistics
 #[repr(C)]
@@ -193,11 +192,7 @@ fn calculate_dir_size(path: &Path) -> (u64, u64) {
     let mut size = 0u64;
     let mut count = 0u64;
 
-    for entry in WalkDir::new(path)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
+    for entry in crate::fs::bounded_walk(path).into_iter().filter_map(|e| e.ok()) {
         if entry.file_type().is_file() {
             if let Ok(metadata) = entry.metadata() {
                 size += metadata.len();
@@ -404,6 +399,42 @@ mod tests {
                 fs::create_dir_all(parent).expect("create parent directory");
             }
             fs::write(path, vec![b'x'; len]).expect("write fixture file");
+        }
+
+        /// Protects calculate_dir_size against silently dropping deep files on descriptor exhaustion.
+        /// Linux sh limits only the child test process. A success marker proves it actually ran.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn deep_walk_counts_all_files_with_32_descriptors() {
+            const CHILD: &str = "PCAI_LOW_FD_WALK_CHILD";
+            if std::env::var_os(CHILD).is_some() {
+                let tmp = TempDir::new().expect("temp dir");
+                let mut deep = tmp.path().to_path_buf();
+                for _ in 0..96 {
+                    deep.push("x");
+                    put(&deep.join("leaf"), 1);
+                }
+                assert_eq!(calculate_dir_size(tmp.path()), (96, 96));
+                println!("counted 96 deep files");
+                return;
+            }
+
+            let out = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    r#"ulimit -n 32 && exec "$1" deep_walk_counts_all_files_with_32_descriptors --nocapture"#,
+                    "sh",
+                ])
+                .arg(std::env::current_exe().expect("unit test binary"))
+                .env(CHILD, "1")
+                .output()
+                .expect("start a low-descriptor child");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("counted 96 deep files"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
 
         /// Wrong number if this changes: files or bytes missing, or directories counted as files.

@@ -16,6 +16,11 @@ use walkdir::WalkDir;
 
 pub mod ops;
 
+/// Keep the walkdir 2 descriptor budget per traversal, including parallel disk scans.
+pub(crate) fn bounded_walk(root: impl AsRef<Path>) -> WalkDir {
+    WalkDir::new(root).follow_links(false).max_open(10)
+}
+
 #[cfg(test)]
 mod replace_walk_errors_tests;
 
@@ -285,7 +290,7 @@ pub unsafe extern "C" fn pcai_replace_in_files(
     let mut files = Vec::new();
     let mut walk_errors = 0usize;
     let mut first_walk_error: Option<String> = None;
-    for entry in WalkDir::new(root_str).follow_links(false) {
+    for entry in bounded_walk(root_str) {
         match entry {
             Ok(entry) => {
                 if entry.file_type().is_file() {

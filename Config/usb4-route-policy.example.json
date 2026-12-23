@@ -1,5 +1,5 @@
 {
   "schema": "pcai.usb4-route-policy/v1",
-  "transit_hosts": ["dtm-super-nuc"],
+  "transit_hosts": [],
   "route_metric": 5
 }

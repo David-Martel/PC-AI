@@ -107,11 +107,11 @@ pcai-tb route-plan --input C:/private/observation.json --policy C:/private/route
     --registry ~/.machine/thunderbolt-peers.json
 ```
 
-For a multi-hop plan, the policy names transit hosts explicitly
+Start with direct links only. The policy grants no host permission to forward traffic by default
 ([example](../../Config/usb4-route-policy.example.json)):
 
 ```json
-{ "schema": "pcai.usb4-route-policy/v1", "transit_hosts": ["dtm-super-nuc"], "route_metric": 5 }
+{ "schema": "pcai.usb4-route-policy/v1", "transit_hosts": [], "route_metric": 5 }
 ```
 
 For each host, run `guard`, then `preflight` (read-only; keep the output), then

@@ -14,7 +14,8 @@
      With multiple links and an empty cache, only an existing Preferred /30 with a matching on-link route can
      trigger a probe. That path also requires the peer's MAC after the probe and never moves an address.
   2. Ensures the local /30 address on it.
-  3. Gate: the adapter must reach the peer's SMB port from that address. A single Up adapter cabled to some other peer
+  3. Verify the selected on-link route before and after probing SMB, then verify the exact peer IP and MAC.
+     A single Up adapter cabled to some other peer
      must not take the address or the constraint. On failure the address this run added and the constraint are removed.
   4. Points the SMB multichannel constraint for the server at that adapter, so SMB uses USB4 instead of the tailnet
      (which advertises 100 Gbps and otherwise wins).
@@ -132,10 +133,10 @@ function Get-NucOnLinkAdapter {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Adapters)
 
-    if ($Adapters.Count -eq 0 -or $Config.PrefixLength -ne 30) { return }
+    if ($Adapters.Count -eq 0) { return }
     try {
         $owners = @(Get-NetIPAddress -IPAddress $Config.LocalIp -AddressFamily IPv4 -ErrorAction Stop)
-        if ($owners.Count -ne 1 -or $owners[0].AddressState -ne 'Preferred' -or $owners[0].PrefixLength -ne 30) { return }
+        if ($owners.Count -ne 1 -or $owners[0].AddressState -ne 'Preferred' -or $owners[0].PrefixLength -ne $Config.PrefixLength) { return }
         $index = $owners[0].InterfaceIndex
         $candidate = @($Adapters | Where-Object ifIndex -eq $index)
         if ($candidate.Count -ne 1) { return }
@@ -143,7 +144,7 @@ function Get-NucOnLinkAdapter {
         $path = @(Find-NetRoute -RemoteIPAddress $Config.PeerIp -ErrorAction Stop)
         if ($path.Count -ne 2 -or $path[0].InterfaceIndex -ne $index -or $path[1].InterfaceIndex -ne $index) { return }
         $source = @($path | Where-Object IPAddress -eq $Config.LocalIp)
-        $route = @($path | Where-Object DestinationPrefix -like '*/30')
+        $route = @($path | Where-Object DestinationPrefix -like "*/$($Config.PrefixLength)")
         if ($source.Count -eq 1 -and $route.Count -eq 1 -and $route[0].NextHop -eq [Net.IPAddress]::Any.ToString()) {
             $candidate[0]
         }
@@ -198,22 +199,11 @@ function Invoke-NucUsb4StorageRepair {
     $localIp = $Config.LocalIp
     $selection = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
     $pick = $selection.Adapter
-    $coldConfirmed = $false
-    if (-not $WhatIfOnly -and $selection.UpCount -gt 1 -and $selection.MatchCount -eq 0) {
-        $candidate = Get-NucOnLinkAdapter -Config $Config -Adapters $selection.Up
-        if ($candidate -and (Test-NucSmbReachable -LocalIp $localIp -PeerIp $Config.PeerIp -Port $Config.SmbPort)) {
-            # A TCP response alone cannot identify the peer. Recheck the route
-            # and the exact IPv4 neighbor on the same adapter after the probe.
-            $again = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
-            $current = Get-NucOnLinkAdapter -Config $Config -Adapters $again.Up
-            $peer = @(Get-NetNeighbor -InterfaceIndex $candidate.ifIndex -IPAddress $Config.PeerIp -ErrorAction SilentlyContinue)
-            if ($current -and $again.MatchCount -eq 1 -and $again.Adapter.ifIndex -eq $candidate.ifIndex -and
-                $current.ifIndex -eq $candidate.ifIndex -and $peer.Count -eq 1 -and
-                $peer[0].State -eq 'Reachable' -and $peer[0].LinkLayerAddress -eq $Config.PeerMac) {
-                $pick = $current
-                $coldConfirmed = $true
-            }
-        }
+    # A cold cache permits discovery only on an existing pairwise /30.
+    # Never provision or move an address based on this inference.
+    $cold = -not $WhatIfOnly -and $selection.UpCount -gt 1 -and $selection.MatchCount -eq 0
+    if ($cold -and $Config.PrefixLength -eq 30) {
+        $pick = Get-NucOnLinkAdapter -Config $Config -Adapters $selection.Up
     }
 
     # Filter client-side: Get-SmbMultichannelConstraint -ServerName returned nothing here for an existing constraint.
@@ -226,7 +216,7 @@ function Invoke-NucUsb4StorageRepair {
         return
     }
 
-    $has = $coldConfirmed -or (Get-NetIPAddress -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $localIp)
+    $has = $cold -or (Get-NetIPAddress -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $localIp)
     if (-not $has) {
         $elsewhere = Get-NetIPAddress -IPAddress $localIp -ErrorAction SilentlyContinue
         Write-NucRepairLog "adding $localIp/$($Config.PrefixLength) to $($pick.Name) (ifIndex $($pick.ifIndex)); stale elsewhere: $($elsewhere.InterfaceAlias)"
@@ -236,16 +226,31 @@ function Invoke-NucUsb4StorageRepair {
         }
     }
 
-    # Gate: the picked adapter must actually reach the peer's SMB port from the /30. A single Up USB4 adapter cabled to
-    # some other peer must not take the peer's address or the SMB constraint.
-    $reach = $true
-    $ready = $true
-    if (-not $WhatIfOnly -and -not $coldConfirmed) {
-        $ready = Wait-NucAddressPreferred -InterfaceIndex $pick.ifIndex -IPAddress $localIp -TimeoutSeconds $AddressReadySeconds
-        $reach = $ready -and [bool](Test-NucSmbReachable -LocalIp $localIp -PeerIp $Config.PeerIp -Port $Config.SmbPort)
+    # Cached MACs and a sole Up adapter are selection hints. Binding TCP to
+    # the local address alone cannot rule out a more specific gateway route.
+    $why = $null
+    if (-not $WhatIfOnly) {
+        if (-not $cold -and -not (Wait-NucAddressPreferred -InterfaceIndex $pick.ifIndex -IPAddress $localIp -TimeoutSeconds $AddressReadySeconds)) {
+            $why = "$localIp is still not Preferred after $AddressReadySeconds s (duplicate address detection)"
+        }
+        elseif (-not (Get-NucOnLinkAdapter -Config $Config -Adapters @($pick))) {
+            $why = "cannot verify a direct route to $($Config.PeerIp)"
+        }
+        elseif (-not (Test-NucSmbReachable -LocalIp $localIp -PeerIp $Config.PeerIp -Port $Config.SmbPort)) {
+            $why = "cannot reach $($Config.PeerIp):$($Config.SmbPort)"
+        }
+        else {
+            $again = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
+            $current = Get-NucOnLinkAdapter -Config $Config -Adapters $again.Up
+            $peer = @(Get-NetNeighbor -InterfaceIndex $pick.ifIndex -IPAddress $Config.PeerIp -ErrorAction SilentlyContinue)
+            if (-not $current -or $again.MatchCount -ne 1 -or $again.Adapter.ifIndex -ne $pick.ifIndex -or
+                $current.ifIndex -ne $pick.ifIndex -or $peer.Count -ne 1 -or
+                $peer[0].State -ne 'Reachable' -or $peer[0].LinkLayerAddress -ne $Config.PeerMac) {
+                $why = "cannot confirm direct peer identity and route after probing $($Config.PeerIp)"
+            }
+        }
     }
-    if (-not $reach) {
-        $why = if (-not $ready) { "$localIp is still not Preferred after $AddressReadySeconds s (duplicate address detection)" } else { "cannot reach $($Config.PeerIp):$($Config.SmbPort)" }
+    if ($why) {
         Write-NucRepairLog "$($pick.Name) $why; withdrawing (address added by this run: $(-not $has))"
         if (-not $has) { Get-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false }
         if ($constraints.Count) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false }

@@ -17,7 +17,9 @@ function Get-PathDuplicates {
         Which PATH to analyze: 'User', 'Machine', or 'Both'. Default is 'Both'.
 
     .PARAMETER IncludeProcess
-        Also include the current process PATH (combined view).
+        Analyze the current process PATH separately from the persistent User and
+        Machine paths. Summary.HealthStatus uses Healthy, Needs Attention or Needs Cleanup
+        for the selected backend's counts. NativeReport preserves the original backend label.
 
     .EXAMPLE
         Get-PathDuplicates
@@ -38,6 +40,7 @@ function Get-PathDuplicates {
         PSCustomObject with properties:
         - UserPath: Analysis of User PATH
         - MachinePath: Analysis of Machine PATH
+        - ProcessPath: Analysis of the process PATH when requested, otherwise null
         - CrossDuplicates: Paths duplicated between User and Machine
         - Summary: Overall statistics and recommendations
     #>
@@ -54,6 +57,14 @@ function Get-PathDuplicates {
 
     Write-Verbose "Analyzing PATH environment variable (Target: $Target)"
     Write-CleanupLog -Message "Starting PATH analysis (Target: $Target)" -Level Info
+
+    # Use the same thresholds for both backends. NativeReport retains the
+    # original status string, including "Minor Issues" and "NeedsAttention".
+    function Get-PathHealthStatus([int]$Duplicates, [int]$Missing, [int]$CrossDuplicates) {
+        if ($Duplicates -gt 5 -or $Missing -gt 5) { return 'Needs Cleanup' }
+        if ($Duplicates -gt 0 -or $Missing -gt 0 -or $CrossDuplicates -gt 0) { return 'Needs Attention' }
+        return 'Healthy'
+    }
 
     # Helper function to analyze a single PATH
     function Analyze-PathVariable {
@@ -141,21 +152,30 @@ function Get-PathDuplicates {
         }
     }
 
+    # Native reports cover persistent entries only. Analyze the requested
+    # process snapshot once, before either backend builds its report.
+    $processAnalysis = $null
+    if ($IncludeProcess) {
+        $processAnalysis = Analyze-PathVariable -PathValue $env:PATH -Source 'Process'
+        Write-Verbose "Process PATH: $($processAnalysis.TotalEntries) entries"
+    }
+
     $result = [PSCustomObject]@{
         Timestamp       = Get-Date
         UserPath        = $null
         MachinePath     = $null
-        ProcessPath     = $null
+        ProcessPath     = $processAnalysis
         CrossDuplicates = [System.Collections.Generic.List[PSObject]]::new()
         Summary         = $null
     }
 
     # Check for native acceleration
-    $useNative = (-not $env:PCAI_DISABLE_NATIVE) -and [PcaiNative.PcaiCore]::IsAvailable
+    $nativeCoreType = 'PcaiNative.PcaiCore' -as [type]
+    $useNative = (-not $env:PCAI_DISABLE_NATIVE) -and ($null -ne $nativeCoreType) -and $nativeCoreType::IsAvailable
 
     if ($useNative) {
         Write-Verbose 'Using native PCAI core for PATH analysis'
-        $nativeJson = [PcaiNative.PcaiCore]::AnalyzePathJson()
+        $nativeJson = $nativeCoreType::AnalyzePathJson()
         if ($nativeJson) {
             $report = $nativeJson | ConvertFrom-Json
 
@@ -214,10 +234,10 @@ function Get-PathDuplicates {
                     EntriesWithTrailingSlash = @($report.issues | Where-Object { $_.source -eq 'Machine' -and $_.issue_type -eq 'TrailingSlash' })
                     AllEntries               = @($report.machine_entries | ForEach-Object { Map-NativeEntry $_ $report.issues })
                 }
-                ProcessPath     = $null # Native analysis focused on persistent PATH
+                ProcessPath     = $processAnalysis
                 CrossDuplicates = [System.Collections.Generic.List[PSObject]]::new()
                 Summary         = [PSCustomObject]@{
-                    HealthStatus         = $report.health_status
+                    HealthStatus         = Get-PathHealthStatus $report.duplicate_count $report.non_existent_count $report.cross_duplicate_count
                     TotalDuplicates      = $report.duplicate_count
                     TotalNonExistent     = $report.non_existent_count
                     TotalCrossDuplicates = $report.cross_duplicate_count
@@ -262,13 +282,6 @@ function Get-PathDuplicates {
         $machinePathValue = [Environment]::GetEnvironmentVariable('PATH', 'Machine')
         $result.MachinePath = Analyze-PathVariable -PathValue $machinePathValue -Source 'Machine'
         Write-Verbose "Machine PATH: $($result.MachinePath.TotalEntries) entries, $($result.MachinePath.Duplicates.Count) duplicates"
-    }
-
-    # Analyze Process PATH if requested
-    if ($IncludeProcess) {
-        $processPathValue = $env:PATH
-        $result.ProcessPath = Analyze-PathVariable -PathValue $processPathValue -Source 'Process'
-        Write-Verbose "Process PATH: $($result.ProcessPath.TotalEntries) entries"
     }
 
     # Find cross-duplicates (paths in both User and Machine)
@@ -335,13 +348,7 @@ function Get-PathDuplicates {
         $recommendations.Add("$totalEmpty empty PATH entries found - will be removed during repair")
     }
 
-    $healthStatus = 'Healthy'
-    if ($totalDuplicates -gt 0 -or $totalNonExistent -gt 0 -or $result.CrossDuplicates.Count -gt 0) {
-        $healthStatus = 'Needs Attention'
-    }
-    if ($totalDuplicates -gt 5 -or $totalNonExistent -gt 5) {
-        $healthStatus = 'Needs Cleanup'
-    }
+    $healthStatus = Get-PathHealthStatus $totalDuplicates $totalNonExistent $result.CrossDuplicates.Count
 
     $result.Summary = [PSCustomObject]@{
         HealthStatus         = $healthStatus

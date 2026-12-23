@@ -1,0 +1,16 @@
+{
+  "reviewer": "/root/windows_ci",
+  "reviewed_utc": "2026-12-23",
+  "decision": "KEEP",
+  "sha256_lf": {
+    ".github/workflows/ci.yml": "d6853ffffbf43ab2015c9807d2b0cc3242019679df31e6efe35d9c6119258eb5",
+    "Tests/Unit/WindowsCiDispatch.Tests.ps1": "cfa0dae87dba245d922a197a8e6617e63fa39873d6f98a1a59dd8e37ef7b24b8"
+  },
+  "selector": "Windows CI trigger policy",
+  "protects": "Independent Windows lint and Pester starts with both jobs required for integration and the final verdict.",
+  "detects": "Serialized Pester, missing integration dependencies and loss of the test result from the gate. Existing trigger, permission and timeout checks remain in place.",
+  "needs": "PowerShell 7, Pester 5.9.2 and the checked-in Windows workflow.",
+  "evidence": "The baseline workflow failed the dependency assertion. The reviewer reproduced 12 passes, zero skips twice, including the four new negative controls. No lint artifacts feed Pester.",
+  "baseline_runs": [51212438304, 51214968449, 51203211933, 51179583968, 51178072209],
+  "lint_seconds": [357, 228, 272, 172, 248]
+}

@@ -40,8 +40,12 @@ BeforeAll {
         $script:Sleeps = 0
         Mock Get-NetAdapter { $script:World.Adapters }
         Mock Get-NetNeighbor {
-            foreach ($mac in @($script:World.Neighbors[[int]($InterfaceIndex | Select-Object -First 1)])) { if ($mac) { [pscustomobject]@{ LinkLayerAddress = $mac } } }
+            if ($IPAddress -and ($IPAddress[0] -ne $script:Config.PeerIp -or $script:World.OtherIp)) { return }
+            foreach ($mac in @($script:World.Neighbors[[int]($InterfaceIndex | Select-Object -First 1)])) {
+                if ($mac) { [pscustomobject]@{ LinkLayerAddress = $mac; State = 'Reachable'; IPAddress = $script:Config.PeerIp } }
+            }
         }
+        Mock Find-NetRoute { $script:World.Route }
         Mock Get-SmbMultichannelConstraint { $script:World.Constraints }
         Mock Get-NetIPAddress {
             $index = $InterfaceIndex | Select-Object -First 1
@@ -139,6 +143,91 @@ Describe 'Select-NucUsb4Adapter' {
 }
 
 Describe 'Invoke-NucUsb4StorageRepair' {
+    Context 'two active USB4 links after reboot' {
+        BeforeEach {
+            $adapters = @((New-FakeAdapter 11 'Ethernet 7'), (New-FakeAdapter 21 'Ethernet 8'))
+            $local = [pscustomobject]@{ InterfaceIndex = 21; IPAddress = '192.0.2.1'; PrefixLength = 30; AddressState = 'Preferred' }
+            Initialize-World -Adapters $adapters -Addresses @($local)
+            $script:World.Route = @(
+                [pscustomobject]@{ InterfaceIndex = 21; IPAddress = '192.0.2.1' }
+                [pscustomobject]@{ InterfaceIndex = 21; DestinationPrefix = '192.0.2.0/30'; NextHop = '0.0.0.0' }
+            )
+            $script:World.LearnedMac = $script:Config.PeerMac
+            Mock Test-NucSmbReachable {
+                $script:World.Neighbors[21] = @($script:World.LearnedMac)
+                switch ($script:World.AfterProbe) {
+                    'route change' { $script:World.Route[1].InterfaceIndex = 11 }
+                    'lost links' { $script:World.Adapters = @() }
+                    'MAC on another address' { $script:World.OtherIp = $true }
+                    'duplicate MAC' { $script:World.Neighbors[11] = @($script:World.LearnedMac) }
+                }
+                $script:World.Reachable
+            }
+        }
+
+        # Protects cold startup on two cables. Detects the old no-MAC early return.
+        # Needs mocked NetTCPIP and SMB in Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1.
+        It 'learns the configured peer with one source-bound probe and changes only its SMB constraint' {
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            Should -Invoke Test-NucSmbReachable -Times 1 -Exactly -ParameterFilter {
+                $LocalIp -eq '192.0.2.1' -and $PeerIp -eq '192.0.2.2' -and $Port -eq 445
+            }
+            Should -Invoke Test-NucSmbReachable -Times 1 -Exactly
+            $script:Calls | Should -Be @('New-SmbMultichannelConstraint storage-peer.example 21')
+        }
+
+        # Protects other adapters. Detects guesses from link state or a gateway route.
+        # Needs the same mocked peer and route as the successful recovery case above.
+        # Exercises Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1.
+        It 'never probes or assigns an address for <Case>' -ForEach @(
+            @{ Case = 'dry run' }
+            @{ Case = 'no address' }
+            @{ Case = 'duplicate address' }
+            @{ Case = 'tentative address' }
+            @{ Case = 'wrong source' }
+            @{ Case = 'different adapter' }
+            @{ Case = 'gateway route' }
+            @{ Case = 'different prefix' }
+            @{ Case = 'no route' }
+            @{ Case = 'ambiguous MAC' }
+        ) {
+            switch ($Case) {
+                'no address' { $script:World.Addresses = @() }
+                'duplicate address' { $script:World.Addresses += $script:World.Addresses[0] }
+                'tentative address' { $script:World.Addresses[0].AddressState = 'Tentative' }
+                'wrong source' { $script:World.Route[0].IPAddress = '192.0.2.9' }
+                'different adapter' { $script:World.Route[1].InterfaceIndex = 11 }
+                'gateway route' { $script:World.Route[1].NextHop = '192.0.2.9' }
+                'different prefix' { $script:World.Route[1].DestinationPrefix = '192.0.2.0/24' }
+                'no route' { $script:World.Route = @() }
+                'ambiguous MAC' { $script:World.Neighbors = @{ 11 = @($script:Config.PeerMac); 21 = @($script:Config.PeerMac) } }
+            }
+            Invoke-NucUsb4StorageRepair -Config $script:Config -DryRun:($Case -eq 'dry run') | Out-Null
+            Should -Invoke Test-NucSmbReachable -Times 0 -Exactly
+            $script:Calls.Count | Should -Be 0
+        }
+
+        # Protects fallback when a different peer answers. Detects trusting TCP alone.
+        # Needs mocked neighbor learning after the probe in Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1.
+        It 'keeps the configured address and restores fallback after <Case>' -ForEach @(
+            @{ Case = 'peer mismatch'; Mac = '00-00-5E-00-53-02'; Answers = $true }
+            @{ Case = 'no neighbor'; Mac = ''; Answers = $true }
+            @{ Case = 'SMB failure'; Mac = '00-00-5E-00-53-01'; Answers = $false }
+            @{ Case = 'route change'; Mac = '00-00-5E-00-53-01'; Answers = $true }
+            @{ Case = 'lost links'; Mac = '00-00-5E-00-53-01'; Answers = $true }
+            @{ Case = 'MAC on another address'; Mac = '00-00-5E-00-53-01'; Answers = $true }
+            @{ Case = 'duplicate MAC'; Mac = '00-00-5E-00-53-01'; Answers = $true }
+        ) {
+            $script:World.AfterProbe = $Case
+            $script:World.LearnedMac = $Mac
+            $script:World.Reachable = $Answers
+            $script:World.Constraints = @([pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 11 })
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            Should -Invoke Test-NucSmbReachable -Times 1 -Exactly
+            $script:Calls | Should -Be @('Remove-SmbMultichannelConstraint storage-peer.example')
+        }
+    }
+
     Context 'no adapter qualifies' {
         It 'removes an existing constraint so the mapped drive falls back to the tailnet' {
             Initialize-World -Constraints @([pscustomobject]@{ ServerName = 'storage-peer.example'; InterfaceIndex = 11; InterfaceAlias = 'Ethernet 7' })

@@ -30,9 +30,10 @@ pwsh -NoProfile -Command "& 'Tools/SystemScripts/Reliability/Invoke-FleetTask.ps
 Token provisioning (`Set-FleetDiscordToken`) is deferred as well. Discord delivery works today from
 `DISCORD_BOT_TOKEN`, or from an existing token file.
 
-CI: PC-AI's Windows `CI` workflow is disabled, so pull requests run only `linux-ci.yml` (`pester-lint`). It runs
-the `Portable`-tagged blocks of this suite on Linux; the DPAPI, scheduler-priority and Windows-path cases run
-locally on Windows (PowerShell 7 and 5.1).
+The [Windows workflow](../../.github/workflows/ci.yml) runs unit tests alongside lint
+on matching code changes. The [Linux workflow](../../.github/workflows/linux-ci.yml)
+checks the portable selection. Verify DPAPI, scheduler priority and Windows paths
+locally on Windows as well (PowerShell 7 and 5.1). See the [CI guide](../../CI-CD-GUIDE.md).
 
 The installer's dry run prints the tasks it would register and the revert commands. A real install will export
 any task it replaces to `%ProgramData%\fleet-reliability\backups\` first.

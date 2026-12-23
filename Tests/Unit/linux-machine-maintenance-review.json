@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "44a6c48b4411e12a1e2f7f1787e8b03199b9da4e",
+  "reviewedAtUtc": "2026-12-23",
+  "reviewer": "codex-p1gen9-reliability",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF source files and each complete Pester It CommandAst extent.",
+  "sourceBindings": {
+    ".github/workflows/linux-ci.yml": "86b7e8c51e108d26616fdeeec73af3dbb81bb7ce8fdba3673f1063417b870d3d",
+    "Tests/Unit/LinuxCiGate.Tests.ps1": "f5928d41d60fc0d43f7723c1d5aba5841fff7529eb2df36bf7048fe5d96817e9",
+    "CI-CD-GUIDE.md": "269f9294a3a04483c8f273f8a11294aec20b6e247069a3b1f0238647ebdbe85e"
+  },
+  "selectors": [
+    {
+      "selector": "admits matching machine <Kind> inputs",
+      "sha256": "2150af6b7794ef4392c3d3433af3c9568889cd8a4006423a1d61435dfaa5ddb8",
+      "disposition": "keep",
+      "reviewScope": "Proves that two valid classes of machine changes reach the narrow route."
+    },
+    {
+      "selector": "retains Rust for <Case>",
+      "sha256": "f5e02437320172097eb65e5e6640304f05bbde4180b16407cd14ce8d13e4de83",
+      "disposition": "keep",
+      "reviewScope": "Requires full Rust coverage when a revision, changed file count, mode or path fails validation."
+    },
+    {
+      "selector": "routes the embedded step correctly for <Scenario>",
+      "sha256": "07bc1619391aa7ced77afb62cae4bbafd06c0d5fd4775ab838c8227bf4a88063",
+      "disposition": "keep",
+      "reviewScope": "Exercises the actual workflow step with a simulated Git command, including failed inspection and checkout."
+    },
+    {
+      "selector": "checks only trusted PRs and guards Rust steps with one explicit decision",
+      "sha256": "54a3918642335baf4499ae6ed9dca64d9ce86481f3f6b139ec97dbce94e99981",
+      "disposition": "keep",
+      "reviewScope": "Only the optional synthetic merge checkout can fail without failing the job. A missing decision keeps the original checkout and all native checks."
+    }
+  ],
+  "validation": {
+    "baseline": "The new scope tests failed on the missing predicate in the original workflow. Five existing gate tests passed.",
+    "candidate": "32 tests passed. The actual path records from #698 and #613 qualified under simulated matching merge metadata. Mixed #625 and #612 did not. Two actual two-parent merges, 98bc126d and 626a28d6, correctly retained full Rust.",
+    "scope": "Local Pester, Git history, actionlint and workflow parser. Runner execution remains subject to CI.",
+    "breakingBehavior": "No gate result, prior assertion, push or manual run was relaxed. Only matching machine maintenance PRs can omit the Rust steps."
+  }
+}

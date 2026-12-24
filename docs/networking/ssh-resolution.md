@@ -81,7 +81,18 @@ it that way.
      `fe80::d700:<h0>:<h1>:<h2>` ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)),
      each scoped to the interface's **current** index. ssh would reject a zone by name
      (`%Ethernet 5`), and a numeric zone written into a config goes stale on replug, which is why
-     no zone is ever written down;
+     no zone is ever written down. On Windows, the
+     [SSH source selector](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect/source.rs)
+     uses the matching short or hash source address when it is assigned to that port.
+     This keeps narrow peer firewall rules usable across cable changes. It checks the
+     OS host name against the fleet registry and refreshes the port GUID before
+     connecting. If binding fails or stalls, Windows can choose a source on that
+     same port after at most 400 ms or half the connection budget, whichever is less.
+     The separate key probe binds to the data socket's actual source with a fresh
+     ephemeral port. A replaced adapter or a vanished source at verification time
+     disqualifies that path. Run `pcai-tb connect <peer> --path usb4 --no-hint --resolve-only -v`
+     to inspect the selected source on stderr. A winning IPv4 path exercises the
+     pairwise check above and provides no evidence about IPv6 source selection.
    - up to four link-local neighbours already resolved on that interface (for example the peer's
      EUI-64 address). These are leads, not identities; the key check decides who they are. They
      matter after a replug, before the peer has re-applied its deterministic addresses;

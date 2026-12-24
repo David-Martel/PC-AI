@@ -278,7 +278,13 @@ jobs:
   powershell-test:
     name: PowerShell Tests
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    # Four parts at once: run in one job, the suite took about 21 minutes, and its slowest file takes about 3.
+    # Tests/Helpers/Get-PesterShard.ps1 picks each part's files; Tests/Unit/PesterShard.Tests.ps1 checks none is lost.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     # No lint outputs are needed here. Integration and gate still require both jobs.
     steps:
       - uses: actions/checkout@v7
@@ -342,6 +348,10 @@ jobs:
             'Tests/Boot/CrashProfileSafety.Tests.ps1',
             'Tests/Boot/CrashTelemetry.Tests.ps1'
           )
+          # This job runs its part of that list. Codecov adds the parts together under one flag, so the coverage
+          # percentage printed in one part's log covers only that part.
+          . ./Tests/Helpers/Get-PesterShard.ps1
+          $config.Run.Path = Get-PesterShard -Path $config.Run.Path.Value -Shard (${{ strategy.job-index }} + 1) -Count ${{ strategy.job-total }}
           $config.Run.Exit = $true
           $config.CodeCoverage.Enabled = $true
           $config.CodeCoverage.OutputFormat = 'JaCoCo'
@@ -356,7 +366,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: powershell-jacoco-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: powershell-jacoco-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: Tests/TestResults/coverage.xml
           retention-days: 1
           if-no-files-found: error

@@ -40,6 +40,9 @@ Waiting for lint delayed Pester by a median of 4 minutes 8 seconds across
 five December runs, including [#699](https://github.com/David-Martel/PC-AI/actions/runs/51212438304).
 Pester may now use runner time even when lint fails. Integration waits for
 both jobs and the DLL build. The Windows gate checks both results directly.
+Pester runs as four parallel parts. [Get-PesterShard.ps1](Tests/Helpers/Get-PesterShard.ps1) balances them by
+measured time, and [its tests](Tests/Unit/PesterShard.Tests.ps1) check that every file runs in exactly one part.
+To change the number of parts, edit the `part` list in the workflow; nothing else depends on it.
 The [dispatch tests](Tests/Unit/WindowsCiDispatch.Tests.ps1) and their
 [review](Tests/Unit/windows-ci-dispatch-review.json) cover these dependencies.
 

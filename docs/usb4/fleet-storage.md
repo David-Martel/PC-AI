@@ -7,6 +7,14 @@ spare storage, compute and memory of the local machines over USB4/Thunderbolt.
 The address plan comes from [multi-hop routing](multi-hop-routing.md) and the
 adapter behaviour from [fabric topology](fabric-topology.md).
 
+**Current deployment check, December 23.** The Gen 9 resolves the NUC on
+a verified direct USB4 link. The earlier forwarded benchmark coincided
+with a NUC bugcheck in IPv4 fragmentation. Forwarding is off. Use the
+[SSH resolver](../networking/ssh-resolution.md) for per-connection path
+selection and the verified SSH relay between laptops. The following
+historical adapter names, interface numbers and static routes are observations.
+Do not reapply them after changing a cable.
+
 ## Topology (observed 2026-11-30)
 
 ```text
@@ -170,7 +178,7 @@ use the NUC scratch share for disposable transfers.
 | Route pinning on dtm-p1gen9 | `New-SmbMultichannelConstraint -ServerName dtm-super-nuc -InterfaceAlias <USB4 adapter>` | `Remove-SmbMultichannelConstraint -ServerName dtm-super-nuc` |
 | Address on dtm-p1gen9 | dtm-p1gen9's half of the /30, on the USB4 adapter | `Get-NetIPAddress -InterfaceAlias <USB4 adapter> -PrefixOrigin Manual -PrefixLength 30 \| Remove-NetIPAddress` |
 | Self-repair on dtm-p1gen9 | Scheduled task `\PC-AI\Repair-NucUsb4Storage` runs `%ProgramData%\pcai-usb4-storage\Repair-NucUsb4Storage.ps1` as SYSTEM at startup and every 10 min | `Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage` |
-| Hosts entry on dtm-p1gen9 | `dtm-super-nuc-tb` mapped to the NUC end of the /30, for ping, iperf3 and diagnostics. SMB under this name does not authenticate; use `\\dtm-super-nuc`. Backup at `hosts.bak-before-fleet-bulk` | delete the line |
+| Diagnostic name on dtm-p1gen9 | LinkNames publishes `dtm-super-nuc-tb` after a verified direct IPv4 selection and withdraws it on a miss. Use the server name for SMB authentication. | Stop the owner before editing its records. Preserve unrelated names. |
 
 **Why the share is mapped under the bare name.** The mapping uses
 `dtm-super-nuc` with a multichannel constraint instead of `\\dtm-super-nuc-tb`.
@@ -183,36 +191,31 @@ the existing credential.
 see the drive letter, so use the UNC path `\\dtm-super-nuc\fleet-bulk` in tools
 and scripts.
 
-**The repair task keeps the USB4 path after re-enumeration.** Each run:
+**Storage repair after re-enumeration.** An interface index can be reused.
+A sole Up adapter can lead to a different machine. The task never removes a
+pre-existing address to make room for a replacement. If another interface
+holds the address or a route overlaps the candidate subnet, retain the
+existing configuration and check its owner before retrying.
 
-- finds the unique Up USB4 adapter with the NUC's cached MAC, or the only
-  Up USB4 adapter;
-- re-adds the address on it and checks for a TCP connection to the NUC's SMB
-  port from that address;
-- if that check fails, removes any address it added and the constraint, so a
-  USB4 cable to another peer never takes the NUC address;
-- otherwise re-points the constraint at that adapter;
-- when no adapter qualifies, removes the constraint, and `N:` keeps working
-  over the tailnet.
+With `-PinnedPeer`, the task uses the protected resolver to authenticate
+the enrolled server on USB4, derive both IPv4 addresses from the current
+registry and associate the observed neighbor with a live interface GUID.
+The interface, route, pair and peer must still agree after the SMB port
+probe. Replacing a dock can change the MAC without changing the SSH key.
+The old JSON IP and MAC values are still required for legacy compatibility
+but do not select the interface in pinned mode.
 
-Even with a cached MAC or a single active link, the task requires the configured
-source, interface and on-link prefix before contacting SMB. After the probe it
-checks the path again and requires the configured peer IP and Reachable MAC on
-that adapter alone. A gateway or a more specific host route fails this check.
-The task releases the stale constraint and withdraws only an address it just added.
+Without the switch, adding a missing address requires a single matching
+adapter and a Reachable neighbor at the configured peer IP with the configured
+MAC. An existing direct /30 can recover with a cold neighbor cache. The
+source-bound TCP probe must leave a matching Reachable neighbor, and the
+route must still go directly through the same interface.
 
-**After a reboot with several USB4 links up**, the configured address can
-survive while the neighbor cache is empty. Waiting for the MAC before
-contacting the peer then leaves the share on the tailnet indefinitely.
-When no link has a usable peer entry, the task looks for one existing
-Preferred /30 address on an Up USB4 adapter. Windows must select that exact
-source and adapter with an on-link /30 route to the peer. The task makes
-one TCP connection attempt from that address to the configured SMB port
-(three-second timeout), then checks the route and address again. It pins
-SMB only if the peer IP now has the expected Reachable MAC on that adapter
-alone. This recovery never assigns or moves an address. Ambiguous results
-and failures leave the tailnet available. A dry run skips the probe and
-reports the fallback decision.
+Both modes wait for duplicate address detection and release the server's
+stale constraint when no path qualifies. On failure the task rolls back its
+new active-store address and restores DHCP if necessary. It refuses rollback
+on a reused interface number with a different GUID. A successful TCP probe
+does not prove SMB authentication or access to any share.
 
 The default log is `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
 Check the scheduled task's `-LogPath` for a deployment override.
@@ -224,11 +227,29 @@ and tested by [`Tests/Unit/RepairNucUsb4Storage.Tests.ps1`](../../Tests/Unit/Rep
 literal. The peer name, the two /30 addresses and the peer's USB4 MAC come from
 `%ProgramData%\pcai-usb4\nuc-storage-peer.json`, which is admin-writable; start from
 [`nuc-storage-peer.example.json`](../../Tools/SystemScripts/Machine/nuc-storage-peer.example.json).
-To move the host from the untracked `~/.machine` copy: create that file with the real values, run
-`Repair-NucUsb4Storage.ps1 -DryRun` once and compare its log lines with the current state, then
-copy the tracked script over the installed one (keep a backup) or repoint the task at the repo copy.
-After adding the address it waits (default 15 s, `-AddressReadySeconds`) for Windows to report it as Preferred before
-probing SMB, because an address still in duplicate address detection cannot be bound. `-DryRun` writes no log file.
+**Deploying the optional authenticated mode.** Keep the installed task script,
+configuration, working directory and log under administrator control. Back up
+the installed script and export the task definition first. The SYSTEM task must
+never execute a script in a user-writable checkout. Check the existing path
+and permissions on each machine before changing the task.
+
+1. Provision `%ProgramData%\pcai-usb4\bin` with `pcai-tb.exe`,
+   `link-peers.json` (fleet registry), `link-pins` (OpenSSH known hosts)
+   and `link-names.json` (a `pins` object mapping canonical names to SSH
+   SHA-256 fingerprints). Verify public keys independently. The directory
+   and files require administrator or SYSTEM ownership and write access
+   restricted to those principals.
+2. Run `Repair-NucUsb4Storage.ps1 -ConfigPath <peer.json> -PinnedPeer -DryRun`
+   for an offline preview. It does not probe, change addresses or write a log.
+   For a live read-only check, dot-source the trusted script, then run
+   `Get-NucPinnedLink -Config (Read-NucStorageConfig -Path <peer.json>)`.
+   Verify the adapter GUID and pair against the current connection.
+3. Add `-PinnedPeer` to the installed task's arguments only after verification.
+   A missing pin or untrusted resolver cannot silently select the legacy path.
+   For rollback, restore the saved task definition and matching script after
+   checking for intervening changes. Check the current route and SMB access
+   separately. Windows can take up to the configured `-AddressReadySeconds`
+   (default 15) before an added address becomes usable.
 
 **What was tested and what was not.**
 - One test pointed the constraint at an APIPA-only adapter (`Ethernet 20`) and
@@ -238,9 +259,9 @@ probing SMB, because an address still in duplicate address detection cannot be b
 - The repair run then moved the constraint back to the USB4 adapter.
 - A real re-plug has not been tested.
 
-**The task runs a user-writable script as SYSTEM.** The script lives in
-`~/.machine`, which the user account can edit. Moving it under an admin-only
-path is a convenience trade-off for the owner to decide.
+The observed Gen 9 task runs the ProgramData copy listed above. The
+[source tests and reviewed selectors](../../Tests/Unit/repair-nuc-usb4-storage-review.json)
+cover owner collisions, changed identity, rollback and control cases.
 
 ### What goes on `N:`
 
@@ -520,12 +541,9 @@ The reviewer then goes back to `~/.claude`.
   roaming laptop with an interactive console session and one GitHub runner
   (hyperacusis). Do not schedule bulk builds on it, and treat any share on it as
   opportunistic because it leaves the site.
-- **Route to dtm-p1gen7.** It is a persistent host-pair route on each end: on
-  dtm-p1gen9 the dtm-p1gen7 /30 goes via the NUC on the USB4 adapter, and on
-  dtm-p1gen7 the dtm-p1gen9 /30 goes via the NUC on its "Ethernet 12". Revert
-  with `Remove-NetRoute -DestinationPrefix <peer /30>` on each host. The routes
-  are bound to the current adapter instances, and the repair task does not
-  re-create them.
+- **Historical route to dtm-p1gen7.** The old forwarding setup used
+  persistent routes bound to specific adapters. Use the SSH relay described
+  above. Storage repair handles a direct storage peer only.
 
 ## Findings for the owner
 

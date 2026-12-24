@@ -21,7 +21,7 @@ BeforeAll {
 
     function New-FakeAdapter {
         param([int]$Index, [string]$Name, [string]$Status = 'Up', [string]$Description = 'USB4(TM) P2P Network Adapter #2')
-        [pscustomobject]@{ ifIndex = $Index; Name = $Name; Status = $Status; InterfaceDescription = $Description; InterfaceAlias = $Name }
+        [pscustomobject]@{ ifIndex = $Index; InterfaceGuid = [guid]::NewGuid(); Name = $Name; Status = $Status; InterfaceDescription = $Description; InterfaceAlias = $Name }
     }
 
     # Installs mocks for one scenario. $script:Calls records every state-changing call so tests assert on effects.
@@ -54,6 +54,13 @@ BeforeAll {
             }
         }
         Mock Find-NetRoute { $script:World.Route }
+        Mock Get-NetRoute {
+            [pscustomobject]@{ InterfaceIndex=11; DestinationPrefix='0.0.0.0/0' }
+            [pscustomobject]@{ InterfaceIndex=12; DestinationPrefix='192.0.2.4/30' }
+            if ($script:World.Conflicts) { $script:World.Conflicts }
+        }
+        Mock Get-NetIPInterface { [pscustomobject]@{ Dhcp = 'Disabled' } }
+        Mock Set-NetIPInterface { $script:Calls.Add("Set-NetIPInterface $InterfaceIndex $Dhcp") }
         Mock Get-SmbMultichannelConstraint { $script:World.Constraints }
         Mock Get-NetIPAddress {
             $index = $InterfaceIndex | Select-Object -First 1
@@ -67,7 +74,7 @@ BeforeAll {
         } -ParameterFilter { $null -ne $InterfaceIndex }
         Mock Get-NetIPAddress {
             $address = $IPAddress | Select-Object -First 1
-            $script:World.Addresses | Where-Object { $_.IPAddress -eq $address }
+            $script:World.Addresses | Where-Object { !$address -or $_.IPAddress -eq $address }
         } -ParameterFilter { $null -eq $InterfaceIndex }
         Mock Remove-NetIPAddress {
             $script:Calls.Add('Remove-NetIPAddress')
@@ -153,7 +160,160 @@ Describe 'Select-NucUsb4Adapter' {
     }
 }
 
+Describe 'Read-NucPeerProof' {
+    BeforeEach {
+        $script:Root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'pcai-usb4'
+        $script:Access = 'O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;BU)'
+        $script:Pin = 'SHA256:' + ('a' * 43)
+        $script:Attr = [IO.FileAttributes]::Normal
+        Mock Get-Item { [pscustomobject]@{ Attributes=$script:Attr } } -ParameterFilter { $LiteralPath[0] -like "$script:Root*" }
+        Mock Get-Acl {
+            $acl = [Security.AccessControl.FileSecurity]::new()
+            $acl.SetSecurityDescriptorSddlForm($script:Access)
+            $acl
+        } -ParameterFilter { $LiteralPath[0] -like "$script:Root*" }
+        Mock Get-Content {
+            @{pins=@{'storage-peer.example'=$script:Pin}} | ConvertTo-Json
+        } -ParameterFilter { $LiteralPath[0] -eq "$script:Root\bin\link-names.json" }
+        Mock Invoke-NucResolver { [pscustomobject]@{ Code=0; Data=$Arguments[0] } }
+    }
+
+    # Protects SYSTEM execution. Detects using an unrelated executable, mutable hints, or a default pin file.
+    # Needs the admin-owned ACL fixture and both mocked resolver invocations in Read-NucPeerProof.
+    It 'reads only the protected registry and selected USB4 key file' {
+        $proof = Read-NucPeerProof -Server $script:Config.Server
+        $proof.Pin | Should -BeExactly $script:Pin
+        $proof.Identity | Should -Be 'identity'
+        $proof.Resolution | Should -Be 'connect'
+        Should -Invoke Invoke-NucResolver -Times 1 -Exactly -ParameterFilter {
+            $Exe -eq "$script:Root\bin\pcai-tb.exe" -and
+            ($Arguments -join ' ') -eq "connect storage-peer.example --path usb4 --no-hint --resolve-only --deadline-ms 6500 --registry $script:Root\bin\link-peers.json --known-hosts $script:Root\bin\link-pins"
+        }
+    }
+
+    # Protects Read-NucPeerProof from local file substitution. Detects reaching the resolver after any trust failure.
+    # Needs a protected ACL as the control and a mock for the native process boundary.
+    It 'never executes a resolver after <Case>' -ForEach @(
+        @{ Case='non-admin grants'; Reason='*Untrusted resolver permissions*' }
+        @{ Case='reparse point'; Reason='*Untrusted resolver path*' }
+        @{ Case='missing key'; Reason='*no protected SSH pin*' }
+    ) {
+        switch ($Case) {
+            'non-admin grants' { $script:Access = 'O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;BU)' }
+            'reparse point' { $script:Attr = [IO.FileAttributes]::ReparsePoint }
+            'missing key' { $script:Pin = '' }
+        }
+        { Read-NucPeerProof -Server $script:Config.Server } | Should -Throw $Reason
+        Should -Invoke Invoke-NucResolver -Times 0 -Exactly
+    }
+}
+
 Describe 'Invoke-NucUsb4StorageRepair' {
+    Context 'pinned peer after cable replacement' {
+        BeforeEach {
+            $usb = New-FakeAdapter 21 'Ethernet 8'
+            $changed = '00-00-5E-00-53-02'
+            Initialize-World -Adapters @((New-FakeAdapter 11 'Ethernet 7'), $usb) -Neighbors @{ 21 = @($changed) }
+            $script:Proof = [pscustomobject]@{
+                Pin = 'SHA256:' + ('a' * 43)
+                Identity = [pscustomobject]@{
+                    ComputerName = [Environment]::MachineName; IsKnownFleetPeer = $true; PeerComputerName = $script:Config.Server
+                    PairwiseIpv4 = [pscustomobject]@{ PrefixLength = 30; LocalIpv4Address = '192.0.2.1'; PeerIpv4Address = '192.0.2.2' }
+                }
+                Resolution = [pscustomobject]@{
+                    schema = 'pcai.ssh-resolve/v1'; host = $script:Config.Server; port = 22
+                    hostKeyAlias = $script:Config.Server; fingerprint = 'SHA256:' + ('a' * 43)
+                    selected = [pscustomobject]@{
+                        class = 'usb4'; source = 'usb4-short-link-local'; addr = '[fe80::1%21]:22'
+                        interface = [pscustomobject]@{ index = 21; guid = $usb.InterfaceGuid }
+                    }
+                }
+            }
+            Mock Read-NucPeerProof { $script:Proof }
+            Mock Get-NetNeighbor {
+                if ($InterfaceIndex[0] -eq 21) {
+                    [pscustomobject]@{ LinkLayerAddress = '00-00-5E-00-53-02'; State = 'Reachable'; IPAddress = $IPAddress[0] }
+                }
+            } -ParameterFilter { $IPAddress -and $IPAddress[0] -eq 'fe80::1' }
+        }
+
+        # Protects hardware replacement. Detects use of obsolete configured addresses or MAC.
+        # Needs a matching scoped SSH proof and two live interfaces in Invoke-NucUsb4StorageRepair.
+        It 'uses the current pinned endpoint and derived pair despite a changed MAC' {
+            $old = $script:Config.PSObject.Copy()
+            $old.LocalIp = '192.0.2.5'
+            $old.PeerIp = '192.0.2.6'
+            Invoke-NucUsb4StorageRepair -Config $old -PinnedPeer | Out-Null
+            $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'New-SmbMultichannelConstraint storage-peer.example 21')
+            Should -Invoke Read-NucPeerProof -Times 2 -Exactly
+            $old.LocalIp | Should -Be '192.0.2.5'
+        }
+
+        # Protects unrelated interfaces. Detects accepting a stale, spoofed, indirect or unscoped peer.
+        # Needs the valid Read-NucPeerProof control above with one field corrupted.
+        It 'refuses pinned provisioning on <Case>' -ForEach @(
+            @{ Case = 'wrong key' }, @{ Case = 'wrong host' }, @{ Case = 'wrong GUID' }, @{ Case = 'wrong zone' }
+            @{ Case = 'wrong pair' }, @{ Case = 'LAN path' }, @{ Case = 'foreign route' }, @{ Case = 'foreign owner' }
+            @{ Case = 'no peer' }, @{ Case = 'dry run' }
+        ) {
+            $r = $script:Proof.Resolution
+            switch ($Case) {
+                'wrong key' { $r.fingerprint = $r.fingerprint.ToUpperInvariant() }
+                'wrong host' { $r.host = 'elsewhere.example' }
+                'wrong GUID' { $r.selected.interface.guid = [guid]::NewGuid() }
+                'wrong zone' { $r.selected.addr = '[fe80::1%11]:22' }
+                'wrong pair' { $r.selected.source = 'usb4-pairwise-ipv4'; $r.selected.addr = '192.0.2.6:22' }
+                'LAN path' { $r.selected.class = 'lan' }
+                'foreign route' { $script:World.Conflicts = @([pscustomobject]@{ InterfaceIndex=11; DestinationPrefix='192.0.2.0/24' }) }
+                'foreign owner' { $script:World.Addresses = @([pscustomobject]@{ InterfaceIndex=11; IPAddress='192.0.2.1' }) }
+                'no peer' { $script:Proof = $null }
+            }
+            Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer -DryRun:($Case -eq 'dry run') | Out-Null
+            $script:Calls.Count | Should -Be 0
+            Should -Invoke Test-NucSmbReachable -Times 0 -Exactly
+            if ($Case -eq 'dry run') { Should -Invoke Read-NucPeerProof -Times 0 -Exactly }
+        }
+
+        # Protects the second authentication check and rollback in Invoke-NucUsb4StorageRepair.
+        # Needs a mock TCP success that changes the selected key before the SMB pin.
+        It 'rolls back its own addition after peer identity changes mid-probe' {
+            Mock Test-NucSmbReachable { $script:Proof.Resolution.fingerprint = 'SHA256:other'; $true }
+            Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer | Out-Null
+            $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'Remove-NetIPAddress')
+            $script:World.Addresses.Count | Should -Be 0
+        }
+
+        # Protects the steady-state IPv4 path. Detects a resolver that recognizes only scoped IPv6.
+        # Needs a previously provisioned direct pair and fresh key in Get-NucPinnedLink.
+        It 'accepts a pinned IPv4 winner without reassigning the existing address' {
+            $script:Proof.Resolution.selected.source = 'usb4-pairwise-ipv4'
+            $script:Proof.Resolution.selected.addr = '192.0.2.2:22'
+            $script:World.Addresses = @([pscustomobject]@{ InterfaceIndex=21; IPAddress='192.0.2.1'; PrefixLength=30; AddressState='Preferred' })
+            Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer | Out-Null
+            $script:Calls | Should -Be @('New-SmbMultichannelConstraint storage-peer.example 21')
+            Should -Invoke Read-NucPeerProof -Times 2 -Exactly
+        }
+
+        # Protects a recycled ifIndex in the rollback path of Invoke-NucUsb4StorageRepair.
+        # Needs an SMB failure that replaces the selected adapter with a new GUID at the same index.
+        It 'never rolls back an address on a replacement adapter' {
+            Mock Test-NucSmbReachable {
+                $script:World.Adapters = @((New-FakeAdapter 21 'Ethernet 9'))
+                $false
+            }
+            { Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer } | Should -Throw '*changed during rollback*'
+            $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30')
+        }
+
+        # Protects the preexisting DHCP setting. Detects an exception escaping cleanup.
+        # Needs a successful probe followed by a mocked SMB constraint error in Invoke-NucUsb4StorageRepair.
+        It 'restores DHCP and removes the new address if the SMB pin fails' {
+            Mock Get-NetIPInterface { [pscustomobject]@{ Dhcp = 'Enabled' } }
+            Mock New-SmbMultichannelConstraint { throw 'SMB provider unavailable' }
+            { Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer } | Should -Throw '*provider unavailable*'
+            $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'Remove-NetIPAddress', 'Set-NetIPInterface 21 Enabled')
+        }
+    }
     Context 'two active USB4 links after reboot' {
         BeforeEach {
             $adapters = @((New-FakeAdapter 11 'Ethernet 7'), (New-FakeAdapter 21 'Ethernet 8'))
@@ -275,12 +435,24 @@ Describe 'Invoke-NucUsb4StorageRepair' {
             $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'New-SmbMultichannelConstraint storage-peer.example 21')
         }
 
-        It 'moves the address off a stale adapter instance before adding it' {
+        # Protects unknown and foreign address owners, even with a matching neighbor.
+        # Detects removing an unproven stale address. Needs the mocked IP inventory for Invoke-NucUsb4StorageRepair.
+        It 'preserves a local address outside the selected USB4 adapter' {
             $stale = [pscustomobject]@{ InterfaceIndex = 7; IPAddress = '192.0.2.1'; InterfaceAlias = 'Ethernet 3' }
             Initialize-World -Adapters @($script:Adapter) -Neighbors @{ 21 = @('00-00-5E-00-53-01') } -Addresses @($stale)
             Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
-            $script:Calls[0] | Should -Be 'Remove-NetIPAddress'
-            $script:Calls[1] | Should -Be 'New-NetIPAddress 21 192.0.2.1/30'
+            $script:Calls.Count | Should -Be 0
+            $script:World.Addresses[0].InterfaceIndex | Should -Be 7
+            Should -Invoke Test-NucSmbReachable -Times 0 -Exactly
+        }
+
+        # Protects a sole adapter cabled to the wrong machine. Detects transient address assignment.
+        # Needs no matching neighbor and no owner in the Invoke-NucUsb4StorageRepair fixture.
+        It 'never provisions a sole USB4 link without peer evidence' {
+            Initialize-World -Adapters @($script:Adapter)
+            Invoke-NucUsb4StorageRepair -Config $script:Config | Out-Null
+            $script:Calls.Count | Should -Be 0
+            Should -Invoke Test-NucSmbReachable -Times 0 -Exactly
         }
 
         It 'changes nothing when the address and constraint are already right (idempotent)' {

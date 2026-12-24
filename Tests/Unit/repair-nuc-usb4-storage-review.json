@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "16ccd95f8cb0c29978a699ba845fb9748bbbadd2",
-  "reviewedAtUtc": "2026-12-23",
-  "reviewer": "codex / benchaudit",
+  "sourceBaseline": "a9396d19fb503d625a6fa47a568d73f7118561a0",
+  "reviewedAtUtc": "2026-12-24",
+  "reviewer": "codex-p1gen9-continuity/usb4-storage-ownership",
   "reviewerType": "independent technical agent",
   "hashConvention": "SHA-256 of UTF-8 LF source files and each complete Pester It CommandAst extent.",
   "sourceBindings": {
-    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "025e8974da680a0c829872e62af0ad286f3808279300c90d865961d8e8835dfe",
-    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "04ee8dfd946a26584c1c019d8e3c28fc6319f3feabf3fa7a86611eb0e3b65574",
-    "docs/usb4/fleet-storage.md": "7a1ee962555901117442b97aab6d909c7fb1237cfdc841d9324653be6cff3c0d",
+    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "3d2430dcda84eb64b88756415daf106cb1147f8c8183bbf99210c2a1f4131d9f",
+    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "7914f9f7714cf77b40968a27c9a7d92923e72609a1fbe5ab54a29be4325b3a0f",
+    "docs/usb4/fleet-storage.md": "a8dbf8b806cfc62ba818a75c07d321a7466bee38b478cd1da2a3c2f59a45a614",
     "Config/usb4-route-policy.example.json": "6d603bb196641ec4d3c80b6f884d9a93d183802f2728a2f116a23618cbfeedda",
     "docs/usb4/multi-hop-routing.md": "edc151fc7073712aed99a8aa00bca19736cbb9934f55875b0ff6116975e6c69d"
   },
@@ -42,12 +42,73 @@
       "sha256": "24c0ebb61015a2fdaffeb72ac004cde46ebd55bf4d2effef1fe7abfc4ab78cde",
       "disposition": "keep",
       "reviewScope": "Verify the shipped v1 example includes an array and grants no implicit transit permission."
+    },
+    {
+      "selector": "reads only the protected registry and selected USB4 key file",
+      "sha256": "536994a2299ab21b7a21dc2fc16313e4325ce910850756129b84965a67d855b9",
+      "disposition": "keep",
+      "reviewScope": "A trusted ACL must permit only the direct, hint-free resolver command and explicit registry and pin file."
+    },
+    {
+      "selector": "never executes a resolver after <Case>",
+      "sha256": "90f0782b1d537c66559e59d05fc250e254e7d80f50a6bf8b8ddd0934c07abebd",
+      "disposition": "keep",
+      "reviewScope": "A public write grant, reparse point or invalid key must fail before a privileged process runs."
+    },
+    {
+      "selector": "preserves a local address outside the selected USB4 adapter",
+      "sha256": "81623169813b57da6b3513446f671dffe019b38b551ea71dc5ffaf0f9e71e377",
+      "disposition": "keep",
+      "reviewScope": "A configured IP on an unverified previous adapter must survive untouched, even with a matching neighbor on the chosen link."
+    },
+    {
+      "selector": "never provisions a sole USB4 link without peer evidence",
+      "sha256": "d4a8a8e390a23895d940d88535854cff625e2d2ddc0a6fbaaa3d9b2447d28d8c",
+      "disposition": "keep",
+      "reviewScope": "A unique active interface cannot authorize IP provisioning without a matching endpoint."
+    },
+    {
+      "selector": "uses the current pinned endpoint and derived pair despite a changed MAC",
+      "sha256": "3fce9e4c7d8aff10941807dc3e93a33a0e58cad277a42a2818ac4004f0ffeabd",
+      "disposition": "keep",
+      "reviewScope": "With two adapters and a changed MAC, the observed host and derived pair override stale config only for this run."
+    },
+    {
+      "selector": "refuses pinned provisioning on <Case>",
+      "sha256": "4ae0855bbe7ba1023b4efe36f510f2d3b389eb2c2a9b7c0dac6feee348e25f8f",
+      "disposition": "keep",
+      "reviewScope": "Wrong pin, name, port identity, zone, address, transport, route, ownership, missing peer and preview all prevent provisioning and the SMB probe."
+    },
+    {
+      "selector": "rolls back its own addition after peer identity changes mid-probe",
+      "sha256": "3654fa698d3e4344561a5615db98a2f5b420884850de7201a624d175053c519f",
+      "disposition": "keep",
+      "reviewScope": "An apparent SMB success followed by a changed key must undo only the newly added IP."
+    },
+    {
+      "selector": "accepts a pinned IPv4 winner without reassigning the existing address",
+      "sha256": "04786b7d742ddc83397029187e1bcd48af5b35a06e94be6b0ec7c72dd0d6ab27",
+      "disposition": "keep",
+      "reviewScope": "A verified direct pair should pass both checks without adding the existing address."
+    },
+    {
+      "selector": "never rolls back an address on a replacement adapter",
+      "sha256": "28f913ad4bbc9483db6054bae8379fa0bbc12660cc797572352f07cc4ec8e125",
+      "disposition": "keep",
+      "reviewScope": "A GUID change at the selected index must prevent rollback on an unrelated adapter."
+    },
+    {
+      "selector": "restores DHCP and removes the new address if the SMB pin fails",
+      "sha256": "2589806b584d0f5b912d7a8d5499365c75f607bfc49ea4af0178969c492cfc83",
+      "disposition": "keep",
+      "reviewScope": "Constraint provider failure requires cleanup in order and must still reach the caller."
     }
   ],
   "validation": {
-    "baseline": "The original implementation passed 67 tests and failed all six new cases.",
-    "candidate": "All 73 tests passed in Windows PowerShell Core with Pester 5.7.1.",
-    "scope": "Offline NetTCPIP and SMB mocks plus the example JSON. Independent source review covered all five selector groups.",
-    "breakingBehavior": "A TCP reply without matching direct route and neighbor evidence no longer qualifies. Existing private transit policies are unchanged."
-  }
+    "baseline": "Before the change, 72 cases passed and the foreign-owner and unverified sole-link controls recorded three and two unexpected mutations respectively.",
+    "candidate": "Windows Pester 5.7.1 ran 93 cases with zero failures or skips. ScriptAnalyzer reported no findings for the production script. Command coverage reached 90.14% of 345 commands.",
+    "scope": "Offline mocked providers plus separate read-only live pinned endpoint verification. Ten new or changed selectors received independent technical review.",
+    "breakingBehavior": "The default mode no longer moves an existing address off an unverified owner. Opt-in pinned mode derives the pair from the protected registry and refuses to fall back to the static peer."
+  },
+  "inheritedReview": "The five unchanged selectors keep their previous review by codex / benchaudit. Their AST hashes match the parent revision."
 }

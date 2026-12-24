@@ -14,6 +14,8 @@ Get-DiskUsageFast -Path './Modules' -SortBy count -Top 3 -ThrottleLimit 1 |
 
 ## Interpreting sizes
 
+PowerShell includes accessible hidden directories and files in both rankings and totals. This includes a hidden directory passed directly to `-Path`. Permissions still apply. Inaccessible files can make the totals incomplete.
+
 Check `Tool` when comparing scans. [Dust](https://github.com/bootandy/dust/blob/v1.2.8/src/cli.rs) provides apparent sizes including directory metadata. PowerShell sums accessible file lengths. These totals can differ even for the same unchanged directory. In a Windows trial with Dust 1.2.8, all 75 subdirectories appeared alongside their parent. File lengths summed to 2,850 bytes and Dust reported 15,138 bytes for the parent. Neither total predicts reclaimable space. Parent totals include descendants, so adding displayed rows double counts data.
 
 The adapter requests a JSON tree with byte units. Dust's `-b` controls display bars. It does not select bytes. Some versions include root-level files even in directory-only output. The command omits those file rows while retaining the totals Dust returned. A failed exit, unsupported output or invalid child discards the buffered report and starts PowerShell enumeration. A valid report with all rows below `-MinSize` needs no second scan.

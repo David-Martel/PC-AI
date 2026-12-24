@@ -121,4 +121,37 @@ exit 0
         $rows.FileCount | Should -Be @(5, 3)
         Should -Invoke Get-DiskUsageWithDust -Times 0 -Exactly
     }
+
+    # Protects count ranking across hidden directories and files, including an explicit hidden root.
+    # Detects skipped directories, hidden files or a failed root lookup.
+    # Needs TestDrive with hidden entries. Breadcrumb: Get-DiskUsageFast.ps1, Get-DiskUsageParallel.
+    It 'includes hidden files and directories in count rankings and direct scans' {
+        $hidden = Join-Path $script:RootDir '.cache'
+        [void][IO.Directory]::CreateDirectory($hidden)
+        $secretFile = Join-Path $hidden '.state'
+        [IO.File]::WriteAllBytes($secretFile, [byte[]]::new(7))
+        [IO.File]::WriteAllBytes((Join-Path $hidden 'log.bin'), [byte[]]::new(4))
+        try {
+            if ($IsWindows) {
+                foreach ($item in $hidden, $secretFile) {
+                    [IO.File]::SetAttributes($item, [IO.File]::GetAttributes($item) -bor [IO.FileAttributes]::Hidden)
+                }
+            }
+            $rows = @(Get-DiskUsageFast -Path $script:RootDir -Depth 1 -SortBy count -Top 2 -ThrottleLimit 1)
+            $direct = @(Get-DiskUsageFast -Path $hidden -Depth 0 -SortBy count -ThrottleLimit 1 -ErrorAction Stop)
+            $rows.Path | Should -Be @($script:RootDir, $hidden)
+            $rows.FileCount | Should -Be @(4, 2)
+            $rows.SizeBytes | Should -Be @(1043, 11)
+            $direct.Count | Should -Be 1
+            $direct[0].Path | Should -BeExactly $hidden
+            $direct[0].FileCount | Should -Be 2
+            $direct[0].SizeBytes | Should -Be 11
+        } finally {
+            if ($IsWindows) {
+                foreach ($item in $hidden, $secretFile) {
+                    [IO.File]::SetAttributes($item, [IO.File]::GetAttributes($item) -band (-bnot [IO.FileAttributes]::Hidden))
+                }
+            }
+        }
+    }
 }

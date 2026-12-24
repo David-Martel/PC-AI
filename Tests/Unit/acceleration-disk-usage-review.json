@@ -3,8 +3,8 @@
   "sourceBaseline": "a9396d19fb503d625a6fa47a568d73f7118561a0",
   "hashConvention": "SHA-256 of UTF-8 LF source files and exact Pester It command AST extent.",
   "sourceBindings": {
-    "Modules/PC-AI.Acceleration/Public/Get-DiskUsageFast.ps1": "4846949ea6bce37bdb636c4c29cc989c356c93fbfef8a3fd0ce0e235a345b5ac",
-    "Tests/Unit/AccelerationDiskUsage.Tests.ps1": "e628f8ef2b54726b99ef63df56e25dcbaca2c7d811691011b7c6f0cd04f70bcd"
+    "Modules/PC-AI.Acceleration/Public/Get-DiskUsageFast.ps1": "0ac657224fd52c841d39f27ac3c8a97d9aceda3fd086286f9477c273858afac2",
+    "Tests/Unit/AccelerationDiskUsage.Tests.ps1": "a4dbd8f158541cf5abaff0a352526b39842a396b983c5fa61ffa8626a6614a3f"
   },
   "selectors": [
     {
@@ -66,6 +66,16 @@
       "reviewedUtc": "2026-12-24T01:35:26Z",
       "disposition": "keep",
       "reviewScope": "Three tiny files outrank one larger file. An explicit call check rules out the size-only adapter."
+    },
+    {
+      "selector": "includes hidden files and directories in count rankings and direct scans",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "29f4b642c853c192f6af6fdd60dd9449f1a2ca707ffba4d3f7fa9df18e60ce1b",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:48:10Z",
+      "disposition": "keep",
+      "reviewScope": "A hidden directory and a hidden file affect both the top two ranking and the direct hidden root count and size."
     }
   ]
 }

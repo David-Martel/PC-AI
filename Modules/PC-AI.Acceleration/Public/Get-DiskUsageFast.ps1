@@ -290,7 +290,7 @@ function Get-DiskUsageWithDust {
 
     try {
         # Dust's -b hides the bars. Only JSON with -o b preserves exact byte counts.
-        $root = [IO.Path]::TrimEndingDirectorySeparator((Get-Item -LiteralPath $Path -ErrorAction Stop).FullName)
+        $root = [IO.Path]::TrimEndingDirectorySeparator((Get-Item -LiteralPath $Path -Force -ErrorAction Stop).FullName)
         $output = & $DustPath -d $Depth -j -o b -s -D -P '--' $root 2>$null
         if ($LASTEXITCODE -ne 0 -or !$output) { return $null }
 
@@ -337,11 +337,11 @@ function Get-DiskUsageParallel {
         [int]$ThrottleLimit
     )
 
-    # Get directories to analyze
-    $directories = @(Get-Item -LiteralPath $Path)
+    # Include hidden entries at every level, even when the requested root is hidden.
+    $directories = @(Get-Item -LiteralPath $Path -Force)
 
     if ($Depth -gt 0) {
-        $directories += Get-ChildItem -LiteralPath $Path -Directory -Recurse -Depth ($Depth - 1) -ErrorAction SilentlyContinue
+        $directories += Get-ChildItem -LiteralPath $Path -Directory -Force -Recurse -Depth ($Depth - 1) -ErrorAction SilentlyContinue
     }
 
     # Parallel size calculation
@@ -349,7 +349,7 @@ function Get-DiskUsageParallel {
         $dir = $_
 
         try {
-            $files = Get-ChildItem -LiteralPath $dir.FullName -File -Recurse -ErrorAction SilentlyContinue
+            $files = Get-ChildItem -LiteralPath $dir.FullName -File -Force -Recurse -ErrorAction SilentlyContinue
             $totalSize = ($files | Measure-Object -Property Length -Sum).Sum
             $fileCount = ($files | Measure-Object).Count
 

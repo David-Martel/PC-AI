@@ -15,15 +15,15 @@
       "source_files": [
         {
           "path": "src/ssh_relay/tests.rs",
-          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
         },
         {
           "path": "src/ssh_relay.rs",
-          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
         }
       ]
     },
@@ -38,15 +38,15 @@
       "source_files": [
         {
           "path": "src/ssh_relay/tests.rs",
-          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
         },
         {
           "path": "src/ssh_relay.rs",
-          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
         }
       ]
     },
@@ -61,15 +61,15 @@
       "source_files": [
         {
           "path": "src/ssh_relay/tests.rs",
-          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
         },
         {
           "path": "src/ssh_relay.rs",
-          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
         }
       ]
     },
@@ -84,15 +84,15 @@
       "source_files": [
         {
           "path": "src/ssh_relay/tests.rs",
-          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
         },
         {
           "path": "src/ssh_relay.rs",
-          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
         }
       ]
     },
@@ -107,15 +107,15 @@
       "source_files": [
         {
           "path": "src/ssh_relay/tests.rs",
-          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
         },
         {
           "path": "src/ssh_relay.rs",
-          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
         }
       ]
     },
@@ -130,15 +130,84 @@
       "source_files": [
         {
           "path": "src/ssh_relay/tests.rs",
-          "sha256": "993216a11bdcf8297bb1a980743bfe4b5f4182c9af409695df00e09adf8f1591"
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
         },
         {
           "path": "src/ssh_relay.rs",
-          "sha256": "ce5d8313a67a77bdf3584e4d5f639f8847037ed173bec1d961d31515aefdcb0f"
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
         },
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "d059eb4bad88cf71fd9ffaf311fcfea843d7d02ea61dc001aa031f1ece65a49f"
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::usb4_relay_preference_requires_an_explicit_relay",
+      "disposition": "keep",
+      "reviewer": "codex /root/topology_src",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-24T04:13:42Z",
+      "base_commit": "c79705a469bc4b253783149490a93a8a94c76d64",
+      "rationale": "Covers the positive and missing-relay parser cases and guards default, away and one-hop behavior. Without this test a typo or a nested redirect could silently change the route.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::cable_first_keeps_lan_fallback_and_limits_the_first_hop",
+      "disposition": "keep",
+      "reviewer": "codex /root/topology_src",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-24T04:13:42Z",
+      "base_commit": "c79705a469bc4b253783149490a93a8a94c76d64",
+      "rationale": "Checks order, explicit path exclusions and the actual USB4-only first-hop command. A Wi-Fi hop masquerading as the preferred relay would otherwise pass.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_relay::tests::unplugged_relay_returns_to_lan_before_overlay",
+      "disposition": "keep",
+      "reviewer": "codex /root/topology_src",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-24T04:13:42Z",
+      "base_commit": "c79705a469bc4b253783149490a93a8a94c76d64",
+      "rationale": "A working LAN and overlay compete with reachable, failed and wrong-key relays. The test fails if LAN wins too early or if a failed relay bypasses direct LAN.",
+      "source_files": [
+        {
+          "path": "src/ssh_relay/tests.rs",
+          "sha256": "04b8414bb6a39b587ef4422206bf20fe9ea0f678cf34d16f070d701474654cb3"
+        },
+        {
+          "path": "src/ssh_relay.rs",
+          "sha256": "4df818243c9594642fd7bf4e4d806efc7a228af87c941bee38059df33b3a184d"
+        },
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "51cfcef42387b2cb2d2dc40aba759ab2bd56bd2190b495f46b24817b7d85a32a"
         }
       ]
     }

@@ -1117,9 +1117,11 @@ pub struct ConnectArgs {
     pub lan_domain: String,
     pub tailnet_domain: String,
     pub race: RaceConfig,
-    /// Relays to try after the direct USB4 and LAN paths and before the tailnet (`--via`).
+    /// Relays to try in the specified order (`--via`).
     pub via: Vec<RelaySpec>,
-    /// Budget of a direct phase that is followed by relays.
+    /// At home try a cable to a relay before using the local LAN.
+    pub prefer_usb4_relay: bool,
+    /// Budget of each non-final direct phase.
     pub direct_budget: Duration,
     /// Budget of each relay.
     pub relay_timeout: Duration,
@@ -1129,6 +1131,17 @@ pub struct ConnectArgs {
     pub away: bool,
     /// True when `--location` was given; otherwise [`LOCATION_ENV`] decides.
     pub location_explicit: bool,
+}
+
+impl ConnectArgs {
+    /// Return both the phase order and the first-hop constraint for this connection.
+    pub(crate) fn relay_plan(&self, depth_reached: bool, away: bool) -> (Vec<Phase>, bool) {
+        if self.prefer_usb4_relay && !away && !depth_reached && !self.via.is_empty() {
+            (crate::ssh_relay::usb4_relay_phases(&self.paths), true)
+        } else {
+            (phase_plan(&self.paths, &self.via, depth_reached, away), false)
+        }
+    }
 }
 
 /// Usage for `connect`; printed to stderr so stdout stays an SSH stream.
@@ -1151,7 +1164,9 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
                              (repeatable, tried in order). usb4 (default): the relay dials the pairwise /30 of its
                              USB4 link to the host; lan: the host's LAN name. The relay's own first hop is
                              direct usb4/lan only. Ignored inside a relay hop (one hop deep).
-  --direct-budget-ms <ms>    With --via: time for the direct usb4/lan race (default 15000)
+  --prefer-usb4-relay        At home with --via, try direct USB4, then a USB4 first hop to the relay,
+                             then direct LAN and finally tailnet. Away keeps the usual order.
+  --direct-budget-ms <ms>    With --via: budget per non-final direct phase (default 15000)
   --relay-timeout-ms <ms>    With --via: time for each relay, including its host-key probe (default 15000)
   --ssh-program <path>       ssh client for relay tunnels (default: ssh on PATH)
   --location home|away       With --via: home (default) tries relays before the tailnet, away after it.
@@ -1215,6 +1230,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         tailnet_domain: DEFAULT_TAILNET_DOMAIN.to_string(),
         race: RaceConfig::default(),
         via: Vec::new(),
+        prefer_usb4_relay: false,
         direct_budget: Duration::from_millis(15_000),
         relay_timeout: Duration::from_millis(15_000),
         ssh_program: PathBuf::from("ssh"),
@@ -1276,6 +1292,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             }
             "--deadline-ms" => parsed.race.deadline = millis(value(&mut i, flag)?, flag)?,
             "--stagger-ms" => parsed.race.stagger = millis(value(&mut i, flag)?, flag)?,
+            "--prefer-usb4-relay" => parsed.prefer_usb4_relay = true,
             "--via" => {
                 let spec = RelaySpec::parse(&value(&mut i, flag)?)?;
                 if !parsed.via.contains(&spec) {
@@ -1309,6 +1326,10 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         parsed.race.verify_timeout = parsed.race.deadline;
     }
     parsed.host = host.ok_or_else(|| anyhow::anyhow!("connect needs a host name"))?;
+    anyhow::ensure!(
+        !parsed.prefer_usb4_relay || !parsed.via.is_empty(),
+        "--prefer-usb4-relay requires at least one --via"
+    );
     anyhow::ensure!(
         parsed.host.parse::<IpAddr>().is_err(),
         "connect takes a fleet host name, not an IP address"
@@ -1394,7 +1415,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         diag.verbose(|| "inside a relay's first hop: --via ignored (relays are one hop deep)".to_string());
     }
     let away = effective_away(&args, depth_reached, std::env::var(LOCATION_ENV).ok().as_deref())?;
-    let phases = phase_plan(&args.paths, &args.via, depth_reached, away);
+    let (phases, prefer_cable) = args.relay_plan(depth_reached, away);
     let interfaces = if args.paths.contains(&PathClass::Usb4) {
         live_usb4_interfaces()
     } else {
@@ -1460,6 +1481,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let relay_plans: Vec<RelayPlan> = if phases.contains(&Phase::Relays) {
         let self_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pcai-tb"));
         let pass = RelayPassthrough {
+            usb4_only: prefer_cable,
             registry: args.registry.clone(),
             known_hosts: args.known_hosts.clone(),
             lan_domain: (args.lan_domain != DEFAULT_LAN_DOMAIN).then(|| args.lan_domain.clone()),

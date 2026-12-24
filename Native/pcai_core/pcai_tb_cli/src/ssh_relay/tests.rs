@@ -143,6 +143,103 @@ fn via(specs: &[&str]) -> Vec<RelaySpec> {
 
 const ALL: [PathClass; 3] = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
 
+// Protects: a roaming client can opt into the cable before trying local Wi-Fi.
+// Detects: an ignored flag, a missing relay or an accidental change to the default order.
+// Needs: synthetic arguments only. Breadcrumb: ssh_connect::parse_connect_args.
+#[test]
+fn usb4_relay_preference_requires_an_explicit_relay() {
+    use crate::ssh_connect::parse_connect_args;
+    let mut args = vec!["example-target".to_string(), "--prefer-usb4-relay".to_string()];
+    assert!(parse_connect_args(&args).is_err());
+    args.extend(["--via".to_string(), "example-relay:lan".to_string()]);
+    let parsed = parse_connect_args(&args).expect("a named LAN relay is allowed");
+    assert!(parsed.prefer_usb4_relay);
+    assert_eq!(parsed.paths, ALL);
+    assert_eq!(parsed.via, via(&["example-relay:lan"]));
+    assert_eq!(parsed.relay_plan(false, false), (usb4_relay_phases(&ALL), true));
+    assert_eq!(
+        parsed.relay_plan(true, false),
+        (vec![Phase::Direct(ALL.to_vec())], false)
+    );
+    assert_eq!(
+        parsed.relay_plan(false, true),
+        (phase_plan(&ALL, &parsed.via, false, true), false)
+    );
+    args.remove(1);
+    assert!(!parse_connect_args(&args).unwrap().prefer_usb4_relay);
+}
+
+// Protects: direct LAN remains usable if the cable to a relay is unplugged.
+// Detects: a relay that quietly uses Wi-Fi, a lost LAN fallback, or an excluded path restored.
+// Needs: no live peers. Breadcrumb: ssh_relay::usb4_relay_phases and relay_command.
+#[test]
+fn cable_first_keeps_lan_fallback_and_limits_the_first_hop() {
+    use PathClass::{Lan, Tailnet, Usb4};
+    assert_eq!(
+        usb4_relay_phases(&ALL),
+        [
+            Phase::Direct(vec![Usb4]),
+            Phase::Relays,
+            Phase::Direct(vec![Lan]),
+            Phase::Direct(vec![Tailnet])
+        ]
+    );
+    assert_eq!(usb4_relay_phases(&[Lan]), [Phase::Relays, Phase::Direct(vec![Lan])]);
+    let pass = RelayPassthrough {
+        usb4_only: true,
+        ..RelayPassthrough::default()
+    };
+    let cmd = relay_command(
+        Path::new("ssh"),
+        Path::new("pcai-tb"),
+        &RelaySpec::parse("example-relay:lan").unwrap(),
+        "example-target.lan.example.invalid",
+        22,
+        Duration::from_secs(5),
+        &pass,
+    )
+    .unwrap();
+    let proxy = cmd.args.iter().find(|arg| arg.starts_with("ProxyCommand=")).unwrap();
+    assert!(proxy.ends_with("--path usb4"), "{proxy}");
+}
+
+// Protects: a working Wi-Fi route is held in reserve while the cable is available.
+// Detects: early direct LAN selection or a failed relay that skips the verified LAN fallback.
+// Needs: fake pinned endpoints and a paused clock. Breadcrumb: ssh_relay::select_route.
+#[tokio::test(start_paused = true)]
+async fn unplugged_relay_returns_to_lan_before_overlay() {
+    let pins = pins_for("example-target", 7);
+    let dialer = Arc::new(FakeDialer {
+        keys: HashMap::from([(LAN.parse().unwrap(), 7), (TAILNET.parse().unwrap(), 7)]),
+    });
+    for key in [Some(7), None, Some(9)] {
+        let launcher = Arc::new(FakeLauncher {
+            by_relay: HashMap::from([("example-relay".to_string(), key)]),
+            ..FakeLauncher::default()
+        });
+        let result = select_route(
+            Arc::clone(&dialer),
+            launcher,
+            &usb4_relay_phases(&ALL),
+            candidates,
+            plans(&["example-relay"]),
+            &pins,
+            &RaceConfig::default(),
+            &budgets(),
+            &Diagnostics::default(),
+        )
+        .await;
+        match result {
+            Ok(Selected::Relay(_)) => assert_eq!(key, Some(7)),
+            Ok(Selected::Direct(win, _)) => {
+                assert_ne!(key, Some(7));
+                assert_eq!(win.candidate.class, PathClass::Lan);
+            }
+            Err(f) => panic!("no verified path: {}", f.reason()),
+        }
+    }
+}
+
 // Protects: with `--via`, a host whose direct LAN path is down is reached through the relay before
 // the tailnet, and the tailnet still wins when no relay verifies. Detects: a connector that ignores
 // `--via` and falls straight to the tailnet (the behaviour before the relay class: this test then
@@ -379,6 +476,7 @@ fn relay_specs_derive_the_second_hop_and_restrict_the_first() {
     }
 
     let pass = |registry: &str| RelayPassthrough {
+        usb4_only: false,
         registry: Some(registry.into()),
         known_hosts: vec!["kh".into()],
         lan_domain: None,

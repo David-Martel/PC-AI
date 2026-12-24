@@ -124,9 +124,27 @@ impl RelaySpec {
     }
 }
 
+/// Put the cable before direct LAN on clients where the latter means Wi-Fi.
+/// The caller supplies at least one relay. Respect explicit direct path restrictions.
+pub(crate) fn usb4_relay_phases(paths: &[PathClass]) -> Vec<Phase> {
+    let mut phases = Vec::new();
+    if paths.contains(&PathClass::Usb4) {
+        phases.push(Phase::Direct(vec![PathClass::Usb4]));
+    }
+    phases.push(Phase::Relays);
+    for class in [PathClass::Lan, PathClass::Tailnet] {
+        if paths.contains(&class) {
+            phases.push(Phase::Direct(vec![class]));
+        }
+    }
+    phases
+}
+
 /// Options a relay's own `connect` inherits.
 #[derive(Debug, Clone, Default)]
 pub struct RelayPassthrough {
+    /// Require a verified USB4 first hop when preferring a relay over the local LAN.
+    pub usb4_only: bool,
     pub registry: Option<PathBuf>,
     pub known_hosts: Vec<PathBuf>,
     pub lan_domain: Option<String>,
@@ -174,9 +192,10 @@ pub fn relay_command(
     pass: &RelayPassthrough,
 ) -> anyhow::Result<RelayCommand> {
     let mut proxy = format!(
-        "{} connect {} --port %p --path usb4,lan",
+        "{} connect {} --port %p --path {}",
         proxy_path_arg(self_exe)?,
-        spec.relay
+        spec.relay,
+        if pass.usb4_only { "usb4" } else { "usb4,lan" }
     );
     if let Some(r) = &pass.registry {
         proxy.push_str(&format!(" --registry {}", proxy_path_arg(r)?));

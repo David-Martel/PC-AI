@@ -285,6 +285,12 @@ With no ULAs installed, the eligible Up adapter with the lowest interface index
 goes first. Include that adapter when repairing a fresh host. Existing ULAs
 stay on their port even if another index is lower. Split ownership, incomplete
 ownership outside the selection and conflicting discovery bindings block changes.
+With several Up adapters, even full registration limits discovery to probes
+whose IPv6 scope matches the current port. A routed ULA reply cannot identify
+which of several cables reaches the peer. When a secondary inherits a missing
+route, LinkHealth includes the active owner in the repair. The native planner
+still needs a verified peer on that port to install a route. A missing LLA
+alone on a secondary does not bring the owner into scope.
 When the sole complete owner is disconnected, scoped repairs can still restore
 LLAs on another port. Full registration waits for the owner to return. An owed
 ULA route remains pending until it appears on the active owner. The

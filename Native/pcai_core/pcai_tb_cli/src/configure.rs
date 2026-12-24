@@ -1245,9 +1245,14 @@ fn registration_gate(category: &str, target: &str, error: String) -> PlannedActi
 /// from MAC-derived guesses rather than a live IPv6 neighbor entry or pinned host key.
 fn collect_verified_registration_peers(
     discovered: &[crate::handshake::DiscoveredThunderboltPeer],
+    require_scope: bool,
 ) -> Result<HashMap<u32, String>> {
     let mut peer_by_if: HashMap<u32, String> = HashMap::new();
     for d in discovered {
+        if require_scope && !crate::handshake::repair_probe_has_interface_scope(&d.candidate_address, d.interface_index)
+        {
+            continue;
+        }
         if crate::handshake::is_admissible_for_route_mutation(d) && d.is_known_fleet_peer {
             if let Some(ref p) = d.peer_name {
                 let bound = peer_by_if.entry(d.interface_index).or_insert_with(|| p.clone());
@@ -1380,15 +1385,18 @@ pub async fn register_local_thunderbolt_fabric_scoped(
     let mut actions = registration_preflight_actions(&local_id, snapshot.adapters.len(), apply, os_identity.as_ref());
     actions.extend(address_plane_gate(&address_plane, apply));
     let preflight_ok = actions.is_empty();
+    // An unscoped ULA can succeed through one route for every candidate
+    // interface. Only scoped probes can establish a binding across ports.
+    let scoped = !repair_adapters.is_empty() || (cfg!(windows) && snapshot.adapters.len() > 1);
     let discovered = if !preflight_ok {
         Vec::new()
-    } else if repair_adapters.is_empty() {
+    } else if !scoped {
         discover_thunderbolt_peers(false, 220, false, registry_path).await?
     } else {
         discover_repair_peers(&snapshot.adapters, 220, registry_path).await?
     };
 
-    let mut peer_by_if = collect_verified_registration_peers(&discovered)?;
+    let mut peer_by_if = collect_verified_registration_peers(&discovered, scoped)?;
     if let Some(hint) = peer_hint.filter(|hint| !hint.trim().is_empty()) {
         let hid = resolve_peer_identity(Some(hint), None, registry_path)?;
         if !hid.is_known_fleet_peer {
@@ -4240,7 +4248,8 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
 
     // Protects: route-repair registration admission boundary against synthesized EUI-64 fallback.
     // Detects: admitting NeighborEui64LLA probes into peer_by_if even when verified_handshake=true,
-    // or ambiguous Windows bindings, while admitting consistent live NDP and registry leads.
+    // ambiguous Windows bindings or off-link ULA leads. Needs synthetic discovery records.
+    // Breadcrumb: collect_verified_registration_peers and discover_repair_peers.
     #[test]
     fn collect_verified_registration_peers_excludes_eui64_fallback() {
         let make_peer = |if_index: u32, peer: &str, source: &str| crate::handshake::DiscoveredThunderboltPeer {
@@ -4273,24 +4282,33 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
             pairwise_ipv4: None,
         };
 
-        let bindings = collect_verified_registration_peers(&[
-            make_peer(11, "example-eui64", "NeighborEui64LLA"),
-            make_peer(12, "example-ndp", "NeighborTable"),
-            make_peer(12, "EXAMPLE-NDP", "FleetDeterministicLLA"),
-            make_peer(13, "example-reg", "FleetDeterministicLLA"),
-        ])
+        let bindings = collect_verified_registration_peers(
+            &[
+                make_peer(11, "example-eui64", "NeighborEui64LLA"),
+                make_peer(12, "example-ndp", "NeighborTable"),
+                make_peer(12, "EXAMPLE-NDP", "FleetDeterministicLLA"),
+                make_peer(13, "example-reg", "FleetDeterministicLLA"),
+            ],
+            true,
+        )
         .unwrap();
         #[cfg(windows)]
-        assert!(collect_verified_registration_peers(&[
-            make_peer(12, "example-ndp", "NeighborTable"),
-            make_peer(13, "EXAMPLE-NDP", "FleetDeterministicLLA"),
-        ])
+        assert!(collect_verified_registration_peers(
+            &[
+                make_peer(12, "example-ndp", "NeighborTable"),
+                make_peer(13, "EXAMPLE-NDP", "FleetDeterministicLLA"),
+            ],
+            true
+        )
         .is_err());
         #[cfg(windows)]
-        assert!(collect_verified_registration_peers(&[
-            make_peer(12, "example-ndp", "NeighborTable"),
-            make_peer(12, "example-reg", "FleetDeterministicLLA"),
-        ])
+        assert!(collect_verified_registration_peers(
+            &[
+                make_peer(12, "example-ndp", "NeighborTable"),
+                make_peer(12, "example-reg", "FleetDeterministicLLA"),
+            ],
+            true
+        )
         .is_err());
 
         assert!(
@@ -4299,5 +4317,19 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
         );
         assert_eq!(bindings.get(&12).map(String::as_str), Some("example-ndp"));
         assert_eq!(bindings.get(&13).map(String::as_str), Some("example-reg"));
+        #[cfg(windows)]
+        {
+            let mut routed = make_peer(13, "example-ndp", "FleetDeterministicULA");
+            routed.candidate_address = "2001:db8::4".into();
+            let mut wrong_zone = make_peer(13, "example-ndp", "NeighborTable");
+            wrong_zone.candidate_address = "fe80::1%12".into();
+            let scoped = collect_verified_registration_peers(
+                &[make_peer(12, "example-ndp", "NeighborTable"), routed, wrong_zone],
+                true,
+            )
+            .unwrap();
+            assert_eq!(scoped.len(), 1);
+            assert_eq!(scoped[&12], "example-ndp");
+        }
     }
 }

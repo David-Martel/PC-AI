@@ -30,6 +30,27 @@ BeforeAll {
 AfterAll { Remove-PcaiTestModule }
 
 Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
+    # Protects carried route recovery when the replacement has scoped LLAs only.
+    # Detects selecting just that secondary or touching the owner for an LLA-only
+    # repair. Needs an absent GUID and two live ports. Breadcrumb: Get-PcaiReregisterPlan.
+    It 'includes the sole active owner for inherited route debt but not missing LLAs alone' {
+        $owner = '33333333-0000-0000-0000-000000000003'
+        $ledger = @($script:Ledger[0], [pscustomobject]@{ guid=$owner; mac='x'; ifIndex=21; routes=@() })
+        $adapters = @((New-Adapter $script:NewGuid 4), (New-Adapter $owner 21))
+        $v6 = @{ 4 = (New-V6 -Addresses $script:Identity.LinkLocal)
+                 21 = (New-V6 -Addresses $script:RegisteredAddresses) }
+        $compare = { Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer }
+        $pending = & $compare
+        $pending.Adapters[0].NeedsRepair | Should -BeTrue
+        $pending.Adapters[1].NeedsRepair | Should -BeFalse
+        $register = (Get-PcaiReregisterPlan -Comparison $pending -UlaToPeer $script:UlaToPeer)[0]
+        $register.Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $script:NewGuid, '--repair-adapter', $owner)
+        $v6[21] = New-V6 -Addresses $script:RegisteredAddresses -HostRoutes $script:Ledger[0].routes
+        (Get-PcaiReregisterPlan -Comparison (& $compare) -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $v6[4] = New-V6
+        (Get-PcaiReregisterPlan -Comparison (& $compare) -UlaToPeer $script:UlaToPeer)[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $script:NewGuid)
+    }
+
     # Protects Windows per-port LLAs and a single active owner of both host ULAs.
     # Detects repeated ULA repairs on a secondary and false success with a missing LLA,
     # incomplete owner or route solely on the secondary. Needs in-memory adapter and

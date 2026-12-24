@@ -1147,6 +1147,15 @@ function Get-PcaiReregisterPlan {
     param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{}, [string]$RegistryPath)
     $candidates = @($Comparison.Adapters | Where-Object NeedsRepair)
     if (-not $candidates.Count) { return , @() }
+    # Only the owner may install peer /128s. A replacement can inherit an
+    # absent adapter's route while the current owner's own ledger is clean.
+    # Include that owner in discovery-driven repair, never assign a peer here.
+    if (@($candidates | Where-Object { $_.PSObject.Properties['RoutesMissing'] -and $_.RoutesMissing.Count }).Count) {
+        $owners = @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.UlaOwner })
+        if ($owners.Count -eq 1 -and $owners[0].Guid -notin $candidates.Guid) {
+            $candidates += $owners[0]
+        }
+    }
     # pcai-tb otherwise searches its own fallbacks (cwd ancestors, a user checkout); the registry
     # that was vetted here is the one it must use.
     $registryArgs = if ($RegistryPath) { @('--registry', $RegistryPath) } else { @() }

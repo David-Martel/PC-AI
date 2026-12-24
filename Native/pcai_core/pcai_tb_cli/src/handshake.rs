@@ -424,7 +424,7 @@ pub(crate) struct CandidateWorkItem {
     pub winrm_port: u16,
 }
 
-fn repair_probe_has_interface_scope(target: &str, interface_index: u32) -> bool {
+pub(crate) fn repair_probe_has_interface_scope(target: &str, interface_index: u32) -> bool {
     matches!(
         parse_sockaddr_with_scope(target, 0),
         Some(SocketAddr::V6(address))

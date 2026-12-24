@@ -39,14 +39,39 @@ This is the owner's route order at home: USB4, LAN, jump, tailnet last. Away fro
 jump: `--location away` moves the tailnet before the relays. Without the flag, the `PCAI_FLEET_LOCATION` environment
 variable (`home` or `away`; unset means home) decides, which is how the generated ssh config follows a roaming host.
 It is read only when `--via` is given, so a mistyped value fails only relayed connections. A roaming host that cannot reach the relays' LANs
-then pays for none of them; measured, a host-to-tailnet selection took 4.1 s away against 8.3 s with the home order. Each budget is cut to the time left, so a dead
-LAN or a hanging relay cannot use up the tailnet's time. Without `--via`, `connect` behaves exactly as before: one race
+then pays for none of them. A host-to-tailnet selection took 4.1 s away against 8.3 s with the home order.
+Each budget is cut to the time left. Leave enough total time for later fallbacks.
+Without `--via`, `connect` uses one race
 over every allowed class. `--path` still restricts the direct classes; `--path tailnet --via x` tries the relay, then
 the tailnet.
 
+## Prefer the cable on a Wi-Fi client
+
+When a laptop has Wi-Fi and a USB4 cable to a wired workstation, first verify the route without opening a session.
+Replace the example names with enrolled peers. Both hosts need provisioned SSH host keys.
+
+```powershell
+pcai-tb connect example-target --via example-relay:lan --prefer-usb4-relay --location home --direct-budget-ms 2000 --relay-timeout-ms 6000 --deadline-ms 15000 --no-hint --resolve-only -v
+```
+
+At home this flag tries direct USB4 first. Each relay must then be reachable over USB4 and authenticate the
+destination through its tunnel. A disconnected cable or a wrong key leaves direct LAN available, followed by
+the tailnet. The rules in [the phase planner](../../Native/pcai_core/pcai_tb_cli/src/ssh_relay.rs)
+still honor the direct classes in `--path`. The preference requires `--via` and has no effect away from
+home or inside a relay. Remove the flag to return to the default order.
+
+Budget for two direct phases before the tailnet when both USB4 and LAN are enabled. The example leaves at
+least 5 seconds of the nominal selection budget for the final path with one relay, excluding setup overhead.
+Keep the outer SSH connection timeout longer than the selection deadline. Check the second hop separately
+on a multihomed relay. A `:lan` destination uses the name resolved there, which can point to a slower adapter.
+Compare transfers before enabling this on a wired client. No IP forwarding or subnet advertisement is required.
+The [relay tests](../../Native/pcai_core/pcai_tb_cli/src/ssh_relay/tests.rs) exercise the unplugged and
+wrong-key cases with a working LAN.
+
 ## How a relay is used
 
-For each relay, `connect` builds:
+By default, `connect` builds the following command for each relay. At home
+`--prefer-usb4-relay` changes the inner path argument to `--path usb4`.
 
 ```text
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=<relay timeout s>

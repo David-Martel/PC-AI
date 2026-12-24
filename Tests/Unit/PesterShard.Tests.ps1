@@ -35,12 +35,24 @@ Describe 'Get-PesterShard' -Tag 'Unit', 'Portable' {
         $actual | Should -Be $expected
     }
 
+    # Detects parts that reorder files: run by name, Boot tests came first and four of them failed (run 51681201522).
+    It 'keeps the order of the whole run inside each part' {
+        $root = New-SuiteFolder 'order' 'Unit/M.Tests.ps1', 'Unit/Z.Tests.ps1', 'Unit/Sub/A.Tests.ps1', 'Boot/B.Tests.ps1', 'Boot/C.Tests.ps1'
+        $paths = @((Join-Path $root 'Unit'), (Join-Path $root 'Boot/C.Tests.ps1'), (Join-Path $root 'Boot/B.Tests.ps1'))
+        $whole = @(Get-PesterShard -Path $paths -Shard 1 -Count 1)
+        $whole | Split-Path -Leaf | Should -Be @('M.Tests.ps1', 'Z.Tests.ps1', 'A.Tests.ps1', 'C.Tests.ps1', 'B.Tests.ps1')
+        foreach ($shard in 1, 2) {
+            $part = @(Get-PesterShard -Path $paths -Shard $shard -Count 2)
+            $part | Should -Be @($whole | Where-Object { $_ -in $part })
+        }
+    }
+
     It 'keeps the slowest files apart and gives a file with no recorded time a place' {
         $root = New-SuiteFolder 'weights' 'TestAssessment.Tests.ps1', 'PcaiToolingHealth.Tests.ps1', 'Brand-New.Tests.ps1', 'notes.ps1'
         $one = @(Get-PesterShard -Path $root -Shard 1 -Count 2 | Split-Path -Leaf)
         $two = @(Get-PesterShard -Path $root -Shard 2 -Count 2 | Split-Path -Leaf)
         $one | Should -Be @('TestAssessment.Tests.ps1')
-        $two | Should -Be @('Brand-New.Tests.ps1', 'PcaiToolingHealth.Tests.ps1')
+        $two | Sort-Object | Should -Be @('Brand-New.Tests.ps1', 'PcaiToolingHealth.Tests.ps1')
     }
 
     It 'counts a file once when a folder and a file entry both name it' {

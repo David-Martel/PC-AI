@@ -58,7 +58,7 @@ function Get-PesterShard {
     .PARAMETER Count
         How many parts there are.
     .OUTPUTS
-        System.String. Full paths, sorted by name.
+        System.String. Full paths, in the order Pester would run them from Path.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -76,9 +76,13 @@ function Get-PesterShard {
         else { $item.FullName }
     }
 
+    # Pester runs files in the order given, and some tests depend on what ran before them, so each part keeps the order
+    # of the whole run. Boot tests stay last, for example: they read counters a fresh runner does not have yet.
+    $order = @($files | Select-Object -Unique)
+
     # Longest first, each to the part with the least work so far. Ties go by name, so every matrix job, computing this on
     # its own machine, reaches the same answer.
-    $weighted = $files | Sort-Object -Unique | ForEach-Object {
+    $weighted = $order | ForEach-Object {
         $known = $script:PesterShardSeconds[(Split-Path $_ -Leaf)]
         [pscustomobject]@{ File = $_; Seconds = if ($known) { $known } else { $script:PesterShardDefaultSeconds } }
     } | Sort-Object @{ Expression = 'Seconds'; Descending = $true }, File
@@ -90,5 +94,5 @@ function Get-PesterShard {
         if ($target -eq $Shard - 1) { $test.File }
     }
     if (-not $mine) { throw "Part $Shard of $Count has no test files, so it would pass without testing anything." }
-    $mine | Sort-Object
+    $order | Where-Object { $_ -in $mine }
 }

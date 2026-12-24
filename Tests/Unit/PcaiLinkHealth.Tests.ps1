@@ -1385,6 +1385,11 @@ Describe 'Re-registration recovery stays pending until the peer route is back' -
         $steps[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $RrNew)
 
         $newAdapterState[64002] = New-RrV6 -Addresses $RrLocalAddresses -HostRoutes @($RrRoute)
+        # Two live owners are ambiguous even with a route. Model Windows' unique
+        # host ULA on the replacement before accepting the positive control.
+        $ambiguous = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
+        $ambiguous.Adapters[1].RepairComplete | Should -BeFalse
+        $newAdapterState[64003] = New-RrV6 -Addresses $RrIdentity.LinkLocal
         $healed = Compare-PcaiUsb4Instance @context -Ledger $stored -Adapter @($connected, $replacement) -Ipv6State $newAdapterState
         (Get-PcaiReregisterPlan -Comparison $healed -UlaToPeer $RrUlaToPeer).Count | Should -Be 0
         (Update-PcaiInstanceLedger -Comparison $healed -UlaToPeer $RrUlaToPeer).guid | Should -Not -Contain $RrOld

@@ -819,6 +819,38 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
     assign_pairwise_ipv4: bool,
     registry_path: Option<&Path>,
 ) -> (Vec<PlannedAction>, Vec<String>) {
+    plan_adapter_registration(
+        runner,
+        adapter,
+        local_id,
+        peer_name_opt,
+        apply,
+        verify_live_identity,
+        mtu_bytes,
+        interface_metric,
+        assign_pairwise_ipv4,
+        registry_path,
+        None,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Preserve the public single-adapter API and pass the batch's Windows ULA owner explicitly"
+)]
+fn plan_adapter_registration<R: CommandRunner>(
+    runner: &R,
+    adapter: &ThunderboltAdapterState,
+    local_id: &ThunderboltPeerIdentity,
+    peer_name_opt: Option<&str>,
+    apply: bool,
+    verify_live_identity: bool,
+    mtu_bytes: u32,
+    interface_metric: u32,
+    assign_pairwise_ipv4: bool,
+    registry_path: Option<&Path>,
+    windows_owner: Option<u32>,
+) -> (Vec<PlannedAction>, Vec<String>) {
     let mut actions = Vec::new();
     let if_idx = adapter.interface_index;
     let alias = &adapter.interface_alias;
@@ -924,8 +956,22 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
         actions.push(act);
     }
 
-    // 3. Local Deterministic ULA Addresses (/128 host addresses for multi-port support)
-    for ula in &local_id.all_ula_addresses {
+    // A Windows host address cannot be added again to a second interface. That link
+    // still gets scoped LLAs and can use its own explicitly requested IPv4 pair.
+    let owns_ula = windows_owner.is_none_or(|owner| owner == if_idx);
+    if let Some(owner) = windows_owner.filter(|_| !owns_ula) {
+        actions.push(PlannedAction {
+            interface_index: if_idx,
+            interface_alias: alias.clone(),
+            category: "WindowsUlaOwner".into(),
+            target: format!("ifIndex {owner}"),
+            already_in_desired_state: true,
+            applied: false,
+            command_summary: format!("Preserve host ULAs on ifIndex {owner}; do not add peer ULA routes on {alias}"),
+            error: None,
+        });
+    }
+    for ula in local_id.all_ula_addresses.iter().filter(|_| owns_ula) {
         let exists = adapter.addresses.iter().any(|a| ipv6_addrs_equal(&a.address, ula));
         let mut act = PlannedAction {
             interface_index: if_idx,
@@ -953,8 +999,14 @@ pub fn plan_and_apply_adapter_actions_with_rollback<R: CommandRunner>(
     if let Some(peer_name) = peer_name_opt {
         match resolve_peer_identity(Some(peer_name), Some(&local_id.computer_name), registry_path) {
             Ok(peer_id) if peer_id.is_known_fleet_peer => {
-                let installed_routes = installed_ipv6_host_route_entries(runner, if_idx, alias);
-                for peer_ula in &peer_id.all_ula_addresses {
+                let route_eligible =
+                    owns_ula && (windows_owner.is_none() || !actions.iter().any(|action| action.error.is_some()));
+                let installed_routes = if route_eligible {
+                    installed_ipv6_host_route_entries(runner, if_idx, alias)
+                } else {
+                    None
+                };
+                for peer_ula in peer_id.all_ula_addresses.iter().filter(|_| route_eligible) {
                     let parsed_ip = peer_ula.parse::<std::net::Ipv6Addr>().ok();
                     let existing_routes = installed_routes
                         .as_ref()
@@ -1193,16 +1245,69 @@ fn registration_gate(category: &str, target: &str, error: String) -> PlannedActi
 /// from MAC-derived guesses rather than a live IPv6 neighbor entry or pinned host key.
 fn collect_verified_registration_peers(
     discovered: &[crate::handshake::DiscoveredThunderboltPeer],
-) -> HashMap<u32, String> {
+) -> Result<HashMap<u32, String>> {
     let mut peer_by_if: HashMap<u32, String> = HashMap::new();
     for d in discovered {
         if crate::handshake::is_admissible_for_route_mutation(d) && d.is_known_fleet_peer {
             if let Some(ref p) = d.peer_name {
-                peer_by_if.entry(d.interface_index).or_insert_with(|| p.clone());
+                let bound = peer_by_if.entry(d.interface_index).or_insert_with(|| p.clone());
+                anyhow::ensure!(
+                    !cfg!(windows) || bound.eq_ignore_ascii_case(p),
+                    "ambiguous USB4 peers on ifIndex {}",
+                    d.interface_index
+                );
             }
         }
     }
-    peer_by_if
+    if cfg!(windows) {
+        let mut names = std::collections::HashSet::new();
+        anyhow::ensure!(
+            peer_by_if.values().all(|peer| names.insert(peer.to_ascii_lowercase())),
+            "one USB4 peer resolved on multiple interfaces; refusing ambiguous registration"
+        );
+    }
+    Ok(peer_by_if)
+}
+
+/// Keep Windows host ULAs on one port, even for scoped repairs.
+fn windows_ula_owner(
+    adapters: &[ThunderboltAdapterState],
+    targets: &[&ThunderboltAdapterState],
+    local: &ThunderboltPeerIdentity,
+    scoped_repair: bool,
+) -> Result<u32> {
+    let has_address =
+        |a: &ThunderboltAdapterState, ip: &str| a.addresses.iter().any(|entry| ipv6_addrs_equal(&entry.address, ip));
+    let mut owners = adapters
+        .iter()
+        .filter(|a| local.all_ula_addresses.iter().any(|ip| has_address(a, ip)));
+    let existing = owners.next();
+    anyhow::ensure!(
+        owners.next().is_none(),
+        "local USB4 ULAs have multiple owners; refusing relocation"
+    );
+    let owner = existing
+        .or_else(|| {
+            adapters
+                .iter()
+                .filter(|a| a.operational_status == "Up" && a.external_owner.is_none())
+                .min_by_key(|a| a.interface_index)
+        })
+        .ok_or_else(|| anyhow::anyhow!("no eligible Windows USB4 ULA owner"))?;
+    let selected = targets.iter().any(|a| a.interface_index == owner.interface_index);
+    // A scoped repair on a surviving link can restore its LLAs while the old
+    // port retains the host ULAs. A full registration cannot claim that egress.
+    anyhow::ensure!(
+        (owner.operational_status == "Up" || (scoped_repair && !selected)) && owner.external_owner.is_none(),
+        "USB4 ULA owner ifIndex {} is down or externally managed; refusing relocation",
+        owner.interface_index
+    );
+    anyhow::ensure!(
+        selected || local.all_ula_addresses.iter().all(|ip| has_address(owner, ip)),
+        "USB4 ULA owner ifIndex {} needs repair outside the requested scope",
+        owner.interface_index
+    );
+    Ok(owner.interface_index)
 }
 
 #[allow(
@@ -1250,8 +1355,10 @@ pub async fn register_local_thunderbolt_fabric_scoped(
         "--repair-adapter uses discovery and cannot be combined with --peer or --adapter"
     );
     let local_id = resolve_peer_identity(None, peer_hint, registry_path)?;
-    let snapshot = collect_platform_snapshot(false)?;
-    let targets = select_registration_adapters(&snapshot.adapters, repair_adapters)?;
+    let mut snapshot = collect_platform_snapshot(true)?;
+    let all_adapters = snapshot.adapters.clone();
+    snapshot.adapters.retain(|adapter| adapter.operational_status == "Up");
+    let mut targets = select_registration_adapters(&snapshot.adapters, repair_adapters)?;
     let os_identity = crate::identity::operating_system_hostname()
         .map(|hostname| resolve_peer_identity(Some(&hostname), None, registry_path))
         .transpose()?;
@@ -1260,8 +1367,7 @@ pub async fn register_local_thunderbolt_fabric_scoped(
     let runner = GuardedRunner::new(StdCommandRunner);
     let address_config = AddressPlaneConfig::load(registry_path)?;
     // Routes on any USB4 adapter, connected or not, are the fabric's own; only other interfaces can overlap it.
-    let managed: Vec<(u32, String)> = collect_platform_snapshot(true)
-        .map_or_else(|_| snapshot.adapters.clone(), |all| all.adapters)
+    let managed: Vec<(u32, String)> = all_adapters
         .iter()
         .map(|a| (a.interface_index, a.interface_alias.clone()))
         .collect();
@@ -1282,7 +1388,7 @@ pub async fn register_local_thunderbolt_fabric_scoped(
         discover_repair_peers(&snapshot.adapters, 220, registry_path).await?
     };
 
-    let mut peer_by_if = collect_verified_registration_peers(&discovered);
+    let mut peer_by_if = collect_verified_registration_peers(&discovered)?;
     if let Some(hint) = peer_hint.filter(|hint| !hint.trim().is_empty()) {
         let hid = resolve_peer_identity(Some(hint), None, registry_path)?;
         if !hid.is_known_fleet_peer {
@@ -1306,12 +1412,19 @@ pub async fn register_local_thunderbolt_fabric_scoped(
     }
     // An ambiguous hint blocks every mutation, not just the unbound adapter.
     let preflight_ok = preflight_ok && !actions.iter().any(|a| a.category == "PeerHintGate");
+    let windows_owner = if cfg!(windows) && preflight_ok && !targets.is_empty() {
+        let owner = windows_ula_owner(&all_adapters, &targets, &local_id, !repair_adapters.is_empty())?;
+        targets.sort_by_key(|adapter| adapter.interface_index != owner);
+        Some(owner)
+    } else {
+        None
+    };
 
     let mut rollback_actions = Vec::new();
 
     for adapter in targets.into_iter().filter(|_| preflight_ok) {
         let peer_opt = peer_by_if.get(&adapter.interface_index).map(String::as_str);
-        let (adapter_actions, adapter_rollback) = plan_and_apply_adapter_actions_with_rollback(
+        let (adapter_actions, adapter_rollback) = plan_adapter_registration(
             &runner,
             adapter,
             &local_id,
@@ -1322,9 +1435,15 @@ pub async fn register_local_thunderbolt_fabric_scoped(
             interface_metric,
             assign_pairwise_ipv4,
             registry_path,
+            windows_owner,
         );
+        let failed_owner = windows_owner == Some(adapter.interface_index)
+            && adapter_actions.iter().any(|action| action.error.is_some());
         actions.extend(adapter_actions);
         rollback_actions.extend(adapter_rollback);
+        if failed_owner {
+            break;
+        }
     }
 
     let failed_action_count = actions
@@ -4000,9 +4119,128 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
         );
     }
 
+    // Protects ownership across first install and recabling. Detects enumeration-dependent
+    // selection, split addresses, down-port theft and partially installed out-of-scope ULAs.
+    // Needs the example registry and mock ports only. Breadcrumb: windows_ula_owner.
+    #[test]
+    fn windows_multilink_ownership_is_stable_and_never_moves_existing_addresses() {
+        let local = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&example_registry_path())).unwrap();
+        let first = hub_adapter(4, "02-00-00-00-00-04", "first", &[], &[]);
+        let mut second = hub_adapter(21, "02-00-00-00-00-21", "second", &[], &[]);
+        let select = |links: &[ThunderboltAdapterState]| {
+            windows_ula_owner(links, &links.iter().collect::<Vec<_>>(), &local, false)
+        };
+        assert_eq!(select(&[second.clone(), first.clone()]).unwrap(), 4);
+        assert_eq!(select(&[first.clone(), second.clone()]).unwrap(), 4);
+        assert!(windows_ula_owner(&[first.clone(), second.clone()], &[&second], &local, true).is_err());
+        assert!(local.all_ula_addresses.len() >= 2);
+        let address = |index: usize| {
+            hub_adapter(
+                21,
+                "02-00-00-00-00-21",
+                "second",
+                &[(&local.all_ula_addresses[index], 128)],
+                &[],
+            )
+            .addresses
+            .remove(0)
+        };
+        second.addresses.push(address(0));
+        assert_eq!(select(&[first.clone(), second.clone()]).unwrap(), 21);
+        assert!(windows_ula_owner(&[first.clone(), second.clone()], &[&first], &local, true).is_err());
+        let mut split = first.clone();
+        split.addresses.push(address(1));
+        assert!(select(&[split, second.clone()]).is_err());
+        second.operational_status = "Down".into();
+        assert!(select(&[first, second]).is_err());
+    }
+
+    // Protects scoped link-local service during an unplug. Detects refusing the new
+    // link or transferring ULAs from the offline owner. Needs two mock ports and
+    // the registry fixture. Breadcrumb: windows_ula_owner and plan_adapter_registration.
+    #[test]
+    fn windows_multilink_offline_owner_still_allows_secondary_link_local_repair() {
+        let local = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&example_registry_path())).unwrap();
+        let new = hub_adapter(4, "02-00-00-00-00-04", "new", &[], &[]);
+        let mut old = hub_adapter(
+            21,
+            "02-00-00-00-00-21",
+            "old",
+            &local
+                .all_ula_addresses
+                .iter()
+                .map(|ip| (ip.as_str(), 128))
+                .collect::<Vec<_>>(),
+            &[],
+        );
+        old.operational_status = "Down".into();
+        let links = [new.clone(), old];
+        assert!(windows_ula_owner(&links, &[&new], &local, false).is_err());
+        assert_eq!(windows_ula_owner(&links, &[&new], &local, true).unwrap(), 21);
+    }
+
+    // Protects scoped Windows repairs from duplicating the active port's host addresses.
+    // Detects ULA writes/routes or a rollback of a successful secondary LLA. Needs a mock
+    // runner rejecting ULA writes, the sample registry and two ports. See configure.rs registration.
+    #[cfg(windows)]
+    #[test]
+    fn windows_multilink_secondary_keeps_scoped_addresses_without_ula_mutations() {
+        let registry = example_registry_path();
+        let local = resolve_peer_identity(Some("dtm-super-nuc"), None, Some(&registry)).unwrap();
+        let secondary = hub_adapter(4, "02-00-00-00-00-04", "secondary", &[], &[]);
+        let owner = hub_adapter(
+            21,
+            "02-00-00-00-00-21",
+            "owner",
+            &local
+                .all_ula_addresses
+                .iter()
+                .map(|ip| (ip.as_str(), 128))
+                .collect::<Vec<_>>(),
+            &[],
+        );
+        let runner = MockFailingCommandRunner {
+            fail_category_substring: local.all_ula_addresses[0].clone(),
+            invocations: Mutex::new(Vec::new()),
+        };
+        assert!(!owner.addresses.is_empty());
+        let selected = windows_ula_owner(&[secondary.clone(), owner], &[&secondary], &local, true).unwrap();
+        let (actions, rollback) = plan_adapter_registration(
+            &runner,
+            &secondary,
+            &local,
+            Some("dtm-p1gen7"),
+            true,
+            false,
+            62000,
+            5,
+            false,
+            Some(&registry),
+            Some(selected),
+        );
+        assert!(rollback.is_empty(), "{rollback:?}");
+        assert!(actions.iter().all(|a| a.error.is_none()), "{actions:?}");
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a.category == "LocalIPv6LinkLocal" && a.applied)
+                .count(),
+            local.all_link_local_addresses.len()
+        );
+        assert!(!actions
+            .iter()
+            .any(|a| matches!(a.category.as_str(), "LocalIPv6ULA" | "PeerIPv6ULARoute128")));
+        assert!(runner
+            .invocations
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|cmd| !cmd.contains(" route ") && !cmd.contains(" delete ")));
+    }
+
     // Protects: route-repair registration admission boundary against synthesized EUI-64 fallback.
     // Detects: admitting NeighborEui64LLA probes into peer_by_if even when verified_handshake=true,
-    // while verifying live NeighborTable and FleetDeterministicLLA entries are still admitted.
+    // or ambiguous Windows bindings, while admitting consistent live NDP and registry leads.
     #[test]
     fn collect_verified_registration_peers_excludes_eui64_fallback() {
         let make_peer = |if_index: u32, peer: &str, source: &str| crate::handshake::DiscoveredThunderboltPeer {
@@ -4038,8 +4276,22 @@ No       Manual    256  fd00:db8:1::32/128         19  ::";
         let bindings = collect_verified_registration_peers(&[
             make_peer(11, "example-eui64", "NeighborEui64LLA"),
             make_peer(12, "example-ndp", "NeighborTable"),
+            make_peer(12, "EXAMPLE-NDP", "FleetDeterministicLLA"),
             make_peer(13, "example-reg", "FleetDeterministicLLA"),
-        ]);
+        ])
+        .unwrap();
+        #[cfg(windows)]
+        assert!(collect_verified_registration_peers(&[
+            make_peer(12, "example-ndp", "NeighborTable"),
+            make_peer(13, "EXAMPLE-NDP", "FleetDeterministicLLA"),
+        ])
+        .is_err());
+        #[cfg(windows)]
+        assert!(collect_verified_registration_peers(&[
+            make_peer(12, "example-ndp", "NeighborTable"),
+            make_peer(12, "example-reg", "FleetDeterministicLLA"),
+        ])
+        .is_err());
 
         assert!(
             !bindings.contains_key(&11),

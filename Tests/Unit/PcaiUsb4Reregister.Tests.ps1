@@ -30,6 +30,36 @@ BeforeAll {
 AfterAll { Remove-PcaiTestModule }
 
 Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
+    # Protects Windows per-port LLAs and a single active owner of both host ULAs.
+    # Detects repeated ULA repairs on a secondary and false success with a missing LLA,
+    # incomplete owner or route solely on the secondary. Needs in-memory adapter and
+    # ledger fixtures. Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance.
+    It 'accepts a secondary with all link-local addresses only while its owner is complete' {
+        $adapters = @((New-Adapter $script:NewGuid 4), (New-Adapter $script:OldGuid 6))
+        $route = $script:Ledger[0].routes
+        $identity = [pscustomobject]@{ LinkLocal = $script:Identity.LinkLocal; Ula = @('fd00:db8:1::9', 'fd00:db8:1::19') }
+        $v6 = @{ 6 = (New-V6 -Addresses ($identity.LinkLocal + $identity.Ula) -HostRoutes $route)
+                 4 = (New-V6 -Addresses $identity.LinkLocal) }
+        $compare = { Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $script:UlaToPeer }
+        $healthy = & $compare
+        $healthy.Adapters[0].RepairComplete | Should -BeTrue
+        (Get-PcaiReregisterPlan -Comparison $healthy).Count | Should -Be 0
+        (Update-PcaiInstanceLedger -Comparison $healthy -UlaToPeer $script:UlaToPeer)[0].pendingRepair | Should -BeFalse
+        $v6[4] = New-V6 -Addresses @($identity.LinkLocal[0])
+        (& $compare).Adapters[0].Missing | Should -Be $identity.LinkLocal[1]
+        $v6[4] = New-V6 -Addresses $identity.LinkLocal -HostRoutes $route
+        $v6[6] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula)
+        (& $compare).Adapters[1].RoutesMissing | Should -Be $route
+        $v6[6] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula[0])
+        (& $compare).Adapters[0].RepairComplete | Should -BeFalse
+        $v6[4] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula[1])
+        (& $compare).Adapters[0].Registered | Should -BeFalse
+        $v6[4] = New-V6 -Addresses $identity.LinkLocal
+        $v6[6] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula)
+        $adapters[1].Status = 'Disconnected'
+        (& $compare).Adapters[0].Registered | Should -BeFalse
+    }
+
     # Protects: a replug (old GUID gone, new GUID at a new ifIndex, no local addresses) is
     # classified as a new, unregistered instance with the replaced instance kept for carry-forward.
     # Detects: the #459 failure going unnoticed because no route plan exists on the host.

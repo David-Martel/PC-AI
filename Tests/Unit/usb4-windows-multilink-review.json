@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "base_commit": "5fc31d879888f65434b5d88d3fe16707fa780aea",
+  "hash_normalization": "SHA-256 over UTF-8 with LF. Each selector starts at the indented fn or It and ends at its matching closing brace, excluding the final line break.",
+  "source_files": {
+    "Native/pcai_core/pcai_tb_cli/src/configure.rs": "8f8e1a4e40e2b3a37aa71ace81ef667854d1a28c88bca6fd7896ca4375639b31",
+    "Tests/Unit/PcaiLinkHealth.Tests.ps1": "f99f6b81e50c4bfdd22661df84eafa577080435a6bc840466aa8599e6d4bd561",
+    "Tests/Unit/PcaiUsb4Reregister.Tests.ps1": "df4779031392628a602e37e824d464c304e796acec95f9146cdd8e5329dd6aa3",
+    "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1": "1b922d2cd3df8bc8c951d42f8e878dd44273251f0a50392215879d22ae763c18",
+    "docs/networking/ssh-resolution.md": "f3371e1aa653d722bc35a593b38862cf612f26d78bc8501ec29772f1c5df9fb7",
+    "docs/usb4/link-health.md": "61d4d26448d182fae19f4ac927f9300623cd8d1f27773283b2e6f05f65fb259c"
+  },
+  "independent_review": {
+    "reviewer": "codex-p1gen9-usbperf",
+    "reviewer_type": "agent",
+    "reviewed_utc": "2026-12-24",
+    "scope": "Reviewed first install, retention of unique ownership, secondary address writes and rollback, duplicate identities, incomplete or split owners, scoped recovery with an offline owner and route readback on replacement."
+  },
+  "reviews": [
+    {
+      "selector": "configure::tests::windows_multilink_ownership_is_stable_and_never_moves_existing_addresses",
+      "selector_sha256": "21ed7bfebe2a9dd617c5fa2ec0c082ac0f566ab491d9976b3feba2159c95170c",
+      "disposition": "keep"
+    },
+    {
+      "selector": "configure::tests::windows_multilink_offline_owner_still_allows_secondary_link_local_repair",
+      "selector_sha256": "a557f9d71d567e2e06ea789a11ea5207cf2e15c9b05d80fa569552a3986bf90e",
+      "disposition": "keep"
+    },
+    {
+      "selector": "configure::tests::windows_multilink_secondary_keeps_scoped_addresses_without_ula_mutations",
+      "selector_sha256": "1ba3522c2d17efbb4b380f4ae171dc554d16f375c21bd14ec99d197ece7ae5a8",
+      "disposition": "keep"
+    },
+    {
+      "selector": "configure::tests::collect_verified_registration_peers_excludes_eui64_fallback",
+      "selector_sha256": "e2af0cd5ee772289411d834e8760649c59fa39726966d46c3ea622e93ba5291c",
+      "disposition": "keep"
+    },
+    {
+      "selector": "retains an absent adapter peer route until the replacement restores it",
+      "selector_sha256": "5b1c588ae284cd591148b23d62a02d87a2d24c123ba9952462300e6c2d9f48e4",
+      "disposition": "keep"
+    },
+    {
+      "selector": "accepts a secondary with all link-local addresses only while its owner is complete",
+      "selector_sha256": "cf2a5b59f9cab75888d8e224f2eac777be0648c3b2bc469b12d9868c86a3a6d0",
+      "disposition": "keep"
+    }
+  ]
+}

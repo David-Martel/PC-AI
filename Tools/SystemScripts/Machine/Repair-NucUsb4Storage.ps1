@@ -10,10 +10,9 @@
   docs/usb4/fleet-storage.md.
 
   Each run is idempotent:
-  1. Picks the only Up USB4 P2P adapter with the peer's cached MAC, or the sole Up USB4 P2P adapter.
-     With multiple links and an empty cache, only an existing Preferred /30 with a matching on-link route can
-     trigger a probe. That path also requires the peer's MAC after the probe and never moves an address.
-  2. Ensures the local /30 address on it.
+  1. With -PinnedPeer, verify the SSH host key and current port. Otherwise require the enrolled peer MAC
+     at the peer address before adding a new address. Existing on-link addresses allow cold-cache probes.
+  2. Never move an existing IP or overlap another link's route.
   3. Verify the selected on-link route before and after probing SMB, then verify the exact peer IP and MAC.
      A single Up adapter cabled to some other peer
      must not take the address or the constraint. On failure the address this run added and the constraint are removed.
@@ -31,8 +30,11 @@
     prefixLength optional, default 30
     smbPort      optional, default 445
 
-  Revert: Unregister-ScheduledTask -TaskPath \PC-AI\ -TaskName Repair-NucUsb4Storage;
-  Remove-SmbMultichannelConstraint -ServerName <server>; Remove-NetIPAddress -IPAddress <localIp>.
+  Revert: stop the repair task. Check provenance before removing a constraint or address.
+
+.PARAMETER PinnedPeer
+  Use the admin-owned pcai-usb4 resolver, pinned host key and live pairwise /30 instead of legacy IP and MAC
+  values. A dry run never probes the network. No legacy fallback occurs if the pin is missing.
 
 .PARAMETER ConfigPath
   Peer description file (see above).
@@ -60,6 +62,7 @@ param(
     [string]$LogPath = (Join-Path $env:ProgramData 'pcai-usb4\repair-nuc-usb4-storage.log'),
     [Alias('WhatIfOnly')]
     [switch]$DryRun,
+    [switch]$PinnedPeer,
     [ValidateRange(1, 300)][int]$AddressReadySeconds = 15,
     [Alias('h')]
     [switch]$Help,
@@ -154,6 +157,7 @@ function Get-NucOnLinkAdapter {
 
 function Test-NucSmbReachable {
     [CmdletBinding()]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$LocalIp,
         [Parameter(Mandatory)][string]$PeerIp,
@@ -191,85 +195,302 @@ function Wait-NucAddressPreferred {
     return $false
 }
 
-function Invoke-NucUsb4StorageRepair {
+function Invoke-NucResolver {
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Config, [Alias('DryRun')][switch]$WhatIfOnly, [int]$AddressReadySeconds = 15)
+    param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string[]]$Arguments)
+    $result = & $Exe @Arguments | ConvertFrom-Json -ErrorAction Stop
+    [pscustomobject]@{ Code=$LASTEXITCODE; Data=$result }
+}
 
-    $server = $Config.Server
-    $localIp = $Config.LocalIp
-    $selection = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
-    $pick = $selection.Adapter
-    # A cold cache permits discovery only on an existing pairwise /30.
-    # Never provision or move an address based on this inference.
-    $cold = -not $WhatIfOnly -and $selection.UpCount -gt 1 -and $selection.MatchCount -eq 0
-    if ($cold -and $Config.PrefixLength -eq 30) {
-        $pick = Get-NucOnLinkAdapter -Config $Config -Adapters $selection.Up
-    }
+# The SYSTEM task must never find the resolver in PATH, a checkout or a user profile.
+function Read-NucPeerProof {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Server)
 
-    # Filter client-side: Get-SmbMultichannelConstraint -ServerName returned nothing here for an existing constraint.
-    $constraints = @(Get-SmbMultichannelConstraint -ErrorAction SilentlyContinue | Where-Object ServerName -eq $server)
-    if (-not $pick) {
-        if ($constraints.Count) {
-            Write-NucRepairLog "no qualifying USB4 adapter (up=$($selection.UpCount)); removing SMB constraint for $server (tailnet fallback)"
-            if (-not $WhatIfOnly) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false }
+    $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'pcai-usb4'
+    $bin = Join-Path $root 'bin'
+    $exe = Join-Path $bin 'pcai-tb.exe'
+    $registry = Join-Path $bin 'link-peers.json'
+    $keys = Join-Path $bin 'link-pins'
+    $pins = Join-Path $bin 'link-names.json'
+    $admins = @('S-1-5-32-544', 'S-1-5-18')
+    foreach ($path in $root,$bin,$exe,$registry,$keys,$pins) {
+        $item = Get-Item -LiteralPath $path -ErrorAction Stop
+        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $admins) {
+            throw "Untrusted resolver path: $path"
         }
-        return
-    }
-
-    $has = $cold -or (Get-NetIPAddress -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $localIp)
-    if (-not $has) {
-        $elsewhere = Get-NetIPAddress -IPAddress $localIp -ErrorAction SilentlyContinue
-        Write-NucRepairLog "adding $localIp/$($Config.PrefixLength) to $($pick.Name) (ifIndex $($pick.ifIndex)); stale elsewhere: $($elsewhere.InterfaceAlias)"
-        if (-not $WhatIfOnly) {
-            if ($elsewhere) { $elsewhere | Remove-NetIPAddress -Confirm:$false }
-            New-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -PrefixLength $Config.PrefixLength | Out-Null
-        }
-    }
-
-    # Cached MACs and a sole Up adapter are selection hints. Binding TCP to
-    # the local address alone cannot rule out a more specific gateway route.
-    $why = $null
-    if (-not $WhatIfOnly) {
-        if (-not $cold -and -not (Wait-NucAddressPreferred -InterfaceIndex $pick.ifIndex -IPAddress $localIp -TimeoutSeconds $AddressReadySeconds)) {
-            $why = "$localIp is still not Preferred after $AddressReadySeconds s (duplicate address detection)"
-        }
-        elseif (-not (Get-NucOnLinkAdapter -Config $Config -Adapters @($pick))) {
-            $why = "cannot verify a direct route to $($Config.PeerIp)"
-        }
-        elseif (-not (Test-NucSmbReachable -LocalIp $localIp -PeerIp $Config.PeerIp -Port $Config.SmbPort)) {
-            $why = "cannot reach $($Config.PeerIp):$($Config.SmbPort)"
-        }
-        else {
-            $again = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
-            $current = Get-NucOnLinkAdapter -Config $Config -Adapters $again.Up
-            $peer = @(Get-NetNeighbor -InterfaceIndex $pick.ifIndex -IPAddress $Config.PeerIp -ErrorAction SilentlyContinue)
-            if (-not $current -or $again.MatchCount -ne 1 -or $again.Adapter.ifIndex -ne $pick.ifIndex -or
-                $current.ifIndex -ne $pick.ifIndex -or $peer.Count -ne 1 -or
-                $peer[0].State -ne 'Reachable' -or $peer[0].LinkLayerAddress -ne $Config.PeerMac) {
-                $why = "cannot confirm direct peer identity and route after probing $($Config.PeerIp)"
+        # The ProgramData parent may allow creating siblings, but never replacing bin.
+        $mask = if ($path -eq $root) { 0x500D0040 } else { 0x500D0156 }
+        foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($ace.AccessControlType -eq 'Allow' -and $ace.IdentityReference.Value -notin $admins -and
+                -not ($ace.PropagationFlags -band 'InheritOnly') -and ([int64]$ace.FileSystemRights -band $mask)) {
+                throw "Untrusted resolver permissions: $path"
             }
         }
     }
-    if ($why) {
-        Write-NucRepairLog "$($pick.Name) $why; withdrawing (address added by this run: $(-not $has))"
-        if (-not $has) { Get-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false }
-        if ($constraints.Count) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false }
-        return
+    $pin = (Get-Content -LiteralPath $pins -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable).pins[$Server]
+    if ($pin -cnotmatch '^SHA256:[a-zA-Z0-9+/]{43}$') { throw 'Storage host has no protected SSH pin.' }
+    $identity = Invoke-NucResolver $exe @('identity','--computer',[Environment]::MachineName,'--peer',$Server,'--registry',$registry,'--compact')
+    if ($identity.Code -ne 0 -or !$identity.Data) { throw 'Cannot derive USB4 endpoint pair.' }
+    $resolution = Invoke-NucResolver $exe @('connect',$Server,'--path','usb4','--no-hint','--resolve-only',
+        '--deadline-ms','6500','--registry',$registry,'--known-hosts',$keys)
+    if ($resolution.Code -eq 1 -and $resolution.Data.schema -eq 'pcai.ssh-resolve/v1' -and !$resolution.Data.selected -and
+        $resolution.Data.error -match '^(every candidate failed|no candidate verified within \d+ ms)$') { return }
+    if ($resolution.Code -ne 0 -or !$resolution.Data) { throw 'Storage peer resolver failed.' }
+    [pscustomobject]@{ Pin=$pin; Identity=$identity.Data; Resolution=$resolution.Data; KnownHosts=$keys }
+}
+
+function Invoke-NucSshProbe {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$Arguments)
+
+    $client = [Diagnostics.Process]::new()
+    try {
+        $client.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) 'OpenSSH/ssh.exe'
+        $client.StartInfo.UseShellExecute = $false
+        $client.StartInfo.CreateNoWindow = $true
+        $client.StartInfo.RedirectStandardError = $true
+        foreach ($argument in $Arguments) { $client.StartInfo.ArgumentList.Add($argument) }
+        if (!$client.Start()) { return }
+        $output = $client.StandardError.ReadToEndAsync()
+        if (!$client.WaitForExit(7500)) {
+            $client.Kill()
+            return
+        }
+        [pscustomobject]@{ ProcessId=$client.Id; Transcript=$output.GetAwaiter().GetResult() }
+    }
+    finally { $client.Dispose() }
+}
+
+# pcai-tb selects a candidate from the public blob alone. Require a signed exchange with
+# that endpoint using the protected known_hosts file. No credentials, sessions or commands.
+function Test-NucHostSignature {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][Net.IPAddress]$Address, [Parameter(Mandatory)]$Proof)
+
+    $keys = $Proof.KnownHosts.Replace('\','/')
+    $probe = Invoke-NucSshProbe @(
+        '-F','none','-N','-T','-n','-q','-o','LogVerbose=*:kex_input_newkeys*:*,*:verify_host_key*:*',
+        '-o','BatchMode=yes','-o','PreferredAuthentications=none','-o','IdentityAgent=none','-o','IdentityFile=none',
+        '-o','PubkeyAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','PasswordAuthentication=no',
+        '-o','HostbasedAuthentication=no','-o',('UserKnownHostsFile="' + $keys + '"'),'-o','GlobalKnownHostsFile=none',
+        '-o','StrictHostKeyChecking=yes','-o','UpdateHostKeys=no','-o',"HostKeyAlias=$($Proof.Resolution.hostKeyAlias)",
+        '-o','HostKeyAlgorithms=ssh-ed25519','-o','ConnectTimeout=5','-l','pcai-usb4-probe',$Address.ToString()
+    )
+    # Authentication of a user is intentionally unavailable, so an exit code cannot prove the host.
+    # Quiet mode plus LogVerbose selects only these two local OpenSSH functions. Reject extra text,
+    # changed logging formats, other processes and incomplete exchanges, including a copied public key.
+    if (!$probe -or $probe.ProcessId -le 0) { return $false }
+    $pidPattern = '\(pid=' + $probe.ProcessId + '\): '
+    $first = '\Adebug1: [^\r\n]*sshconnect\.c:verify_host_key\(\):\d+ ' + $pidPattern +
+        'Server host key: ssh-ed25519 ' + [regex]::Escape($Proof.Pin) + '\r?\n'
+    $second = 'debug1: [^\r\n]*kex\.c:kex_input_newkeys\(\):\d+ ' + $pidPattern + 'SSH2_MSG_NEWKEYS received\r?\n\z'
+    return $probe.Transcript -cmatch ($first + $second)
+}
+
+function Get-NucPinnedLink {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Config)
+
+    $proof = Read-NucPeerProof -Server $Config.Server
+    if (!$proof) { return }
+    $id = $proof.Identity
+    $pair = $id.PairwiseIpv4
+    $result = $proof.Resolution
+    $path = $result.selected
+    if ($id.ComputerName -ne [Environment]::MachineName -or $id.IsKnownFleetPeer -ne $true -or
+        $id.PeerComputerName -ne $Config.Server -or $pair.PrefixLength -ne 30 -or
+        $result.schema -cne 'pcai.ssh-resolve/v1' -or $result.host -ne $Config.Server -or
+        $result.hostKeyAlias -ne $Config.Server -or $result.port -ne 22 -or
+        $result.fingerprint -cne $proof.Pin -or $path.class -cne 'usb4') { return }
+    $endpoint = [Net.IPEndPoint]::Parse($path.addr)
+    $index = [int]$path.interface.index
+    if ($index -le 0 -or $endpoint.Port -ne 22 -or !$path.interface.guid) { return }
+    if ($endpoint.Address.IsIPv6LinkLocal -and $endpoint.Address.ScopeId -eq $index) {
+        $destination = $endpoint.Address.ToString().Split('%')[0]
+    }
+    elseif ($path.source -ceq 'usb4-pairwise-ipv4' -and $endpoint.Address.ToString() -eq $pair.PeerIpv4Address) {
+        $destination = $pair.PeerIpv4Address
+    }
+    else { return }
+    if (!(Test-NucHostSignature -Address $endpoint.Address -Proof $proof)) { return }
+    $peer = @(Get-NetNeighbor -InterfaceIndex $index -IPAddress $destination -ErrorAction SilentlyContinue)
+    $up = @(Get-NetAdapter -ErrorAction Stop | Where-Object {
+        $_.ifIndex -eq $index -and $_.Status -eq 'Up' -and $_.InterfaceDescription -like 'USB4(TM) P2P Network Adapter*' -and
+        [guid]$_.InterfaceGuid -eq [guid]$path.interface.guid
+    })
+    if ($up.Count -ne 1 -or $peer.Count -ne 1 -or $peer[0].State -ne 'Reachable' -or
+        $peer[0].LinkLayerAddress -notmatch '^([0-9A-F]{2}-){5}[0-9A-F]{2}$') { return }
+    $current = $Config.PSObject.Copy()
+    $current.LocalIp = $pair.LocalIpv4Address
+    $current.PeerIp = $pair.PeerIpv4Address
+    $current.PrefixLength = 30
+    $current.PeerMac = $peer[0].LinkLayerAddress
+    [pscustomobject]@{ Adapter=$up[0]; Config=$current }
+}
+
+# Do not shadow an existing LAN, VPN or other adapter prefix with a new direct route.
+function Test-NucFreePrefix {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)]$Config)
+
+    $local = [Net.IPAddress]::Parse($Config.LocalIp).GetAddressBytes()
+    foreach ($route in Get-NetRoute -AddressFamily IPv4 -ErrorAction Stop) {
+        $network,$bits = $route.DestinationPrefix.Split('/')
+        if ([int]$bits -eq 0) { continue }
+        $other = [Net.IPAddress]::Parse($network).GetAddressBytes()
+        $common = [math]::Min([int]$bits,[int]$Config.PrefixLength)
+        for ($i = 0; $i -lt $common; $i++) {
+            $octet = $i -shr 3
+            if (($local[$octet] -bxor $other[$octet]) -band (128 -shr ($i % 8))) { break }
+        }
+        if ($i -eq $common) { return $false }
+    }
+    return $true
+}
+
+function Invoke-NucUsb4StorageRepair {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Config, [Alias('DryRun')][switch]$WhatIfOnly, [int]$AddressReadySeconds = 15, [switch]$PinnedPeer)
+
+    $server = $Config.Server
+    if ($PinnedPeer) {
+        if ($WhatIfOnly) {
+            Write-NucRepairLog "would verify the protected SSH pin and derive the pair for $server before any address change"
+            return
+        }
+        $link = Get-NucPinnedLink -Config $Config
+        $pick = $link.Adapter
+        if ($pick) { $Config = $link.Config }
+    }
+    else {
+        $selection = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
+        $pick = $selection.Adapter
+        if (!$WhatIfOnly -and $selection.UpCount -gt 1 -and $selection.MatchCount -eq 0 -and $Config.PrefixLength -eq 30) {
+            $pick = Get-NucOnLinkAdapter -Config $Config -Adapters $selection.Up
+        }
     }
 
-    $ok = $constraints.Count -eq 1 -and $constraints[0].InterfaceIndex -eq $pick.ifIndex
-    if (-not $ok) {
-        Write-NucRepairLog "setting SMB constraint $server -> $($pick.Name) (was: $(($constraints | ForEach-Object InterfaceAlias) -join ','))"
-        if (-not $WhatIfOnly) {
-            if ($constraints.Count) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false }
-            New-SmbMultichannelConstraint -ServerName $server -InterfaceIndex $pick.ifIndex -Confirm:$false | Out-Null
+    # Filter client-side: filtering by ServerName can miss existing constraints.
+    $constraints = @(Get-SmbMultichannelConstraint -ErrorAction Stop | Where-Object ServerName -eq $server)
+    $localIp = $Config.LocalIp
+    $owners = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object IPAddress -eq $localIp)
+    if ($pick -and $owners.Count -and ($owners.Count -ne 1 -or $owners[0].InterfaceIndex -ne $pick.ifIndex)) {
+        Write-NucRepairLog "preserving existing address owners for $localIp"
+        $pick = $null
+    }
+    if ($pick -and !$owners.Count) {
+        if (!$PinnedPeer) {
+            # A single Up adapter or MAC seen at some unrelated IP is only a hint.
+            $matched = @(Get-NetNeighbor -InterfaceIndex $pick.ifIndex -IPAddress $Config.PeerIp -ErrorAction SilentlyContinue)
+            if ($selection.MatchCount -ne 1 -or $matched.Count -ne 1 -or $matched[0].State -ne 'Reachable' -or
+                $matched[0].LinkLayerAddress -ne $Config.PeerMac) { $pick = $null }
+        }
+        if ($pick -and !(Test-NucFreePrefix -Config $Config)) { $pick = $null }
+    }
+    if (!$pick) {
+        if ($constraints.Count) {
+            Write-NucRepairLog "no qualifying USB4 adapter; removing SMB constraint for $server (tailnet fallback)"
+            if (!$WhatIfOnly) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false -ErrorAction Stop }
+        }
+        return
+    }
+    $added = $false
+    $committed = $false
+    $restoreDhcp = $false
+    try {
+        if (!$owners.Count) {
+            Write-NucRepairLog "adding $localIp/$($Config.PrefixLength) to $($pick.Name) (ifIndex $($pick.ifIndex))"
+            if (!$WhatIfOnly) {
+                $ipInterface = Get-NetIPInterface -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -ErrorAction Stop
+                if (!$pick.InterfaceGuid -or !(Get-NetAdapter -ErrorAction Stop | Where-Object {
+                    $_.ifIndex -eq $pick.ifIndex -and $_.InterfaceGuid -eq $pick.InterfaceGuid -and $_.Status -eq 'Up'
+                })) { throw 'USB4 adapter changed before provisioning.' }
+                $restoreDhcp = $ipInterface.Dhcp -eq 'Enabled'
+                New-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -PrefixLength $Config.PrefixLength -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+                $added = $true
+            }
+        }
+        if (!$WhatIfOnly) {
+            $why = $null
+            if (!(Wait-NucAddressPreferred -InterfaceIndex $pick.ifIndex -IPAddress $localIp -TimeoutSeconds $AddressReadySeconds)) {
+                $why = "$localIp is still not Preferred after $AddressReadySeconds s (duplicate address detection)"
+            }
+            elseif (!(Get-NucOnLinkAdapter -Config $Config -Adapters @($pick))) {
+                $why = "cannot verify a direct route to $($Config.PeerIp)"
+            }
+            elseif (!(Test-NucSmbReachable -LocalIp $localIp -PeerIp $Config.PeerIp -Port $Config.SmbPort)) {
+                $why = "cannot reach $($Config.PeerIp):$($Config.SmbPort)"
+            }
+            else {
+                if ($PinnedPeer) {
+                    $fresh = Get-NucPinnedLink -Config $Config
+                    $verified = $fresh -and $fresh.Adapter.InterfaceGuid -eq $pick.InterfaceGuid -and
+                        $fresh.Adapter.ifIndex -eq $pick.ifIndex -and $fresh.Config.PeerMac -eq $Config.PeerMac -and
+                        $fresh.Config.LocalIp -eq $localIp -and $fresh.Config.PeerIp -eq $Config.PeerIp
+                }
+                else {
+                    $again = Select-NucUsb4Adapter -PeerMac $Config.PeerMac
+                    $verified = $again.MatchCount -eq 1 -and $again.Adapter.ifIndex -eq $pick.ifIndex -and
+                        $again.Adapter.InterfaceGuid -eq $pick.InterfaceGuid
+                }
+                $peer = @(Get-NetNeighbor -InterfaceIndex $pick.ifIndex -IPAddress $Config.PeerIp -ErrorAction SilentlyContinue)
+                if (!$verified -or !(Get-NucOnLinkAdapter -Config $Config -Adapters @($pick)) -or $peer.Count -ne 1 -or
+                    $peer[0].State -ne 'Reachable' -or $peer[0].LinkLayerAddress -ne $Config.PeerMac) {
+                    $why = "cannot confirm direct peer identity and route after probing $($Config.PeerIp)"
+                }
+            }
+            if ($why) {
+                Write-NucRepairLog "$($pick.Name) $why; withdrawing (address added by this run: $added)"
+                if ($constraints.Count) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false -ErrorAction Stop }
+                return
+            }
+        }
+        if ($constraints.Count -ne 1 -or $constraints[0].InterfaceIndex -ne $pick.ifIndex) {
+            Write-NucRepairLog "setting SMB constraint $server -> $($pick.Name)"
+            if (!$WhatIfOnly) {
+                if ($constraints.Count) { Remove-SmbMultichannelConstraint -ServerName $server -Confirm:$false -ErrorAction Stop }
+                New-SmbMultichannelConstraint -ServerName $server -InterfaceIndex $pick.ifIndex -Confirm:$false -ErrorAction Stop | Out-Null
+            }
+        }
+        $committed = $true
+    }
+    finally {
+        if (!$committed -and ($added -or $restoreDhcp)) {
+            $assertIdentity = {
+                $same = Get-NetAdapter -ErrorAction Stop | Where-Object {
+                    $_.ifIndex -eq $pick.ifIndex -and $_.InterfaceGuid -eq $pick.InterfaceGuid
+                }
+                if (!$same) { throw 'USB4 adapter changed during rollback. Refusing to touch the replacement.' }
+            }
+            $cleanup = [Collections.Generic.List[string]]::new()
+            if ($added) {
+                try {
+                    & $assertIdentity
+                    Get-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -PolicyStore ActiveStore -ErrorAction Stop |
+                        Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
+                }
+                catch { $cleanup.Add("Address cleanup: $_") }
+            }
+            if ($restoreDhcp) {
+                try {
+                    & $assertIdentity
+                    Set-NetIPInterface -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -Dhcp Enabled -PolicyStore ActiveStore -ErrorAction Stop
+                }
+                catch { $cleanup.Add("DHCP restoration: $_") }
+            }
+            if ($cleanup.Count) { throw ($cleanup -join ' / ') }
         }
     }
 }
 
 function Get-NucRepairUsage {
     'Usage: Repair-NucUsb4Storage.ps1 [-ConfigPath <peer.json>] [-LogPath <file>] [-DryRun | -WhatIfOnly | --DryRun]'
-    '                                 [-AddressReadySeconds <1..300>] [-h | --help]'
+    '                                 [-PinnedPeer] [-AddressReadySeconds <1..300>] [-h | --help]'
     '  -DryRun        report what would change; change nothing and write no log file'
     '  -h / --help    print this text and exit before any read or write'
 }
@@ -278,9 +499,9 @@ function Get-NucRepairUsage {
 # which is what keeps a preview off the disk: Write-NucRepairLog then only writes to the output stream.
 function Invoke-NucRepairMain {
     [CmdletBinding()]
-    param([string]$ConfigPath, [string]$LogPath, [switch]$DryRun, [int]$AddressReadySeconds = 15)
+    param([string]$ConfigPath, [string]$LogPath, [switch]$DryRun, [int]$AddressReadySeconds = 15, [switch]$PinnedPeer)
     $script:NucRepairLogPath = if ($DryRun) { $null } else { $LogPath }
-    Invoke-NucUsb4StorageRepair -Config (Read-NucStorageConfig -Path $ConfigPath) -WhatIfOnly:$DryRun -AddressReadySeconds $AddressReadySeconds
+    Invoke-NucUsb4StorageRepair -Config (Read-NucStorageConfig -Path $ConfigPath) -WhatIfOnly:$DryRun -AddressReadySeconds $AddressReadySeconds -PinnedPeer:$PinnedPeer
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
@@ -292,5 +513,5 @@ if ($MyInvocation.InvocationName -ne '.') {
     $unknown = @($RemainingArgs | Where-Object { $_ -notin @('--DryRun', '--dry-run') })
     if ($unknown.Count) { throw "Unknown argument(s): $($unknown -join ' '). Run with -h for usage." }
     $dry = [bool]($DryRun -or $RemainingArgs -contains '--DryRun' -or $RemainingArgs -contains '--dry-run')
-    Invoke-NucRepairMain -ConfigPath $ConfigPath -LogPath $LogPath -DryRun:$dry -AddressReadySeconds $AddressReadySeconds
+    Invoke-NucRepairMain -ConfigPath $ConfigPath -LogPath $LogPath -DryRun:$dry -AddressReadySeconds $AddressReadySeconds -PinnedPeer:$PinnedPeer
 }

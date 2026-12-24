@@ -46,6 +46,8 @@ BeforeAll {
         function Get-FixturePathValue { $script:FixturePath }
         function Set-ItemProperty { $script:RegistryWrites++; throw 'Unexpected persistent PATH write.' }
         foreach ($definition in $definitions) { . ([scriptblock]::Create($definition)) }
+        # Without this, the throwing Set-ItemProperty above stays in the session and breaks later test files.
+        Export-ModuleMember -Function @()
     }
 }
 

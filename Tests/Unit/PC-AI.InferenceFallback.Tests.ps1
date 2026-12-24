@@ -23,6 +23,14 @@ Describe 'Initialize-InferenceBackend fallback behavior' -Tag 'Unit', 'Inference
 
         . $ScriptPath -Command 'help' | Out-Null
 
+        # Pester can only mock a command that exists. These come from PcaiInference.psm1, which the tests must not load,
+        # so they used to exist only when an earlier test file had left that module imported.
+        foreach ($name in 'Get-PcaiInferenceStatus', 'Initialize-PcaiInference', 'Import-PcaiModel', 'Close-PcaiInference') {
+            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+                New-Item -Path "Function:\$name" -Value { throw 'This stand-in must be mocked.' } | Out-Null
+            }
+        }
+
         $script:PcaiInferenceModulePath = Join-Path $script:ModulesPath 'PcaiInference.psm1'
     }
 

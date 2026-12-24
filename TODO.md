@@ -597,11 +597,12 @@ CI gate counts `skipped` as passing.
   and passes in ~36–47 s on `ci.yml` after `Build (llamacpp CPU)` and
   `PowerShell Tests` (verified 2026-12-19 on PR #624 run `49895846904` and
   PR #626 run `49895837792`).
-- [ ] `powershell-test` takes **~21–25 minutes** on `windows-latest` (down from
+- [x] `powershell-test` takes **~21–25 minutes** on `windows-latest` (down from
   the historical 36-minute reading; PR #624 run `49895846904` took 24m 59s,
   PR #626 run `49895837792` took 21m 48s; main run `51516866789` took 20m 53s) and still gates `integration-tests`;
   every other `ci.yml` job finishes in under six minutes. It remains the
-  pipeline's long pole and is worth profiling or splitting.
+  pipeline's long pole and is worth profiling or splitting. — done 2026-12-24:
+  split into four parallel parts; the longest took 8m 42s (run 51682911331).
 - [x] **Linux self-hosted `sccache` Rust hit rate is 0.00%** (measured
   2026-12-19 on `minisforum-ms01`, PR #626 run `49895837806`: 0 hits / 699 Rust
   misses, vs 50.00% Assembler and 42.07% C/C++; 382 MiB / 5 GiB cache used,

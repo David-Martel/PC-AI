@@ -1,16 +1,16 @@
 {
-  "reviewer": "/root/windows_ci",
-  "reviewed_utc": "2026-12-23",
+  "reviewer": "claude code-reviewer subagent (did not write the change)",
+  "reviewed_utc": "2026-12-24",
   "decision": "KEEP",
   "sha256_lf": {
-    ".github/workflows/ci.yml": "d6853ffffbf43ab2015c9807d2b0cc3242019679df31e6efe35d9c6119258eb5",
+    ".github/workflows/ci.yml": "b9dc95cac7ed68a52b04fa5a4f8c78a99c615a3545fd4879e3e4edfde463e3b4",
     "Tests/Unit/WindowsCiDispatch.Tests.ps1": "cfa0dae87dba245d922a197a8e6617e63fa39873d6f98a1a59dd8e37ef7b24b8"
   },
   "selector": "Windows CI trigger policy",
   "protects": "Independent Windows lint and Pester starts with both jobs required for integration and the final verdict.",
   "detects": "Serialized Pester, missing integration dependencies and loss of the test result from the gate. Existing trigger, permission and timeout checks remain in place.",
   "needs": "PowerShell 7, Pester 5.9.2 and the checked-in Windows workflow.",
-  "evidence": "The baseline workflow failed the dependency assertion. The reviewer reproduced 12 passes, zero skips twice, including the four new negative controls. No lint artifacts feed Pester.",
+  "evidence": "The baseline workflow failed the dependency assertion. The reviewer reproduced 12 passes, zero skips twice, including the four new negative controls. No lint artifacts feed Pester. On 2026-12-24 Pester became a four-part matrix: the reviewer reproduced 12 passes, confirmed that serialized Pester and a dropped test result are still caught, and saw the gate report failure when two parts failed (run 51681201522). Integration after a green matrix had not run yet.",
   "baseline_runs": [51212438304, 51214968449, 51203211933, 51179583968, 51178072209],
   "lint_seconds": [357, 228, 272, 172, 248]
 }

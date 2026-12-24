@@ -494,12 +494,15 @@ Still open:
   static guard fails on any new BOM writer in `Modules\`. Left alone on purpose:
   the human-readable `.txt` report in `New-DiagnosticReport` and the raw
   env-var value backup in `Cleanup-Helpers.ps1`.
-- [ ] Remaining `[System.Text.Encoding]::UTF8` writers are in
+- [x] Remaining `[System.Text.Encoding]::UTF8` writers are in
   `Tools\SystemScripts\Machine\*` (log append) and the gitignored `Release\`
   packaging copy. Lower impact -- `AppendAllText` only writes the preamble when
   creating the file, and `Release\` is build output -- but the same substitution
   applies if those are touched. Note `.GetBytes()` and `StringContent` uses are
-  NOT affected: only `WriteAllText`/`WriteAllLines` emit the preamble.
+  NOT affected: only `WriteAllText`/`WriteAllLines` emit the preamble. — done 2026-12-24:
+  the five writers in `Migrate-ProfileLogs.ps1` and `Sync-ProfileLogs.ps1` no longer
+  emit it, and the guard in `Tests/Unit/Utf8NoBomWriters.Tests.ps1` now covers
+  `Tools\` too. `Release\` is rebuilt from source, so it needs no change.
 
 ### 1e. FunctionGemma Cargo Workspace (opened 2026-09-07)
 

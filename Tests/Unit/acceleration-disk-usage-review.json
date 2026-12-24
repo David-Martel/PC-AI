@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "a9396d19fb503d625a6fa47a568d73f7118561a0",
+  "hashConvention": "SHA-256 of UTF-8 LF source files and exact Pester It command AST extent.",
+  "sourceBindings": {
+    "Modules/PC-AI.Acceleration/Public/Get-DiskUsageFast.ps1": "0ac657224fd52c841d39f27ac3c8a97d9aceda3fd086286f9477c273858afac2",
+    "Tests/Unit/AccelerationDiskUsage.Tests.ps1": "a4dbd8f158541cf5abaff0a352526b39842a396b983c5fa61ffa8626a6614a3f"
+  },
+  "selectors": [
+    {
+      "selector": "counts nested files in a literal root even at display depth zero",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "10259d9923f12281f151266592f7bccbac7c9fab965f7fbb2276dc88fed63561",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:35:26Z",
+      "disposition": "keep",
+      "reviewScope": "Root byte and file counts prove that literal brackets and nested files survive depth zero."
+    },
+    {
+      "selector": "uses a complete dust byte tree and omits file leaves",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "f6cd55d7a158980eab1fb68e95a77aa609d67f835b8fd0642d597129ba5e62f9",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:40:56Z",
+      "disposition": "keep",
+      "reviewScope": "An input separator absent from the returned tree must still use dust. Checks paths and zero-sized child, and forbids rescanning after filtering."
+    },
+    {
+      "selector": "discards stdout on a failing dust exit and falls back to actual files",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "444b38259ef30d50513fa500567ecde70485a85890b98dfeb6db091c5de23952",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:35:26Z",
+      "disposition": "keep",
+      "reviewScope": "Exit 9 and an incorrect root make accidental acceptance of failed output observable."
+    },
+    {
+      "selector": "rejects a rounded child size and applies the minimum to the fallback",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "0c07bfa6d121d312918401fb0315443c2a0f98ffa9a9a79eb8793e5226de3737",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:35:26Z",
+      "disposition": "keep",
+      "reviewScope": "A malformed child invalidates the whole tree. The 1030-byte cutoff discriminates between 1032 and 1027 bytes."
+    },
+    {
+      "selector": "falls back from legacy text and preserves name ordering and empty directories",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "99356b7f6d309303f9d5fd68e2424a1a6e92a37e6c944b6461dd92f2f8115983",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:35:26Z",
+      "disposition": "keep",
+      "reviewScope": "Non-JSON output requires a real fallback with name ordering, depth and empty directory counts."
+    },
+    {
+      "selector": "ranks by file count before taking the top two directories",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "5f6bd6e9c2ea789116fc013ea1f5a1828a0e3e210d765770173cde8d24f5c1fc",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:35:26Z",
+      "disposition": "keep",
+      "reviewScope": "Three tiny files outrank one larger file. An explicit call check rules out the size-only adapter."
+    },
+    {
+      "selector": "includes hidden files and directories in count rankings and direct scans",
+      "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
+      "sha256": "29f4b642c853c192f6af6fdd60dd9449f1a2ca707ffba4d3f7fa9df18e60ce1b",
+      "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
+      "reviewerType": "independent agent",
+      "reviewedUtc": "2026-12-24T01:48:10Z",
+      "disposition": "keep",
+      "reviewScope": "A hidden directory and a hidden file affect both the top two ranking and the direct hidden root count and size."
+    }
+  ]
+}

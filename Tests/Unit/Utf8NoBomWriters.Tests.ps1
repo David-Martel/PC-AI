@@ -14,7 +14,8 @@
 
     The behavioural tests run each writer against TestDrive and read the raw first bytes. A control
     file written with the BOM encoding proves the byte check can fail. The static guard scans
-    Modules\ so a new BOM writer cannot slip back in; its scanner has its own positive control.
+    Modules\ and Tools\ so a new BOM writer cannot slip back in; its scanner has its own positive
+    control.
 
     Tags: the behavioural tests are tagged Windows, not Portable. They run Windows-only writers
     (Optimize-WSLConfig reads $env:USERPROFILE and Win32_OperatingSystem through Get-CimInstance),
@@ -119,6 +120,20 @@ Describe 'UTF-8 writers of machine-read files do not emit a BOM' -Tag 'Unit', 'W
         { Get-Content -LiteralPath $out -Raw | ConvertFrom-Json } | Should -Not -Throw
     }
 
+    It 'Sync-ProfileLogs writes the merged JSON lines without a BOM, so a strict parser can read the first entry' {
+        # Runs the real script against two TestDrive folders; the owner's logs and OneDrive are never touched.
+        $local = Join-Path $TestDrive 'profile-local'; $cloud = Join-Path $TestDrive 'profile-cloud'
+        New-Item -ItemType Directory -Force -Path $local, $cloud | Out-Null
+        $entry = '{"ts":"2026-01-02T03:04:05Z","msg":"R' + $script:Accent + 'seau"}'
+        [System.IO.File]::WriteAllText((Join-Path $local 'profile_2026-01.jsonl'), "$entry`n", [System.Text.UTF8Encoding]::new($false))
+        & (Join-Path $script:RepoRoot 'Tools\SystemScripts\Machine\Sync-ProfileLogs.ps1') -LocalPath $local -OneDrivePath $cloud -Force *> $null
+        $written = Join-Path $cloud 'profile_2026-01.jsonl'
+        Test-Path -LiteralPath $written | Should -BeTrue
+        Test-HasUtf8Bom $written | Should -BeFalse
+        Test-HasUtf8Bom (Join-Path $local 'sync.log') | Should -BeFalse
+        [System.Text.UTF8Encoding]::new($false).GetString([System.IO.File]::ReadAllBytes($written)) | Should -Match "R${script:Accent}seau"
+    }
+
     It 'Optimize-WSLConfig writes .wslconfig without a BOM so the [wsl2] section header starts the file' {
         $fakeHome = Join-Path $TestDrive 'home'
         New-Item -ItemType Directory -Force -Path $fakeHome | Out-Null
@@ -137,8 +152,8 @@ Describe 'UTF-8 writers of machine-read files do not emit a BOM' -Tag 'Unit', 'W
     }
 }
 
-Describe 'Static guard over Modules\ for UTF-8 BOM writers' -Tag 'Unit', 'Portable' {
-    Context 'Static guard over Modules\' {
+Describe 'Static guard for UTF-8 BOM writers' -Tag 'Unit', 'Portable' {
+    Context 'Static guard over Modules\ and Tools\' {
         It 'scanner flags a BOM writer and ignores a BOM-less one (positive control)' {
             $bad  = '[System.IO.File]::WriteAllText($p, $json, [System.Text.Encoding]::UTF8)'
             $good = '[System.IO.File]::WriteAllText($p, $json, [System.Text.UTF8Encoding]::new($false))'
@@ -146,13 +161,17 @@ Describe 'Static guard over Modules\ for UTF-8 BOM writers' -Tag 'Unit', 'Portab
             @(Get-BomWriterCall -Source $good -Label 'good').Count | Should -Be 0
         }
 
-        It 'no module writer passes [Text.Encoding]::UTF8 to WriteAllText/WriteAllLines/AppendAllText except reviewed human-readable text' {
+        It 'no module or tool passes [Text.Encoding]::UTF8 to WriteAllText/WriteAllLines/AppendAllText except reviewed human-readable text' {
             # Reviewed exceptions: the written content is plain human-readable text, not a machine-read format.
             $allowed = @(
                 'Modules/PC-AI.Cleanup/Private/Cleanup-Helpers.ps1|$value'               # raw env-var value backup, read back as text
                 'Modules/PC-AI.Hardware/Public/New-DiagnosticReport.ps1|$reportText'     # human-readable .txt report
             )
-            $hits = foreach ($file in Get-ChildItem (Join-Path $script:RepoRoot 'Modules') -Recurse -Include *.ps1, *.psm1) {
+            $files = @('Modules', 'Tools' | ForEach-Object { Get-ChildItem (Join-Path $script:RepoRoot $_) -Recurse -Include *.ps1, *.psm1 })
+            foreach ($known in 'Update-DriverRegistry.ps1', 'Sync-ProfileLogs.ps1') {
+                $files.Name | Should -Contain $known -Because 'a scan that misses a folder would pass without checking it'
+            }
+            $hits = foreach ($file in $files) {
                 $rel = $file.FullName.Substring($script:RepoRoot.Length + 1).Replace('\', '/')
                 Get-BomWriterCall -Source (Get-Content -LiteralPath $file.FullName -Raw) -Label $rel
             }

@@ -101,7 +101,7 @@ WorkflowConcurrency.Tests.ps1
 # Run the actual maintenance snapshot step with an inert provider and the Actions shell exit trailer.
 NvidiaMaintenanceSnapshot.Tests.ps1
 
-# Static guard against UTF-8 BOM writers in Modules\ (source parsing only). The behavioural writer tests in the same
+# Static guard against UTF-8 BOM writers in Modules\ and Tools\ (source parsing only). The behavioural writer tests in the same
 # file are tagged Windows, so the Portable filter runs only the guard and its positive control.
 Utf8NoBomWriters.Tests.ps1
 

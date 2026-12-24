@@ -282,10 +282,10 @@ function Start-LogMigration {
             # Prepend migrated entries (they're older)
             $existingContent = [System.IO.File]::ReadAllText($jsonlFile, [System.Text.Encoding]::UTF8)
             $migratedContent = ($jsonlLines -join "`n") + "`n"
-            [System.IO.File]::WriteAllText($jsonlFile, $migratedContent + $existingContent, [System.Text.Encoding]::UTF8)
+            [System.IO.File]::WriteAllText($jsonlFile, $migratedContent + $existingContent, [System.Text.UTF8Encoding]::new($false))
             Write-Host "  Prepended to existing JSONL file" -ForegroundColor Gray
         } else {
-            [System.IO.File]::WriteAllLines($jsonlFile, $jsonlLines, [System.Text.Encoding]::UTF8)
+            [System.IO.File]::WriteAllLines($jsonlFile, $jsonlLines, [System.Text.UTF8Encoding]::new($false))
             Write-Host "  Created: $jsonlFile" -ForegroundColor Green
         }
 

@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "sourceBaseline": "a9396d19fb503d625a6fa47a568d73f7118561a0",
+  "sourceBaseline": "8ac199a20e0ba73cec9511d581edb75aa8fb302a",
   "reviewedAtUtc": "2026-12-24",
   "reviewer": "codex-p1gen9-continuity/usb4-storage-ownership",
   "reviewerType": "independent technical agent",
   "hashConvention": "SHA-256 of UTF-8 LF source files and each complete Pester It CommandAst extent.",
   "sourceBindings": {
-    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "3d2430dcda84eb64b88756415daf106cb1147f8c8183bbf99210c2a1f4131d9f",
-    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "7914f9f7714cf77b40968a27c9a7d92923e72609a1fbe5ab54a29be4325b3a0f",
-    "docs/usb4/fleet-storage.md": "a8dbf8b806cfc62ba818a75c07d321a7466bee38b478cd1da2a3c2f59a45a614",
+    "Tools/SystemScripts/Machine/Repair-NucUsb4Storage.ps1": "5d1c77fe462809411d4b83fe26ef14094581935bc405b8d5ebd8c588d3c6ca56",
+    "Tests/Unit/RepairNucUsb4Storage.Tests.ps1": "c2bfbfc6e685f60008cf44f0077a7176487a688a9febcdffb39d857a64f57853",
+    "docs/usb4/fleet-storage.md": "0413b1c4cec41a2b8a63ff074b260f2bda9bcf523dbd6a93bf784572b51ff982",
     "Config/usb4-route-policy.example.json": "6d603bb196641ec4d3c80b6f884d9a93d183802f2728a2f116a23618cbfeedda",
     "docs/usb4/multi-hop-routing.md": "edc151fc7073712aed99a8aa00bca19736cbb9934f55875b0ff6116975e6c69d"
   },
@@ -69,9 +69,9 @@
     },
     {
       "selector": "uses the current pinned endpoint and derived pair despite a changed MAC",
-      "sha256": "3fce9e4c7d8aff10941807dc3e93a33a0e58cad277a42a2818ac4004f0ffeabd",
+      "sha256": "df19cd87dc85eb592d4b9a0ea58485c75496d1495d2a0ac6fc2e907ac388fb51",
       "disposition": "keep",
-      "reviewScope": "With two adapters and a changed MAC, the observed host and derived pair override stale config only for this run."
+      "reviewScope": "Checks the live pair, both scoped and credential-free strict SSH handshakes, the selected interface and all mutations after MAC replacement."
     },
     {
       "selector": "refuses pinned provisioning on <Case>",
@@ -102,12 +102,30 @@
       "sha256": "2589806b584d0f5b912d7a8d5499365c75f607bfc49ea4af0178969c492cfc83",
       "disposition": "keep",
       "reviewScope": "Constraint provider failure requires cleanup in order and must still reach the caller."
+    },
+    {
+      "selector": "rejects unauthenticated SSH evidence from <Case> before adding any address",
+      "sha256": "adc6940b620a46813b46d1ea8858780863240d25facb62b3d61728680acb1990",
+      "disposition": "keep",
+      "reviewScope": "Rejects incomplete, mismatched and contaminated key exchange records and timeout before any address change or SMB probe."
+    },
+    {
+      "selector": "still attempts DHCP restoration and reports <Case> during rollback",
+      "sha256": "bad5b135372155eb13ecf05d798990cdcc8c500d82e2442cfb19c14334d6b744",
+      "disposition": "keep",
+      "reviewScope": "Requires DHCP restoration even when address lookup or removal fails, retaining both errors when cleanup also fails."
+    },
+    {
+      "selector": "leaves DHCP untouched if the interface changes during address cleanup",
+      "sha256": "d0aba24bd978e2952530a0be4a02151de28b34f93a8a48db8508ca5d6f41cce4",
+      "disposition": "keep",
+      "reviewScope": "A replacement GUID between rollback steps must block DHCP changes on the recycled interface."
     }
   ],
   "validation": {
-    "baseline": "Before the change, 72 cases passed and the foreign-owner and unverified sole-link controls recorded three and two unexpected mutations respectively.",
-    "candidate": "Windows Pester 5.7.1 ran 93 cases with zero failures or skips. ScriptAnalyzer reported no findings for the production script. Command coverage reached 90.14% of 345 commands.",
-    "scope": "Offline mocked providers plus separate read-only live pinned endpoint verification. Ten new or changed selectors received independent technical review.",
+    "baseline": "Before the change, 72 cases passed and the foreign-owner and unverified sole-link controls recorded three and two unexpected mutations respectively. On the first review head, five incomplete SSH proof controls recorded two mutations each. Three address cleanup error cases lost DHCP restoration or masked failures.",
+    "candidate": "Windows Pester 5.7.1 and 5.9.2 each ran 102 cases with zero failures or skips. ScriptAnalyzer reported no findings for the production script. Pester 5.7.1 command coverage reached 87.01% of 385 commands.",
+    "scope": "Mocked Windows providers plus a separate live, read-only Windows OpenSSH check accepting the exact peer and rejecting a different fingerprint or unknown alias. The follow-up technical review covered the strengthened success selector and three new selectors.",
     "breakingBehavior": "The default mode no longer moves an existing address off an unverified owner. Opt-in pinned mode derives the pair from the protected registry and refuses to fall back to the static peer."
   },
   "inheritedReview": "The five unchanged selectors keep their previous review by codex / benchaudit. Their AST hashes match the parent revision."

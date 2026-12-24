@@ -197,9 +197,15 @@ pre-existing address to make room for a replacement. If another interface
 holds the address or a route overlaps the candidate subnet, retain the
 existing configuration and check its owner before retrying.
 
-With `-PinnedPeer`, the task uses the protected resolver to authenticate
-the enrolled server on USB4, derive both IPv4 addresses from the current
-registry and associate the observed neighbor with a live interface GUID.
+With `-PinnedPeer`, the protected resolver selects the USB4 endpoint and
+derives both IPv4 addresses from the current registry. Its
+[public-key probe](../networking/ssh-resolution.md#what-the-probe-proves-and-what-it-does-not)
+alone cannot prove that the peer holds the private key. The task runs
+Windows OpenSSH against the selected address with the enrolled alias and
+strict known-host checking. It requires the exact Ed25519 fingerprint
+and completion of the signed key exchange before associating the observed
+neighbor with a live interface GUID. The client uses no credentials and
+opens no shell. The peer may record a failed login for `pcai-usb4-probe`.
 The interface, route, pair and peer must still agree after the SMB port
 probe. Replacing a dock can change the MAC without changing the SSH key.
 The old JSON IP and MAC values are still required for legacy compatibility
@@ -213,8 +219,9 @@ route must still go directly through the same interface.
 
 Both modes wait for duplicate address detection and release the server's
 stale constraint when no path qualifies. On failure the task rolls back its
-new active-store address and restores DHCP if necessary. It refuses rollback
-on a reused interface number with a different GUID. A successful TCP probe
+new active-store address and independently attempts to restore DHCP even
+if address removal fails. Each step checks the adapter GUID again and
+reports cleanup errors. A successful TCP probe
 does not prove SMB authentication or access to any share.
 
 The default log is `%ProgramData%\pcai-usb4\repair-nuc-usb4-storage.log`.
@@ -238,7 +245,11 @@ and permissions on each machine before changing the task.
    and `link-names.json` (a `pins` object mapping canonical names to SSH
    SHA-256 fingerprints). Verify public keys independently. The directory
    and files require administrator or SYSTEM ownership and write access
-   restricted to those principals.
+   restricted to those principals. The Windows OpenSSH client under
+   `System32\OpenSSH` must support quiet mode with `LogVerbose` for
+   `verify_host_key` and `kex_input_newkeys`. The task expects those two
+   local records from the same child process in order. Timeout, unexpected
+   output or a changed log format prevents provisioning.
 2. Run `Repair-NucUsb4Storage.ps1 -ConfigPath <peer.json> -PinnedPeer -DryRun`
    for an offline preview. It does not probe, change addresses or write a log.
    For a live read-only check, dot-source the trusted script, then run

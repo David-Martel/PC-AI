@@ -216,6 +216,7 @@ Describe 'Invoke-NucUsb4StorageRepair' {
             Initialize-World -Adapters @((New-FakeAdapter 11 'Ethernet 7'), $usb) -Neighbors @{ 21 = @($changed) }
             $script:Proof = [pscustomobject]@{
                 Pin = 'SHA256:' + ('a' * 43)
+                KnownHosts = 'C:/Test Space/link-pins'
                 Identity = [pscustomobject]@{
                     ComputerName = [Environment]::MachineName; IsKnownFleetPeer = $true; PeerComputerName = $script:Config.Server
                     PairwiseIpv4 = [pscustomobject]@{ PrefixLength = 30; LocalIpv4Address = '192.0.2.1'; PeerIpv4Address = '192.0.2.2' }
@@ -230,11 +231,35 @@ Describe 'Invoke-NucUsb4StorageRepair' {
                 }
             }
             Mock Read-NucPeerProof { $script:Proof }
+            $script:Exchange = [pscustomobject]@{
+                ProcessId = 314
+                Transcript = "debug1: C:\src\sshconnect.c:verify_host_key():1549 (pid=314): Server host key: ssh-ed25519 $($script:Proof.Pin)`r`n" +
+                    "debug1: C:\src\kex.c:kex_input_newkeys():643 (pid=314): SSH2_MSG_NEWKEYS received`r`n"
+            }
+            Mock Invoke-NucSshProbe { $script:Exchange }
             Mock Get-NetNeighbor {
                 if ($InterfaceIndex[0] -eq 21) {
                     [pscustomobject]@{ LinkLayerAddress = '00-00-5E-00-53-02'; State = 'Reachable'; IPAddress = $IPAddress[0] }
                 }
             } -ParameterFilter { $IPAddress -and $IPAddress[0] -eq 'fe80::1' }
+        }
+
+        # Protects the provisioning boundary in Get-NucPinnedLink. Detects reliance on a public key alone,
+        # a banner, another client or a failed exchange. Needs the same valid resolver fixture in every case.
+        It 'rejects unauthenticated SSH evidence from <Case> before adding any address' -ForEach @(
+            @{ Case='unsigned blob' }, @{ Case='another process' }, @{ Case='untrusted banner' }
+            @{ Case='wrong signing key' }, @{ Case='timeout' }
+        ) {
+            switch ($Case) {
+                'unsigned blob' { $script:Exchange.Transcript = $script:Exchange.Transcript.Split("`n")[0] }
+                'another process' { $script:Exchange.ProcessId++ }
+                'untrusted banner' { $script:Exchange.Transcript = "banner`n" + $script:Exchange.Transcript }
+                'wrong signing key' { $script:Exchange.Transcript = $script:Exchange.Transcript.Replace('SHA256:a','SHA256:A') }
+                'timeout' { $script:Exchange = $null }
+            }
+            Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer | Out-Null
+            $script:Calls.Count | Should -Be 0
+            Should -Invoke Test-NucSmbReachable -Times 0 -Exactly
         }
 
         # Protects hardware replacement. Detects use of obsolete configured addresses or MAC.
@@ -246,6 +271,12 @@ Describe 'Invoke-NucUsb4StorageRepair' {
             Invoke-NucUsb4StorageRepair -Config $old -PinnedPeer | Out-Null
             $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'New-SmbMultichannelConstraint storage-peer.example 21')
             Should -Invoke Read-NucPeerProof -Times 2 -Exactly
+            Should -Invoke Invoke-NucSshProbe -Times 2 -Exactly -ParameterFilter {
+                $Arguments[-1] -eq 'fe80::1%21' -and $Arguments -contains 'StrictHostKeyChecking=yes' -and
+                $Arguments -contains 'HostKeyAlias=storage-peer.example' -and $Arguments -contains 'PreferredAuthentications=none' -and
+                $Arguments -contains 'UserKnownHostsFile="C:/Test Space/link-pins"' -and $Arguments -contains 'GlobalKnownHostsFile=none' -and
+                $Arguments -contains '-q' -and $Arguments -contains '-N' -and $Arguments -contains 'IdentityAgent=none'
+            }
             $old.LocalIp | Should -Be '192.0.2.5'
         }
 
@@ -312,6 +343,38 @@ Describe 'Invoke-NucUsb4StorageRepair' {
             Mock New-SmbMultichannelConstraint { throw 'SMB provider unavailable' }
             { Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer } | Should -Throw '*provider unavailable*'
             $script:Calls | Should -Be @('New-NetIPAddress 21 192.0.2.1/30', 'Remove-NetIPAddress', 'Set-NetIPInterface 21 Enabled')
+        }
+
+        # Protects independent rollback in Invoke-NucUsb4StorageRepair. Detects lost cleanup errors and a disabled DHCP client.
+        # Needs an unusable peer on an originally DHCP-enabled link and a failing provider during cleanup.
+        It 'still attempts DHCP restoration and reports <Case> during rollback' -ForEach @(
+            @{ Case='address lookup failed' }, @{ Case='address removal failed' }, @{ Case='both failed' }
+        ) {
+            $script:World.Reachable = $false
+            Mock Get-NetIPInterface { [pscustomobject]@{ Dhcp = 'Enabled' } }
+            if ($Case -eq 'address lookup failed') {
+                Mock Get-NetIPAddress { throw 'address lookup failed' } -ParameterFilter { $PolicyStore -eq 'ActiveStore' }
+            }
+            else {
+                Mock Remove-NetIPAddress { throw 'address removal failed' }
+                if ($Case -eq 'both failed') { Mock Set-NetIPInterface { throw 'DHCP restore failed' } }
+            }
+            $expected = if ($Case -eq 'both failed') { '*address removal failed*DHCP restore failed*' } else { "*$Case*" }
+            { Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer } | Should -Throw $expected
+            Should -Invoke Set-NetIPInterface -Times 1 -Exactly -ParameterFilter {
+                $InterfaceIndex -eq 21 -and $Dhcp -eq 'Enabled' -and $PolicyStore -eq 'ActiveStore'
+            }
+        }
+
+        # Protects the second GUID check in Invoke-NucUsb4StorageRepair. Detects DHCP changes to a replacement.
+        # Needs an interface swap after address removal but before DHCP restoration.
+        It 'leaves DHCP untouched if the interface changes during address cleanup' {
+            $script:World.Reachable = $false
+            Mock Get-NetIPInterface { [pscustomobject]@{ Dhcp = 'Enabled' } }
+            Mock Remove-NetIPAddress { $script:World.Adapters = @((New-FakeAdapter 21 'Ethernet 9')) }
+            { Invoke-NucUsb4StorageRepair -Config $script:Config -PinnedPeer } | Should -Throw '*changed during rollback*'
+            Should -Invoke Remove-NetIPAddress -Times 1 -Exactly
+            Should -Invoke Set-NetIPInterface -Times 0 -Exactly
         }
     }
     Context 'two active USB4 links after reboot' {

@@ -239,7 +239,56 @@ function Read-NucPeerProof {
     if ($resolution.Code -eq 1 -and $resolution.Data.schema -eq 'pcai.ssh-resolve/v1' -and !$resolution.Data.selected -and
         $resolution.Data.error -match '^(every candidate failed|no candidate verified within \d+ ms)$') { return }
     if ($resolution.Code -ne 0 -or !$resolution.Data) { throw 'Storage peer resolver failed.' }
-    [pscustomobject]@{ Pin=$pin; Identity=$identity.Data; Resolution=$resolution.Data }
+    [pscustomobject]@{ Pin=$pin; Identity=$identity.Data; Resolution=$resolution.Data; KnownHosts=$keys }
+}
+
+function Invoke-NucSshProbe {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$Arguments)
+
+    $client = [Diagnostics.Process]::new()
+    try {
+        $client.StartInfo.FileName = Join-Path ([Environment]::SystemDirectory) 'OpenSSH/ssh.exe'
+        $client.StartInfo.UseShellExecute = $false
+        $client.StartInfo.CreateNoWindow = $true
+        $client.StartInfo.RedirectStandardError = $true
+        foreach ($argument in $Arguments) { $client.StartInfo.ArgumentList.Add($argument) }
+        if (!$client.Start()) { return }
+        $output = $client.StandardError.ReadToEndAsync()
+        if (!$client.WaitForExit(7500)) {
+            $client.Kill()
+            return
+        }
+        [pscustomobject]@{ ProcessId=$client.Id; Transcript=$output.GetAwaiter().GetResult() }
+    }
+    finally { $client.Dispose() }
+}
+
+# pcai-tb selects a candidate from the public blob alone. Require a signed exchange with
+# that endpoint using the protected known_hosts file. No credentials, sessions or commands.
+function Test-NucHostSignature {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][Net.IPAddress]$Address, [Parameter(Mandatory)]$Proof)
+
+    $keys = $Proof.KnownHosts.Replace('\','/')
+    $probe = Invoke-NucSshProbe @(
+        '-F','none','-N','-T','-n','-q','-o','LogVerbose=*:kex_input_newkeys*:*,*:verify_host_key*:*',
+        '-o','BatchMode=yes','-o','PreferredAuthentications=none','-o','IdentityAgent=none','-o','IdentityFile=none',
+        '-o','PubkeyAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','PasswordAuthentication=no',
+        '-o','HostbasedAuthentication=no','-o',('UserKnownHostsFile="' + $keys + '"'),'-o','GlobalKnownHostsFile=none',
+        '-o','StrictHostKeyChecking=yes','-o','UpdateHostKeys=no','-o',"HostKeyAlias=$($Proof.Resolution.hostKeyAlias)",
+        '-o','HostKeyAlgorithms=ssh-ed25519','-o','ConnectTimeout=5','-l','pcai-usb4-probe',$Address.ToString()
+    )
+    # Authentication of a user is intentionally unavailable, so an exit code cannot prove the host.
+    # Quiet mode plus LogVerbose selects only these two local OpenSSH functions. Reject extra text,
+    # changed logging formats, other processes and incomplete exchanges, including a copied public key.
+    if (!$probe -or $probe.ProcessId -le 0) { return $false }
+    $pidPattern = '\(pid=' + $probe.ProcessId + '\): '
+    $first = '\Adebug1: [^\r\n]*sshconnect\.c:verify_host_key\(\):\d+ ' + $pidPattern +
+        'Server host key: ssh-ed25519 ' + [regex]::Escape($Proof.Pin) + '\r?\n'
+    $second = 'debug1: [^\r\n]*kex\.c:kex_input_newkeys\(\):\d+ ' + $pidPattern + 'SSH2_MSG_NEWKEYS received\r?\n\z'
+    return $probe.Transcript -cmatch ($first + $second)
 }
 
 function Get-NucPinnedLink {
@@ -267,6 +316,7 @@ function Get-NucPinnedLink {
         $destination = $pair.PeerIpv4Address
     }
     else { return }
+    if (!(Test-NucHostSignature -Address $endpoint.Address -Proof $proof)) { return }
     $peer = @(Get-NetNeighbor -InterfaceIndex $index -IPAddress $destination -ErrorAction SilentlyContinue)
     $up = @(Get-NetAdapter -ErrorAction Stop | Where-Object {
         $_.ifIndex -eq $index -and $_.Status -eq 'Up' -and $_.InterfaceDescription -like 'USB4(TM) P2P Network Adapter*' -and
@@ -411,17 +461,29 @@ function Invoke-NucUsb4StorageRepair {
     }
     finally {
         if (!$committed -and ($added -or $restoreDhcp)) {
-            $same = Get-NetAdapter -ErrorAction Stop | Where-Object {
-                $_.ifIndex -eq $pick.ifIndex -and $_.InterfaceGuid -eq $pick.InterfaceGuid
+            $assertIdentity = {
+                $same = Get-NetAdapter -ErrorAction Stop | Where-Object {
+                    $_.ifIndex -eq $pick.ifIndex -and $_.InterfaceGuid -eq $pick.InterfaceGuid
+                }
+                if (!$same) { throw 'USB4 adapter changed during rollback. Refusing to touch the replacement.' }
             }
-            if (!$same) { throw 'USB4 adapter changed during rollback. Refusing to touch the replacement.' }
+            $cleanup = [Collections.Generic.List[string]]::new()
             if ($added) {
-                Get-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -PolicyStore ActiveStore -ErrorAction Stop |
-                    Remove-NetIPAddress -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop
+                try {
+                    & $assertIdentity
+                    Get-NetIPAddress -InterfaceIndex $pick.ifIndex -IPAddress $localIp -PolicyStore ActiveStore -ErrorAction Stop |
+                        Remove-NetIPAddress -Confirm:$false -ErrorAction Stop
+                }
+                catch { $cleanup.Add("Address cleanup: $_") }
             }
             if ($restoreDhcp) {
-                Set-NetIPInterface -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -Dhcp Enabled -PolicyStore ActiveStore -ErrorAction Stop
+                try {
+                    & $assertIdentity
+                    Set-NetIPInterface -InterfaceIndex $pick.ifIndex -AddressFamily IPv4 -Dhcp Enabled -PolicyStore ActiveStore -ErrorAction Stop
+                }
+                catch { $cleanup.Add("DHCP restoration: $_") }
             }
+            if ($cleanup.Count) { throw ($cleanup -join ' / ') }
         }
     }
 }

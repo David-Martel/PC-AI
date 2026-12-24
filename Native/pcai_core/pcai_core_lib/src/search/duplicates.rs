@@ -225,9 +225,7 @@ fn find_duplicates_impl(config: &DuplicateConfig) -> DuplicateResult {
     let files_to_hash: Vec<FileInfo> = files_by_size
         .into_iter()
         .filter(|(_, paths)| paths.len() > 1) // Only sizes with potential duplicates
-        .flat_map(|(size, paths)| {
-            paths.into_iter().map(move |path| FileInfo { path, size })
-        })
+        .flat_map(|(size, paths)| paths.into_iter().map(move |path| FileInfo { path, size }))
         .collect();
 
     // Phase 3: Parallel hashing

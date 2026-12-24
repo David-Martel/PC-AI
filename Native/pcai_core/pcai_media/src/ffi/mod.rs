@@ -3261,7 +3261,7 @@ mod tests {
             finishes_within("init", || pcai_media_init(c"cpu".as_ptr())),
             PcaiMediaErrorCode::Success as i32
         );
-        finishes_within("shutdown", || pcai_media_shutdown());
+        finishes_within("shutdown", pcai_media_shutdown);
 
         release_tx.send(()).expect("generation is waiting");
         first.join().expect("first worker must not panic");
@@ -3974,7 +3974,7 @@ mod tests {
         admitted_rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("load is admitted");
-        finishes_within("exported shutdown with a queued load", || pcai_media_shutdown());
+        finishes_within("exported shutdown with a queued load", pcai_media_shutdown);
         drop(generation);
 
         let (rc, message) = loader.join().expect("loader must not panic");

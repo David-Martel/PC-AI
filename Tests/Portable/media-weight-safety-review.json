@@ -20,7 +20,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -39,7 +39,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -58,7 +58,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -77,7 +77,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -96,7 +96,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -115,7 +115,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -134,7 +134,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -153,7 +153,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -172,7 +172,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -191,7 +191,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -210,7 +210,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -229,7 +229,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -248,7 +248,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -267,7 +267,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -286,7 +286,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -305,7 +305,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -324,7 +324,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -339,11 +339,11 @@
       "protects": "poll, cancel, init and shutdown stay responsive during a generation.",
       "detects": "holding the state mutex across generation (poll would time out here), a queued request leaving Pending before it owns the gate, a cancelled queued request still running.",
       "needs": "no model or GPU; the in-flight generation is a mock blocked on a channel.",
-      "selector_sha256": "bdbf8256acd9ec51aaefb086d802bb9adc3663c3e0d58cb07b2fe8fcf3751e2a",
+      "selector_sha256": "8b6f7651656c89df261adc728ad84ab817174df444219d97c32bfac46deb3eb8",
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -362,7 +362,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -381,7 +381,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -400,7 +400,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -419,7 +419,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -438,7 +438,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -457,7 +457,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -476,7 +476,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -495,7 +495,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -514,7 +514,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -533,7 +533,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -552,7 +552,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -571,7 +571,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -590,7 +590,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -605,11 +605,11 @@
       "protects": "the exported load path is wired to the lifecycle: a pcai_media_load_model style request queued behind a generation, then shutdown, reports ModelNotLoaded and never tries to read the (nonexistent) model path.",
       "detects": "load_model_at taking the gate itself before admission, or passing the wrong slot or gate, which would surface as an I/O error for the missing path.",
       "needs": "no model; the path does not exist, so reaching the loader would fail loudly.",
-      "selector_sha256": "3908f20430f2b4d838839e0b0ffbf1fa8f24807eb9eea5c8a4bbb8f3bf61c3cf",
+      "selector_sha256": "d06f81ad6ca7bdbb23e06f60b4ac6e853bcb2abb1c9cebc6bcf86a6dde756de2",
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -628,7 +628,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -647,7 +647,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -666,7 +666,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -685,7 +685,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -704,7 +704,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -723,7 +723,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -742,7 +742,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -761,7 +761,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -780,7 +780,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -799,7 +799,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -818,7 +818,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -837,7 +837,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -856,7 +856,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -875,7 +875,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -894,7 +894,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -913,7 +913,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -932,7 +932,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -951,7 +951,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -970,7 +970,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -989,7 +989,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1008,7 +1008,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1027,7 +1027,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1046,7 +1046,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1065,7 +1065,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1084,7 +1084,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1103,7 +1103,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1122,7 +1122,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1141,7 +1141,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1160,7 +1160,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1179,7 +1179,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1198,7 +1198,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1217,7 +1217,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1236,7 +1236,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1255,7 +1255,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1274,7 +1274,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1293,7 +1293,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1312,7 +1312,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1331,7 +1331,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1350,7 +1350,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1369,7 +1369,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1388,7 +1388,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1407,7 +1407,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1426,7 +1426,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1445,7 +1445,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1464,7 +1464,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1483,7 +1483,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1502,7 +1502,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1521,7 +1521,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -1540,7 +1540,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2319,7 +2319,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2338,7 +2338,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2357,7 +2357,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2376,7 +2376,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2395,7 +2395,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2414,7 +2414,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2433,7 +2433,7 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     },
@@ -2452,18 +2452,18 @@
       "source_files": [
         {
           "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-          "sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2"
+          "sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd"
         }
       ]
     }
   ],
   "source_rebind": {
     "path": "Native/pcai_core/pcai_media/src/ffi/mod.rs",
-    "from_sha256": "0acf600ac8aa8c26e132f00b3eeb5c02fcb8630876c274397185cbd1d4010e57",
-    "to_sha256": "623b8d38a408140c4d0badbc0755e593fefc446a18948761b02ca5be6a3d743d",
-    "recorded_utc": "2026-12-08T08:50:00.164096+00:00",
-    "scope": "The Windows ACL tests replace the fixture parent's whole protected DACL. The exact new-output case rejected the old setup when an extra explicit inheritable ACE was seeded. The replacement passed the same case and all 181 media library tests on Gen9. The three selector spans and their existing safeguards are unchanged from ca16d8b8. Unrelated attributions describe their original review scopes. This rebind records author self-review with independent review pending.",
-    "source_commit": "e8ca50df804643a01497e26cbea48da2458a438d",
-    "previous_record": "https://github.com/David-Martel/PC-AI/blob/ace33f05b315ee276f57410bc2ff39415a7fc35d/Tests/Portable/media-weight-safety-review.json"
+    "from_sha256": "84b4e36e9d953cec274611e2a1d8b1b0d7284e38210851798cb1be0e326bbed2",
+    "to_sha256": "9dbdda3456f7d6186f5e014e3708e399499fbf1ec24e698332dfb17a1cf72cbd",
+    "recorded_utc": "2026-12-24T23:00:55.706947+00:00",
+    "scope": "Rust 1.101 clippy (redundant_closure) replaced `|| pcai_media_shutdown()` with `pcai_media_shutdown` in two tests: test_poll_and_cancel_respond_during_generation_and_cancel_skips_queued_work and test_exported_load_queued_behind_generation_is_cancelled_by_shutdown. The call, its timeout guard and every assertion are unchanged, and no other line in the file differs. All media library tests pass on Gen9 with Rust 1.101.0. Earlier attributions describe their original review scopes. This rebind records author self-review with independent review pending.",
+    "source_commit": "4de9b23a688a891ae8dfdac2b3400dd2f923eae3",
+    "previous_record": "https://github.com/David-Martel/PC-AI/blob/4de9b23a688a891ae8dfdac2b3400dd2f923eae3/Tests/Portable/media-weight-safety-review.json"
   }
 }

@@ -42,7 +42,8 @@ Pester may now use runner time even when lint fails. Integration waits for
 both jobs and the DLL build. The Windows gate checks both results directly.
 Pester runs as four parallel parts. [Get-PesterShard.ps1](Tests/Helpers/Get-PesterShard.ps1) balances them by
 measured time, and [its tests](Tests/Unit/PesterShard.Tests.ps1) check that every file runs in exactly one part.
-To change the number of parts, edit the `part` list in the workflow; nothing else depends on it.
+To change the number of parts, edit the `part` list in the workflow. That regroups the files, as adding a test file
+can, so a test that relies on what another file left loaded may start to fail. Fix that test to run alone.
 The [dispatch tests](Tests/Unit/WindowsCiDispatch.Tests.ps1) and their
 [review](Tests/Unit/windows-ci-dispatch-review.json) cover these dependencies.
 

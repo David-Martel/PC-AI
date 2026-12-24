@@ -77,8 +77,9 @@ function Get-PesterShard {
     }
 
     # Pester runs files in the order given, and some tests depend on what ran before them, so each part keeps the order
-    # of the whole run. Boot tests stay last, for example: they read counters a fresh runner does not have yet.
-    $order = @($files | Select-Object -Unique)
+    # of the whole run. Windows paths ignore case, so two spellings of one file count once.
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $order = @($files | Where-Object { $seen.Add($_) })
 
     # Longest first, each to the part with the least work so far. Ties go by name, so every matrix job, computing this on
     # its own machine, reaches the same answer.

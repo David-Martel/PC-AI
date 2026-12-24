@@ -35,7 +35,8 @@ Describe 'Get-PesterShard' -Tag 'Unit', 'Portable' {
         $actual | Should -Be $expected
     }
 
-    # Detects parts that reorder files: run by name, Boot tests came first and four of them failed (run 51681201522).
+    # Detects parts that reorder files: run by name, four tests failed because other files now ran before them (run
+    # 51681201522).
     It 'keeps the order of the whole run inside each part' {
         $root = New-SuiteFolder 'order' 'Unit/M.Tests.ps1', 'Unit/Z.Tests.ps1', 'Unit/Sub/A.Tests.ps1', 'Boot/B.Tests.ps1', 'Boot/C.Tests.ps1'
         $paths = @((Join-Path $root 'Unit'), (Join-Path $root 'Boot/C.Tests.ps1'), (Join-Path $root 'Boot/B.Tests.ps1'))
@@ -60,6 +61,16 @@ Describe 'Get-PesterShard' -Tag 'Unit', 'Portable' {
         @(Get-PesterShard -Path $root, (Join-Path $root 'A.Tests.ps1') -Shard 1 -Count 1).Count | Should -Be 2
     }
 
+    It 'counts a file once when two entries spell it in different case' -Skip:(-not $IsWindows) {
+        $root = New-SuiteFolder 'case' 'A.Tests.ps1'
+        @(Get-PesterShard -Path (Join-Path $root 'A.Tests.ps1'), (Join-Path $root 'a.tests.ps1') -Shard 1 -Count 1).Count | Should -Be 1
+    }
+
+    It 'keeps two files that share a name in different folders' {
+        $root = New-SuiteFolder 'same-name' 'One/A.Tests.ps1', 'Two/A.Tests.ps1'
+        @(Get-PesterShard -Path $root -Shard 1 -Count 1).Count | Should -Be 2
+    }
+
     It 'refuses <Name>' -ForEach @(
         @{ Name = 'a part that would test nothing'; Shard = 2; Count = 2; Needle = '*no test files*' }
         @{ Name = 'a part number past the end'; Shard = 3; Count = 2; Needle = '*does not exist*' }
@@ -69,7 +80,10 @@ Describe 'Get-PesterShard' -Tag 'Unit', 'Portable' {
     }
 
     It 'refuses a path that is missing, so a renamed test file cannot vanish from the run' {
-        { Get-PesterShard -Path (Join-Path $TestDrive 'gone.Tests.ps1') -Shard 1 -Count 1 } | Should -Throw
+        # The real file beside it matters: alone, a missing file would fail as an empty part instead.
+        $root = New-SuiteFolder 'missing' 'Here.Tests.ps1'
+        { Get-PesterShard -Path (Join-Path $root 'Here.Tests.ps1'), (Join-Path $root 'gone.Tests.ps1') -Shard 1 -Count 1 -ErrorAction Continue } |
+            Should -Throw '*gone.Tests.ps1*'
     }
 }
 
@@ -78,7 +92,10 @@ Describe 'ci.yml runs every part' -Tag 'Unit', 'Portable' {
     It 'takes the part and the total from the matrix, and lets the other parts finish when one fails' {
         $script:Job | Should -Match '(?m)^      fail-fast: false\s*$'
         $script:Job | Should -Match '(?m)^        part: \[1, 2'
-        $script:Job | Should -Match ([regex]::Escape('-Shard (${{ strategy.job-index }} + 1) -Count ${{ strategy.job-total }}'))
+        # The whole line, because a comment mark, another path or a trailing filter would each drop tests unseen.
+        $line = '$config.Run.Path = Get-PesterShard -Path $config.Run.Path.Value -Shard (${{ strategy.job-index }} + 1) -Count ${{ strategy.job-total }}'
+        $script:Job | Should -Match "(?m)^          $([regex]::Escape($line))\s*$"
+        [regex]::Matches($script:Job, '\$config\.Run\.Path = ').Count | Should -Be 2 -Because 'only the list and the split set the path'
         $script:Job | Should -Not -Match 'exclude:|include:'
     }
 

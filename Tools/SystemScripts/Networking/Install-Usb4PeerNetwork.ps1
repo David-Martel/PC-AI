@@ -10,6 +10,9 @@ applies the explicitly enrolled policy later. No machine registry is overwritten
 Optional deployable fleet release manifest. Installation validates and preserves
 the exact bytes; Verify reads its installed copy. Source authentication and
 network runtime qualification are separate from matching declared payload hashes.
+.PARAMETER AccessReadiness
+Inspect current USB4 links, SSH firewall candidates, caller privileges and scheduled tasks.
+Use alone. This read-only operation does not require an enrollment file.
 .PARAMETER PeerReadiness
 Read the Windows inbox package, present USB4NET device and current enrolled adapter.
 Use alone for a read-only report or with Apply to require exact local adapter readiness.
@@ -32,6 +35,7 @@ param(
     [switch]$Verify,
     [switch]$ReplaceLegacyTasks,
     [Alias('h', 'help')][switch]$ShowHelp,
+    [switch]$AccessReadiness,
     [switch]$PeerReadiness,
     [switch]$PeerSshAccess,
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSshPolicySha256,
@@ -259,6 +263,99 @@ function Test-Usb4InboxDriverPackage {
     if ([IO.Path]::GetFileName($inf) -ine $infName -or (Split-Path -Parent $package) -ine $store -or
         (Split-Path -Leaf $package) -notmatch '^usb4p2pnetadapter\.inf_[a-z0-9_]+$') { throw 'USB4NET inbox package path did not match the Windows Driver Store.' }
     $true
+}
+
+function Get-Usb4AccessReadiness {
+    <#
+    .SYNOPSIS
+    Inspect live USB4 firewall candidates and controller state without granting access.
+    #>
+    param([hashtable]$Operations = @{
+        Elevated = {
+            $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+            try {
+                [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            } finally { $identity.Dispose() }
+        }
+        Adapters = {
+            NetAdapter\Get-NetAdapter -ErrorAction Stop | Where-Object {
+                $_.DriverFileName -ieq 'usb4p2pnetadapter.sys' -and $_.PnPDeviceID -match '^USB4\\[^\\]*&PROT_USB4NET(?:&[^\\]+)*\\'
+            }
+        }
+        Firewall = { (Microsoft.PowerShell.Management\Get-Service -Name MpsSvc -ErrorAction Stop).Status -eq 'Running' }
+        Rules = {
+            $rules = @(NetSecurity\Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName 'PC-AI-USB4-SSH-*' -ErrorAction Stop)
+            foreach ($candidate in $rules) {
+                if ($candidate.DisplayName -cnotmatch '^PC-AI-USB4-SSH-[a-f0-9]{64}$') { continue }
+                $interfaces = @($candidate | NetSecurity\Get-NetFirewallInterfaceFilter -ErrorAction Stop | ForEach-Object InterfaceAlias)
+                $ports = @($candidate | NetSecurity\Get-NetFirewallPortFilter -ErrorAction Stop)
+                $enforcement = @($candidate.EnforcementStatus | ForEach-Object { [string]$_ })
+                [pscustomobject]@{
+                    Interface = if ($interfaces.Count -eq 1) { [string]$interfaces[0] } else { '' }
+                    Enforcement = $enforcement
+                    Candidate = ($candidate.Enabled -eq 'True' -and $candidate.Action -eq 'Allow' -and
+                        $candidate.Direction -eq 'Inbound' -and $candidate.PrimaryStatus -eq 'OK' -and
+                        $ports.Count -eq 1 -and $ports[0].Protocol -eq 'TCP' -and
+                        @($ports[0].LocalPort).Count -eq 1 -and $ports[0].LocalPort -eq '22')
+                }
+            }
+        }
+        Tasks = {
+            ScheduledTasks\Get-ScheduledTask -TaskPath '\PC-AI\' -ErrorAction Stop |
+                Where-Object TaskName -In 'Usb4PeerNetwork', 'Configure-ThunderboltSwitchRoutes', 'LinkHealth' |
+                Select-Object TaskName, @{ Name = 'State'; Expression = { [string]$_.State } }
+        }
+    })
+    # Providers can be unavailable independently, particularly without elevation.
+    $data = @{}
+    $unavailable = @()
+    foreach ($probe in 'Elevated', 'Firewall', 'Adapters', 'Rules', 'Tasks') {
+        try { $data[$probe] = @(& $Operations[$probe]) }
+        catch { $unavailable += $probe }
+    }
+    $elevated = if ($data.ContainsKey('Elevated') -and $data.Elevated.Count -eq 1) { $data.Elevated[0] }
+    $firewall = if ($data.ContainsKey('Firewall') -and $data.Firewall.Count -eq 1) { $data.Firewall[0] }
+    $reprobe = $true
+    if ('Adapters' -notin $unavailable) {
+        # Re-enumerate after the slower firewall providers. A reconnect can reuse an alias.
+        $generation = {
+            param($Rows)
+            @($Rows | ForEach-Object {
+                "$($_.InterfaceGuid)|$($_.NetLuid)|$($_.InterfaceIndex)|$($_.Status)|$($_.Name)"
+            } | Sort-Object) | ConvertTo-Json -Compress -AsArray
+        }
+        try {
+            $fresh = @(& $Operations.Adapters)
+            $reprobe = (& $generation $data.Adapters) -cne (& $generation $fresh)
+        }
+        catch { $unavailable += 'Adapters' }
+    }
+    $links = @()
+    if (-not $reprobe) {
+        foreach ($adapter in $data.Adapters) {
+            $matchesForLink = $null
+            if ('Rules' -notin $unavailable) {
+                $matchesForLink = @($data.Rules | Where-Object {
+                    # Windows can return an inactive profile alongside enforced entries.
+                    $_.Candidate -and ('Full' -in $_.Enforcement -or 'Enforced' -in $_.Enforcement) -and
+                    'NoInterface' -notin $_.Enforcement -and $_.Interface -and
+                    $_.Interface -in $adapter.Name, ([string]$adapter.NetLuid)
+                }).Count
+            }
+            $links += [pscustomobject]@{
+                Alias = $adapter.Name; Index = $adapter.InterfaceIndex; Status = [string]$adapter.Status
+                DriverVersion = $adapter.DriverVersion; ReceiveLinkBps = $adapter.ReceiveLinkSpeed
+                ActiveSshCandidates = $matchesForLink
+            }
+        }
+    }
+    [pscustomobject]@{
+        Schema = 'pcai.usb4-access-readiness/v1'; RuntimeQualified = $false
+        Elevated = $elevated; FirewallRunning = $firewall
+        CanAdminister = ($true -eq $elevated -and $true -eq $firewall -and 'Rules' -notin $unavailable)
+        NoInterfaceRules = if ('Rules' -notin $unavailable) { @($data.Rules | Where-Object { 'NoInterface' -in $_.Enforcement }).Count }
+        Links = $links; Tasks = $data['Tasks']; ReprobeRequired = $reprobe; Unavailable = $unavailable
+    }
 }
 
 function Get-Usb4PeerInstallReadiness {
@@ -849,6 +946,14 @@ function Invoke-Usb4InstalledPeerSshAccess {
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 if ($ShowHelp) { Get-Help $PSCommandPath -Detailed; return }
+if ($AccessReadiness) {
+    if (@($PSBoundParameters.Keys | Where-Object { $_ -notin 'AccessReadiness','Verbose','Debug','ErrorAction' }).Count) {
+        throw 'AccessReadiness is a separate read-only operation. Run it alone.'
+    }
+    if (-not $IsWindows) { throw 'AccessReadiness requires Windows.' }
+    Get-Usb4AccessReadiness | ConvertTo-Json -Depth 6
+    return
+}
 if ($PeerSshAccess) {
     if (-not $IsWindows) { throw 'The SSH onboarding runtime requires Windows.' }
     if ($Verify -or $PeerReadiness -or $ReplaceLegacyTasks -or $PolicyPath -or $PSBoundParameters.ContainsKey('ControllerPath') -or

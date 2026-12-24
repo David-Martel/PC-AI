@@ -4,11 +4,12 @@
     Fast disk usage analysis using dust or parallel enumeration
 
 .DESCRIPTION
-    Analyzes disk usage using dust (Rust du alternative) when available,
-    with fallback to parallel directory size calculation.
+    Reads a directory tree from dust in apparent bytes. If dust fails or
+    cannot supply the required data, enumerates the literal directory in
+    PowerShell. File count ranking requires the PowerShell scan.
 
 .PARAMETER Path
-    Path to analyze
+    Literal directory path to analyze
 
 .PARAMETER Depth
     Maximum depth to display (default: 3)
@@ -21,6 +22,9 @@
 
 .PARAMETER SortBy
     Sort by: size (default), name, count
+
+.PARAMETER ThrottleLimit
+    Maximum concurrent directory scans in the PowerShell fallback.
 
 .EXAMPLE
     Get-DiskUsageFast -Path "C:\Users" -Depth 2 -Top 10
@@ -63,7 +67,7 @@ function Get-DiskUsageFast {
     $preferRustCli = $env:PCAI_PREFER_RUST_CLI -eq '1'
     $pcaiPerfPath = Get-PcaiPerfToolPath
     $dustPath = Get-RustToolPath -ToolName 'dust'
-    $useDust = $null -ne $dustPath -and (Test-Path $dustPath)
+    $useDust = $null -ne $dustPath -and (Test-Path -LiteralPath $dustPath -PathType Leaf)
     $nativeType = ([System.Management.Automation.PSTypeName]'PcaiNative.PerformanceModule').Type
 
     $finalizeResults = {
@@ -96,7 +100,8 @@ function Get-DiskUsageFast {
         return @($sorted)
     }
 
-    if ($preferRustCli -and $pcaiPerfPath -and $Top -gt 0) {
+    # A preselected size top-N cannot identify the directories with the most files.
+    if ($preferRustCli -and $pcaiPerfPath -and $Top -gt 0 -and $SortBy -ne 'count') {
         if ($Depth -gt 1) {
             Write-Verbose "Rust disk usage ignores Depth; returning top entries only."
         }
@@ -106,7 +111,7 @@ function Get-DiskUsageFast {
         }
     }
 
-    if ($nativeType -and [PcaiNative.PcaiCore]::IsAvailable -and $Top -gt 0) {
+    if ($Top -gt 0 -and $SortBy -ne 'count' -and $nativeType -and [PcaiNative.PcaiCore]::IsAvailable) {
         if ($Depth -gt 1) {
             Write-Verbose "Native disk usage ignores Depth; returning top entries only."
         }
@@ -116,13 +121,14 @@ function Get-DiskUsageFast {
         }
     }
 
-    if ($useDust) {
-        return @(& $finalizeResults (Get-DiskUsageWithDust -Path $Path -Depth $Depth -DustPath $dustPath))
+    if ($useDust -and $SortBy -ne 'count') {
+        $dustRows = Get-DiskUsageWithDust -Path $Path -Depth $Depth -DustPath $dustPath
+        if ($null -ne $dustRows) {
+            return @(& $finalizeResults $dustRows)
+        }
     }
-    else {
-        Write-Verbose "dust not available, using parallel enumeration"
-        return @(& $finalizeResults (Get-DiskUsageParallel -Path $Path -Depth $Depth -ThrottleLimit $ThrottleLimit))
-    }
+    Write-Verbose "Using parallel enumeration for disk usage"
+    return @(& $finalizeResults (Get-DiskUsageParallel -Path $Path -Depth $Depth -ThrottleLimit $ThrottleLimit))
 }
 
 function Get-DiskUsageWithPcaiPerf {
@@ -282,47 +288,44 @@ function Get-DiskUsageWithDust {
         [string]$DustPath
     )
 
-    $args = @(
-        '-d', $Depth.ToString(),
-        '-b',  # Use bytes for accurate parsing
-        $Path
-    )
-
     try {
-        $output = & $DustPath @args 2>&1
-        $results = @()
+        # Dust's -b hides the bars. Only JSON with -o b preserves exact byte counts.
+        $root = (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName
+        $output = & $DustPath -d $Depth -j -o b -s -D -P '--' $root 2>$null
+        if ($LASTEXITCODE -ne 0 -or !$output) { return $null }
 
-        foreach ($line in $output) {
-            # dust output format: "  SIZE │ PATH"
-            if ($line -match '^\s*(\d+(?:\.\d+)?)\s*([KMGTP]?i?B?)?\s*[│|]\s*(.+)$') {
-                $sizeStr = $Matches[1]
-                $unit = $Matches[2]
-                $dirPath = $Matches[3].Trim()
+        $tree = ConvertFrom-Json -InputObject ($output -join "`n") -ErrorAction Stop
+        if ($tree.name -cne $root) { return $null }
 
-                $sizeBytes = switch -Regex ($unit) {
-                    'K' { [int64]($sizeStr) * 1KB }
-                    'M' { [int64]($sizeStr) * 1MB }
-                    'G' { [int64]($sizeStr) * 1GB }
-                    'T' { [int64]($sizeStr) * 1TB }
-                    default { [int64]$sizeStr }
-                }
-
-                $results += [PSCustomObject]@{
-                    Path      = $dirPath
-                    SizeBytes = $sizeBytes
-                    SizeMB    = [Math]::Round($sizeBytes / 1MB, 2)
-                    SizeGB    = [Math]::Round($sizeBytes / 1GB, 2)
-                    SizeHuman = Format-ByteSize -Bytes $sizeBytes
-                    Tool      = 'dust'
-                }
+        # Buffer the whole report. A malformed last child must invalidate earlier rows too.
+        $pending = [System.Collections.Generic.Stack[object]]::new()
+        $pending.Push($tree)
+        $results = [System.Collections.Generic.List[object]]::new()
+        while ($pending.Count) {
+            $node = $pending.Pop()
+            if ($node.children -isnot [array] -or $node.size -cnotmatch '^([0-9]+)B$') { return $null }
+            $sizeBytes = [int64]$Matches[1]
+            foreach ($child in $node.children) {
+                if (!$child.name -or [IO.Path]::GetDirectoryName($child.name) -cne $node.name) { return $null }
+                $pending.Push($child)
             }
+            # Dust 1.2.8 may include a root-level file even with --only-dir.
+            if ([IO.File]::Exists($node.name)) { continue }
+            if (![IO.Directory]::Exists($node.name)) { return $null }
+            $results.Add([PSCustomObject]@{
+                Path      = $node.name
+                SizeBytes = $sizeBytes
+                SizeMB    = [Math]::Round($sizeBytes / 1MB, 2)
+                SizeGB    = [Math]::Round($sizeBytes / 1GB, 2)
+                SizeHuman = Format-ByteSize -Bytes $sizeBytes
+                Tool      = 'dust'
+            })
         }
-
         return $results
     }
     catch {
-        Write-Warning "dust failed: $_"
-        return @()
+        Write-Verbose "dust report unavailable: $_"
+        return $null
     }
 }
 
@@ -335,10 +338,10 @@ function Get-DiskUsageParallel {
     )
 
     # Get directories to analyze
-    $directories = @(Get-Item $Path)
+    $directories = @(Get-Item -LiteralPath $Path)
 
     if ($Depth -gt 0) {
-        $directories += Get-ChildItem -Path $Path -Directory -Recurse -Depth ($Depth - 1) -ErrorAction SilentlyContinue
+        $directories += Get-ChildItem -LiteralPath $Path -Directory -Recurse -Depth ($Depth - 1) -ErrorAction SilentlyContinue
     }
 
     # Parallel size calculation
@@ -346,7 +349,7 @@ function Get-DiskUsageParallel {
         $dir = $_
 
         try {
-            $files = Get-ChildItem -Path $dir.FullName -File -Recurse -ErrorAction SilentlyContinue
+            $files = Get-ChildItem -LiteralPath $dir.FullName -File -Recurse -ErrorAction SilentlyContinue
             $totalSize = ($files | Measure-Object -Property Length -Sum).Sum
             $fileCount = ($files | Measure-Object).Count
 

@@ -516,9 +516,9 @@ fn apply_moves(
             }
             // A forwarding target names its ifIndex ("IPv4 forwarding on ifIndex 19").
             action.target = remap_indices(&action.target, &index_map);
-            action.apply = action.apply.as_deref().map(&rewrite);
-            action.rollback = action.rollback.as_deref().map(&rewrite);
-            action.note = action.note.as_deref().map(&rewrite);
+            action.apply = action.apply.as_deref().map(rewrite);
+            action.rollback = action.rollback.as_deref().map(rewrite);
+            action.note = action.note.as_deref().map(rewrite);
         }
         block
             .actions

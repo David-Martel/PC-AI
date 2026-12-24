@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "base_commit": "5fc31d879888f65434b5d88d3fe16707fa780aea",
+  "hash_normalization": "SHA-256 over UTF-8 with LF. Each selector starts at the indented fn or async fn and ends at its matching closing brace, excluding the final line break.",
+  "source_files": {
+    "Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs": "9b001467dd4dfc32b28dc7084b2b80df2810f4486952f7640fcf70399eca3e99",
+    "Native/pcai_core/pcai_tb_cli/src/ssh_connect/source.rs": "366b66dadcd962923e66379757b16ae835314137a4fbcda4261e4935a56b5dd2",
+    "docs/networking/ssh-resolution.md": "c3af60d135f6c396de3684a9378f0528a1200492270904cc9aad20ae7e65dcb4"
+  },
+  "independent_review": {
+    "reviewer": "codex-p1gen9-usbperf",
+    "reviewer_type": "agent",
+    "reviewed_utc": "2026-12-24",
+    "scope": "Reviewed the scoped short/hash map, stale GUID rejection, timeout and native fallback controls, and paired IPv6 probe and held socket harness."
+  },
+  "reviews": [
+    {
+      "selector": "ssh_connect::source::tests::deterministic_sources_are_scoped_and_require_an_assigned_matching_address",
+      "selector_sha256": "e88c4b277b88a26536e696546e8e5094f55209fd61bd29a3075d3a0a863cc1a7",
+      "disposition": "keep"
+    },
+    {
+      "selector": "ssh_connect::source::tests::replaced_interface_cannot_fall_back_and_probe_must_retain_data_source",
+      "selector_sha256": "4e3cb2afd307ab4d155f4e0e64cc7ce1712a626bca2c79679b2960a3ebd72792",
+      "disposition": "keep"
+    },
+    {
+      "selector": "ssh_connect::source::tests::preferred_source_stall_and_refusal_allow_native_within_budget",
+      "selector_sha256": "82d2999b90132d9b853ced74716eea938cd4b4f50dfcc0b971cb78ec7d83bc0f",
+      "disposition": "keep"
+    },
+    {
+      "selector": "ssh_connect::source::tests::bound_and_native_data_sockets_use_their_actual_source_for_the_probe",
+      "selector_sha256": "0625bb4160b22585622cf97ad6418f53bce8274f7d78e16af59f68e243b3eb55",
+      "disposition": "keep"
+    }
+  ]
+}

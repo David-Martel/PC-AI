@@ -46,6 +46,8 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
+mod source;
+
 /// Default domain that carries the UDM's LAN records (TTL 0).
 pub const DEFAULT_LAN_DOMAIN: &str = "lan.dtmventures.com";
 /// Default domain that carries MagicDNS tailnet records.
@@ -524,6 +526,15 @@ pub trait Dialer: Send + Sync + 'static {
     fn connect(&self, addr: SocketAddr) -> BoxFuture<std::io::Result<Self::Stream>>;
     /// Opens a separate connection to `addr` and reads its host key.
     fn probe(&self, addr: SocketAddr, algorithms: Vec<String>) -> BoxFuture<Result<HostKeyProbe, ProbeError>>;
+    /// Verify the same path as the held stream, including an explicit source when used.
+    fn probe_for(
+        &self,
+        addr: SocketAddr,
+        _stream: &Self::Stream,
+        algorithms: Vec<String>,
+    ) -> BoxFuture<Result<HostKeyProbe, ProbeError>> {
+        self.probe(addr, algorithms)
+    }
 }
 
 /// Race timing. Defaults suit a healthy fleet; the verify budget is long because a loaded
@@ -717,7 +728,7 @@ pub async fn race<D: Dialer>(
                 break;
             };
             diag.verbose(|| format!("verify {} (connected in {} ms)", cand.label(), ms(connect_dur)));
-            let probe = dialer.probe(cand.addr, algorithms.clone());
+            let probe = dialer.probe_for(cand.addr, &stream, algorithms.clone());
             let more_candidates =
                 !connected.is_empty() || !pending.is_empty() || !connecting.is_empty() || !late_set.is_empty();
             // Let the first slot wait for a loaded sshd. Rotate a stalled hedge while another
@@ -1492,7 +1503,12 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         contain_relay_children();
     }
     let outcome = select_route(
-        Arc::new(TcpDialer),
+        Arc::new(source::ScopedDialer::new(
+            &target,
+            &interfaces,
+            args.registry.as_deref(),
+            args.race.connect_timeout,
+        )),
         Arc::new(SshRelayLauncher),
         &phases,
         candidates_for,
@@ -1553,8 +1569,9 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
             }
             diag.verbose(|| {
                 format!(
-                    "selected {} in {total_ms} ms (connect {} ms, verify {} ms)",
+                    "selected {} from {:?} in {total_ms} ms (connect {} ms, verify {} ms)",
                     win.candidate.label(),
+                    win.stream.local_addr().ok(),
                     win.connect_ms,
                     win.verify_ms
                 )

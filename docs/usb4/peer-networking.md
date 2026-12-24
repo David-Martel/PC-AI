@@ -209,6 +209,43 @@ flow. See the [installer controls](../../Tests/Portable/Test-Usb4PeerNetworkInst
 and [readiness review record](../../Tests/Portable/usb4-peer-install-readiness-review.json)
 for the fixture scope.
 
+## Check access after a cable or hub change
+
+From the repo root, run the [installer](../../Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1) in PowerShell 7 on Windows.
+
+```powershell
+$installer = './Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1'
+$report = & $installer -AccessReadiness | ConvertFrom-Json
+$report | Select-Object Elevated, FirewallRunning, CanAdminister, NoInterfaceRules, ReprobeRequired, Unavailable
+$report.Links
+$report.Tasks
+```
+
+Run this separate read-only check before SSH onboarding and again after a resume, hotplug or driver update.
+It reads the active Windows firewall policy and checks the current USB4NET adapter identities on both
+sides of rule enumeration. It never starts a task, grants access, promotes a profile or writes policy.
+
+- If `ReprobeRequired` is true, wait for the adapter list to settle and rerun the command. A GUID,
+  interface index, alias, LUID or status change invalidates the sample. An empty stable list means
+  there is no visible matching adapter. A missing provider is listed in `Unavailable`.
+- `CanAdminister` means this caller is elevated, the firewall service is running and the rule query
+  succeeded. Group Policy can still restrict changes. A null candidate count means that the query
+  failed. Zero means that no fully enforced matching PC-AI inbound SSH candidate was observed.
+- `NoInterfaceRules` counts Windows reports of an absent interface. Even an enabled rule may refer
+  to a retired adapter. Confirm the current pair and the running SSH executable. Use the
+  [private peer workflow](private-peer-ssh-access.md) with the exact current enrollment and its dry run.
+  Retire obsolete rules only from their matching owner receipts. Never copy an alias onto a new adapter
+  based only on its name.
+- Check the reported PC-AI task states against the intended deployment. A disabled controller cannot
+  reconcile a new connection. A ready task does not prove a recent successful run.
+- `ReceiveLinkBps` is the adapter's reported link speed. Measure the USB4 hop, wired hop and relayed
+  traffic separately with [hardware tests](hardware-testing.md). Validate SSH from the pinned peer.
+  This inventory cannot prove allowed source addresses, program binding, absence of blocking policy or
+  authenticated connectivity. `RuntimeQualified` stays false.
+
+The [installer tests](../../Tests/Portable/Test-Usb4PeerNetworkInstall.ps1) exercise adapter replacement,
+denied queries and positive controls. See the [review record](../../Tests/Portable/usb4-access-readiness-review.json).
+
 ## File-only deployment inspection
 
 Run the read-only inspector against the intended local installation root before

@@ -64,6 +64,53 @@ function New-LegacyTaskFixture {
     $snapshot
 }
 
+# Selector: Usb4AccessReadiness. Protects the installer from mistaking enabled
+# rules on retired interfaces for active SSH access. Exercises both Windows LUID
+# and alias readback without an elevated session, device or network change.
+# See Get-Usb4AccessReadiness in Install-Usb4PeerNetwork.ps1 and
+# docs/usb4/peer-networking.md. Review in usb4-access-readiness-review.json.
+$adapter = [pscustomobject]@{ Name='Ethernet 11'; InterfaceIndex=35; NetLuid=1689399901290496L
+    InterfaceGuid=[guid]::NewGuid(); Status='Up'; ReceiveLinkSpeed=20000000000L; DriverVersion='1.0' }
+$rule = [pscustomobject]@{ Interface='1689399901290496'; Candidate=$true; Enforcement=@('Full') }
+$inventory = @{
+    Elevated = { $true }
+    Adapters = { $adapter }
+    Firewall = { $true }
+    Rules = { $rule }
+    Tasks = { [pscustomobject]@{ TaskName='LinkHealth'; State='Ready' } }
+}
+$observed = Get-Usb4AccessReadiness -Operations $inventory
+Assert-InstallCondition ($observed.Links.Count -eq 1 -and $observed.Links[0].ActiveSshCandidates -eq 1 -and
+    $observed.CanAdminister -and !$observed.RuntimeQualified -and $observed.Tasks[0].State -eq 'Ready') 'Active LUID control failed.'
+$rule.Interface = $adapter.Name
+$rule.Enforcement = @('ProfileInactive','Enforced','Enforced','Enforced')
+Assert-InstallCondition ((Get-Usb4AccessReadiness -Operations $inventory).Links[0].ActiveSshCandidates -eq 1) 'Alias control failed.'
+$rule.Enforcement = @('ProfileInactive')
+Assert-InstallCondition ((Get-Usb4AccessReadiness -Operations $inventory).Links[0].ActiveSshCandidates -eq 0) 'Inactive profile accepted.'
+$rule.Enforcement = @('Enforced','NoInterface')
+$stale = Get-Usb4AccessReadiness -Operations $inventory
+Assert-InstallCondition ($stale.NoInterfaceRules -eq 1 -and $stale.Links[0].ActiveSshCandidates -eq 0) 'Stale rule accepted.'
+$rule.Enforcement = @('Enforced')
+$rule.Interface = '1689399817404416'
+Assert-InstallCondition ((Get-Usb4AccessReadiness -Operations $inventory).Links[0].ActiveSshCandidates -eq 0) 'Replaced interface accepted.'
+$rule.Interface = $adapter.Name
+$inventory.Elevated = { $false }
+$inventory.Rules = { throw 'permission denied' }
+$denied = Get-Usb4AccessReadiness -Operations $inventory
+Assert-InstallCondition (!$denied.CanAdminister -and $null -eq $denied.Links[0].ActiveSshCandidates -and
+    'Rules' -in $denied.Unavailable) 'Permission failure misreported as an empty store.'
+$inventory.Rules = { $rule }
+$inventory.Elevated = { $true }
+$inventory.Firewall = { $false }
+Assert-InstallCondition (!(Get-Usb4AccessReadiness -Operations $inventory).CanAdminister) 'Stopped firewall reported available.'
+$inventory.Firewall = { $true }
+$inventory.Adapters = { [pscustomobject]@{ Name='Ethernet 11'; InterfaceIndex=35; NetLuid=1689399901290496L
+    InterfaceGuid=[guid]::NewGuid(); Status='Up'; ReceiveLinkSpeed=20000000000L; DriverVersion='1.0' } }
+$changed = Get-Usb4AccessReadiness -Operations $inventory
+Assert-InstallCondition ($changed.ReprobeRequired -and $changed.Links.Count -eq 0) 'Mid-read adapter replacement accepted.'
+Assert-InstallThrows { & $SourcePath -AccessReadiness -Apply } 'read-only'
+Write-Output 'PASS Usb4AccessReadiness'
+
 $workspace = Join-Path ([IO.Path]::GetTempPath()) ('pcai-usb4-installer-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($workspace) | Out-Null
 try {

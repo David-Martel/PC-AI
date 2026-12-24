@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "f38c62e6b994885bb2274fb70e7e2a7b3d1db902",
+  "reviewedAtUtc": "2026-12-24T05:04:23Z",
+  "reviewer": "/root/topology_src",
+  "reviewerType": "independent technical agent",
+  "hashConvention": "SHA-256 of UTF-8 LF text. Selector extent starts at the Selector comment and ends at the exact PASS line, with no final LF.",
+  "sourceBindings": {
+    "Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1": "55c8e11e5652bcee1b4ff3c7141f075bebb705cb474ef6e11bcc7d40237cd29d",
+    "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1": "bd9326bb5f5b0afa66cfc5a42b4fb77951b2a68b5ec076636894d37334d51888",
+    "docs/usb4/peer-networking.md": "de665d09cbb321c70e453a670240c25cae5fc55980dbc5a7f3cfadd8ec09e5cc"
+  },
+  "selectors": [
+    {
+      "selector": "Usb4AccessReadiness",
+      "source": "Tests/Portable/Test-Usb4PeerNetworkInstall.ps1",
+      "sha256": "aa6caa750072f02c1213a446704d9b6e4cf01d0657e57d768f43d47f847302a8",
+      "disposition": "keep",
+      "reviewScope": "Passed positive LUID and alias controls, mixed enforced and inactive profiles, NoInterface override, denied queries, adapter replacement and CLI refusal. Confirmed one active and two stale rules independently on Gen9. Fixtures inject normalized filters."
+    }
+  ]
+}

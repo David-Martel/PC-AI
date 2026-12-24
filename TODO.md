@@ -4,8 +4,8 @@ This is the active high-level backlog for `PC_AI`. Completed historical work
 should be recorded in the relevant report, context snapshot, or specialized
 ledger instead of left here as active work.
 
-Last reconciled: 2026-12-19, after CI/CD timeout triage, fleet checkout sync, and
-PR/worktree backlog audit. Earlier closeout notes remain dated 2026-10-11 and 2026-09-07.
+Last reconciled: 2026-12-24, sections 1a, 1c and 1f only, against `main` at 4de9b23a
+(CI run 51516866789, Linux run 51516866862). Earlier: 2026-12-19, 2026-10-11, 2026-09-07.
 
 ## 2026-10-11 Windows fleet and VIGIL closeout
 
@@ -248,8 +248,9 @@ suspicion.
 
 - [ ] Reduce the Windows PowerShell 5.1 failure count. Baseline is **374**
   failed / 888 total, recorded in `Tests\powershell-51-baseline.json` and
-  measured on run 34152822239; the Weekly Maintenance job now gates against
-  regression only. (An earlier reading of 456 predates excluding the
+  measured on run 34152822239; the Weekly Maintenance job gates against
+  regression only, and is `disabled_manually` (last run 2026-10-12, failed), so
+  nothing checks this number today. (An earlier reading of 456 predates excluding the
   `Performance`/`Slow` tags, which were making a *compatibility* gate depend on
   runner speed — it is not comparable.) Note this number was taken before the
   PowerShell test repairs in section 1c landed, so it is now pessimistic and
@@ -258,10 +259,12 @@ suspicion.
   `PC-AI.Virtualization.psm1` declare `#Requires -PSEdition Core`. Decide per
   module: drop the Core-only requirement where PS7 features are not actually
   used, or tag those suites so 5.1 skips them instead of counting failures.
-- [ ] Fix the pre-existing PowerShell 7 unit-test failures first documented in
+- [x] Fix the pre-existing PowerShell 7 unit-test failures first documented in
   commit `15f999a` (broken test-to-module contracts in PC-AI.LLM logging and
   process-idle filtering). The WSL vsock bridge share of those is fixed
-  (`Install-WSLVsockBridge.Tests.ps1` is now 20/20); the rest are not.
+  (`Install-WSLVsockBridge.Tests.ps1` is now 20/20); the rest are not. — done:
+  `PowerShell Tests` passed 5,028 with 0 failed and 54 skipped (run 51516866789,
+  verified 2026-12-24).
 - [x] ~~Triage the 6 open Dependabot PRs (#50, #51, #52, #53, #62, #64) and the
   1 high-severity GitHub alert on `main`.~~ **Done 2026-09-08 — backlog drained
   to zero.** The alert is fixed and `cargo audit` is clean. Grouping landed in
@@ -286,7 +289,10 @@ suspicion.
   resolves to `~\bin\cargo.ps1`, not rustup's. Workaround for scoped builds is
   to call rustup's binary directly, `$env:USERPROFILE\.cargo\bin\cargo.exe`,
   and set `RUSTC_WRAPPER=sccache` yourself. Both instances are one bug in the
-  shim's preflight argument construction.
+  shim's preflight argument construction. *(2026-12-24, dtm-p1gen9: the second
+  instance no longer reproduces; `cargo test --manifest-path
+  Native/pcai_core/Cargo.toml -p shared_mcp_header --no-run` exits 0 through the
+  shim. The `cargo fix` instance was not retried.)*
 - [x] ~~`Portable CI (Linux)` takes far longer than the "~4-6 min" its comment
   claimed, because `cargo test --workspace` builds all seven crates. The
   60-minute cap added on 2026-09-07 is an upper bound, NOT a measurement:
@@ -299,7 +305,7 @@ suspicion.
   genuine coverage, workspace-wide `cargo` checks, moved to
   `rust-guidelines.yml`, which runs on `windows-latest`. See the platform-scope
   note in `CLAUDE.md`.
-- [ ] **This is what actually holds the `CI Gate` red, and neither half is new.**
+- [x] **This is what actually holds the `CI Gate` red, and neither half is new.**
   Measured on run 34152812699 and confirmed identical on run 32283624611 from
   2026-08-19, before any of this session's work:
   - `Rust Tests >> Coverage Report` runs
@@ -323,7 +329,11 @@ suspicion.
   at 66.9936% (14,616/21,817) against 85%. This verified gate failure and nine
   conflicts with merged main block acceptance. Audit main's separate coverage
   selection/enforcement gap without treating its target-only report as the
-  same contract or carrying forward the historical admission failures. — duplicate of TODO.md:26
+  same contract or carrying forward the historical admission failures. — done:
+  `CI Gate` is green. `pcai_inference` line coverage is 84.24% against the 70%
+  threshold, and no PowerShell test fails (run 51516866789, verified 2026-12-24).
+  PowerShell coverage is 57.54% against a target that only reports; that gap
+  stays open as TODO.md:26.
 - [ ] git-guard's commit-time Rust gate can never PASS in this repo, only
   block. `qa_check_rust` in `git-guard/hooks/common/qa_gate.sh` runs
   `cd "$REPO_ROOT" && cargo fmt --all --check` (and the same for clippy), but
@@ -389,7 +399,7 @@ Fixed (each verified by running the affected file before and after):
 
 Still open:
 
-- [ ] `Tests\Integration\ReportGeneration.Tests.ps1` LLM tests have not been
+- [x] `Tests\Integration\ReportGeneration.Tests.ps1` LLM tests have not been
   reconciled with the refactored provider architecture. `Invoke-PCDiagnosis` no
   longer calls `Send-OllamaRequest`; it walks the configured fallback order,
   gating each provider on `Get-CachedProviderHealth` and calling
@@ -400,7 +410,8 @@ Still open:
   response contract still does not line up: the run now fails on "Cannot bind
   argument to parameter 'Content' because it is an empty string". Whoever owns
   the provider refactor should finish this -- it needs the response shape, not
-  more guessing.
+  more guessing. — done: 23 passed, 0 failed, 0 skipped on dtm-p1gen9 (verified
+  2026-12-24). CI does not run this file.
 - [x] `Tests\Integration\FFI.Media.Tests.ps1` exercises the real media FFI and
   fails when `pcai_media.dll` is absent, which is always true on CI. It needs
   the same treatment `PC-AI.Media.Tests.ps1` received: detect and skip rather
@@ -410,12 +421,16 @@ Still open:
   `Lifecycle`/`Model Loading`/`Error Handling` and `IsAvailable`, guarded
   `AfterEach` on `$script:MediaDllAvailable`, removed fall-through
   `Skip-IfNoDll`, and added `Tests/Unit/FfiMediaTestContract.Tests.ps1`.
-- [ ] `PC-AI.Drivers` (2) and `PC-AI.Gpu` (2) have assertion-level failures that
+- [x] `PC-AI.Drivers` (2) and `PC-AI.Gpu` (2) have assertion-level failures that
   are genuinely per-test, not systemic. The GPU ones mock `nvidia-smi.exe` as a
-  command, which is worth checking against how the module actually invokes it.
-- [ ] `Step 3: Should analyze PATH for duplicates` fails with "Unable to find
+  command, which is worth checking against how the module actually invokes it. —
+  done: `PC-AI.Drivers.Tests.ps1` 122 of 122 and `PC-AI.Gpu.Tests.ps1` 14 of 14
+  pass (verified 2026-12-24).
+- [x] `Step 3: Should analyze PATH for duplicates` fails with "Unable to find
   type [PcaiNative.PcaiCore]" -- another native-type dependency that should
-  skip rather than fail when the assembly is absent.
+  skip rather than fail when the assembly is absent. — done: passes with the rest
+  of `ReportGeneration.Tests.ps1` in a worktree that has no built native binaries
+  (verified 2026-12-24).
 - [ ] The suite still writes outside its temp directories: `Reports\` artefacts
   and `Deploy\rust-functiongemma\TOOLS.md` change during a run. Tests must not
   mutate tracked repo state; `Config\llm-config.json` was the worst instance
@@ -581,14 +596,16 @@ CI gate counts `skipped` as passing.
   PR #626 run `49895837792`).
 - [ ] `powershell-test` takes **~21–25 minutes** on `windows-latest` (down from
   the historical 36-minute reading; PR #624 run `49895846904` took 24m 59s,
-  PR #626 run `49895837792` took 21m 48s) and still gates `integration-tests`;
+  PR #626 run `49895837792` took 21m 48s; main run `51516866789` took 20m 53s) and still gates `integration-tests`;
   every other `ci.yml` job finishes in under six minutes. It remains the
   pipeline's long pole and is worth profiling or splitting.
-- [ ] **Linux self-hosted `sccache` Rust hit rate is 0.00%** (measured
+- [x] **Linux self-hosted `sccache` Rust hit rate is 0.00%** (measured
   2026-12-19 on `minisforum-ms01`, PR #626 run `49895837806`: 0 hits / 699 Rust
   misses, vs 50.00% Assembler and 42.07% C/C++; 382 MiB / 5 GiB cache used,
   205 non-cacheable calls). Diagnose why Rust compiles still miss after the
-  fixed `pcai-rust` root change in `.github/actions/setup-job-rust/action.yml`.
+  fixed `pcai-rust` root change in `.github/actions/setup-job-rust/action.yml`. —
+  done: 698 Rust hits and 2 misses, 99.71% (main run 51516866862, verified
+  2026-12-24).
 - [ ] **`minisforum-ms01` runner CPU oversubscription and disk pressure**
   (fleet-infra lane): `ms01-pc-ai-1`, `ms01-pc-ai-surge-1`, and
   `ms01-pc-ai-surge-2` are all pinned to cores `16-19` with host load average
@@ -596,7 +613,10 @@ CI gate counts `skipped` as passing.
   8m 42s PSScriptAnalyzer; module install was 25 s) and triggering 20 s test
   timeouts in `test_benchmark_admission.py` and `pcai-ollama-rs`.
   `/srv/workspaces` is also at 84–85% capacity; `/home/damartel/codedev/PC_AI`
-  is an unreferenced non-git Oct 16–30 copy eligible for removal.
+  is an unreferenced non-git Oct 16–30 copy eligible for removal. *(2026-12-24:
+  load average 37–71 while other repositories built, but `pester-lint` took 5m 56s;
+  the workspace is at 81%. The leftover copy is 396 KB, so removing it frees
+  nothing.)*
 - [ ] **Autopilot review snapshot race**: on PR #616 (`e26c4b95`),
   `claude-autopilot-review` posted `REQUEST CHANGES` citing missing `rust-linux`
   results before `rust-linux` finished (all 24 checks subsequently passed).
@@ -606,9 +626,10 @@ CI gate counts `skipped` as passing.
   `cargo clippy` warns `missing [lints] to inherit [workspace.lints]` because
   `Deploy/Cargo.toml` defines no `[workspace.lints]` table. Either add a shared
   table in `Deploy/Cargo.toml` or declare intent explicitly. — done in `c5958bdd` (#671)
-- [ ] **Offline fleet checkout audit (`dtm-super-nuc`)**: host timed out on
+- [x] **Offline fleet checkout audit (`dtm-super-nuc`)**: host timed out on
   Tailscale (`100.64.0.7`), LAN, and mDNS on 2026-12-19. Audit and fast-forward
-  its `PC-AI` checkout once powered on.
+  its `PC-AI` checkout once powered on. — done: `C:\codedev\PC_AI` is on `main` at
+  4de9b23a, clean, with one worktree and no stash (verified 2026-12-24).
 - [x] The gate counting `skipped` as success is what let a broken job hide for
   months. Worth deciding whether a job that is skipped *because a dependency
   failed* should be distinguishable from one skipped by an explicit condition. — done: ba4e596c made the ci.yml gate accept `success` only (`.github/workflows/ci.yml:643-651`); the linux-ci.yml aggregate also fails on skipped needs (verified 2026-12-14)

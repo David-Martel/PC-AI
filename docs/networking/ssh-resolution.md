@@ -282,6 +282,36 @@ checks the canonical owner for both addresses with synthetic pins.
 
 ## Adapter instance changes (link health)
 
+On a Windows machine with multiple USB4 links, preview a repair using
+`pcai-tb register --compact --repair-adapter <current-GUID>`. Repeat the selector
+to repair several ports together. Review the actions before adding `--apply`.
+The [registration planner](../../Native/pcai_core/pcai_tb_cli/src/configure.rs)
+keeps each link's scoped IPv6 link-local addresses (LLAs). Windows rejects a
+second copy of a host's unique local address (ULA) on another interface.
+`WindowsUlaOwner` identifies the port that keeps those addresses. Only that
+port may receive peer ULA routes. A second link uses scoped LLAs or its own
+explicitly requested IPv4 pair. Verify the expected SSH host key separately.
+
+With no ULAs installed, the eligible Up adapter with the lowest interface index
+goes first. Include that adapter when repairing a fresh host. Existing ULAs
+stay on their port even if another index is lower. Split ownership, incomplete
+ownership outside the selection and conflicting discovery bindings block changes.
+With several Up adapters, even full registration limits discovery to probes
+whose IPv6 scope matches the current port. A routed ULA reply cannot identify
+which of several cables reaches the peer. When a secondary inherits a missing
+route, LinkHealth includes the active owner in the repair. The native planner
+still needs a verified peer on that port to install a route. A missing LLA
+alone on a secondary does not bring the owner into scope.
+If an adapter disappears with the last ULAs, an existing repair also selects
+the lowest-index Up port, even when its GUID is unchanged. A sole Up port
+with partial ULAs takes priority. A disconnected or split holder blocks a
+new election. The ledger credits routes only after observing complete ULAs.
+When the sole complete owner is disconnected, scoped repairs can still restore
+LLAs on another port. Full registration waits for the owner to return. An owed
+ULA route remains pending until it appears on the active owner. The
+[ledger tests](../../Tests/Unit/PcaiUsb4Reregister.Tests.ps1) cover these
+readback requirements.
+
 Windows creates a new adapter instance (GUID, MAC, ifIndex) on every cable-path change, and the
 new instance has none of this host's deterministic addresses, MTU, metric or `/128` peer routes.
 [Link health](../usb4/link-health.md) now keeps an instance ledger (`usb4-instances.json` in its
@@ -289,10 +319,10 @@ status root) and on each run
 ([`Invoke-PcaiReregisterCheck`](../../Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1)):
 
 1. classifies each USB4 adapter as Same, New, IndexChanged or PendingRepair against the ledger
-   and checks that it carries this host's link-local and ULA addresses (`pcai-tb identity`) and the
+   and checks the port's LLAs, the owner's ULAs (`pcai-tb identity`) and the
    registry peers' `/128` routes the replaced instance carried. A new instance stays
-   `pendingRepair` in the ledger, with its carried routes, until both are seen back on an Up
-   adapter (a run that sees it down keeps it pending), so one that was
+   `pendingRepair` in the ledger, with its carried routes, until the link and active owner
+   meet those requirements. An adapter that was
    down when first seen, whose repair was refused or failed, or whose `register` found no peer, is
    planned again on a later run. A run whose steps exit 0 but leave a carried route missing
    reports `ReregistrationIncomplete` (warn). A down adapter keeps its recorded peer routes in the

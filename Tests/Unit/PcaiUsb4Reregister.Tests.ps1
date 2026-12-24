@@ -30,6 +30,101 @@ BeforeAll {
 AfterAll { Remove-PcaiTestModule }
 
 Describe 'Compare-PcaiUsb4Instance' -Tag 'Unit', 'Portable' {
+    # Protects owner replacement when a lower-index secondary survives. Detects
+    # retrying the higher GUID alone, premature route credit, or trying to move
+    # ULAs from a disconnected owner. Needs two in-memory ports and the ledger.
+    # Breadcrumb: Compare-PcaiUsb4Instance and Get-PcaiReregisterPlan.
+    It 'includes the native owner candidate on replug without granting it ownership before readback' {
+        $survivor = '44444444-0000-0000-0000-000000000004'
+        $ledger = @($script:Ledger[0], [pscustomobject]@{ guid=$survivor; mac='x'; ifIndex=4; routes=@() })
+        $adapters = @((New-Adapter $script:NewGuid 21), (New-Adapter $survivor 4))
+        $v6 = @{ 4 = (New-V6 -Addresses $script:Identity.LinkLocal)
+                 21 = (New-V6) }
+        $compare = { Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer }
+        $plan = { Get-PcaiReregisterPlan -Comparison (& $compare) -UlaToPeer $script:UlaToPeer }
+        $both = @('register', '--apply', '--compact', '--repair-adapter', $script:NewGuid, '--repair-adapter', $survivor)
+        (& $plan)[0].Arguments | Should -Be $both
+        $candidate = (& $compare).Adapters[1]
+        $candidate.UlaOwner | Should -BeFalse
+        $candidate.Registered | Should -BeFalse
+        $ledger = Update-PcaiInstanceLedger -Comparison (& $compare) -UlaToPeer $script:UlaToPeer
+        (& $plan)[0].Arguments | Should -Be $both
+        $v6[21] = New-V6 -Addresses $script:Identity.LinkLocal
+        $v6[4] = New-V6 -Addresses $script:RegisteredAddresses -HostRoutes $script:Ledger[0].routes
+        (& $plan).Count | Should -Be 0
+        # No repair exists on a fresh baseline. With a disconnected holder, the
+        # replacement still gets its LLAs without electing a second owner.
+        $ledger = @()
+        $v6[4] = New-V6 -Addresses $script:Identity.LinkLocal
+        (& $plan).Count | Should -Be 0
+        $ledger = @($script:Ledger[0], [pscustomobject]@{ guid=$survivor; mac='x'; ifIndex=4; routes=@() })
+        $adapters += New-Adapter $script:OldGuid 6 -Status 'Disconnected'
+        $v6[6] = New-V6 -Addresses $script:RegisteredAddresses
+        (& $plan)[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $script:NewGuid)
+        # A partial, higher-index holder retains priority over an empty lower
+        # port even without any route debt. Never elect across split ULAs.
+        $identity = [pscustomobject]@{ LinkLocal=$script:Identity.LinkLocal; Ula=@('fd00:db8:1::9','fd00:db8:1::19') }
+        $old = [pscustomobject]@{ guid=$survivor; mac='x'; ifIndex=21; routes=@() }
+        $adapters = @((New-Adapter $script:NewGuid 4), (New-Adapter $survivor 21))
+        $v6[4] = New-V6
+        $v6[21] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula[0])
+        $partial = { Compare-PcaiUsb4Instance -Ledger @($old) -Adapter $adapters -Ipv6State $v6 -LocalIdentity $identity }
+        (Get-PcaiReregisterPlan -Comparison (& $partial))[0].Arguments | Should -Be $both
+        $v6[4] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula[1])
+        @((& $partial).Adapters | Where-Object UlaOwnerRepair).Count | Should -Be 0
+    }
+
+    # Protects carried route recovery when the replacement has scoped LLAs only.
+    # Detects selecting just that secondary or touching the owner for an LLA-only
+    # repair. Needs an absent GUID and two live ports. Breadcrumb: Get-PcaiReregisterPlan.
+    It 'includes the sole active owner for inherited route debt but not missing LLAs alone' {
+        $owner = '33333333-0000-0000-0000-000000000003'
+        $ledger = @($script:Ledger[0], [pscustomobject]@{ guid=$owner; mac='x'; ifIndex=21; routes=@() })
+        $adapters = @((New-Adapter $script:NewGuid 4), (New-Adapter $owner 21))
+        $v6 = @{ 4 = (New-V6 -Addresses $script:Identity.LinkLocal)
+                 21 = (New-V6 -Addresses $script:RegisteredAddresses) }
+        $compare = { Compare-PcaiUsb4Instance -Ledger $ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $script:Identity -UlaToPeer $script:UlaToPeer }
+        $pending = & $compare
+        $pending.Adapters[0].NeedsRepair | Should -BeTrue
+        $pending.Adapters[1].NeedsRepair | Should -BeFalse
+        $register = (Get-PcaiReregisterPlan -Comparison $pending -UlaToPeer $script:UlaToPeer)[0]
+        $register.Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $script:NewGuid, '--repair-adapter', $owner)
+        $v6[21] = New-V6 -Addresses $script:RegisteredAddresses -HostRoutes $script:Ledger[0].routes
+        (Get-PcaiReregisterPlan -Comparison (& $compare) -UlaToPeer $script:UlaToPeer).Count | Should -Be 0
+        $v6[4] = New-V6
+        (Get-PcaiReregisterPlan -Comparison (& $compare) -UlaToPeer $script:UlaToPeer)[0].Arguments | Should -Be @('register', '--apply', '--compact', '--repair-adapter', $script:NewGuid)
+    }
+
+    # Protects Windows per-port LLAs and a single active owner of both host ULAs.
+    # Detects repeated ULA repairs on a secondary and false success with a missing LLA,
+    # incomplete owner or route solely on the secondary. Needs in-memory adapter and
+    # ledger fixtures. Breadcrumb: Invoke-PcaiLinkHealth.ps1::Compare-PcaiUsb4Instance.
+    It 'accepts a secondary with all link-local addresses only while its owner is complete' {
+        $adapters = @((New-Adapter $script:NewGuid 4), (New-Adapter $script:OldGuid 6))
+        $route = $script:Ledger[0].routes
+        $identity = [pscustomobject]@{ LinkLocal = $script:Identity.LinkLocal; Ula = @('fd00:db8:1::9', 'fd00:db8:1::19') }
+        $v6 = @{ 6 = (New-V6 -Addresses ($identity.LinkLocal + $identity.Ula) -HostRoutes $route)
+                 4 = (New-V6 -Addresses $identity.LinkLocal) }
+        $compare = { Compare-PcaiUsb4Instance -Ledger $script:Ledger -Adapter $adapters -Ipv6State $v6 -LocalIdentity $identity -UlaToPeer $script:UlaToPeer }
+        $healthy = & $compare
+        $healthy.Adapters[0].RepairComplete | Should -BeTrue
+        (Get-PcaiReregisterPlan -Comparison $healthy).Count | Should -Be 0
+        (Update-PcaiInstanceLedger -Comparison $healthy -UlaToPeer $script:UlaToPeer)[0].pendingRepair | Should -BeFalse
+        $v6[4] = New-V6 -Addresses @($identity.LinkLocal[0])
+        (& $compare).Adapters[0].Missing | Should -Be $identity.LinkLocal[1]
+        $v6[4] = New-V6 -Addresses $identity.LinkLocal -HostRoutes $route
+        $v6[6] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula)
+        (& $compare).Adapters[1].RoutesMissing | Should -Be $route
+        $v6[6] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula[0])
+        (& $compare).Adapters[0].RepairComplete | Should -BeFalse
+        $v6[4] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula[1])
+        (& $compare).Adapters[0].Registered | Should -BeFalse
+        $v6[4] = New-V6 -Addresses $identity.LinkLocal
+        $v6[6] = New-V6 -Addresses ($identity.LinkLocal + $identity.Ula)
+        $adapters[1].Status = 'Disconnected'
+        (& $compare).Adapters[0].Registered | Should -BeFalse
+    }
+
     # Protects: a replug (old GUID gone, new GUID at a new ifIndex, no local addresses) is
     # classified as a new, unregistered instance with the replaced instance kept for carry-forward.
     # Detects: the #459 failure going unnoticed because no route plan exists on the host.

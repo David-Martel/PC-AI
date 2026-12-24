@@ -1035,8 +1035,8 @@ function Compare-PcaiUsb4Instance {
     that stopped there would never restore the routes (codex review of #466 at 7c4fea99).
     RequiredRoutes are the ledger routes for this instance and the recorded or live routes from
     absent or disconnected adapters. When a peer map is given, only mapped prefixes qualify.
-    A required route counts as restored when it is on any Up USB4 adapter, so a peer that moved
-    to another port does not hold this one open.
+    Windows assigns this host's ULAs once. A secondary still requires its own scoped LLAs.
+    A carried peer route on a secondary cannot prove egress through the ULA owner.
     .OUTPUTS
     Adapters: Guid, Mac, InterfaceIndex, Status, Instance (Same, New, IndexChanged, PendingRepair, Unknown),
     Registered, Missing (absent local link-local or ULA addresses), HostRoutes, PreviousRoutes,
@@ -1063,8 +1063,34 @@ function Compare-PcaiUsb4Instance {
         $Ledger | Where-Object { $_.guid -notin $upGuids } | ForEach-Object routes
         $Adapter | Where-Object Status -ne 'Up' | ForEach-Object { & $routesOf $_ }
     )
-    $upRoutes = @($upAdapters | ForEach-Object { & $routesOf $_ } | Where-Object { $_ })
     $hasLocalIdentity = $LocalIdentity -and $LocalIdentity.LinkLocal -and $LocalIdentity.Ula
+    $holders = @(if ($hasLocalIdentity) {
+            foreach ($link in $Adapter) {
+                $state = $Ipv6State[[int]$link.InterfaceIndex]
+                if ($state -and @($state.Addresses | Where-Object { $_ -in $LocalIdentity.Ula }).Count) { $link }
+            }
+        })
+    $owners = @($holders | Where-Object Status -eq 'Up')
+    $owner = $null
+    if ($owners.Count -eq 1) {
+        $assigned = $Ipv6State[[int]$owners[0].InterfaceIndex].Addresses
+        if (-not @($LocalIdentity.Ula | Where-Object { $_ -notin $assigned }).Count) { $owner = $owners[0] }
+    }
+    # Match windows_ula_owner for a scoped repair. An absent owner leaves its
+    # lowest-index surviving port eligible, even if that port's GUID is Same.
+    # A disconnected holder blocks election. Only readback grants route credit.
+    $ownerRepair = $null
+    if ($hasLocalIdentity -and -not $owner) {
+        if (-not $holders.Count) {
+            $ownerRepair = $upAdapters | Sort-Object { [int]$_.InterfaceIndex } | Select-Object -First 1
+        } elseif ($holders.Count -eq 1 -and $owners.Count -eq 1) {
+            $ownerRepair = $owners[0]
+        }
+    }
+    $upRoutes = @(foreach ($link in $upAdapters) {
+            if ($owner -and $link.InterfaceIndex -eq $owner.InterfaceIndex) { & $routesOf $link }
+            elseif ($upAdapters.Count -eq 1) { & $routesOf $link }
+        })
     $requiredAddresses = @(
         if ($LocalIdentity) {
             $LocalIdentity.LinkLocal
@@ -1079,8 +1105,9 @@ function Compare-PcaiUsb4Instance {
         $instance = if (-not $Ledger.Count) { 'Unknown' } elseif (-not $prev) { 'New' } elseif ($pending) { 'PendingRepair' } elseif ([int]$prev.ifIndex -ne $a.InterfaceIndex) { 'IndexChanged' } else { 'Same' }
         $v6 = $Ipv6State[[int]$a.InterfaceIndex]
         $have = @(if ($v6) { $v6.Addresses })
-        $missing = @($requiredAddresses | Where-Object { $_ -notin $have })
-        $registered = [bool]($hasLocalIdentity -and $missing.Count -eq 0)
+        $secondary = $owner -and $a.Status -eq 'Up' -and $a.InterfaceIndex -ne $owner.InterfaceIndex
+        $missing = @($requiredAddresses | Where-Object { $_ -notin $have -and (-not $secondary -or $_ -notin $LocalIdentity.Ula) })
+        $registered = [bool]($hasLocalIdentity -and $missing.Count -eq 0 -and $owners.Count -le 1)
         $previousRoutes = @(if ($prev) { $prev.routes })
         $required = @(if ($a.Status -eq 'Up' -and $instance -in @('New', 'IndexChanged', 'PendingRepair')) {
                 @($previousRoutes) + @($carried) | Where-Object { $_ -and (-not $UlaToPeer.Count -or $UlaToPeer.ContainsKey([string]$_)) } | Sort-Object -Unique
@@ -1096,6 +1123,8 @@ function Compare-PcaiUsb4Instance {
             Guid = $a.Guid; Mac = $a.Mac; InterfaceIndex = [int]$a.InterfaceIndex; Status = $a.Status
             Instance = $instance
             Registered = $registered
+            UlaOwner = [bool]($owner -and $owner.InterfaceIndex -eq $a.InterfaceIndex)
+            UlaOwnerRepair = [bool]($ownerRepair -and $ownerRepair.InterfaceIndex -eq $a.InterfaceIndex)
             Missing = $missing
             HostRoutes = @(if ($v6) { $v6.HostRoutes })
             PreviousRoutes = $previousRoutes
@@ -1131,6 +1160,17 @@ function Get-PcaiReregisterPlan {
     param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{}, [string]$RegistryPath)
     $candidates = @($Comparison.Adapters | Where-Object NeedsRepair)
     if (-not $candidates.Count) { return , @() }
+    # Only the owner may install peer /128s. A replacement can inherit an
+    # absent adapter's route while the current owner's own ledger is clean.
+    # Include that owner in discovery-driven repair, never assign a peer here.
+    $owesRoutes = @($candidates | Where-Object { $_.PSObject.Properties['RoutesMissing'] -and $_.RoutesMissing.Count }).Count
+    $owners = @($Comparison.Adapters | Where-Object {
+            $_.Status -eq 'Up' -and (($_.PSObject.Properties['UlaOwnerRepair'] -and $_.UlaOwnerRepair) -or
+                ($owesRoutes -and $_.UlaOwner))
+        })
+    if ($owners.Count -eq 1 -and $owners[0].Guid -notin $candidates.Guid) {
+        $candidates += $owners[0]
+    }
     # pcai-tb otherwise searches its own fallbacks (cwd ancestors, a user checkout); the registry
     # that was vetted here is the one it must use.
     $registryArgs = if ($RegistryPath) { @('--registry', $RegistryPath) } else { @() }
@@ -1170,7 +1210,7 @@ function Get-PcaiReregisterWithdrawalPlan {
         if (@($bindings | Where-Object Peer -eq $binding.Peer).Count -ne 1 -or
             @($bindings | Where-Object InterfaceIndex -eq $binding.InterfaceIndex).Count -ne 1) { continue }
         $current = @($After.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.Guid -eq $binding.Guid -and $_.InterfaceIndex -eq $binding.InterfaceIndex })
-        if ($current.Count -ne 1) { continue }
+        if ($current.Count -ne 1 -or -not $current[0].UlaOwner) { continue }
         $restored = @($current[0].HostRoutes | Where-Object { $_ -in $routesOwed -and $UlaToPeer[$_] -eq $binding.Peer })
         foreach ($old in @($After.Adapters | Where-Object Status -ne 'Up')) {
             foreach ($route in @($old.HostRoutes | Where-Object { $_ -in $restored })) {
@@ -1324,7 +1364,7 @@ function Update-PcaiInstanceLedger {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Comparison, [hashtable]$UlaToPeer = @{})
     $inherited = @($Comparison.Replaced | ForEach-Object { @($_.routes) } | Where-Object { $_ } | Sort-Object -Unique)
-    $upRoutes = @($Comparison.Adapters | Where-Object Status -eq 'Up' | ForEach-Object HostRoutes)
+    $upRoutes = @($Comparison.Adapters | Where-Object UlaOwner | ForEach-Object HostRoutes)
     $present = @(
         foreach ($a in $Comparison.Adapters) {
             $routes = @($a.HostRoutes)

@@ -120,6 +120,12 @@ destination and requires a positively evaluated USB4 interface. Padded or
 compressed IPv6 spellings leave ownership unchanged. See the
 [route ownership controls](../../Tests/Portable/usb4-route-ownership-review.md).
 
+On Windows, [multi-port registration](../networking/ssh-resolution.md#adapter-instance-changes-link-health)
+checks each Up port's link-local addresses and one complete ULA owner. The
+[ledger](../../Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1) will
+keep a missing peer route pending if it appears only on a secondary. A scoped
+repair can restore that port's link-local service while the ULA owner is down.
+
 The per-user tasks are registered with the S4U logon type: they run with the user's filtered
 (least-privilege) token whether or not the user is logged on, in session 0 without a console
 window, and without a stored password. That matters on hosts reached only over SSH (dtm-work,

@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "base_commit": "b50ca66cac311a1f810b120bc3d19f79998420dd",
+  "hash_normalization": "SHA-256 over UTF-8 with LF. Each selector starts at the indented fn or It and ends at its matching closing brace, excluding the final line break.",
+  "source_files": {
+    "Native/pcai_core/pcai_tb_cli/src/configure.rs": "b12ab269b02ec784aaefebe020fb606313fb313302d18f86a018f776c5c14ec0",
+    "Native/pcai_core/pcai_tb_cli/src/handshake.rs": "2c5944516da4e50929c347873eb00b1cfd3861a9dec90be21e52330c1160d276",
+    "Tests/Unit/PcaiLinkHealth.Tests.ps1": "f99f6b81e50c4bfdd22661df84eafa577080435a6bc840466aa8599e6d4bd561",
+    "Tests/Unit/PcaiUsb4Reregister.Tests.ps1": "35da441bcebe50cd67f65f9bde2c5fb924ac658d6fd62e3e7def21934be65d22",
+    "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1": "f4f732f8021cfab57886dc7c10996fb9c337d360d4010ec698c03c6e9fba2ba4",
+    "docs/networking/ssh-resolution.md": "f2629f2117fac8cecc0466fb698a834e06df1578cfd21a90bc349ff2d439b39a",
+    "docs/usb4/link-health.md": "61d4d26448d182fae19f4ac927f9300623cd8d1f27773283b2e6f05f65fb259c"
+  },
+  "independent_review": {
+    "reviewer": "codex-p1gen9-usbperf",
+    "reviewer_type": "agent",
+    "reviewed_utc": "2026-12-24",
+    "scope": "Reviewed first install, retention of unique ownership, secondary address writes and rollback, duplicate identities, incomplete or split owners, scoped recovery with an offline owner and route readback on replacement. Re-reviewed scope validation for routed and wrong-zone probes and inclusion of the single active owner only when a secondary carries missing routes. Reviewed replug owner election, repeat polls, readback and disconnected, partial and split holder controls."
+  },
+  "reviews": [
+    {
+      "selector": "configure::tests::windows_multilink_ownership_is_stable_and_never_moves_existing_addresses",
+      "selector_sha256": "21ed7bfebe2a9dd617c5fa2ec0c082ac0f566ab491d9976b3feba2159c95170c",
+      "disposition": "keep"
+    },
+    {
+      "selector": "configure::tests::windows_multilink_offline_owner_still_allows_secondary_link_local_repair",
+      "selector_sha256": "a557f9d71d567e2e06ea789a11ea5207cf2e15c9b05d80fa569552a3986bf90e",
+      "disposition": "keep"
+    },
+    {
+      "selector": "configure::tests::windows_multilink_secondary_keeps_scoped_addresses_without_ula_mutations",
+      "selector_sha256": "1ba3522c2d17efbb4b380f4ae171dc554d16f375c21bd14ec99d197ece7ae5a8",
+      "disposition": "keep"
+    },
+    {
+      "selector": "configure::tests::collect_verified_registration_peers_excludes_eui64_fallback",
+      "selector_sha256": "8a4c2767bb588a4d29b8a7190a6578aa341fc618ca079683cfc81d8ddf7e19a5",
+      "disposition": "keep"
+    },
+    {
+      "selector": "retains an absent adapter peer route until the replacement restores it",
+      "selector_sha256": "5b1c588ae284cd591148b23d62a02d87a2d24c123ba9952462300e6c2d9f48e4",
+      "disposition": "keep"
+    },
+    {
+      "selector": "includes the native owner candidate on replug without granting it ownership before readback",
+      "selector_sha256": "a0eb22a4524d5cd72b367bd8666e0e3637f6b88c5f00314649fe98598c56e6af",
+      "disposition": "keep"
+    },
+    {
+      "selector": "includes the sole active owner for inherited route debt but not missing LLAs alone",
+      "selector_sha256": "ae37d20063ced135cb3a84e47175a2ae91ea345d326f01bbd90996294a10af64",
+      "disposition": "keep"
+    },
+    {
+      "selector": "accepts a secondary with all link-local addresses only while its owner is complete",
+      "selector_sha256": "cf2a5b59f9cab75888d8e224f2eac777be0648c3b2bc469b12d9868c86a3a6d0",
+      "disposition": "keep"
+    }
+  ]
+}

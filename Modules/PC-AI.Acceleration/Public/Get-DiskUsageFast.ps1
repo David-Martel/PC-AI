@@ -290,7 +290,7 @@ function Get-DiskUsageWithDust {
 
     try {
         # Dust's -b hides the bars. Only JSON with -o b preserves exact byte counts.
-        $root = (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName
+        $root = [IO.Path]::TrimEndingDirectorySeparator((Get-Item -LiteralPath $Path -ErrorAction Stop).FullName)
         $output = & $DustPath -d $Depth -j -o b -s -D -P '--' $root 2>$null
         if ($LASTEXITCODE -ne 0 -or !$output) { return $null }
 

@@ -3,8 +3,8 @@
   "sourceBaseline": "a9396d19fb503d625a6fa47a568d73f7118561a0",
   "hashConvention": "SHA-256 of UTF-8 LF source files and exact Pester It command AST extent.",
   "sourceBindings": {
-    "Modules/PC-AI.Acceleration/Public/Get-DiskUsageFast.ps1": "1d6c68cce9689e126188bfd7c09d732dba73634335a125216d65d8682940b176",
-    "Tests/Unit/AccelerationDiskUsage.Tests.ps1": "aadafde7a80fefe95a15912c61d2a5c81081b9c01f0bf17f48825c5a832cfaf7"
+    "Modules/PC-AI.Acceleration/Public/Get-DiskUsageFast.ps1": "4846949ea6bce37bdb636c4c29cc989c356c93fbfef8a3fd0ce0e235a345b5ac",
+    "Tests/Unit/AccelerationDiskUsage.Tests.ps1": "e628f8ef2b54726b99ef63df56e25dcbaca2c7d811691011b7c6f0cd04f70bcd"
   },
   "selectors": [
     {
@@ -20,12 +20,12 @@
     {
       "selector": "uses a complete dust byte tree and omits file leaves",
       "source": "Tests/Unit/AccelerationDiskUsage.Tests.ps1",
-      "sha256": "54e467c037c5667d4552eba5c1874b670ea810ff7a5d1b147fa800504b4cb530",
+      "sha256": "f6cd55d7a158980eab1fb68e95a77aa609d67f835b8fd0642d597129ba5e62f9",
       "reviewer": "codex-p1gen9-continuity/acceleration-disk-usage",
       "reviewerType": "independent agent",
-      "reviewedUtc": "2026-12-24T01:35:26Z",
+      "reviewedUtc": "2026-12-24T01:40:56Z",
       "disposition": "keep",
-      "reviewScope": "Checks three exact output paths, zero-sized child and dust provenance, and forbids rescanning a valid filtered tree."
+      "reviewScope": "An input separator absent from the returned tree must still use dust. Checks paths and zero-sized child, and forbids rescanning after filtering."
     },
     {
       "selector": "discards stdout on a failing dust exit and falls back to actual files",

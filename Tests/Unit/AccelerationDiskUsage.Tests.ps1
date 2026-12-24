@@ -37,7 +37,8 @@ Describe 'Get-DiskUsageFast fallback and directory selection' -Tag 'Unit', 'Port
     It 'uses a complete dust byte tree and omits file leaves' {
         $script:DustStub = Join-Path $TestDrive 'dust.ps1'
         Set-Content -LiteralPath $script:DustStub -Value @'
-$root = $args[-1]
+# Dust normalizes trailing directory separators in its response.
+$root = [IO.Path]::TrimEndingDirectorySeparator($args[-1])
 if ($args -notcontains '-j' -or $args -notcontains '-s' -or $args -notcontains '-D' -or
     ($args -join ' ') -notmatch '-o b' -or ($args -join ' ') -notmatch '-d 2' -or $args[-2] -ne '--') { exit 2 }
 $child = Join-Path $root 'child'
@@ -49,7 +50,8 @@ $child = Join-Path $root 'child'
 ) } | ConvertTo-Json -Depth 8
 exit 0
 '@
-        $rows = @(Get-DiskUsageFast -Path $script:RootDir -Depth 2 -ThrottleLimit 1)
+        $folder = $script:RootDir + [IO.Path]::DirectorySeparatorChar
+        $rows = @(Get-DiskUsageFast -Path $folder -Depth 2 -ThrottleLimit 1)
         $rows.Path | Should -Be @($script:RootDir, $script:ChildDir, $script:EmptyDir)
         $rows.SizeBytes | Should -Be @(1032, 1027, 0)
         $rows.Tool | Should -Be @('dust', 'dust', 'dust')

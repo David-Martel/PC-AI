@@ -284,7 +284,7 @@ function Write-SyncLog {
     $syncLogPath = Join-Path $LocalPath 'sync.log'
 
     try {
-        [System.IO.File]::AppendAllText($syncLogPath, "$logEntry`n", [System.Text.Encoding]::UTF8)
+        [System.IO.File]::AppendAllText($syncLogPath, "$logEntry`n", [System.Text.UTF8Encoding]::new($false))
     } catch {
         # Silent failure
     }
@@ -508,7 +508,7 @@ function Start-ProfileLogSync {
                     [System.IO.File]::WriteAllLines(
                         $tempDest,
                         $mergeResult.Lines,
-                        [System.Text.Encoding]::UTF8
+                        [System.Text.UTF8Encoding]::new($false)
                     )
 
                     # Atomic replace
@@ -545,7 +545,7 @@ function Start-ProfileLogSync {
                     $mergeResult = Merge-JsonlFiles -SourcePath $conflictFile -DestPath $baseFile
 
                     $tempBase = "$baseFile.merge.tmp"
-                    [System.IO.File]::WriteAllLines($tempBase, $mergeResult.Lines, [System.Text.Encoding]::UTF8)
+                    [System.IO.File]::WriteAllLines($tempBase, $mergeResult.Lines, [System.Text.UTF8Encoding]::new($false))
 
                     if ([System.IO.File]::Exists($baseFile)) {
                         [System.IO.File]::Delete($baseFile)

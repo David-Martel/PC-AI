@@ -1064,16 +1064,28 @@ function Compare-PcaiUsb4Instance {
         $Adapter | Where-Object Status -ne 'Up' | ForEach-Object { & $routesOf $_ }
     )
     $hasLocalIdentity = $LocalIdentity -and $LocalIdentity.LinkLocal -and $LocalIdentity.Ula
-    $owners = @(if ($hasLocalIdentity) {
-            foreach ($link in $upAdapters) {
+    $holders = @(if ($hasLocalIdentity) {
+            foreach ($link in $Adapter) {
                 $state = $Ipv6State[[int]$link.InterfaceIndex]
                 if ($state -and @($state.Addresses | Where-Object { $_ -in $LocalIdentity.Ula }).Count) { $link }
             }
         })
+    $owners = @($holders | Where-Object Status -eq 'Up')
     $owner = $null
     if ($owners.Count -eq 1) {
         $assigned = $Ipv6State[[int]$owners[0].InterfaceIndex].Addresses
         if (-not @($LocalIdentity.Ula | Where-Object { $_ -notin $assigned }).Count) { $owner = $owners[0] }
+    }
+    # Match windows_ula_owner for a scoped repair. An absent owner leaves its
+    # lowest-index surviving port eligible, even if that port's GUID is Same.
+    # A disconnected holder blocks election. Only readback grants route credit.
+    $ownerRepair = $null
+    if ($hasLocalIdentity -and -not $owner) {
+        if (-not $holders.Count) {
+            $ownerRepair = $upAdapters | Sort-Object { [int]$_.InterfaceIndex } | Select-Object -First 1
+        } elseif ($holders.Count -eq 1 -and $owners.Count -eq 1) {
+            $ownerRepair = $owners[0]
+        }
     }
     $upRoutes = @(foreach ($link in $upAdapters) {
             if ($owner -and $link.InterfaceIndex -eq $owner.InterfaceIndex) { & $routesOf $link }
@@ -1112,6 +1124,7 @@ function Compare-PcaiUsb4Instance {
             Instance = $instance
             Registered = $registered
             UlaOwner = [bool]($owner -and $owner.InterfaceIndex -eq $a.InterfaceIndex)
+            UlaOwnerRepair = [bool]($ownerRepair -and $ownerRepair.InterfaceIndex -eq $a.InterfaceIndex)
             Missing = $missing
             HostRoutes = @(if ($v6) { $v6.HostRoutes })
             PreviousRoutes = $previousRoutes
@@ -1150,11 +1163,13 @@ function Get-PcaiReregisterPlan {
     # Only the owner may install peer /128s. A replacement can inherit an
     # absent adapter's route while the current owner's own ledger is clean.
     # Include that owner in discovery-driven repair, never assign a peer here.
-    if (@($candidates | Where-Object { $_.PSObject.Properties['RoutesMissing'] -and $_.RoutesMissing.Count }).Count) {
-        $owners = @($Comparison.Adapters | Where-Object { $_.Status -eq 'Up' -and $_.UlaOwner })
-        if ($owners.Count -eq 1 -and $owners[0].Guid -notin $candidates.Guid) {
-            $candidates += $owners[0]
-        }
+    $owesRoutes = @($candidates | Where-Object { $_.PSObject.Properties['RoutesMissing'] -and $_.RoutesMissing.Count }).Count
+    $owners = @($Comparison.Adapters | Where-Object {
+            $_.Status -eq 'Up' -and (($_.PSObject.Properties['UlaOwnerRepair'] -and $_.UlaOwnerRepair) -or
+                ($owesRoutes -and $_.UlaOwner))
+        })
+    if ($owners.Count -eq 1 -and $owners[0].Guid -notin $candidates.Guid) {
+        $candidates += $owners[0]
     }
     # pcai-tb otherwise searches its own fallbacks (cwd ancestors, a user checkout); the registry
     # that was vetted here is the one it must use.

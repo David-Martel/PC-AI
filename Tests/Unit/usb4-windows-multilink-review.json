@@ -1,21 +1,21 @@
 {
   "schema_version": 1,
-  "base_commit": "5fc31d879888f65434b5d88d3fe16707fa780aea",
+  "base_commit": "b50ca66cac311a1f810b120bc3d19f79998420dd",
   "hash_normalization": "SHA-256 over UTF-8 with LF. Each selector starts at the indented fn or It and ends at its matching closing brace, excluding the final line break.",
   "source_files": {
     "Native/pcai_core/pcai_tb_cli/src/configure.rs": "b12ab269b02ec784aaefebe020fb606313fb313302d18f86a018f776c5c14ec0",
     "Native/pcai_core/pcai_tb_cli/src/handshake.rs": "2c5944516da4e50929c347873eb00b1cfd3861a9dec90be21e52330c1160d276",
     "Tests/Unit/PcaiLinkHealth.Tests.ps1": "f99f6b81e50c4bfdd22661df84eafa577080435a6bc840466aa8599e6d4bd561",
-    "Tests/Unit/PcaiUsb4Reregister.Tests.ps1": "c407c8280d53dd4715218eb8a525ef01290b8896164062ab04575211504dcf20",
-    "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1": "4dfbf4cf995864dcb16ec64695eb77358a9287a9abfa1f8d1501c822de6d382a",
-    "docs/networking/ssh-resolution.md": "4aa4e5376c01bdf4785ab553fea179c506ef42cdd8aabda550583db58f26a75d",
+    "Tests/Unit/PcaiUsb4Reregister.Tests.ps1": "35da441bcebe50cd67f65f9bde2c5fb924ac658d6fd62e3e7def21934be65d22",
+    "Tools/SystemScripts/Networking/Invoke-PcaiLinkHealth.ps1": "f4f732f8021cfab57886dc7c10996fb9c337d360d4010ec698c03c6e9fba2ba4",
+    "docs/networking/ssh-resolution.md": "f2629f2117fac8cecc0466fb698a834e06df1578cfd21a90bc349ff2d439b39a",
     "docs/usb4/link-health.md": "61d4d26448d182fae19f4ac927f9300623cd8d1f27773283b2e6f05f65fb259c"
   },
   "independent_review": {
     "reviewer": "codex-p1gen9-usbperf",
     "reviewer_type": "agent",
     "reviewed_utc": "2026-12-24",
-    "scope": "Reviewed first install, retention of unique ownership, secondary address writes and rollback, duplicate identities, incomplete or split owners, scoped recovery with an offline owner and route readback on replacement. Re-reviewed scope validation for routed and wrong-zone probes and inclusion of the single active owner only when a secondary carries missing routes."
+    "scope": "Reviewed first install, retention of unique ownership, secondary address writes and rollback, duplicate identities, incomplete or split owners, scoped recovery with an offline owner and route readback on replacement. Re-reviewed scope validation for routed and wrong-zone probes and inclusion of the single active owner only when a secondary carries missing routes. Reviewed replug owner election, repeat polls, readback and disconnected, partial and split holder controls."
   },
   "reviews": [
     {
@@ -41,6 +41,11 @@
     {
       "selector": "retains an absent adapter peer route until the replacement restores it",
       "selector_sha256": "5b1c588ae284cd591148b23d62a02d87a2d24c123ba9952462300e6c2d9f48e4",
+      "disposition": "keep"
+    },
+    {
+      "selector": "includes the native owner candidate on replug without granting it ownership before readback",
+      "selector_sha256": "a0eb22a4524d5cd72b367bd8666e0e3637f6b88c5f00314649fe98598c56e6af",
       "disposition": "keep"
     },
     {

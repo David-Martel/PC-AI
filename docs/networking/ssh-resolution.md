@@ -302,6 +302,10 @@ which of several cables reaches the peer. When a secondary inherits a missing
 route, LinkHealth includes the active owner in the repair. The native planner
 still needs a verified peer on that port to install a route. A missing LLA
 alone on a secondary does not bring the owner into scope.
+If an adapter disappears with the last ULAs, an existing repair also selects
+the lowest-index Up port, even when its GUID is unchanged. A sole Up port
+with partial ULAs takes priority. A disconnected or split holder blocks a
+new election. The ledger credits routes only after observing complete ULAs.
 When the sole complete owner is disconnected, scoped repairs can still restore
 LLAs on another port. Full registration waits for the owner to return. An owed
 ULA route remains pending until it appears on the active owner. The

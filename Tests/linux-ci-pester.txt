@@ -111,6 +111,9 @@ FunctionGemmaWorkspaceDependencies.Tests.ps1
 # Read-only/opt-in Git hygiene audit and attr/text EOL blob contract; uses isolated temp Git repos only.
 GitRepoHygiene.Tests.ps1
 
+# The real copy of every tracked example must be ignored; asks git about paths and creates no files.
+PrivateSettingsIgnored.Tests.ps1
+
 # Release sync -h/--help/-DryRun/-WhatIf contract with isolated temp roots and zero writes.
 Sync-PowerShellModuleRelease.Tests.ps1
 

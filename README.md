@@ -316,6 +316,7 @@ PC-AI/
 |   |   +-- pcai_inference/      #   LLM engine (llama.cpp + mistral.rs)
 |   |   +-- pcai_core_lib/       #   Shared lib (search, perf, telemetry)
 |   |   +-- pcai_http_guard/     #   Host/Origin/CORS/bearer guards + bind parsing for the HTTP servers
+|   |   +-- pcai_link_names/     #   Verified USB4 peers as <name>-tb in the Windows hosts file
 |   |   +-- shared_mcp_header/   #   Bearer-header helper for the shared MCP services
 |   |   +-- shared_mcp_bridge/   #   stdio-to-HTTP bridge for MCP clients that cannot send a token header
 |   |   +-- pcai_settings/       #   Shows, creates and imports private settings files

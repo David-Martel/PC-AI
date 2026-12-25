@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
+    "link-names",
     "fleet-inventory",
     "thunderbolt-peers",
     "fleet-paths",

@@ -431,14 +431,16 @@ Still open:
   skip rather than fail when the assembly is absent. — done: passes with the rest
   of `ReportGeneration.Tests.ps1` in a worktree that has no built native binaries
   (verified 2026-12-24).
-- [x] The suite still writes outside its temp directories. — done: on 2026-12-24
-  all 160 files in `Tests\Unit` ran in a fresh worktree and no tracked file
-  changed. `LLM-Logging.Tests.ps1` deleted the checkout's own
-  `Reports\Logs\llm-router.log` before every test, and `ToolingBenchmarks.Tests.ps1`
-  left a report under `Reports\tooling-benchmarks`. Both now use `TestDrive`.
-  Only the ignored `bin` and `obj` output of `Native\DtmTaskRun` is still written.
-- [ ] Run the same check for `Tests\Integration`, `Tests\Boot` and `Tests\Functional`:
-  run them in a fresh worktree, then read `git status --ignored`.
+- [x] The unit suite changes tracked files. — done: on 2026-12-24 all 160 files in
+  `Tests\Unit` ran in a fresh worktree and no tracked file changed. Two files
+  touched ignored ones and now use `TestDrive`: `LLM-Logging.Tests.ps1` deleted the
+  checkout's own `Reports\Logs\llm-router.log` before every test, and
+  `ToolingBenchmarks.Tests.ps1` left a report under `Reports\tooling-benchmarks`.
+  The ignored `bin` and `obj` output of `Native\DtmTaskRun` is still written.
+- [ ] Finish the sweep. Tests that need built native binaries were skipped, and
+  `Tests\Integration`, `Tests\Boot` and `Tests\Functional` were not run. Comparing
+  `git status --ignored` misses a deleted ignored file and any write outside the
+  repository, so also search for calls that remove or write files.
 
 ### 1d. Config Encoding (opened 2026-09-07)
 

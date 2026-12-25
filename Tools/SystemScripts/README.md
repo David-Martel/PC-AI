@@ -109,6 +109,10 @@ against an address still in duplicate address detection. Tests: `Tests/Unit/Repa
 The peer registry has its own lookup order; see
 [the registry location](Networking/README.md) for `PCAI_TB_REGISTRY`.
 
+`Machine/Set-LenovoBiosSetting.ps1` shows or changes one BIOS setting on a ThinkPad from 2020 or newer, also over
+`ssh -t`. It asks for the BIOS supervisor password when there is one, takes it only from that prompt, and never restarts
+the computer. Tests: `Tests/Unit/Set-LenovoBiosSetting.Tests.ps1`.
+
 ## GPU preference helper
 
 `Machine/Configure-GpuAcceleration.ps1` sets the per-user DirectX preference (`GpuPreference=2;`, High performance) for Ollama,

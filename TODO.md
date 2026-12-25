@@ -431,10 +431,16 @@ Still open:
   skip rather than fail when the assembly is absent. — done: passes with the rest
   of `ReportGeneration.Tests.ps1` in a worktree that has no built native binaries
   (verified 2026-12-24).
-- [ ] The suite still writes outside its temp directories: `Reports\` artefacts
-  and `Deploy\rust-functiongemma\TOOLS.md` change during a run. Tests must not
-  mutate tracked repo state; `Config\llm-config.json` was the worst instance
-  and is fixed, but the pattern should be swept.
+- [x] The unit suite changes tracked files. — done: on 2026-12-24 all 160 files in
+  `Tests\Unit` ran in a fresh worktree and no tracked file changed. Two files
+  touched ignored ones and now use `TestDrive`: `LLM-Logging.Tests.ps1` deleted the
+  checkout's own `Reports\Logs\llm-router.log` before every test, and
+  `ToolingBenchmarks.Tests.ps1` left a report under `Reports\tooling-benchmarks`.
+  The ignored `bin` and `obj` output of `Native\DtmTaskRun` is still written.
+- [ ] Finish the sweep. Tests that need built native binaries were skipped, and
+  `Tests\Integration`, `Tests\Boot` and `Tests\Functional` were not run. Comparing
+  `git status --ignored` misses a deleted ignored file and any write outside the
+  repository, so also search for calls that remove or write files.
 
 ### 1d. Config Encoding (opened 2026-09-07)
 

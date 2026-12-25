@@ -16,24 +16,23 @@ BeforeAll {
     Import-Module $ModulePath -Force -ErrorAction Stop
     $script:LlmModule = Get-Module PC-AI.LLM
 
-    # Setup test log file location
-    $script:TestLogDir = Join-Path $PcaiRoot 'Reports\Logs'
+    # Protects: the developer's own log. Detects: a test that writes to, or deletes, the checkout's
+    # Reports/Logs/llm-router.log, which this file did before every test. The module asks Resolve-PcaiPath
+    # for its log folder, so the mock in the Describe block sends it to TestDrive instead.
+    $script:TestLogDir = Join-Path $TestDrive 'Logs'
     $script:TestLogFile = Join-Path $script:TestLogDir 'llm-router.log'
-
-    # Ensure log directory exists
-    if (-not (Test-Path $script:TestLogDir)) {
-        New-Item -ItemType Directory -Path $script:TestLogDir -Force | Out-Null
+    $script:RealLogFile = Join-Path $PcaiRoot 'Reports/Logs/llm-router.log'
+    function script:Get-RealLogState {
+        if (Test-Path -LiteralPath $script:RealLogFile) { (Get-FileHash -LiteralPath $script:RealLogFile).Hash } else { 'absent' }
     }
-}
-
-AfterAll {
-    # Clean up test log file
-    if (Test-Path $script:TestLogFile) {
-        Remove-Item $script:TestLogFile -Force -ErrorAction SilentlyContinue
-    }
+    $script:RealLogBefore = Get-RealLogState
 }
 
 Describe "LLM-Logging Module" -Tag 'Unit', 'Portable' {
+    BeforeAll {
+        Mock -ModuleName PC-AI.LLM Resolve-PcaiPath { $script:TestLogDir } -ParameterFilter { $PathType -eq 'Logs' }
+    }
+
     BeforeEach {
         # Reset log level to default and clear log file before each test
         & $script:LlmModule { Set-LLMLogLevel -Level 'Info' }
@@ -247,18 +246,12 @@ Describe "LLM-Logging Module" -Tag 'Unit', 'Portable' {
         }
 
         It "Should create log directory if it doesn't exist" {
-            $tempLogDir = Join-Path $TestDrive 'TempLogs'
+            Remove-Item -LiteralPath $script:TestLogDir -Recurse -Force -ErrorAction SilentlyContinue
+            Test-Path $script:TestLogDir | Should -Be $false
 
-            # Temporarily modify the log path within the module (this is a simplified test)
-            # In real scenarios, the module would handle this internally
+            & $script:LlmModule { Write-LLMLog -Level 'Info' -Message 'First entry' }
 
-            if (Test-Path $tempLogDir) {
-                Remove-Item $tempLogDir -Recurse -Force
-            }
-
-            # The Write-LLMLog function should create the directory
-            # We'll test this indirectly by verifying standard behavior
-            Test-Path $script:TestLogDir | Should -Be $true
+            Test-Path $script:TestLogFile | Should -Be $true
         }
     }
 
@@ -293,6 +286,14 @@ Describe "LLM-Logging Module" -Tag 'Unit', 'Portable' {
             $content = Get-Content $script:TestLogFile -Raw
             $json = $content | ConvertFrom-Json
             $json.Message | Should -Be 'Message with empty data'
+        }
+    }
+
+    Context "Isolation" {
+        It "Should leave the checkout's own log untouched" {
+            & $script:LlmModule { Write-LLMLog -Level 'Error' -Message 'Isolation check' }
+            Get-Content $script:TestLogFile -Raw | Should -Match 'Isolation check'
+            Get-RealLogState | Should -Be $script:RealLogBefore
         }
     }
 }

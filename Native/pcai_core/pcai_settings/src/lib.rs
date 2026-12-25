@@ -54,8 +54,10 @@ pub struct Setting {
     pub purpose: String,
     /// Path of the tracked example, from the repository root.
     pub example: String,
-    /// Where the tools look on Windows, first match first. `$NAME` is a variable that names the file itself.
-    /// `{NAME}` is a variable that names a folder. An entry whose variable is not set is skipped.
+    /// Where the tools look on Windows, first match first. An entry whose variable is not set is skipped.
+    ///
+    /// - `$NAME` or `$NAME/file`: when the variable is set, the tools use that file and look nowhere else.
+    /// - `{NAME}/file`: a folder to look in. `{XDG_CONFIG_HOME:absolute}` is for a tool that ignores a relative value.
     #[serde(default)]
     pub windows: Vec<String>,
     /// The same for every other system. Empty when the tools run on Windows only.
@@ -98,6 +100,15 @@ pub enum State {
     NotUsedHere,
 }
 
+/// A file selected by an environment variable.
+#[derive(Debug, Clone)]
+pub struct Override {
+    pub variable: String,
+    pub path: PathBuf,
+    /// The variable names the folder, not the file itself.
+    pub names_folder: bool,
+}
+
 /// What `status` reports about one setting. It holds key names and paths, never values.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
@@ -114,7 +125,9 @@ fn folder(name: &str, env: Env<'_>) -> Option<PathBuf> {
     let get = |key: &str| env(key).filter(|value| !value.is_empty()).map(PathBuf::from);
     match name {
         "HOME" => get("USERPROFILE").or_else(|| get("HOME")),
-        "XDG_CONFIG_HOME" => get(name).or_else(|| folder("HOME", env).map(|home| home.join(".config"))),
+        "XDG_CONFIG_HOME" | "XDG_CONFIG_HOME:absolute" => get("XDG_CONFIG_HOME")
+            .filter(|path| name == "XDG_CONFIG_HOME" || path.is_absolute())
+            .or_else(|| folder("HOME", env).map(|home| home.join(".config"))),
         _ => get(name),
     }
 }
@@ -138,13 +151,24 @@ impl Setting {
         }
     }
 
-    /// The file named by an environment variable, which the tools use even when it does not exist.
+    /// The file that an environment variable selects. The tools then look nowhere else.
     #[must_use]
-    pub fn named_by_variable(&self, windows: bool, env: Env<'_>) -> Option<(String, PathBuf)> {
+    pub fn override_path(&self, windows: bool, env: Env<'_>) -> Option<Override> {
         self.patterns(windows).iter().find_map(|pattern| {
-            let variable = pattern.strip_prefix('$')?;
+            let pattern = pattern.strip_prefix('$')?;
+            let (variable, file) = pattern.split_once('/').unwrap_or((pattern, ""));
             let value = env(variable).filter(|value| !value.is_empty())?;
-            Some((variable.to_owned(), PathBuf::from(value)))
+            let names_folder = !file.is_empty();
+            // The readers ignore a blank folder name.
+            if names_folder && value.to_string_lossy().trim().is_empty() {
+                return None;
+            }
+            let path = PathBuf::from(value);
+            Some(Override {
+                variable: variable.to_owned(),
+                path: if names_folder { path.join(file) } else { path },
+                names_folder,
+            })
         })
     }
 
@@ -161,16 +185,16 @@ impl Setting {
     /// Finds the file the way the tools do, and checks it.
     #[must_use]
     pub fn report(&self, windows: bool, env: Env<'_>) -> Report {
-        let variable = self.named_by_variable(windows, env);
+        let chosen = self.override_path(windows, env);
         let places = self.places(windows, env);
-        let mut searched: Vec<PathBuf> = variable.iter().map(|(_, path)| path.clone()).collect();
-        searched.extend(places.iter().cloned());
         let mut report = Report {
             name: self.name.clone(),
             purpose: self.purpose.clone(),
             state: State::NotSet,
             path: None,
-            searched,
+            searched: chosen
+                .as_ref()
+                .map_or_else(|| places.clone(), |chosen| vec![chosen.path.clone()]),
             notes: Vec::new(),
         };
         if self.patterns(windows).is_empty() {
@@ -178,10 +202,11 @@ impl Setting {
             return report;
         }
         let present: Vec<&PathBuf> = places.iter().filter(|path| path.is_file()).collect();
-        let used = match &variable {
-            Some((name, path)) => {
-                report.notes.push(format!("{name} names this file"));
-                Some(path)
+        let used = match &chosen {
+            Some(chosen) => {
+                report.notes.push(format!("chosen by {}", chosen.variable));
+                // A folder may not hold the file yet. A variable that names a missing file is a mistake.
+                Some(&chosen.path).filter(|path| !chosen.names_folder || path.is_file())
             }
             None => present.first().copied(),
         };

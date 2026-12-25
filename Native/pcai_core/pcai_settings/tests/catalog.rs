@@ -24,12 +24,14 @@ fn environment(name: &str) -> Option<OsString> {
 // Needs: the pcai-tb library, which no released program links. Breadcrumb: Config/settings-catalog.json.
 #[test]
 fn matches_the_search_order_of_pcai_tb() {
-    let with_xdg = |name: &str| {
-        (name == "XDG_CONFIG_HOME")
-            .then(|| absolute().into_os_string())
-            .or_else(|| environment(name))
+    let xdg = |value: PathBuf| {
+        move |name: &str| {
+            let set = (name == "XDG_CONFIG_HOME").then(|| value.clone().into_os_string());
+            set.or_else(|| environment(name))
+        }
     };
-    let environments: [Env<'_>; 2] = [&environment, &with_xdg];
+    let (absolute, relative) = (xdg(std::env::temp_dir()), xdg("relative".into()));
+    let environments: [Env<'_>; 3] = [&environment, &absolute, &relative];
     for env in environments {
         for windows in [true, false] {
             assert_eq!(
@@ -45,12 +47,7 @@ fn matches_the_search_order_of_pcai_tb() {
         }
     }
     let named = |name: &str| (name == pcai_tb::inventory::INVENTORY_ENV).then(|| OsString::from("x"));
-    assert!(setting("fleet-inventory").named_by_variable(true, &named).is_some());
-}
-
-/// The registry ignores a relative `XDG_CONFIG_HOME`.
-fn absolute() -> PathBuf {
-    std::env::temp_dir()
+    assert!(setting("fleet-inventory").override_path(true, &named).is_some());
 }
 
 // Protects: settings that a script reads, where no function can be compared. Detects: a renamed file or variable.

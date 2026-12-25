@@ -16,7 +16,7 @@
       "purpose": "Machines joined by USB4 or Thunderbolt cables",
       "example": "Config/thunderbolt-peers.example.json",
       "windows": ["$PCAI_TB_REGISTRY", "{HOME}/.machine/thunderbolt-peers.json"],
-      "other": ["$PCAI_TB_REGISTRY", "{XDG_CONFIG_HOME}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"],
+      "other": ["$PCAI_TB_REGISTRY", "{XDG_CONFIG_HOME:absolute}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"],
       "readBy": "pcai-tb, PC-AI.Drivers, PC-AI.Network",
       "guide": "docs/usb4/peer-networking.md"
     },
@@ -48,7 +48,7 @@
       "name": "reliability-policy",
       "purpose": "What the reliability checks watch, and whom they alert",
       "example": "Modules/PC-AI.Reliability/fleet-reliability.policy.example.json",
-      "windows": ["{FLEET_RELIABILITY_HOME}/policy.json", "{ProgramData}/fleet-reliability/policy.json"],
+      "windows": ["$FLEET_RELIABILITY_HOME/policy.json", "{ProgramData}/fleet-reliability/policy.json"],
       "readBy": "PC-AI.Reliability"
     }
   ]

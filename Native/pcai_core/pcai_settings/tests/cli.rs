@@ -123,7 +123,33 @@ fn shows_which_copy_is_used() {
     let out = home.run_with(&["status"], &[("PCAI_FLEET_INVENTORY", &missing)]);
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{text}");
-    assert!(text.contains("PCAI_FLEET_INVENTORY names this file"), "{text}");
+    assert!(text.contains("chosen by PCAI_FLEET_INVENTORY"), "{text}");
+}
+
+// Protects: the policy that the reliability checks really read. Detects: the default folder used although the variable
+// names another one, which would show or replace an unused file. Needs: a temporary folder; Windows, where the reader
+// runs. Breadcrumb: Setting::override_path.
+#[cfg(windows)]
+#[test]
+fn a_folder_named_by_a_variable_is_the_only_one_used() {
+    let home = Home::new();
+    let unused = home.write("ProgramData/fleet-reliability/policy.json", "{}");
+    let folder = home.0.join("other");
+    let run = |args: &[&str], folder: &Path| {
+        let out = home.run_with(args, &[("FLEET_RELIABILITY_HOME", folder)]);
+        (
+            out.status.code(),
+            String::from_utf8([out.stdout, out.stderr].concat()).unwrap(),
+        )
+    };
+    let (code, text) = run(&["path", "reliability-policy"], &folder);
+    assert!(code == Some(1) && text.contains("not set"), "{text}");
+    let (code, text) = run(&["init", "reliability-policy"], &folder);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(folder.join("policy.json").is_file());
+    assert_eq!(std::fs::read_to_string(&unused).unwrap(), "{}");
+    let (code, _) = run(&["path", "reliability-policy"], Path::new(" "));
+    assert_eq!(code, Some(0), "the reader ignores a blank value");
 }
 
 // Protects: private values, which must never reach a terminal or a log. Detects: a value repeated in any message about

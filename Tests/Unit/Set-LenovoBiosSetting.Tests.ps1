@@ -8,7 +8,7 @@ Describe 'Set-LenovoBiosSetting' -Tag 'Unit', 'Portable' {
     BeforeAll {
         $script:Tool = Join-Path $PSScriptRoot '../../Tools/SystemScripts/Machine/Set-LenovoBiosSetting.ps1'
         . $script:Tool -Name Any
-        $script:Secret = 'correct horse'
+        $script:Secret = 'test-password'
     }
     BeforeEach {
         $script:Calls = [Collections.Generic.List[string]]::new()

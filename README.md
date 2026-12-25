@@ -25,6 +25,9 @@ Captured report bytes follow the [evidence custody rules](docs/captured-evidence
 GitOps repository discovery and qualification limits are documented in the
 [GitOps monitor guide](Tools/GitOps/README.md#repository-discovery-and-report-limits).
 
+Your machine names, addresses and accounts stay in private files outside this repository.
+[Private settings](docs/settings.md) shows how to see, create and change them with one command.
+
 ## Key Features
 
 Windows fleet discovery and media qualification are documented in

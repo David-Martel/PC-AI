@@ -333,6 +333,7 @@ worktrees/
 
 # Private settings. Each is the real copy of a tracked example, or names vault entries, and belongs outside the
 # repository. Tests/Unit/PrivateSettingsIgnored.Tests.ps1 checks that every example has its rule here.
+/Config/*.local.json
 /Config/fleet-inventory.json
 /Config/usb4-peer-network.json
 /Config/usb4-route-policy.json

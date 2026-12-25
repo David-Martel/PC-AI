@@ -141,6 +141,16 @@ function Start-RustInferenceServer {
         [switch]$NoWait
     )
 
+    function Resolve-ProjectLlmConfigPath {
+        param([string]$ProjectRoot)
+
+        if (Get-Command Get-PcaiLlmConfigPath -ErrorAction SilentlyContinue) {
+            return Get-PcaiLlmConfigPath -ProjectRoot $ProjectRoot
+        }
+        # Without PC-AI.Common only the public defaults are known.
+        return Join-Path $ProjectRoot 'Config\llm-config.json'
+    }
+
     function Resolve-ConfiguredModelPath {
         param([string]$ProjectRoot)
 
@@ -148,7 +158,7 @@ function Start-RustInferenceServer {
             return $null
         }
 
-        $configPath = Join-Path $ProjectRoot 'Config\llm-config.json'
+        $configPath = Resolve-ProjectLlmConfigPath -ProjectRoot $ProjectRoot
         if (-not (Test-Path $configPath)) {
             return $null
         }
@@ -176,7 +186,7 @@ function Start-RustInferenceServer {
             return $null
         }
 
-        $configPath = Join-Path $ProjectRoot 'Config\llm-config.json'
+        $configPath = Resolve-ProjectLlmConfigPath -ProjectRoot $ProjectRoot
         if (-not (Test-Path $configPath)) {
             return $null
         }

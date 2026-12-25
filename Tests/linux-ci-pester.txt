@@ -113,6 +113,8 @@ GitRepoHygiene.Tests.ps1
 
 # The real copy of every tracked example must be ignored; asks git about paths and creates no files.
 PrivateSettingsIgnored.Tests.ps1
+# Private AI settings win over the public defaults; uses temporary folders only.
+PrivateAiSettings.Tests.ps1
 
 # Release sync -h/--help/-DryRun/-WhatIf contract with isolated temp roots and zero writes.
 Sync-PowerShellModuleRelease.Tests.ps1

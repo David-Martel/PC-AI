@@ -154,7 +154,7 @@ function Load-LLMConfig {
         return $script:LLMConfig
     }
 
-    $llmConfigPath = Join-Path $script:ConfigPath 'llm-config.json'
+    $llmConfigPath = Get-PcaiLlmConfigPath -ProjectRoot (Split-Path -Parent $script:ConfigPath)
 
     if (Test-Path $llmConfigPath) {
         try {
@@ -1955,7 +1955,7 @@ function Invoke-StatusCommand {
     Write-SubHeader 'LLM Provider (HTTP)'
     try {
         $pcaiUrl = $null
-        $cfgPath = Join-Path $script:ConfigPath 'llm-config.json'
+        $cfgPath = Get-PcaiLlmConfigPath -ProjectRoot (Split-Path -Parent $script:ConfigPath)
         if (Test-Path $cfgPath) {
             $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
             $pcaiUrl = $cfg.providers.'pcai-inference'.baseUrl

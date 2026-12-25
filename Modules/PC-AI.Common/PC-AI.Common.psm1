@@ -34,6 +34,7 @@ Export-ModuleMember -Function @(
     'Clear-PcaiSharedCache',
     'Import-PcaiAccelerationStack',
     'Resolve-PcaiRepoRoot',
+    'Get-PcaiLlmConfigPath',
     'Get-PcaiRuntimeConfig',
     'Get-PcaiOriginBearerHeader',
     'Get-ScriptMetadata'

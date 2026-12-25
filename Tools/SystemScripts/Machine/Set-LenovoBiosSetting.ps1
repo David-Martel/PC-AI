@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Shows or changes one BIOS setting on a Lenovo ThinkPad from 2020 or newer.
@@ -12,7 +13,11 @@
     Suspend BitLocker for one restart before you change a setting on an encrypted computer. Some changes make it ask for
     the recovery key.
 
-    Method: https://support.lenovo.com/us/en/solutions/ht100612 and its supplement for models from 2020.
+    Method: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/ (newer models)
+.PARAMETER DryRun
+    Shows what would change, and changes nothing. The same as -WhatIf.
+.PARAMETER Help
+    Shows this help. -h and --help do the same.
 .EXAMPLE
     pwsh -NoProfile -File Set-LenovoBiosSetting.ps1 -Name WirelessWANAccess
 .EXAMPLE
@@ -20,10 +25,14 @@
 
     Changes a remote computer. The -t gives the password prompt a terminal.
 #>
-[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', PositionalBinding = $false)]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^\w+$')][string]$Name,
-    [ValidatePattern('^[\w:. -]+$')][string]$Value
+    [ValidatePattern('^\w+$')][string]$Name,
+    [ValidatePattern('^[\w:. -]+$')][string]$Value,
+    [switch]$DryRun,
+    [Alias('h')][switch]$Help,
+    # PowerShell cannot alias --help, so it arrives here.
+    [Parameter(ValueFromRemainingArguments)][string[]]$RemainingArguments
 )
 
 Set-StrictMode -Version Latest
@@ -47,14 +56,14 @@ function Get-LenovoBiosSetting([string]$Name) {
     $line = Get-LenovoInstance 'Lenovo_BiosSetting' | ForEach-Object { $_.CurrentSetting } |
         Where-Object { $_ -like "$Name,*" } | Select-Object -First 1
     if (-not $line) { throw "This computer has no BIOS setting called '$Name'." }
-    $choices = Invoke-LenovoMethod 'Lenovo_GetBiosSelections' 'GetBiosSelections' @{ Item = $Name } 'Selections'
+    # The BIOS compares names and values with upper and lower case, so use its own spelling.
     $actualName, $value = $line.Split(',', 2)
+    $choices = Invoke-LenovoMethod 'Lenovo_GetBiosSelections' 'GetBiosSelections' @{ Item = $actualName } 'Selections'
     [pscustomobject]@{ Name = $actualName; Value = $value; Allowed = @("$choices".Split(',') | Where-Object { $_ }) }
 }
 
 function Set-LenovoBiosSetting([string]$Name, [string]$Value) {
-    # PasswordState is a bit field: 2 is the supervisor password. Lenovo's guide does not explain 64, which appears on
-    # computers with a system management password. Both need a password to save.
+    # PasswordState is a bit field: 2 is the supervisor password, 64 the system management password.
     $state = [int](Get-LenovoInstance 'Lenovo_BiosPasswordSettings' | Select-Object -First 1).PasswordState
     $secure = if ($state -band 66) { Read-SupervisorPassword }
 
@@ -65,7 +74,7 @@ function Set-LenovoBiosSetting([string]$Name, [string]$Value) {
         if ($answer -ne 'Success') { throw "The BIOS refused the value: $answer" }
         if ($secure) {
             $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-            $argument = 'WmiOpcodePasswordAdmin:' + [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+            $argument = 'WmiOpcodePasswordAdmin:' + [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) + ';'
             $answer = Invoke-LenovoMethod 'Lenovo_WmiOpcodeInterface' 'WmiOpcodeInterface' @{ Parameter = $argument } 'Return'
             $argument = $null
             if ($answer -ne 'Success') { throw "The BIOS did not take the password: $answer" }
@@ -82,13 +91,18 @@ function Set-LenovoBiosSetting([string]$Name, [string]$Value) {
 # Dot-sourcing loads the functions only, for the tests.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+$unknown = @($RemainingArguments | Where-Object { $_ -and $_ -ne '--help' })
+if ($unknown) { throw "Unknown arguments: $($unknown -join ' '). Use -h or --help." }
+if ($Help -or $RemainingArguments -contains '--help') { return Get-Help -Full $PSCommandPath }
+if (-not $Name) { throw 'Give the setting with -Name, or use -Help.' }
+if ($DryRun) { $WhatIfPreference = $true }
+
 $setting = Get-LenovoBiosSetting $Name
 if (-not $PSBoundParameters.ContainsKey('Value')) { return $setting }
 if ($setting.Value -eq $Value) { return "$Name is already $Value. Nothing changed." }
 if ($setting.Allowed -and $setting.Allowed -notcontains $Value) {
     throw "'$Value' is not allowed for $Name. Choose one of: $($setting.Allowed -join ', ')"
 }
-# The BIOS compares names and values with upper and lower case, so use its own spelling.
 $Name = $setting.Name
 $known = $setting.Allowed | Where-Object { $_ -eq $Value } | Select-Object -First 1
 if ($known) { $Value = $known }

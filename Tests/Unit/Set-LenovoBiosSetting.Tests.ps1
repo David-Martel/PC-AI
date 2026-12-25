@@ -7,7 +7,7 @@
 Describe 'Set-LenovoBiosSetting' -Tag 'Unit', 'Portable' {
     BeforeAll {
         $script:Tool = Join-Path $PSScriptRoot '../../Tools/SystemScripts/Machine/Set-LenovoBiosSetting.ps1'
-        . $script:Tool -Name Any
+        . $script:Tool
         $script:Secret = 'test-password'
     }
     BeforeEach {
@@ -35,7 +35,7 @@ Describe 'Set-LenovoBiosSetting' -Tag 'Unit', 'Portable' {
     It 'sets, gives the password, then saves' {
         $output = Set-LenovoBiosSetting WirelessWANAccess Enable *>&1
         $script:Calls | Should -Be @(
-            'SetBiosSetting WirelessWANAccess,Enable', "WmiOpcodeInterface WmiOpcodePasswordAdmin:$script:Secret", 'SaveBiosSettings')
+            'SetBiosSetting WirelessWANAccess,Enable', "WmiOpcodeInterface WmiOpcodePasswordAdmin:$script:Secret;", 'SaveBiosSettings')
         "$output" | Should -Not -Match $script:Secret
     }
 
@@ -64,19 +64,32 @@ Describe 'Set-LenovoBiosSetting' -Tag 'Unit', 'Portable' {
 Describe 'Set-LenovoBiosSetting -WhatIf' -Tag 'Unit' {
     BeforeAll { $script:Tool = Join-Path $PSScriptRoot '../../Tools/SystemScripts/Machine/Set-LenovoBiosSetting.ps1' }
 
-    It 'previews a change with -WhatIf: it reads, but changes nothing' -Skip:(-not $IsWindows) {
+    It 'previews a change with <Name>: it reads, but changes nothing' -Skip:(-not $IsWindows) -ForEach @(
+        @{ Name = '-WhatIf'; Preview = @{ WhatIf = $true } }
+        @{ Name = '-DryRun'; Preview = @{ DryRun = $true } }
+    ) {
         Mock Get-CimInstance { New-CimInstance -ClassName $ClassName -ClientOnly -Property @{ CurrentSetting = 'WirelessWANAccess,Disable' } }
         Mock Invoke-CimMethod { [pscustomobject]@{ Selections = 'Disable,Enable'; return = 'Success' } }
-        $null = & $script:Tool -Name WirelessWANAccess -Value Enable -WhatIf
-        { & $script:Tool -Name WirelessWANAccess -Value Maybe -WhatIf } | Should -Throw '*not allowed*'
+        $null = & $script:Tool -Name WirelessWANAccess -Value Enable @Preview
+        { & $script:Tool -Name WirelessWANAccess -Value Maybe @Preview } | Should -Throw '*not allowed*'
         Should -Invoke Invoke-CimMethod -Times 2 -Exactly -ParameterFilter { $MethodName -eq 'GetBiosSelections' -and $PesterBoundParameters.ContainsKey('WhatIf') -and -not $WhatIf }
         Should -Not -Invoke Invoke-CimMethod -ParameterFilter { $MethodName -ne 'GetBiosSelections' }
     }
 
     It 'sends the spelling that the BIOS uses, because it compares upper and lower case' -Skip:(-not $IsWindows) {
         Mock Get-CimInstance { New-CimInstance -ClassName $ClassName -ClientOnly -Property @{ CurrentSetting = 'WirelessWANAccess,Disable'; PasswordState = 0 } }
-        Mock Invoke-CimMethod { [pscustomobject]@{ Selections = 'Disable,Enable'; return = 'Success' } }
+        Mock Invoke-CimMethod {
+            # Like the BIOS, offer choices only for the exact name.
+            [pscustomobject]@{ Selections = $(if ($Arguments.Item -ceq 'WirelessWANAccess') { 'Disable,Enable' }); return = 'Success' }
+        }
         $null = & $script:Tool -Name wirelesswanaccess -Value enable -Confirm:$false
         Should -Invoke Invoke-CimMethod -Times 1 -Exactly -ParameterFilter { $MethodName -eq 'SetBiosSetting' -and $Arguments.parameter -ceq 'WirelessWANAccess,Enable' }
+    }
+
+    It 'shows help for <_> without a setting and without touching the BIOS' -Skip:(-not $IsWindows) -ForEach '-h', '--help', '-Help' {
+        Mock Get-CimInstance { throw 'help must not read the BIOS' }
+        (& ([scriptblock]::Create("& '$script:Tool' $_")) | Out-String) | Should -Match 'SYNOPSIS'
+        { & $script:Tool } | Should -Throw '*-Name*'
+        { & $script:Tool WirelessWANAccess } | Should -Throw '*Unknown arguments*'
     }
 }

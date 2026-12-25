@@ -330,3 +330,13 @@ worktrees/
 # Location order: --registry, PCAI_TB_REGISTRY, then ~/.machine (Windows) or $XDG_CONFIG_HOME/pcai and ~/.machine (elsewhere).
 # Only Config/thunderbolt-peers.example.json (documentation values) is tracked.
 /Config/thunderbolt-peers.json
+
+# Private settings. Each is the real copy of a tracked example, or names vault entries, and belongs outside the
+# repository. Tests/Unit/PrivateSettingsIgnored.Tests.ps1 checks that every example has its rule here.
+/Config/fleet-inventory.json
+/Config/usb4-peer-network.json
+/Config/usb4-route-policy.json
+/Modules/PC-AI.Reliability/fleet-reliability.policy.json
+/Tools/SystemScripts/Machine/*-credentials.json
+/Tools/SystemScripts/Machine/nuc-storage-peer.json
+/Tools/SystemScripts/Networking/fleet-paths.json

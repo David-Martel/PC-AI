@@ -37,6 +37,8 @@ BeforeAll {
     $script:ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $script:BenchmarkScript = Join-Path $script:ProjectRoot 'Tests\Benchmarks\Invoke-PcaiToolingBenchmarks.ps1'
     $script:BenchmarkConfig = Join-Path $script:ProjectRoot 'Config\pcai-tooling-benchmarks.json'
+    # Protects: a clean checkout. Without -OutputRoot each run leaves a report under Reports/tooling-benchmarks.
+    $script:ReportRoot = Join-Path $TestDrive 'tooling-benchmarks'
 }
 
 Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration', 'Portable' {
@@ -327,7 +329,7 @@ Describe "Invoke-PcaiToolingBenchmarks" -Tag 'Unit', 'Benchmarks', 'Acceleration
         }
 
         try {
-            $result = & $script:BenchmarkScript -CaseId 'runtime-config' -SkipCapabilities -PassThru
+            $result = & $script:BenchmarkScript -CaseId 'runtime-config' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
             $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $row = @($report.Results | Where-Object CaseId -eq 'runtime-config' | Select-Object -First 1)[0]
 
@@ -717,7 +719,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
         })
     }
     It "records memory metrics for the direct Rust probe case" {
-        $result = & $script:BenchmarkScript -CaseId 'direct-core-probe' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'direct-core-probe' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $row = @($report.Results | Where-Object CaseId -eq 'direct-core-probe' | Select-Object -First 1)[0]
 
@@ -729,7 +731,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
     }
 
     It "emits content-search rows for all expected backends with memory metrics" {
-        $result = & $script:BenchmarkScript -CaseId 'content-search' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'content-search' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $rows = @($report.Results | Where-Object CaseId -eq 'content-search')
 
@@ -742,7 +744,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
     }
 
     It "emits a shared-cache benchmark row with memory metrics" {
-        $result = & $script:BenchmarkScript -CaseId 'shared-cache-hit' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'shared-cache-hit' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $row = @($report.Results | Where-Object CaseId -eq 'shared-cache-hit' | Select-Object -First 1)[0]
 
@@ -753,7 +755,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
     }
 
     It "emits an external-cache-status benchmark row" {
-        $result = & $script:BenchmarkScript -CaseId 'external-cache-status' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'external-cache-status' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $row = @($report.Results | Where-Object CaseId -eq 'external-cache-status' | Select-Object -First 1)[0]
 
@@ -763,7 +765,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
     }
 
     It "emits an acceleration-stack benchmark row" {
-        $result = & $script:BenchmarkScript -CaseId 'acceleration-stack' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'acceleration-stack' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $row = @($report.Results | Where-Object CaseId -eq 'acceleration-stack' | Select-Object -First 1)[0]
 
@@ -773,7 +775,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
     }
 
     It "emits process-snapshot rows for available backends only" {
-        $result = & $script:BenchmarkScript -CaseId 'process-snapshot' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'process-snapshot' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $rows = @($report.Results | Where-Object CaseId -eq 'process-snapshot')
 
@@ -787,7 +789,7 @@ Describe "Invoke-PcaiToolingBenchmarks - NativeDll" -Tag 'Unit', 'Benchmarks', '
     }
 
     It "emits perf-worker-hash-list rows when pcai-perf is available" -Skip:(-not $script:HasPcaiPerfForDiscovery) {
-        $result = & $script:BenchmarkScript -CaseId 'perf-worker-hash-list' -SkipCapabilities -PassThru
+        $result = & $script:BenchmarkScript -CaseId 'perf-worker-hash-list' -OutputRoot $script:ReportRoot -SkipCapabilities -PassThru
         $report = Get-Content -Path $result.JsonReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $rows = @($report.Results | Where-Object CaseId -eq 'perf-worker-hash-list')
 

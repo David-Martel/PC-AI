@@ -93,3 +93,54 @@ Describe 'Set-LenovoBiosSetting -WhatIf' -Tag 'Unit' {
         { & $script:Tool WirelessWANAccess } | Should -Throw '*Unknown arguments*'
     }
 }
+
+# Protects: the remote one-liner. Detects: a password prompt without a terminal, a preview that changes something, a copy
+# left behind, and a hidden failure. Needs: nothing; ssh, scp and the new window are replaced. Breadcrumb: Invoke-OnComputer.
+Describe 'Set-LenovoBiosSetting on another computer' -Tag 'Unit' {
+    BeforeAll {
+        $script:Tool = Join-Path $PSScriptRoot '../../Tools/SystemScripts/Machine/Set-LenovoBiosSetting.ps1'
+        $script:Common = @{ ComputerName = 'some-laptop'; Name = 'WirelessWANAccess' }
+        function Get-Decoded([string]$Text) { [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($Text -split ' ')[-1])) }
+    }
+    BeforeEach {
+        $global:SshCall = $null
+        function global:scp { $global:LASTEXITCODE = 0; $global:ScpCall = $args }
+        function global:ssh { $global:LASTEXITCODE = $global:SshExit; $global:SshCall = $args }
+        $global:SshExit = 0
+    }
+    AfterAll { Remove-Item function:global:ssh, function:global:scp; Remove-Variable SshCall, ScpCall, SshExit, SettingWindow -Scope Global -ErrorAction Ignore }
+
+    It 'gives the prompt a terminal, asks nothing twice and removes its copy' {
+        & $script:Tool @script:Common -Value Enable -Confirm:$false
+        $global:SshCall[0, 1] | Should -Be '-t', 'some-laptop'
+        $command = Get-Decoded $global:SshCall[-1]
+        $command | Should -Match "-Name 'WirelessWANAccess' -Value 'Enable' -Confirm:.false"
+        $command | Should -Match 'finally \{ Remove-Item'
+        $command | Should -Match ([regex]::Escape(($global:ScpCall[-1] -split ':')[1]))
+        $command | Should -Not -Match 'DryRun|ComputerName'
+        [Management.Automation.Language.Parser]::ParseInput($command, [ref]$null, [ref]($problems = $null)) | Out-Null
+        $problems | Should -BeNullOrEmpty
+    }
+
+    It 'passes a preview on' -ForEach @{ Preview = @{ DryRun = $true } }, @{ Preview = @{ WhatIf = $true } } {
+        & $script:Tool @script:Common -Value Enable @Preview
+        Get-Decoded $global:SshCall[-1] | Should -Match '-DryRun'
+    }
+
+    It 'reports a failure on the other computer' {
+        $global:SshExit = 1
+        { & $script:Tool @script:Common } | Should -Throw '*reported a problem*'
+    }
+
+    It 'opens a window that runs the same command' {
+        Mock Start-Process { $global:SettingWindow = $ArgumentList }
+        & $script:Tool @script:Common -Value Enable -NewWindow -Confirm:$false
+        Get-Decoded $global:SettingWindow[-1] | Should -Match "-Value 'Enable' -ComputerName 'some-laptop' -Confirm:.false"
+        $global:SettingWindow | Should -Contain '-NoExit'
+        $global:SshCall | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a computer name that ssh would read as an option' {
+        { & $script:Tool -ComputerName '-oProxyCommand=x' -Name Any } | Should -Throw
+    }
+}

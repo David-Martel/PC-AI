@@ -14,6 +14,10 @@
     the recovery key.
 
     Method: https://docs.lenovocdrt.com/ref/bios/wmi/wmi_guide/ (newer models)
+.PARAMETER ComputerName
+    Works on another computer over SSH. Nothing has to be installed there: the script copies itself and removes the copy.
+.PARAMETER NewWindow
+    Opens a window for the password prompt. For scripts and agents, which cannot type it.
 .PARAMETER DryRun
     Shows what would change, and changes nothing. The same as -WhatIf.
 .PARAMETER Help
@@ -21,14 +25,14 @@
 .EXAMPLE
     pwsh -NoProfile -File Set-LenovoBiosSetting.ps1 -Name WirelessWANAccess
 .EXAMPLE
-    ssh -t some-laptop pwsh -NoProfile -File Set-LenovoBiosSetting.ps1 -Name WirelessWANAccess -Value Enable
-
-    Changes a remote computer. The -t gives the password prompt a terminal.
+    pwsh -NoProfile -File Set-LenovoBiosSetting.ps1 -ComputerName some-laptop -Name WirelessWANAccess -Value Enable -NewWindow
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', PositionalBinding = $false)]
 param(
     [ValidatePattern('^\w+$')][string]$Name,
     [ValidatePattern('^[\w:. -]+$')][string]$Value,
+    [ValidatePattern('^[A-Za-z0-9][\w.@-]*$')][string]$ComputerName,
+    [switch]$NewWindow,
     [switch]$DryRun,
     [Alias('h')][switch]$Help,
     # PowerShell cannot alias --help, so it arrives here.
@@ -88,6 +92,40 @@ function Set-LenovoBiosSetting([string]$Name, [string]$Value) {
     }
 }
 
+function Format-Call([string]$Script, [hashtable]$Parameters) {
+    # The parameter patterns allow no quotes, so single quotes are enough.
+    $call = "& $Script -Name '$($Parameters.Name)'"
+    foreach ($key in 'Value', 'ComputerName') { if ($Parameters[$key]) { $call += " -$key '$($Parameters[$key])'" } }
+    if ($Parameters.DryRun) { $call += ' -DryRun' }
+    "$call -Confirm:`$false"
+}
+
+function ConvertTo-EncodedCommand([string]$Command) {
+    # Encoded text means the same to cmd, Windows PowerShell and pwsh, whichever shell SSH starts.
+    [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+}
+
+function Open-SettingWindow([hashtable]$Parameters) {
+    $call = Format-Call "'$($PSCommandPath -replace "'", "''")'" $Parameters
+    $shell = (Get-Process -Id $PID).Path
+    Start-Process -FilePath $shell -ArgumentList '-NoLogo', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', (ConvertTo-EncodedCommand $call)
+}
+
+function Invoke-OnComputer([string]$ComputerName, [hashtable]$Parameters) {
+    $copy = "Set-LenovoBiosSetting-$([guid]::NewGuid().ToString('N')).ps1"
+    scp -q $PSCommandPath "${ComputerName}:$copy"
+    if ($LASTEXITCODE -ne 0) { throw "Could not copy the script to $ComputerName (scp exit code $LASTEXITCODE)." }
+    $command = @"
+`$ProgressPreference = 'SilentlyContinue'; `$code = 1; `$copy = Join-Path `$env:USERPROFILE '$copy'
+try { $(Format-Call '$copy' $Parameters) | Out-Host; `$code = 0 } catch { Write-Host "Failed: `$_" } finally { Remove-Item -LiteralPath `$copy }
+exit `$code
+"@
+    # A terminal is needed only for the password prompt.
+    $terminal = @(if ($Parameters.Value -and -not $Parameters.DryRun) { '-t' })
+    ssh @terminal $ComputerName "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(ConvertTo-EncodedCommand $command)"
+    if ($LASTEXITCODE -ne 0) { throw "$ComputerName reported a problem (exit code $LASTEXITCODE)." }
+}
+
 # Dot-sourcing loads the functions only, for the tests.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
@@ -96,6 +134,22 @@ if ($unknown) { throw "Unknown arguments: $($unknown -join ' '). Use -h or --hel
 if ($Help -or $RemainingArguments -contains '--help') { return Get-Help -Full $PSCommandPath }
 if (-not $Name) { throw 'Give the setting with -Name, or use -Help.' }
 if ($DryRun) { $WhatIfPreference = $true }
+if ($NewWindow -or $ComputerName) {
+    $call = @{ Name = $Name; Value = $Value; ComputerName = $ComputerName; DryRun = [bool]$WhatIfPreference }
+    $target = if ($ComputerName) { $ComputerName } else { $env:COMPUTERNAME }
+    $WhatIfPreference = $false
+    # Ask here, once. The other window or computer then asks only for the password.
+    if ($Value -and -not $call.DryRun -and -not $PSCmdlet.ShouldProcess($target, "Change BIOS setting $Name to $Value")) { return }
+    if ($NewWindow) { return Open-SettingWindow $call }
+    $call.Remove('ComputerName')
+    return Invoke-OnComputer $ComputerName $call
+}
+
+# Windows PowerShell would otherwise list every alias of this module in a preview.
+$preview = $WhatIfPreference
+$WhatIfPreference = $false
+Import-Module CimCmdlets -ErrorAction SilentlyContinue
+$WhatIfPreference = $preview
 
 $setting = Get-LenovoBiosSetting $Name
 if (-not $PSBoundParameters.ContainsKey('Value')) { return $setting }

@@ -29,6 +29,7 @@ PC_AI/
 │   ├── pcai_inference/                # LLM inference engine (HTTP + FFI, llama.cpp/mistral.rs)
 │   ├── pcai_core_lib/                 # Shared library (telemetry, fs, search, Windows APIs)
 │   ├── pcai_http_guard/               # Host/Origin/CORS/bearer guards + bind parsing shared by both HTTP servers
+│   ├── pcai_link_names/               # pcai-link-names: verified USB4 peers as <name>-tb in the Windows hosts file
 │   ├── shared_mcp_header/             # Header helper: prints a shared MCP service's bearer header from its token file
 │   ├── shared_mcp_bridge/             # stdio-to-HTTP bridge: lets stdio-only MCP clients reach the shared services with a file-held token
 │   ├── pcai_ollama_rs/                # Ollama benchmark/integration tool

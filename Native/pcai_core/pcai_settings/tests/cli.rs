@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "llm-config",
+    "link-names",
     "fleet-inventory",
     "thunderbolt-peers",
     "fleet-paths",

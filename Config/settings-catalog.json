@@ -54,6 +54,14 @@
       "readBy": "Repair-NucUsb4Storage.ps1"
     },
     {
+      "name": "link-names",
+      "purpose": "USB4 peers that get a short host name, with their key fingerprints",
+      "example": "Native/pcai_core/pcai_link_names/link-names.example.json",
+      "windows": ["{ProgramData}/pcai-usb4/bin/link-names.json"],
+      "readBy": "pcai-link-names",
+      "guide": "Native/pcai_core/pcai_link_names/README.md"
+    },
+    {
       "name": "reliability-policy",
       "purpose": "What the reliability checks watch, and whom they alert",
       "example": "Modules/PC-AI.Reliability/fleet-reliability.policy.example.json",

@@ -211,6 +211,9 @@ for the fixture scope.
 
 ## Check access after a cable or hub change
 
+To reach a connected peer by a short diagnostic name, see [`pcai-link-names`](../../Native/pcai_core/pcai_link_names/README.md).
+It keeps `<name>-tb` in the Windows hosts file only while that peer is verified on the cable.
+
 From the repo root, run the [installer](../../Tools/SystemScripts/Networking/Install-Usb4PeerNetwork.ps1) in PowerShell 7 on Windows.
 
 ```powershell

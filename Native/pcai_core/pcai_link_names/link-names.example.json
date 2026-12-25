@@ -1,0 +1,7 @@
+{
+  "pins": {
+    "lab-a": "SHA256:replace-with-the-fingerprint-of-lab-a",
+    "lab-b": "SHA256:replace-with-the-fingerprint-of-lab-b"
+  },
+  "legacy": []
+}

@@ -42,6 +42,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         include_str!("../../../../Tools/SystemScripts/Machine/nuc-storage-peer.example.json"),
     ),
     (
+        "Native/pcai_core/pcai_link_names/link-names.example.json",
+        include_str!("../../pcai_link_names/link-names.example.json"),
+    ),
+    (
         "Modules/PC-AI.Reliability/fleet-reliability.policy.example.json",
         include_str!("../../../../Modules/PC-AI.Reliability/fleet-reliability.policy.example.json"),
     ),

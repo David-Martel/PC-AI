@@ -71,6 +71,11 @@ fn names_the_files_the_scripts_read() {
             &[r"$env:ProgramData 'pcai-usb4\nuc-storage-peer.json'"],
         ),
         (
+            "link-names",
+            "Native/pcai_core/pcai_link_names/src/windows.rs",
+            &[r"C:\ProgramData\pcai-usb4\bin", "\"link-names.json\""],
+        ),
+        (
             "reliability-policy",
             "Modules/PC-AI.Reliability/Private/Core.ps1",
             &["FLEET_RELIABILITY_HOME", "'policy.json'", "fleet-reliability"],

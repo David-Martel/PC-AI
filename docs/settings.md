@@ -31,6 +31,7 @@ old one beside it as `.json.old1`.
 | `fleet-paths` | Measured network paths between machines | [`Tools/SystemScripts/Networking/fleet-paths.example.json`](../Tools/SystemScripts/Networking/fleet-paths.example.json) |
 | `rdp-credentials` | Which vault entry signs in to each machine over Remote Desktop ([guide](windows-fleet-rdp.md)) | [`Tools/SystemScripts/Machine/rdp-credentials.example.json`](../Tools/SystemScripts/Machine/rdp-credentials.example.json) |
 | `nuc-storage-peer` | The file share reached over a USB4 cable | [`Tools/SystemScripts/Machine/nuc-storage-peer.example.json`](../Tools/SystemScripts/Machine/nuc-storage-peer.example.json) |
+| `link-names` | USB4 peers that get a short host name, with their key fingerprints; needs an administrator ([guide](../Native/pcai_core/pcai_link_names/README.md)) | [`Native/pcai_core/pcai_link_names/link-names.example.json`](../Native/pcai_core/pcai_link_names/link-names.example.json) |
 | `reliability-policy` | What the reliability checks watch, and whom they alert | [`Modules/PC-AI.Reliability/fleet-reliability.policy.example.json`](../Modules/PC-AI.Reliability/fleet-reliability.policy.example.json) |
 
 ### AI settings

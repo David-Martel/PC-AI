@@ -338,6 +338,7 @@ worktrees/
 /Config/usb4-peer-network.json
 /Config/usb4-route-policy.json
 /Modules/PC-AI.Reliability/fleet-reliability.policy.json
+/Native/pcai_core/pcai_link_names/link-names.json
 /Tools/SystemScripts/Machine/*-credentials.json
 /Tools/SystemScripts/Machine/nuc-storage-peer.json
 /Tools/SystemScripts/Networking/fleet-paths.json

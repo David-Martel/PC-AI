@@ -15,6 +15,7 @@ if ([System.IO.File]::Exists($llmConfigPathHelper)) {
     function Get-PcaiLlmConfigPath([string]$ProjectRoot) {
         [System.IO.Path]::Combine($ProjectRoot, 'Config', 'llm-config.json')
     }
+    function Get-PcaiLlmConfigWritePath([string]$ProjectRoot, [string]$ConfigPath) { $ConfigPath }
 }
 
 function Find-PcaiRepoRootByAncestry {

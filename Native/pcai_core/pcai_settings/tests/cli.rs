@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
+    "llm-config",
     "fleet-inventory",
     "thunderbolt-peers",
     "fleet-paths",
@@ -23,12 +24,13 @@ impl Home {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("pcai-settings-{}-{id}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("PC-AI.ps1"), "").unwrap(); // makes it a PC-AI folder
         Self(dir)
     }
 
     fn run_with(&self, args: &[&str], extra: &[(&str, &Path)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pcai-settings"));
-        command.args(args).env_clear().env("HOME", &self.0);
+        command.args(args).current_dir(&self.0).env_clear().env("HOME", &self.0);
         if cfg!(windows) {
             command
                 .env("USERPROFILE", &self.0)

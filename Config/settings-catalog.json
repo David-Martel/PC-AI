@@ -2,6 +2,15 @@
   "schema": "pcai.settings-catalog/1",
   "settings": [
     {
+      "name": "llm-config",
+      "purpose": "Models and servers for the AI commands",
+      "example": "Config/llm-config.json",
+      "windows": ["{PCAI_ROOT}/Config/llm-config.local.json"],
+      "other": ["{PCAI_ROOT}/Config/llm-config.local.json"],
+      "readBy": "PC-AI.LLM, the chat window, the service host, pcai-inference, pcai-ollama-rs",
+      "guide": "docs/settings.md"
+    },
+    {
       "name": "fleet-inventory",
       "purpose": "Every machine you manage, with its routes and ports",
       "example": "Config/fleet-inventory.example.json",

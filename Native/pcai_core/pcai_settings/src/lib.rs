@@ -18,6 +18,10 @@ const CATALOG: &str = include_str!("../../../../Config/settings-catalog.json");
 /// The examples travel inside the program, so it also works without a checkout.
 const EXAMPLES: &[(&str, &str)] = &[
     (
+        "Config/llm-config.json",
+        include_str!("../../../../Config/llm-config.json"),
+    ),
+    (
         "Config/fleet-inventory.example.json",
         include_str!("../../../../Config/fleet-inventory.example.json"),
     ),
@@ -57,7 +61,7 @@ pub struct Setting {
     /// Where the tools look on Windows, first match first. An entry whose variable is not set is skipped.
     ///
     /// - `$NAME` or `$NAME/file`: when the variable is set, the tools use that file and look nowhere else.
-    /// - `{NAME}/file`: a folder to look in. `{XDG_CONFIG_HOME:absolute}` is for a tool that ignores a relative value.
+    /// - `{NAME}/file`: a folder to look in. `{PCAI_ROOT}` is the PC-AI folder. `{XDG_CONFIG_HOME:absolute}` is for a tool that ignores a relative value.
     #[serde(default)]
     pub windows: Vec<String>,
     /// The same for every other system. Empty when the tools run on Windows only.
@@ -296,7 +300,7 @@ impl Setting {
                 .searched
                 .first()
                 .cloned()
-                .ok_or("no folder for it on this system")?,
+                .ok_or("no folder for it here; for a PC-AI folder, run this inside it")?,
         };
         let failed = |error: std::io::Error| format!("{}: {error}", target.display());
         if let Some(parent) = target.parent() {

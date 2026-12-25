@@ -29,6 +29,8 @@ function Set-LLMProviderOrder {
         $config | Add-Member -MemberType NoteProperty -Name fallbackOrder -Value @($Order) -Force
     }
 
+    # The public defaults are read but never changed.
+    $configPath = Get-PcaiLlmConfigWritePath -ProjectRoot $script:ModuleConfig.ProjectRoot -ConfigPath $configPath
     if (-not $PSCmdlet.ShouldProcess($configPath, "Set LLM provider order to $($Order -join ',')")) {
         return
     }
@@ -36,6 +38,8 @@ function Set-LLMProviderOrder {
     # Strict JSON consumers reject the BOM emitted by Encoding.UTF8.
     [System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 20), [System.Text.UTF8Encoding]::new($false))
     $script:ModuleConfig.ProviderOrder = @($Order)
+    $script:ModuleConfig.ConfigPath = $configPath
+    $script:ModuleConfig.ProjectConfigPath = $configPath
 
     Write-Host "Provider order updated: $($Order -join ',')" -ForegroundColor Green
     return [PSCustomObject]@{

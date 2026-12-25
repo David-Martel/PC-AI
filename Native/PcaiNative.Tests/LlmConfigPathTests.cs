@@ -22,6 +22,7 @@ public class LlmConfigPathTests
             Assert.Equal(defaults, LlmConfigPath.In(root));
             File.WriteAllText(own, "{}");
             Assert.Equal(own, LlmConfigPath.In(root));
+            Assert.Equal(own, LlmConfigPath.ForWriting(root));
         }
         finally
         {

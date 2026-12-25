@@ -50,9 +50,55 @@ Describe 'Private AI settings' -Tag 'Unit', 'Portable' {
         finally { Remove-Module $module }
     }
 
+    It 'saves a change to the private file and keeps every other setting: <Name>' -ForEach @(
+        @{ Name = 'Set-LLMConfig'; Command = { Set-LLMConfig -DefaultTimeout 77 } }
+        @{ Name = 'Set-LLMProviderOrder'; Command = { Set-LLMProviderOrder -Order 'ollama' } }
+    ) {
+        $root = New-SettingsRoot
+        foreach ($part in 'PC-AI.LLM', 'PC-AI.Common') {
+            $target = New-Item -ItemType Directory -Force -Path (Join-Path $root 'Modules')
+            Copy-Item -LiteralPath (Join-Path $script:RepoRoot "Modules/$part") -Destination $target -Recurse
+        }
+        $public = Join-Path $root 'Config/llm-config.json'
+        $before = Get-Content -LiteralPath $public -Raw
+        $module = Import-Module (Join-Path $root 'Modules/PC-AI.LLM/PC-AI.LLM.psd1') -Force -PassThru
+        try {
+            $null = & $module $Command 6>$null
+            & $module { $script:ModuleConfig.ProjectConfigPath } | Split-Path -Leaf | Should -Be 'llm-config.local.json'
+        } finally { Remove-Module $module }
+        Get-Content -LiteralPath $public -Raw | Should -BeExactly $before
+        $saved = Get-Content -LiteralPath (Join-Path $root 'Config/llm-config.local.json') -Raw | ConvertFrom-Json
+        $saved.providers.'pcai-native'.modelPath | Should -Be 'public.gguf'
+        if ($Name -eq 'Set-LLMConfig') { $saved.ollama.timeout_ms | Should -Be 77000 }
+    }
+
+    It 'saves optimized settings to the private file' {
+        $root = New-SettingsRoot
+        foreach ($file in 'Tools/Optimize-InferenceConfig.ps1', 'Modules/PC-AI.Common/Public/Get-PcaiLlmConfigPath.ps1', 'Config/llm-config.json') {
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $root $file))
+            Copy-Item -LiteralPath (Join-Path $script:RepoRoot $file) -Destination (Join-Path $root $file) -Force
+        }
+        $public = Join-Path $root 'Config/llm-config.json'
+        $json = Get-Content -LiteralPath $public -Raw | ConvertFrom-Json
+        $json.ollama.num_predict = 7   # so that there is something to change
+        $json | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $public
+        $before = Get-Content -LiteralPath $public -Raw
+        $null = & (Join-Path $root 'Tools/Optimize-InferenceConfig.ps1') -Apply 3>$null 6>$null
+        Get-Content -LiteralPath $public -Raw | Should -BeExactly $before
+        $saved = Get-Content -LiteralPath (Join-Path $root 'Config/llm-config.local.json') -Raw | ConvertFrom-Json
+        $saved.ollama.num_predict | Should -Not -Be 7
+        $saved.fallbackOrder | Should -Be $json.fallbackOrder
+    }
+
+    It 'saves a change to an explicit file in place' {
+        $other = Join-Path $TestDrive 'elsewhere.json'
+        Get-PcaiLlmConfigWritePath -ProjectRoot (New-SettingsRoot -Private) -ConfigPath $other | Should -Be $other
+    }
+
     # The scripts below also support Windows PowerShell 5.1, which rejects Get-PcaiRuntimeConfig.ps1.
     It 'works in Windows PowerShell 5.1: <_>' -Skip:(-not $IsWindows) -ForEach @(
-        'Tests/Integration/Test-vLLMHealth.ps1', 'Tools/llm-validate.ps1', 'Tools/run-functiongemma-tests.ps1', 'Tests/Helpers/TestHelpers.psm1'
+        'Tests/Integration/Test-vLLMHealth.ps1', 'Tools/llm-validate.ps1', 'Tools/run-functiongemma-tests.ps1', 'Tests/Helpers/TestHelpers.psm1',
+        'Tools/Optimize-InferenceConfig.ps1'
     ) {
         $root = New-SettingsRoot -Private
         $text = Get-Content -LiteralPath (Join-Path $script:RepoRoot $_) -Raw
@@ -80,7 +126,6 @@ Describe 'Private AI settings' -Tag 'Unit', 'Portable' {
             'Modules/PC-AI.Virtualization/Private/Get-PcaiRuntimeDefaults.ps1'     # used only without PC-AI.Common
             'Modules/PC-AI.Virtualization/Public/Invoke-PcaiServiceHost.ps1'       # used only without PC-AI.Common
             'Modules/PcaiInference.psm1'                                           # used only without PC-AI.Common
-            'Tools/Optimize-InferenceConfig.ps1'                                   # writes the file; see docs/settings.md
         )
         $found = & git -C $script:RepoRoot grep -l -E "['`"][^'`" ]*llm-config\.json['`"]" -- '*.ps1' '*.psm1' ':!Tests/Unit'
         $found | Should -Contain $allowed[0] -Because 'the search must be able to find something'

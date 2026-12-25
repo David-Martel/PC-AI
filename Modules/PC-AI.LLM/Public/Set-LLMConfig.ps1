@@ -178,6 +178,10 @@ function Set-LLMConfig {
 
             # The public defaults are read but never changed.
             $TargetPath = Get-PcaiLlmConfigWritePath -ProjectRoot $script:ModuleConfig.ProjectRoot -ConfigPath $SourcePath
+            if ($TargetPath -ne $SourcePath -and (Test-Path -LiteralPath $TargetPath)) {
+                # Every value below comes from the file read at import, so it would replace newer private settings.
+                throw "$TargetPath was created after this module was loaded. Run Import-Module PC-AI.LLM -Force, then try again."
+            }
             $targetDir = Split-Path -Parent $TargetPath
             if (-not (Test-Path $targetDir)) {
                 New-Item -Path $targetDir -ItemType Directory -Force | Out-Null
@@ -349,7 +353,7 @@ function Set-LLMConfig {
             LMStudioApiUrl = $script:ModuleConfig.LMStudioApiUrl
             DefaultModel = $script:ModuleConfig.DefaultModel
             DefaultTimeout = $script:ModuleConfig.DefaultTimeout
-            ConfigPath = $targetConfigPath
+            ConfigPath = if ($script:ModuleConfig.ProjectConfigPath) { $script:ModuleConfig.ProjectConfigPath } else { $targetConfigPath }
             LastUpdated = Get-Date
         }
     }

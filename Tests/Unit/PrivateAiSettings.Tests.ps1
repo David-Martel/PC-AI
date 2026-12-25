@@ -63,13 +63,34 @@ Describe 'Private AI settings' -Tag 'Unit', 'Portable' {
         $before = Get-Content -LiteralPath $public -Raw
         $module = Import-Module (Join-Path $root 'Modules/PC-AI.LLM/PC-AI.LLM.psd1') -Force -PassThru
         try {
-            $null = & $module $Command 6>$null
+            (& $module $Command 6>$null).ConfigPath | Split-Path -Leaf | Should -Be 'llm-config.local.json'
             & $module { $script:ModuleConfig.ProjectConfigPath } | Split-Path -Leaf | Should -Be 'llm-config.local.json'
         } finally { Remove-Module $module }
         Get-Content -LiteralPath $public -Raw | Should -BeExactly $before
         $saved = Get-Content -LiteralPath (Join-Path $root 'Config/llm-config.local.json') -Raw | ConvertFrom-Json
         $saved.providers.'pcai-native'.modelPath | Should -Be 'public.gguf'
         if ($Name -eq 'Set-LLMConfig') { $saved.ollama.timeout_ms | Should -Be 77000 }
+    }
+
+    It 'keeps private settings that appear while the module is loaded: <Name>' -ForEach @(
+        @{ Name = 'Set-LLMConfig'; Command = { Set-LLMConfig -DefaultTimeout 77 -ErrorAction Stop }; Refuses = $true }
+        @{ Name = 'Set-LLMProviderOrder'; Command = { Set-LLMProviderOrder -Order 'ollama' }; Refuses = $false }
+    ) {
+        $root = New-SettingsRoot
+        foreach ($part in 'PC-AI.LLM', 'PC-AI.Common') {
+            $target = New-Item -ItemType Directory -Force -Path (Join-Path $root 'Modules')
+            Copy-Item -LiteralPath (Join-Path $script:RepoRoot "Modules/$part") -Destination $target -Recurse
+        }
+        $private = Join-Path $root 'Config/llm-config.local.json'
+        $module = Import-Module (Join-Path $root 'Modules/PC-AI.LLM/PC-AI.LLM.psd1') -Force -PassThru
+        try {
+            Set-Content -LiteralPath $private -Value '{"ollama":{"timeout_ms":5},"providers":{"pcai-native":{"modelPath":"mine.gguf"}}}'
+            # Set-LLMConfig writes every value it holds in memory, and those come from the older file.
+            if ($Refuses) { { & $module $Command 6>$null } | Should -Throw '*Import-Module*' } else { $null = & $module $Command 6>$null }
+        } finally { Remove-Module $module }
+        $saved = Get-Content -LiteralPath $private -Raw | ConvertFrom-Json
+        $saved.providers.'pcai-native'.modelPath | Should -Be 'mine.gguf'
+        $saved.ollama.timeout_ms | Should -Be 5
     }
 
     It 'saves optimized settings to the private file' {

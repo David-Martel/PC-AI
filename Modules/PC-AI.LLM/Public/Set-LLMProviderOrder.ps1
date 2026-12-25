@@ -18,6 +18,9 @@ function Set-LLMProviderOrder {
     Assert-LLMProviderOrder -Order $Order
 
     $configPath = if ($script:ModuleConfig.ProjectConfigPath) { $script:ModuleConfig.ProjectConfigPath } else { $script:ModuleConfig.ConfigPath }
+    # The public defaults are read but never changed. Private settings may have appeared since the module was loaded.
+    $writePath = Get-PcaiLlmConfigWritePath -ProjectRoot $script:ModuleConfig.ProjectRoot -ConfigPath $configPath
+    if (Test-Path -LiteralPath $writePath -PathType Leaf) { $configPath = $writePath }
     if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
         throw "Config file not found: $configPath"
     }
@@ -29,8 +32,7 @@ function Set-LLMProviderOrder {
         $config | Add-Member -MemberType NoteProperty -Name fallbackOrder -Value @($Order) -Force
     }
 
-    # The public defaults are read but never changed.
-    $configPath = Get-PcaiLlmConfigWritePath -ProjectRoot $script:ModuleConfig.ProjectRoot -ConfigPath $configPath
+    $configPath = $writePath
     if (-not $PSCmdlet.ShouldProcess($configPath, "Set LLM provider order to $($Order -join ',')")) {
         return
     }

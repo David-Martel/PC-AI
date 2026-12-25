@@ -1,7 +1,7 @@
 //! The Windows part: ask the resolver, check the key exchange, and replace the hosts file.
 
-use crate::{address, confirmed, render, run_within, valid_name, Map};
-use anyhow::{ensure, Context, Result};
+use crate::{address, confirmed, enrolled, render, run_within, Map};
+use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{
     fs::{self, OpenOptions},
@@ -30,17 +30,11 @@ const SSH_LIMIT: Duration = Duration::from_secs(5);
 pub fn reconcile(apply: bool) -> Result<Value> {
     let base = Path::new(ROOT);
     let config: Value = serde_json::from_slice(&fs::read(base.join("link-names.json"))?)?;
-    let pins = config["pins"].as_object().context("pins")?;
-    ensure!(!pins.is_empty() && pins.len() <= 8, "invalid peer count");
-    let mut wanted = Vec::new();
-    for (name, pin) in pins {
-        ensure!(valid_name(name), "invalid peer");
-        wanted.push((name, pin.as_str().context("pin")?));
-    }
+    let wanted = enrolled(&config)?;
     // All peers at once, so an absent one does not delay the others.
     let answers = thread::scope(|scope| {
-        let start = |(name, pin): &(&String, &str)| {
-            let (name, pin) = ((*name).clone(), (*pin).to_owned());
+        let start = |(name, pin): &(String, String)| {
+            let (name, pin) = (name.clone(), pin.clone());
             scope.spawn(move || resolve(base, &name, &pin))
         };
         let running: Vec<_> = wanted.iter().map(start).collect();
@@ -57,7 +51,7 @@ pub fn reconcile(apply: bool) -> Result<Value> {
             failed = true;
             None
         });
-        peers.insert((*name).clone(), observed);
+        peers.insert(name.clone(), observed);
     }
     let legacy: Vec<String> = serde_json::from_value(config["legacy"].clone())?;
     let changed = update(Path::new(FILE), &peers, &legacy, apply)?;

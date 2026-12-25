@@ -65,6 +65,21 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 60 && name.bytes().all(allowed)
 }
 
+/// The peers in `link-names.json` with their key fingerprints. The list may be empty: then every name is withdrawn.
+///
+/// # Errors
+/// When `pins` is missing or damaged. Such a file must not look like an empty list.
+pub fn enrolled(config: &Value) -> Result<Vec<(String, String)>> {
+    let pins = config["pins"].as_object().context("pins")?;
+    ensure!(pins.len() <= 8, "too many peers");
+    pins.iter()
+        .map(|(name, pin)| {
+            ensure!(valid_name(name), "invalid peer");
+            Ok((name.clone(), pin.as_str().context("pin")?.to_owned()))
+        })
+        .collect()
+}
+
 /// The peer of a line that this program wrote. A line in any other form belongs to someone else.
 fn managed_peer(line: &str) -> Option<&str> {
     let (address, rest) = line.split_once('\t')?;
@@ -231,6 +246,25 @@ mod tests {
         assert!(!confirmed(&format!("{proof}extra"), 43, "SHA256:example"));
         assert!(!confirmed(&proof.replace("kex.c:", "other.c:"), 43, "SHA256:example"));
         assert!(!confirmed(&proof.replace("debug1:", "banner:"), 43, "SHA256:example"));
+    }
+
+    /// Protects the removal of the last peer. Detects an empty list that is refused, so that old names stay, and a
+    /// damaged file that is taken for an empty list, so that good names go. Needs nothing. Breadcrumb: `enrolled`.
+    #[test]
+    fn an_empty_list_withdraws_every_name() {
+        let config = |text: &str| enrolled(&serde_json::from_str(text).unwrap());
+        assert_eq!(config(r#"{"pins":{}}"#).unwrap(), []);
+        let ours = format!("# keep\n10.2.3.4\tlab-a-tb\t{MARK}\n");
+        assert_eq!(render(&ours, &Map::new(), &[]).unwrap(), "# keep\n");
+        assert_eq!(config(r#"{"pins":{"lab-a":"key"}}"#).unwrap().len(), 1);
+        for damaged in [
+            "{}",
+            r#"{"pins":[]}"#,
+            r#"{"pins":{"lab-a":1}}"#,
+            r#"{"pins":{"Lab A":"key"}}"#,
+        ] {
+            assert!(config(damaged).is_err(), "{damaged}");
+        }
     }
 
     /// Protects the one-minute limit of the scheduled task. Detects a helper that never answers, or whose output a

@@ -324,7 +324,11 @@ foreach ($fileName in $singleModuleFiles) {
     }
 }
 
-Get-ChildItem -LiteralPath $sourceConfigRoot -Force | ForEach-Object {
+# A release is public. Leave out private settings: name.local.json, and name.json when name.example.json exists.
+Get-ChildItem -LiteralPath $sourceConfigRoot -Force | Where-Object {
+    $_.Name -notlike '*.local.json' -and
+    -not ($_.Extension -eq '.json' -and (Test-Path -LiteralPath (Join-Path $sourceConfigRoot "$($_.BaseName).example.json")))
+} | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $targetConfigRoot -Recurse -Force
 }
 

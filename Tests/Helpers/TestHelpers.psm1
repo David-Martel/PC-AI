@@ -64,7 +64,8 @@ function Get-TestModelPath {
 
     $projectRoot = Get-ProjectRoot -StartPath $PSScriptRoot
     if ($projectRoot) {
-        $configPath = Join-Path $projectRoot 'Config\llm-config.json'
+        . (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+        $configPath = Get-PcaiLlmConfigPath -ProjectRoot $projectRoot
         if (Test-Path $configPath) {
             try {
                 $config = Get-Content $configPath -Raw | ConvertFrom-Json

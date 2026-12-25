@@ -1,5 +1,7 @@
 # Requires -Version 5.1
-$llmConfig = Get-Content (Join-Path $PSScriptRoot '..\..\Config\llm-config.json') -Raw | ConvertFrom-Json
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repoRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+$llmConfig = Get-Content (Get-PcaiLlmConfigPath -ProjectRoot $repoRoot) -Raw | ConvertFrom-Json
 $baseUrl = $llmConfig.providers.functiongemma.baseUrl
 $url = "$baseUrl/v1/chat/completions"
 $payload = @{

@@ -133,6 +133,20 @@ Describe 'Unified PowerShell release generation' -Tag 'Unit', 'Portable' {
         Test-Path -LiteralPath $script:OutputRoot | Should -BeFalse
     }
 
+    # Protects private settings in a checkout. Detects one copied into a public release, and a default left out.
+    It 'leaves private settings out of the release' {
+        $config = Join-Path $script:Fixture.Root 'Config'
+        foreach ($name in 'llm-config.json', 'llm-config.local.json', 'hosts.json', 'hosts.example.json') {
+            Set-Content -LiteralPath (Join-Path $config $name) -Value '{}'
+        }
+        $null = & $script:Fixture.Tool -SourceRoot $script:Fixture.Root -OutputRoot $script:OutputRoot -ModuleVersion 1.2.3
+        $released = @(Get-ChildItem -LiteralPath (Join-Path $script:OutputRoot 'PC-AI/Config') -Recurse -File).Name
+        $released | Should -Contain 'llm-config.json'
+        $released | Should -Contain 'hosts.example.json'
+        $released | Should -Not -Contain 'llm-config.local.json'
+        $released | Should -Not -Contain 'hosts.json'
+    }
+
     It 'generates explicit exports with nested components and both legacy root helpers' {
         $result = & $script:Fixture.Tool -SourceRoot $script:Fixture.Root -OutputRoot $script:OutputRoot -ModuleVersion 1.2.3
         $manifest = Import-PowerShellDataFile -LiteralPath $result.ModuleManifest

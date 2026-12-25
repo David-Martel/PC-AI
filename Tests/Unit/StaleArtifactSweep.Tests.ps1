@@ -334,6 +334,8 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
         $script:TSentinel = Join-Path $script:Root 'temp-sentinel'; New-Item -ItemType Directory $script:TSentinel | Out-Null; Set-Content "$script:TSentinel\keep.txt" 'x'
         cmd /c mklink /J "`"$script:Tmp\link-dir`"" "`"$script:TSentinel`"" | Out-Null
         $script:TFile = Join-Path $script:Tmp 'old.dmp'; [IO.File]::WriteAllBytes($script:TFile, (New-Object byte[] (2MB))); (Get-Item $script:TFile).LastWriteTimeUtc = $script:Old
+        $script:TArchives = 'work.tgz', 'work.tar.gz', 'export.ZIP', 'fix.patch' | ForEach-Object {
+            $p = Join-Path $script:Tmp $_; [IO.File]::WriteAllBytes($p, (New-Object byte[] (2MB))); (Get-Item $p).LastWriteTimeUtc = $script:Old; $p }
         $script:TEntries = @(Find-StaleTempEntry -Paths $script:Tmp -MinAgeDays 7 -Now $script:Now -ProcessCommandLine @())
         # Pester runs BeforeAll and It in different scopes, so a helper function would not see $script: state; use a map instead.
         $script:TClass = @{}; foreach ($e in $script:TEntries) { $script:TClass[(Split-Path -Leaf $e.Path)] = $e.Class }
@@ -352,6 +354,10 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
         $script:TClass['has-repo'] | Should -Be 'has-git'
         $script:TClass['link-dir'] | Should -Be 'link'
     }
+    It 'keeps loose archives and patches, which can be the only copy of a source tree' {
+        # Why: on 2026-12-24 a report on dtm-work marked su-act.tgz, an archive of a whole repository checkout, as regenerable.
+        foreach ($a in $script:TArchives) { $script:TClass[(Split-Path -Leaf $a)] | Should -Be 'archive' -Because $a }
+    }
     It 'deletes only the regenerable entries and never follows the junction' {
         $items = @($script:TEntries | Where-Object Class -eq 'regenerable')
         $items.Count | Should -Be 2
@@ -359,7 +365,7 @@ Describe 'Find-StaleTempEntry' -Skip:(-not $script:OnWindows) {
         ($res.Result | Sort-Object -Unique) | Should -Be 'deleted'
         Test-Path $script:TOld | Should -BeFalse
         Test-Path $script:TFile | Should -BeFalse
-        foreach ($keep in $script:TNew, $script:TKeep, $script:TGit, $script:TSmall, "$script:Tmp\link-dir") { Test-Path $keep | Should -BeTrue }
+        foreach ($keep in @($script:TNew, $script:TKeep, $script:TGit, $script:TSmall, "$script:Tmp\link-dir") + $script:TArchives) { Test-Path $keep | Should -BeTrue }
         Get-Content "$script:TSentinel\keep.txt" | Should -Be 'x'
     }
 }

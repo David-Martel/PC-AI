@@ -7,6 +7,16 @@ if ((-not (Microsoft.PowerShell.Core\Get-Command -ListImported | Microsoft.Power
     . $sharedCacheHelper
 }
 
+$llmConfigPathHelper = [System.IO.Path]::Combine($PSScriptRoot, 'Get-PcaiLlmConfigPath.ps1')
+if ([System.IO.File]::Exists($llmConfigPathHelper)) {
+    . $llmConfigPathHelper
+} else {
+    # This file was copied on its own, so only the public defaults are known.
+    function Get-PcaiLlmConfigPath([string]$ProjectRoot) {
+        [System.IO.Path]::Combine($ProjectRoot, 'Config', 'llm-config.json')
+    }
+}
+
 function Find-PcaiRepoRootByAncestry {
     param([AllowNull()][string]$StartPath)
 
@@ -264,7 +274,7 @@ function Get-PcaiRuntimeConfig {
     $resolvedConfigPath = if ($ConfigPath) {
         if ([System.IO.Path]::IsPathRooted($ConfigPath)) { $ConfigPath } else { Join-Path $resolvedRoot $ConfigPath }
     } else {
-        Join-Path $resolvedRoot 'Config\llm-config.json'
+        Get-PcaiLlmConfigPath -ProjectRoot $resolvedRoot
     }
 
     $resolvedToolsPath = if ($ToolsPath) {

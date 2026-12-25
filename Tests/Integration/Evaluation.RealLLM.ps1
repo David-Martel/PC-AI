@@ -5,7 +5,8 @@
 $script:PcaiRoot = Resolve-TestRepoRoot -StartPath $PSScriptRoot
 $dllDir = Join-Path $script:PcaiRoot "Native\PcaiNative\bin\Release\net8.0\win-x64"
 $toolsPath = Join-Path $script:PcaiRoot "Config\pcai-tools.json"
-$llmConfigPath = Join-Path $script:PcaiRoot "Config\llm-config.json"
+. (Join-Path $script:PcaiRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
+$llmConfigPath = Get-PcaiLlmConfigPath -ProjectRoot $script:PcaiRoot
 
 # Load PcaiNative
 $wrapperPath = Join-Path $dllDir "PcaiNative.dll"

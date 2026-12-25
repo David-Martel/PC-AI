@@ -10,7 +10,7 @@ function Get-PcaiCompiledBinaryPath {
     $projectRoot = Get-PcaiProjectRoot
 
     $candidates = @()
-    $configPath = Join-Path $projectRoot 'Config\llm-config.json'
+    $configPath = Get-PcaiLlmConfigPath -ProjectRoot $projectRoot
     if (Test-Path $configPath) {
         try {
             $config = Get-Content $configPath -Raw | ConvertFrom-Json

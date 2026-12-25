@@ -162,10 +162,10 @@ function Set-LLMConfig {
         function Save-CanonicalConfig {
             param(
                 [Parameter(Mandatory)]
-                [string]$TargetPath
+                [string]$SourcePath
             )
 
-            if ([string]::IsNullOrWhiteSpace($TargetPath)) {
+            if ([string]::IsNullOrWhiteSpace($SourcePath)) {
                 throw 'Cannot persist LLM configuration because no target config path is defined.'
             }
 
@@ -176,13 +176,19 @@ function Set-LLMConfig {
             }
             Assert-LLMProviderOrder -Order $fallbackOrder
 
+            # The public defaults are read but never changed.
+            $TargetPath = Get-PcaiLlmConfigWritePath -ProjectRoot $script:ModuleConfig.ProjectRoot -ConfigPath $SourcePath
+            if ($TargetPath -ne $SourcePath -and (Test-Path -LiteralPath $TargetPath)) {
+                # Every value below comes from the file read at import, so it would replace newer private settings.
+                throw "$TargetPath was created after this module was loaded. Run Import-Module PC-AI.LLM -Force, then try again."
+            }
             $targetDir = Split-Path -Parent $TargetPath
             if (-not (Test-Path $targetDir)) {
                 New-Item -Path $targetDir -ItemType Directory -Force | Out-Null
             }
 
-            $projectConfig = if (Test-Path $TargetPath) {
-                Get-Content -Path $TargetPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $projectConfig = if (Test-Path $SourcePath) {
+                Get-Content -Path $SourcePath -Raw -Encoding UTF8 | ConvertFrom-Json
             } else {
                 [PSCustomObject]@{}
             }
@@ -234,6 +240,8 @@ function Set-LLMConfig {
             # ConvertFrom-Json tolerates it, which is why it went unnoticed.
             $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText($TargetPath, $projectJson, $utf8NoBom)
+            $script:ModuleConfig.ConfigPath = $TargetPath
+            $script:ModuleConfig.ProjectConfigPath = $TargetPath
         }
     }
 
@@ -248,7 +256,7 @@ function Set-LLMConfig {
 
             # Persist to canonical config file
             try {
-                Save-CanonicalConfig -TargetPath $targetConfigPath
+                Save-CanonicalConfig -SourcePath $targetConfigPath
                 Write-Host "Configuration reset successfully" -ForegroundColor Green
             }
             catch {
@@ -324,8 +332,8 @@ function Set-LLMConfig {
             # Save configuration if anything was updated
             if ($updated) {
                 try {
-                    Save-CanonicalConfig -TargetPath $targetConfigPath
-                    Write-Verbose "Configuration saved to: $targetConfigPath"
+                    Save-CanonicalConfig -SourcePath $targetConfigPath
+                    Write-Verbose "Configuration saved to: $($script:ModuleConfig.ProjectConfigPath)"
                 }
                 catch {
                     $script:ModuleConfig = $previousConfig
@@ -345,7 +353,7 @@ function Set-LLMConfig {
             LMStudioApiUrl = $script:ModuleConfig.LMStudioApiUrl
             DefaultModel = $script:ModuleConfig.DefaultModel
             DefaultTimeout = $script:ModuleConfig.DefaultTimeout
-            ConfigPath = $targetConfigPath
+            ConfigPath = if ($script:ModuleConfig.ProjectConfigPath) { $script:ModuleConfig.ProjectConfigPath } else { $targetConfigPath }
             LastUpdated = Get-Date
         }
     }

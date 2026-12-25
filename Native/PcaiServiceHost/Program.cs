@@ -263,7 +263,8 @@ public static class Program
             var order = args[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToArray();
             var orderArray = new JsonArray(order.Select(item => JsonValue.Create(item)).ToArray());
             configNode["fallbackOrder"] = orderArray;
-            File.WriteAllText(configPath, configNode.ToJsonString(JsonWriteOptions));
+            File.WriteAllText(
+                PcaiNative.LlmConfigPath.ForWriting(ResolveProjectRoot()), configNode.ToJsonString(JsonWriteOptions));
             Console.WriteLine("Updated fallbackOrder.");
             return 0;
         }

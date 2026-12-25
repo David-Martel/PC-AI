@@ -19,7 +19,8 @@
       -  <6 GB free: 3B models, partial GPU offload, 2048 context
 
 .PARAMETER ConfigPath
-    Path to the LLM configuration file.  Defaults to Config/llm-config.json
+    Path to the LLM configuration file.  Defaults to your own Config/llm-config.local.json,
+    or to the public Config/llm-config.json
     relative to the repository root.
 
 .PARAMETER Apply
@@ -41,7 +42,7 @@
 
 .EXAMPLE
     .\Tools\Optimize-InferenceConfig.ps1 -Apply
-    Writes recommended changes to Config/llm-config.json.
+    Writes the recommended settings to Config/llm-config.local.json.
 
 .EXAMPLE
     .\Tools\Optimize-InferenceConfig.ps1 -ConfigPath D:\custom\llm-config.json -Apply
@@ -72,7 +73,11 @@ $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyI
 $repoRoot  = Split-Path -Parent $scriptDir
 
 if (-not $ConfigPath) {
-    $ConfigPath = Join-Path $repoRoot 'Config\llm-config.json'
+    . (Join-Path $repoRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
+    $ConfigPath = Get-PcaiLlmConfigPath -ProjectRoot $repoRoot
+    $writePath = Get-PcaiLlmConfigWritePath -ProjectRoot $repoRoot -ConfigPath $ConfigPath
+} else {
+    $writePath = $ConfigPath
 }
 
 if (-not (Test-Path $ConfigPath)) {
@@ -395,7 +400,7 @@ else {
 
 #region Apply changes
 if ($Apply -and $mismatchCount -gt 0) {
-    if ($PSCmdlet.ShouldProcess($ConfigPath, 'Write optimized inference configuration')) {
+    if ($PSCmdlet.ShouldProcess($writePath, 'Write optimized inference configuration')) {
         # Update the ollama section with recommended values
         $config.ollama.num_gpu        = $recommendedGpu
         $config.ollama.num_thread     = $recommendedThreads
@@ -407,9 +412,9 @@ if ($Apply -and $mismatchCount -gt 0) {
 
         # Write back with pretty formatting
         $updatedJson = $config | ConvertTo-Json -Depth 10
-        Set-Content -Path $ConfigPath -Value $updatedJson -Encoding UTF8 -NoNewline
+        Set-Content -Path $writePath -Value $updatedJson -Encoding UTF8 -NoNewline
 
-        Write-Host "  Configuration updated: $ConfigPath" -ForegroundColor Green
+        Write-Host "  Configuration updated: $writePath" -ForegroundColor Green
         Write-Host "  $mismatchCount setting(s) changed to recommended values." -ForegroundColor Green
         Write-Host ''
         Write-Host '  NOTE: Model change must be applied manually via Ollama:' -ForegroundColor Yellow

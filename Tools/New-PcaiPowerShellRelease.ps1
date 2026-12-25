@@ -324,9 +324,11 @@ foreach ($fileName in $singleModuleFiles) {
     }
 }
 
-# A release is public. Leave out private settings: name.local.json, and name.json when name.example.json exists.
+# A release is public. Leave out private settings: name.local.json, name.json when name.example.json exists, and the
+# earlier copies that pcai-settings keeps.
 Get-ChildItem -LiteralPath $sourceConfigRoot -Force | Where-Object {
     $_.Name -notlike '*.local.json' -and
+    $_.Name -notmatch '\.json\.(old\d+|partial)$' -and
     -not ($_.Extension -eq '.json' -and (Test-Path -LiteralPath (Join-Path $sourceConfigRoot "$($_.BaseName).example.json")))
 } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $targetConfigRoot -Recurse -Force

@@ -16,5 +16,12 @@ namespace PcaiNative
             var own = Path.Combine(config, "llm-config.local.json");
             return File.Exists(own) ? own : Path.Combine(config, "llm-config.json");
         }
+
+        /// <summary>
+        /// The file to save changed settings to, never the public defaults. Save them complete, because the file is
+        /// used whole.
+        /// </summary>
+        public static string ForWriting(string projectRoot) =>
+            Path.Combine(projectRoot, "Config", "llm-config.local.json");
     }
 }

@@ -16,3 +16,24 @@ function Get-PcaiLlmConfigPath {
     if ([System.IO.File]::Exists($private)) { return $private }
     return [System.IO.Path]::Combine($config, 'llm-config.json')
 }
+
+function Get-PcaiLlmConfigWritePath {
+    <#
+    .SYNOPSIS
+        Returns the file to save changed AI settings to.
+    .DESCRIPTION
+        Changes to the public defaults of a PC-AI folder go to Config\llm-config.local.json. Save the complete settings
+        there, because that file is used whole. Any other file keeps its own path.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [Parameter(Mandatory)][string]$ConfigPath
+    )
+
+    $config = [System.IO.Path]::Combine($ProjectRoot, 'Config')
+    $public = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($config, 'llm-config.json'))
+    if ([System.IO.Path]::GetFullPath($ConfigPath) -ne $public) { return $ConfigPath }
+    return [System.IO.Path]::Combine($config, 'llm-config.local.json')
+}

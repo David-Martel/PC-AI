@@ -25,6 +25,7 @@ old one beside it as `.json.old1`.
 
 | Name | What it holds | Example |
 |---|---|---|
+| `llm-config` | Models and servers for the AI commands; run `pcai-settings` inside the PC-AI folder ([below](#ai-settings)) | [`Config/llm-config.json`](../Config/llm-config.json) |
 | `fleet-inventory` | Every machine you manage, with its routes and ports ([guide](networking/fleet-inventory.md)) | [`Config/fleet-inventory.example.json`](../Config/fleet-inventory.example.json) |
 | `thunderbolt-peers` | Machines joined by USB4 or Thunderbolt cables ([guide](usb4/peer-networking.md)) | [`Config/thunderbolt-peers.example.json`](../Config/thunderbolt-peers.example.json) |
 | `fleet-paths` | Measured network paths between machines | [`Tools/SystemScripts/Networking/fleet-paths.example.json`](../Tools/SystemScripts/Networking/fleet-paths.example.json) |
@@ -36,9 +37,9 @@ old one beside it as `.json.old1`.
 ### AI settings
 
 [`Config/llm-config.json`](../Config/llm-config.json) holds the public defaults for models and servers. To use your own,
-copy it to `Config/llm-config.local.json` and edit the copy. Git ignores it, and releases leave it out. Every
-program then uses your copy whole, so keep every section you need. `Set-LLMConfig` and `PcaiServiceHost provider
-set-order` change your copy when it exists. `Optimize-InferenceConfig.ps1` still changes the public file.
+run `pcai-settings init llm-config` and edit `Config/llm-config.local.json`. Git ignores it, and releases leave it out. Every
+program then uses your copy whole, so keep every section you need. Commands that change settings, such as
+`Set-LLMConfig`, save the complete result to your copy and never touch the public file.
 
 Every file is optional. A tool that needs one says so. The USB4 policies in `Config/` have no default place, because you
 pass their path on the command line.

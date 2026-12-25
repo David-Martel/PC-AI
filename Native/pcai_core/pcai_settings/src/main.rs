@@ -37,8 +37,15 @@ fn print_status(reports: &[Report], settings: &[Setting]) {
     }
 }
 
+/// The PC-AI folder around the current one. The variable `PCAI_ROOT` wins over it, as in the other tools.
+fn pcai_root() -> Option<std::ffi::OsString> {
+    let current = std::env::current_dir().ok()?;
+    let root = current.ancestors().find(|folder| folder.join("PC-AI.ps1").is_file())?;
+    Some(root.into())
+}
+
 fn run(args: &[&str]) -> Result<ExitCode, String> {
-    let env = |name: &str| std::env::var_os(name);
+    let env = |name: &str| std::env::var_os(name).or_else(|| (name == "PCAI_ROOT").then(pcai_root).flatten());
     let windows = cfg!(windows);
     let settings = catalog();
     let find = |name: &str| {

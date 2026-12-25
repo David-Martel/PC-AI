@@ -75,6 +75,7 @@ Describe 'Private AI settings' -Tag 'Unit', 'Portable' {
     It 'keeps private settings that appear while the module is loaded: <Name>' -ForEach @(
         @{ Name = 'Set-LLMConfig'; Command = { Set-LLMConfig -DefaultTimeout 77 -ErrorAction Stop }; Refuses = $true }
         @{ Name = 'Set-LLMProviderOrder'; Command = { Set-LLMProviderOrder -Order 'ollama' }; Refuses = $false }
+        @{ Name = 'one after the other'; Command = { $null = Set-LLMProviderOrder -Order 'ollama'; Set-LLMConfig -DefaultTimeout 77 -ErrorAction Stop }; Refuses = $true }
     ) {
         $root = New-SettingsRoot
         foreach ($part in 'PC-AI.LLM', 'PC-AI.Common') {

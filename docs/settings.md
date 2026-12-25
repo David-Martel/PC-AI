@@ -36,9 +36,9 @@ old one beside it as `.json.old1`.
 ### AI settings
 
 [`Config/llm-config.json`](../Config/llm-config.json) holds the public defaults for models and servers. To use your own,
-copy it to `Config/llm-config.local.json` and edit the copy. Git ignores it, and releases leave it out. The PowerShell
-modules then use your copy whole, so keep every section you need, and `Set-LLMConfig` changes your copy. The chat window,
-the service host, the native programs and `Optimize-InferenceConfig.ps1` still use the public file.
+copy it to `Config/llm-config.local.json` and edit the copy. Git ignores it, and releases leave it out. Every
+program then uses your copy whole, so keep every section you need. `Set-LLMConfig` and `PcaiServiceHost provider
+set-order` change your copy when it exists. `Optimize-InferenceConfig.ps1` still changes the public file.
 
 Every file is optional. A tool that needs one says so. The USB4 policies in `Config/` have no default place, because you
 pass their path on the command line.

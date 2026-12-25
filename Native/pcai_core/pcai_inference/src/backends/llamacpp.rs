@@ -77,6 +77,16 @@ pub struct LlamaCppBackend {
     runtime_config: LlamaRsRuntimeConfig,
 }
 
+/// The AI settings of a PC-AI folder. The user's own `llm-config.local.json` is not tracked. When it exists it is used
+/// whole instead of the public defaults. `Get-PcaiLlmConfigPath` applies the same rule in PowerShell.
+fn llm_config_in(root: &Path) -> Option<PathBuf> {
+    let config = root.join("Config");
+    ["llm-config.local.json", "llm-config.json"]
+        .into_iter()
+        .map(|name| config.join(name))
+        .find(|path| path.exists())
+}
+
 impl LlamaCppBackend {
     /// Create a new backend with defaults.
     pub fn new() -> Self {
@@ -110,9 +120,8 @@ impl LlamaCppBackend {
 
         for mut start in candidates {
             for _ in 0..8 {
-                let candidate = start.join("Config").join("llm-config.json");
-                if candidate.exists() {
-                    return Some(candidate);
+                if let Some(path) = llm_config_in(&start) {
+                    return Some(path);
                 }
                 if !start.pop() {
                     break;
@@ -457,6 +466,20 @@ impl InferenceBackend for LlamaCppBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Protects: settings that a user keeps out of the repository. Detects: a private file that is ignored, or a file
+    // invented where there is none. Needs: a temporary folder. Breadcrumb: llm_config_in.
+    #[test]
+    fn private_settings_win_over_public_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("Config");
+        std::fs::create_dir(&config).unwrap();
+        assert_eq!(llm_config_in(root.path()), None);
+        for name in ["llm-config.json", "llm-config.local.json"] {
+            std::fs::write(config.join(name), "{}").unwrap();
+            assert_eq!(llm_config_in(root.path()), Some(config.join(name)));
+        }
+    }
 
     #[test]
     fn test_backend_creation() {

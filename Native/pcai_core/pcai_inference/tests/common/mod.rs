@@ -5,8 +5,10 @@
 use std::path::PathBuf;
 
 fn load_config_model_path() -> Option<PathBuf> {
-    let path = PathBuf::from("Config/llm-config.json");
-    let raw = std::fs::read_to_string(path).ok()?;
+    let own = std::fs::read_to_string("Config/llm-config.local.json");
+    let raw = own
+        .or_else(|_| std::fs::read_to_string("Config/llm-config.json"))
+        .ok()?;
     let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let model_path = doc
         .get("providers")

@@ -231,7 +231,7 @@ public static class Program
         }
 
         var action = args[0].ToLowerInvariant();
-        var configPath = ResolveProjectPath("Config/llm-config.json");
+        var configPath = PcaiNative.LlmConfigPath.In(ResolveProjectRoot());
 
         if (!File.Exists(configPath))
         {

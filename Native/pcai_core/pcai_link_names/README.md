@@ -2,7 +2,7 @@
 
 Gives each USB4 peer a host name that ends in `-tb`, such as `lab-a-tb`, in the Windows hosts file. A name exists only
 while the peer answers over the cable with its enrolled SSH key. When the cable moves, the address follows. When the
-peer is gone, the name goes too. Ordinary network names are left alone.
+peer is gone, or no longer in the settings, the name goes too. Ordinary network names are left alone.
 
 Use the names for diagnostics. They do not replace host-key checks in the program that connects.
 

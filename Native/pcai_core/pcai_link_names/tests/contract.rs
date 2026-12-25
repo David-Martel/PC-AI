@@ -58,3 +58,18 @@ fn follows_peer_only_and_withdraws_on_loss() {
     a["selected"]["source"] = json!("usb4-hash-link-local");
     assert_eq!(check(&next, a, true), original);
 }
+
+/// Protects against a name that outlives its peer. Detects an entry of ours that stays after the peer was removed or
+/// renamed in the settings, and a foreign or edited line that is removed with it. Needs the CLI. Breadcrumb: `render`.
+#[test]
+fn withdraws_names_of_peers_no_longer_configured() {
+    let ours = "172.20.20.2\tlab-old-tb\t# pcai-live-usb4\r\n";
+    let others = concat!(
+        "172.20.20.3 lab-foreign-tb\r\n",
+        "172.20.20.4\tlab-note-tb\t# pcai-live-usb4 kept by hand\r\n",
+        "172.20.20.5\tplain-name\t# pcai-live-usb4\r\n",
+    );
+    let text = format!("# preserve\r\n{ours}{others}");
+    let left = check(&text, serde_json::Value::Null, true);
+    assert_eq!(left, format!("# preserve\r\n{others}"));
+}

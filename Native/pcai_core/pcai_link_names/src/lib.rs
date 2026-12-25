@@ -65,6 +65,13 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 60 && name.bytes().all(allowed)
 }
 
+/// The peer of a line that this program wrote. A line in any other form belongs to someone else.
+fn managed_peer(line: &str) -> Option<&str> {
+    let (address, rest) = line.split_once('\t')?;
+    let name = rest.strip_suffix(MARK)?.strip_suffix("-tb\t")?;
+    (address.parse::<Ipv4Addr>().is_ok() && valid_name(name)).then_some(name)
+}
+
 /// Rewrites the text of the hosts file. Only this program's own lines, and the exact `legacy` lines, change.
 ///
 /// # Errors
@@ -84,9 +91,7 @@ pub fn render(text: &str, peers: &Map, legacy: &[String]) -> Result<String> {
                 .filter(|k| peers.contains_key(*k))
                 .map(str::to_owned)
         }) {
-            let managed = fields.len() == 2
-                && fields[0].parse::<Ipv4Addr>().is_ok()
-                && line == format!("{}\t{key}-tb\t{MARK}", fields[0]);
+            let managed = managed_peer(line) == Some(&key);
             ensure!(
                 seen.insert(key.clone()) && (managed || legacy.iter().any(|l| l == line)),
                 "foreign or duplicate alias, preserving file"
@@ -95,9 +100,10 @@ pub fn render(text: &str, peers: &Map, legacy: &[String]) -> Result<String> {
                 retained.insert(key);
                 body.push_str(raw);
             }
-        } else {
+        } else if managed_peer(line).is_none() {
             body.push_str(raw);
         }
+        // Otherwise it is our entry for a peer that was removed or renamed, so it is withdrawn.
     }
     let mut used = std::collections::HashSet::new();
     for (name, ip) in peers {

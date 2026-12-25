@@ -81,6 +81,7 @@ $WorkspaceCrates = @{
     'pcai-ollama-rs'    = 'pcai_ollama_rs'
     'pcai-inference'    = 'pcai_inference'
     'pcai_http_guard'   = 'pcai_http_guard'
+    'pcai_link_names'   = 'pcai_link_names'
     'pcai-media-model'  = 'pcai_media_model'
     'pcai-media'        = 'pcai_media'
     'pcai-media-server' = 'pcai_media_server'

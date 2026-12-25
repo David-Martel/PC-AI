@@ -318,6 +318,7 @@ PC-AI/
 |   |   +-- pcai_http_guard/     #   Host/Origin/CORS/bearer guards + bind parsing for the HTTP servers
 |   |   +-- shared_mcp_header/   #   Bearer-header helper for the shared MCP services
 |   |   +-- shared_mcp_bridge/   #   stdio-to-HTTP bridge for MCP clients that cannot send a token header
+|   |   +-- pcai_settings/       #   Shows, creates and imports private settings files
 |   |   +-- pcai_perf_cli/       #   Performance CLI for PowerShell acceleration
 |   |   +-- pcai_tb_cli/         #   USB4/Thunderbolt peer discovery and routing CLI
 |   |   +-- pcai_media/          #   Media processing (Janus-Pro)

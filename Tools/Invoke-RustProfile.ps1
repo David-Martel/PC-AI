@@ -77,6 +77,7 @@ $AbsOutput = if ([System.IO.Path]::IsPathRooted($OutputDir)) { $OutputDir } else
 $WorkspaceCrates = @{
     'pcai_core_lib'     = 'pcai_core_lib'
     'pcai-perf'         = 'pcai_perf_cli'
+    'pcai_settings'     = 'pcai_settings'
     'pcai-tb'           = 'pcai_tb_cli'
     'pcai-ollama-rs'    = 'pcai_ollama_rs'
     'pcai-inference'    = 'pcai_inference'

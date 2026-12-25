@@ -4633,6 +4633,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcai_settings"
+version = "0.2.0"
+dependencies = [
+ "pcai-tb",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "peft-rs"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

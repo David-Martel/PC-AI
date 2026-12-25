@@ -1,0 +1,63 @@
+{
+  "schema": "pcai.settings-catalog/1",
+  "settings": [
+    {
+      "name": "fleet-inventory",
+      "purpose": "Every machine you manage, with its routes and ports",
+      "example": "Config/fleet-inventory.example.json",
+      "windows": ["$PCAI_FLEET_INVENTORY", "{LOCALAPPDATA}/PC-AI/fleet-inventory.json", "{HOME}/.machine/fleet-inventory.json"],
+      "other": ["$PCAI_FLEET_INVENTORY", "{XDG_CONFIG_HOME}/pcai/fleet-inventory.json", "{HOME}/.machine/fleet-inventory.json"],
+      "readBy": "pcai-tb inventory, fabric, ssh-config",
+      "fullCheck": "pcai-tb inventory validate",
+      "guide": "docs/networking/fleet-inventory.md"
+    },
+    {
+      "name": "thunderbolt-peers",
+      "purpose": "Machines joined by USB4 or Thunderbolt cables",
+      "example": "Config/thunderbolt-peers.example.json",
+      "windows": ["$PCAI_TB_REGISTRY", "{HOME}/.machine/thunderbolt-peers.json"],
+      "other": ["$PCAI_TB_REGISTRY", "{XDG_CONFIG_HOME:absolute}/pcai/thunderbolt-peers.json", "{HOME}/.machine/thunderbolt-peers.json"],
+      "readBy": "pcai-tb, PC-AI.Drivers, PC-AI.Network",
+      "guide": "docs/usb4/peer-networking.md"
+    },
+    {
+      "name": "fleet-paths",
+      "purpose": "Measured network paths between machines",
+      "example": "Tools/SystemScripts/Networking/fleet-paths.example.json",
+      "windows": ["$PCAI_FLEET_PATHS", "{HOME}/.machine/fleet-paths.json"],
+      "other": ["$PCAI_FLEET_PATHS", "{HOME}/.machine/fleet-paths.json"],
+      "readBy": "Test-FleetPath.ps1"
+    },
+    {
+      "name": "rdp-credentials",
+      "purpose": "Which vault entry signs in to each machine over Remote Desktop",
+      "example": "Tools/SystemScripts/Machine/rdp-credentials.example.json",
+      "freeKeys": true,
+      "windows": ["{HOME}/.machine/rdp-credentials.json"],
+      "readBy": "MachineCredentials.psm1",
+      "guide": "docs/windows-fleet-rdp.md"
+    },
+    {
+      "name": "nuc-storage-peer",
+      "purpose": "The file share reached over a USB4 cable",
+      "example": "Tools/SystemScripts/Machine/nuc-storage-peer.example.json",
+      "windows": ["{ProgramData}/pcai-usb4/nuc-storage-peer.json"],
+      "readBy": "Repair-NucUsb4Storage.ps1"
+    },
+    {
+      "name": "link-names",
+      "purpose": "USB4 peers that get a short host name, with their key fingerprints",
+      "example": "Native/pcai_core/pcai_link_names/link-names.example.json",
+      "windows": ["{ProgramData}/pcai-usb4/bin/link-names.json"],
+      "readBy": "pcai-link-names",
+      "guide": "Native/pcai_core/pcai_link_names/README.md"
+    },
+    {
+      "name": "reliability-policy",
+      "purpose": "What the reliability checks watch, and whom they alert",
+      "example": "Modules/PC-AI.Reliability/fleet-reliability.policy.example.json",
+      "windows": ["$FLEET_RELIABILITY_HOME/policy.json", "{ProgramData}/fleet-reliability/policy.json"],
+      "readBy": "PC-AI.Reliability"
+    }
+  ]
+}

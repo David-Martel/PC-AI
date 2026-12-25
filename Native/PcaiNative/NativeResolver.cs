@@ -443,7 +443,7 @@ namespace PcaiNative
             var repoRoot = FindRepoRoot(assembly);
             if (!string.IsNullOrEmpty(repoRoot))
             {
-                var repoConfig = Path.Combine(repoRoot, "Config", "llm-config.json");
+                var repoConfig = LlmConfigPath.In(repoRoot);
                 if (File.Exists(repoConfig))
                     return repoConfig;
             }
@@ -451,7 +451,7 @@ namespace PcaiNative
             var current = Path.GetDirectoryName(assembly.Location);
             for (var i = 0; i < 6 && !string.IsNullOrEmpty(current); i++)
             {
-                var candidate = Path.Combine(current, "Config", "llm-config.json");
+                var candidate = LlmConfigPath.In(current);
                 if (File.Exists(candidate))
                     return candidate;
 

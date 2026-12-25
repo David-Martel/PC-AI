@@ -352,6 +352,16 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
+/// The AI settings of a PC-AI folder. The user's own `llm-config.local.json` is not tracked. When it exists it is used
+/// whole instead of the public defaults. `Get-PcaiLlmConfigPath` applies the same rule in PowerShell.
+fn llm_config_in(root: &Path) -> Option<PathBuf> {
+    let config = root.join("Config");
+    ["llm-config.local.json", "llm-config.json"]
+        .into_iter()
+        .map(|name| config.join(name))
+        .find(|path| path.exists())
+}
+
 fn resolve_config_path(arg: Option<String>) -> Result<PathBuf> {
     if let Some(path) = arg {
         return Ok(PathBuf::from(path));
@@ -359,9 +369,8 @@ fn resolve_config_path(arg: Option<String>) -> Result<PathBuf> {
 
     let mut current = std::env::current_dir().context("resolve current directory")?;
     loop {
-        let candidate = current.join("Config").join("llm-config.json");
-        if candidate.exists() {
-            return Ok(candidate);
+        if let Some(path) = llm_config_in(&current) {
+            return Ok(path);
         }
         if !current.pop() {
             break;
@@ -849,14 +858,28 @@ fn resolve_repo_path(repo_root: &Path, raw: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_client, convert_messages, invoke_pcai_tool, run_chat_with_tools, split_base_url, RequestMessage,
-        RootConfig, ToolInfo,
+        build_client, convert_messages, invoke_pcai_tool, llm_config_in, run_chat_with_tools, split_base_url,
+        RequestMessage, RootConfig, ToolInfo,
     };
     use serde_json::{json, Value};
     use std::{fs, thread};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::time::{timeout, Duration};
+
+    // Protects: settings that a user keeps out of the repository. Detects: a private file that is ignored, or a file
+    // invented where there is none. Needs: a temporary folder. Breadcrumb: llm_config_in.
+    #[test]
+    fn private_settings_win_over_public_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("Config");
+        std::fs::create_dir(&config).unwrap();
+        assert_eq!(llm_config_in(root.path()), None);
+        for name in ["llm-config.json", "llm-config.local.json"] {
+            std::fs::write(config.join(name), "{}").unwrap();
+            assert_eq!(llm_config_in(root.path()), Some(config.join(name)));
+        }
+    }
 
     // Protects: caller-supplied tool identity survives conversion to Ollama JSON.
     // Detects: a call ID or index disappearing or being assigned to a different result.

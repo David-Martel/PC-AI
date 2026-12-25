@@ -1279,7 +1279,7 @@ public sealed class LlmConfig
 
     public static LlmConfig Load(string? configPath)
     {
-        var path = configPath ?? PathResolver.ResolvePath("Config/llm-config.json");
+        var path = configPath ?? PcaiNative.LlmConfigPath.In(PathResolver.ResolvePath(""));
         if (!File.Exists(path))
         {
             return new LlmConfig();

@@ -824,8 +824,8 @@ function Find-StaleTempEntry {
         Whole top-level entries only, never a per-file age sweep: a half-emptied tree is what broke builds in
         LEARNED_RULES 153 (asio_sdk) and 175 (uv venvs). An entry is 'regenerable' only if its newest write anywhere
         inside is older than MinAgeDays, it holds no git repository (unpushed work lives there), is not a junction,
-        symlink or cloud placeholder, no running process names it, it is at least 1 MB, and its name does not suggest a
-        kept artifact. The rename-first delete then skips anything with an open handle.
+        symlink or cloud placeholder, no running process names it, it is at least 1 MB, it is not a loose archive or patch
+        file (class 'archive': it can be the only copy of a source tree), and its name does not suggest a kept artifact. The rename-first delete then skips anything with an open handle.
     #>
     [CmdletBinding()]
     param(
@@ -838,6 +838,7 @@ function Find-StaleTempEntry {
     $cut = $Now.AddDays(-$MinAgeDays)
     # Names disk-reclaim protected on 2026-12-07 (claude scratch, asio_sdk per LEARNED_RULES 153, tool caches that rebuild slowly or hold live state)
     $keepName = '(?i)(preserve|bundle|\.bak|bak-|keep|evidence|asio|backup|ledger|evtx|custody|\.sweep-[0-9a-f]{8}$|^(claude|DockerDesktop|codex-uv-cache|uv-cache|WinGet|chocolatey|msdtc)$)'
+    $archiveName = '(?i)\.(tar|tgz|tar\.\w+|tbz2|txz|zip|7z|rar|patch|diff)$'
     $cmdlines = @()
     if ($PSBoundParameters.ContainsKey('ProcessCommandLine')) { $cmdlines = @($ProcessCommandLine) }
     else { try { $cmdlines = @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "$($_.CommandLine) $($_.ExecutablePath)" }) } catch { } }
@@ -863,6 +864,7 @@ function Find-StaleTempEntry {
             elseif ($isCloud) { 'cloud' }
             elseif ($e.Name -match $keepName) { 'protected' }
             elseif ($hasGit) { 'has-git' }
+            elseif (-not $e.PSIsContainer -and $e.Name -match $archiveName) { 'archive' }
             elseif ($newest -gt $cut -or $inUse) { 'active' }
             elseif ($bytes -lt 1MB) { 'small' }
             else { 'regenerable' }

@@ -59,6 +59,8 @@ An item is `regenerable` only when every rule holds. Each rule exists because of
 Temp entries (`Find-StaleTempEntry`) are whole top-level entries of `%TEMP%`, `%LOCALAPPDATA%\CrashDumps` and the WER report folders, never a per-file sweep. They additionally
 must be 1 MB or more, hold no git repository (unpushed work was found in `%TEMP%` on dtm-p1gen9), and not carry a keep-like name.
 
+Loose archives and patch files get the class `archive` and are never deleted. One can be the only copy of a source tree: a report on dtm-work marked `su-act.tgz`, an archive of a whole checkout, as regenerable on 2026-12-24. Look inside and delete it by hand. Archives inside a temp folder are not looked for.
+
 Docker is report-only (`-Category Docker`): it lists dangling images and anonymous volumes and is refused on any host with a running container whose name contains `runner`. Apply never changes Docker, because a report does not yet bind the affected object IDs or the engine, and a daemon-wide prune would act on whatever exists at apply time. Do not use `volume prune`: older Docker versions remove named volumes with it.
 
 ## The report is a proposal, not authority

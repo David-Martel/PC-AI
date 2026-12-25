@@ -149,7 +149,7 @@ if (-not $PSBoundParameters.ContainsKey('ExerciseCSharpFfi')) {
 # Import required modules
 $scriptRoot = Split-Path -Parent $PSScriptRoot
 $projectRoot = Split-Path -Parent $scriptRoot
-. (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+. (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
 $configPath = Get-PcaiLlmConfigPath -ProjectRoot $projectRoot
 $script:LlmConfig = $null
 if (Test-Path $configPath) {

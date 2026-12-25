@@ -30,7 +30,7 @@ $repoRoot = if ($env:PCAI_ROOT) {
     Split-Path -Parent $PSScriptRoot
 }
 
-. (Join-Path $repoRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+. (Join-Path $repoRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
 $llmConfigPath = Get-PcaiLlmConfigPath -ProjectRoot $repoRoot
 if (-not $Model) {
     if (Test-Path $llmConfigPath) {

@@ -64,7 +64,7 @@ function Get-TestModelPath {
 
     $projectRoot = Get-ProjectRoot -StartPath $PSScriptRoot
     if ($projectRoot) {
-        . (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+        . (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
         $configPath = Get-PcaiLlmConfigPath -ProjectRoot $projectRoot
         if (Test-Path $configPath) {
             try {

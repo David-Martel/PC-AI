@@ -38,7 +38,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Resolve-TestRepoRoot -StartPath $PSScriptRoot
 
 # --- Resolve paths -----------------------------------------------------------
-. (Join-Path $RepoRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+. (Join-Path $RepoRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
 $LlmConfigPath = Get-PcaiLlmConfigPath -ProjectRoot $RepoRoot
 $DatasetDir    = Join-Path $RepoRoot 'Modules\PC-AI.Evaluation\Datasets'
 $AbsBaseline   = if ([System.IO.Path]::IsPathRooted($BaselinePath)) {

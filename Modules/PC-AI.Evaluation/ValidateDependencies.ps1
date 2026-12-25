@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 # Find project root
 $moduleRoot = Split-Path -Parent $PSScriptRoot
 $projectRoot = Split-Path -Parent $moduleRoot
-. (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+. (Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
 $configPath = Get-PcaiLlmConfigPath -ProjectRoot $projectRoot
 $config = $null
 if (Test-Path $configPath) {

@@ -131,7 +131,7 @@ if ($runPython) {
         try {
             $env:PYTHONUTF8 = '1'
             if (-not $env:VLLM_BASE_URL) {
-                . (Join-Path $repoRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1')
+                . (Join-Path $repoRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1')
                 $cfgPath = Get-PcaiLlmConfigPath -ProjectRoot $repoRoot
                 if (Test-Path $cfgPath) {
                     $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json

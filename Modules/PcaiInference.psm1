@@ -84,9 +84,9 @@ function Get-PcaiConfig {
     $projectRoot = Get-PcaiProjectRoot
     $configPath = Join-Path $projectRoot 'Config\llm-config.json'
     # A copied module may lack PC-AI.Common. It then has the public defaults only.
-    $sharedRuntimeHelper = Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiRuntimeConfig.ps1'
-    if (Test-Path -LiteralPath $sharedRuntimeHelper) {
-        . $sharedRuntimeHelper
+    $configPathHelper = Join-Path $projectRoot 'Modules\PC-AI.Common\Public\Get-PcaiLlmConfigPath.ps1'
+    if (Test-Path -LiteralPath $configPathHelper) {
+        . $configPathHelper
         $configPath = Get-PcaiLlmConfigPath -ProjectRoot $projectRoot
     }
     if (-not (Test-Path $configPath)) { return $null }

@@ -136,7 +136,7 @@ Describe 'Unified PowerShell release generation' -Tag 'Unit', 'Portable' {
     # Protects private settings in a checkout. Detects one copied into a public release, and a default left out.
     It 'leaves private settings out of the release' {
         $config = Join-Path $script:Fixture.Root 'Config'
-        foreach ($name in 'llm-config.json', 'llm-config.local.json', 'hosts.json', 'hosts.example.json') {
+        foreach ($name in 'llm-config.json', 'llm-config.local.json', 'llm-config.local.json.old1', 'hosts.json', 'hosts.json.partial', 'hosts.example.json') {
             Set-Content -LiteralPath (Join-Path $config $name) -Value '{}'
         }
         $null = & $script:Fixture.Tool -SourceRoot $script:Fixture.Root -OutputRoot $script:OutputRoot -ModuleVersion 1.2.3
@@ -144,6 +144,7 @@ Describe 'Unified PowerShell release generation' -Tag 'Unit', 'Portable' {
         $released | Should -Contain 'llm-config.json'
         $released | Should -Contain 'hosts.example.json'
         $released | Should -Not -Contain 'llm-config.local.json'
+        $released | Where-Object { $_ -match 'old1|partial' } | Should -BeNullOrEmpty -Because 'pcai-settings keeps earlier private copies there'
         $released | Should -Not -Contain 'hosts.json'
     }
 

@@ -38,6 +38,9 @@ Describe 'Private settings stay out of the repository' -Tag 'Unit', 'Hygiene', '
 
     It 'ignores <Private>' -TestCases @($pairs + $references) {
         Test-Ignored $Private | Should -BeTrue -Because 'it holds real values; add it to .gitignore under "Private settings"'
+        if ($Private -like '*.json') {
+            foreach ($copy in 'old1', 'old12', 'partial') { Test-Ignored "$Private.$copy" | Should -BeTrue -Because 'pcai-settings keeps earlier copies there' }
+        }
     }
 
     It 'still tracks <Example>' -TestCases $pairs {

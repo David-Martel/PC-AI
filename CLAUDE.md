@@ -35,6 +35,7 @@ PC_AI/
 │   ├── pcai_media/                    # Media processing FFI DLL (Janus-Pro)
 │   ├── pcai_media_model/              # Media model definitions and config
 │   ├── pcai_media_server/             # Media HTTP server (axum)
+│   ├── pcai_settings/                 # pcai-settings: shows, creates and imports private settings files
 │   ├── pcai_perf_cli/                 # Performance CLI for PowerShell acceleration
 │   └── pcai_tb_cli/                   # USB4/Thunderbolt peer discovery and routing CLI (pcai-tb)
 ├── Native/PcaiNative/                 # C# P/Invoke wrapper (inference, media, fs, search, optimizer, diagnostics, safety, etc.)

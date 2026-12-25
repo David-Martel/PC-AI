@@ -1,0 +1,24 @@
+[package]
+name = "pcai_settings"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shows, creates and imports the private settings files that PC-AI tools read"
+
+[[bin]]
+name = "pcai-settings"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The tests compare this crate's search order with the one in the tool that reads the file.
+pcai-tb = { path = "../pcai_tb_cli" }
+
+[lints]
+workspace = true

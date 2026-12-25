@@ -25,6 +25,9 @@ Captured report bytes follow the [evidence custody rules](docs/captured-evidence
 GitOps repository discovery and qualification limits are documented in the
 [GitOps monitor guide](Tools/GitOps/README.md#repository-discovery-and-report-limits).
 
+Your machine names, addresses and accounts stay in private files outside this repository.
+[Private settings](docs/settings.md) shows how to see, create and change them with one command.
+
 ## Key Features
 
 Windows fleet discovery and media qualification are documented in
@@ -315,6 +318,7 @@ PC-AI/
 |   |   +-- pcai_http_guard/     #   Host/Origin/CORS/bearer guards + bind parsing for the HTTP servers
 |   |   +-- shared_mcp_header/   #   Bearer-header helper for the shared MCP services
 |   |   +-- shared_mcp_bridge/   #   stdio-to-HTTP bridge for MCP clients that cannot send a token header
+|   |   +-- pcai_settings/       #   Shows, creates and imports private settings files
 |   |   +-- pcai_perf_cli/       #   Performance CLI for PowerShell acceleration
 |   |   +-- pcai_tb_cli/         #   USB4/Thunderbolt peer discovery and routing CLI
 |   |   +-- pcai_media/          #   Media processing (Janus-Pro)

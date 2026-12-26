@@ -72,6 +72,23 @@ Describe 'Private AI settings' -Tag 'Unit', 'Portable' {
         if ($Name -eq 'Set-LLMConfig') { $saved.ollama.timeout_ms | Should -Be 77000 }
     }
 
+    It 'lets settings.json change the public defaults but not a private file: <Expected>' -ForEach @(
+        @{ Private = $false; Expected = 'override'; Tool = 'override-tool' }
+        @{ Private = $true; Expected = 'private'; Tool = '' }
+    ) {
+        $root = New-SettingsRoot -Private:$Private
+        '{"llm":{"activeModel":"override","toolModel":"override-tool"}}' | Set-Content -LiteralPath (Join-Path $root 'Config/settings.json')
+        foreach ($part in 'PC-AI.LLM', 'PC-AI.Common') {
+            $target = New-Item -ItemType Directory -Force -Path (Join-Path $root 'Modules')
+            Copy-Item -LiteralPath (Join-Path $script:RepoRoot "Modules/$part") -Destination $target -Recurse
+        }
+        $module = Import-Module (Join-Path $root 'Modules/PC-AI.LLM/PC-AI.LLM.psd1') -Force -PassThru
+        try {
+            & $module { $script:ModuleConfig.DefaultModel } | Should -Be $Expected
+            & $module { $script:ModuleConfig.OllamaToolModel } | Should -Be $Tool
+        } finally { Remove-Module $module }
+    }
+
     It 'keeps private settings that appear while the module is loaded: <Name>' -ForEach @(
         @{ Name = 'Set-LLMConfig'; Command = { Set-LLMConfig -DefaultTimeout 77 -ErrorAction Stop }; Refuses = $true }
         @{ Name = 'Set-LLMProviderOrder'; Command = { Set-LLMProviderOrder -Order 'ollama' }; Refuses = $false }

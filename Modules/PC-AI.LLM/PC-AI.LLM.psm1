@@ -74,9 +74,11 @@ $script:ModuleConfig = @{
     DefaultTimeout       = if ($runtimeConfig -and $runtimeConfig.OllamaTimeoutMs) { [math]::Ceiling([double]$runtimeConfig.OllamaTimeoutMs / 1000.0) } else { 90 }
 }
 
-# Finally, check settings.json for direct overrides
+# Finally, check settings.json for direct overrides. It is public, so it changes the public defaults only. A private
+# llm-config.local.json is used whole (docs/settings.md).
 $settingsPath = Join-Path -Path $projectRoot -ChildPath 'Config\settings.json'
-if (Test-Path -Path $settingsPath) {
+$usesPrivateSettings = (Split-Path -Leaf $resolvedConfigPath) -eq 'llm-config.local.json'
+if (-not $usesPrivateSettings -and (Test-Path -Path $settingsPath)) {
     try {
         $settingsStamp = if (Get-Command Get-PcaiDependencyStamp -ErrorAction SilentlyContinue) {
             Get-PcaiDependencyStamp -InputObject @($settingsPath)

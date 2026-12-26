@@ -41,6 +41,13 @@ run `pcai-settings init llm-config` and edit `Config/llm-config.local.json`. Git
 program then uses your copy whole, so keep every section you need. Commands that change settings, such as
 `Set-LLMConfig`, save the complete result to your copy and never touch the public file.
 
+Without a private copy, the `llm` part of the public `Config/settings.json` changes the defaults of the `PC-AI.LLM`
+module. With one, the module ignores that part.
+
+For a graphics card with 8 GB, `qwen3:8b` is a good choice for `model`, `tool_model` and `summary_model` under `ollama`.
+In [40 requests that need the right tool](https://github.com/David-Martel/homeassistant/pull/283), run on December 26,
+2026, it got 39, `qwen3.5:9b` 36 and `qwen3.5:4b` 34. Those were requests to a smart home, not Windows diagnostics.
+
 Every file is optional. A tool that needs one says so. The USB4 policies in `Config/` have no default place, because you
 pass their path on the command line.
 

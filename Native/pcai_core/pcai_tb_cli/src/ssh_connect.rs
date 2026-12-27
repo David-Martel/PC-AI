@@ -614,6 +614,9 @@ pub struct RaceConfig {
     /// After this long verifying one candidate, a second connected candidate may be verified too.
     pub hedge_after: Duration,
     pub max_verifying: usize,
+    /// How long a tailnet address waits to be dialled while a USB4 or LAN path can still appear. MagicDNS answers
+    /// from a local cache, so without this head start the first name to resolve wins, whatever its path.
+    pub tailnet_delay: Duration,
     pub deadline: Duration,
 }
 
@@ -624,6 +627,7 @@ impl Default for RaceConfig {
             connect_timeout: Duration::from_millis(3000),
             verify_timeout: Duration::from_millis(30_000),
             hedge_after: Duration::from_millis(2000),
+            tailnet_delay: Duration::from_millis(300),
             max_verifying: 2,
             deadline: Duration::from_millis(50_000),
         }
@@ -658,8 +662,9 @@ pub struct RaceFailure {
     pub attempts: Vec<AttemptRecord>,
 }
 
-/// Late candidates (DNS answers, neighbours found after a wake).
-pub type LateCandidates = BoxFuture<Vec<Candidate>>;
+/// Late candidates (DNS answers, neighbours found after a wake) and the path class they belong to, which tells
+/// [`race`] whether a USB4 or LAN path can still appear.
+pub type LateCandidates = (PathClass, BoxFuture<Vec<Candidate>>);
 
 /// Diagnostics sink: verbose lines only with `-v`; security warnings always.
 #[derive(Debug, Clone, Default)]
@@ -689,7 +694,9 @@ struct Ranked<T> {
 }
 
 fn rank_of(c: &Candidate, seq: usize) -> (u8, usize) {
-    if c.hinted {
+    // A remembered tailnet address is not put first: it would be dialled before any lookup answers, so one tailnet
+    // win would repeat for good.
+    if c.hinted && c.class != PathClass::Tailnet {
         return (0, seq);
     }
     let class = match c.class {
@@ -757,9 +764,13 @@ pub async fn race<D: Dialer>(
     for c in initial {
         add(&mut pending, &mut seen, c);
     }
-    let mut late_set: JoinSet<Vec<Candidate>> = JoinSet::new();
-    for f in late {
-        late_set.spawn(f);
+    let mut late_set: JoinSet<(PathClass, Vec<Candidate>)> = JoinSet::new();
+    // USB4 and LAN lookups and connects still running: what the tailnet's head start waits for.
+    let mut higher_lookups = 0usize;
+    let mut higher_connecting = 0usize;
+    for (class, f) in late {
+        higher_lookups += usize::from(class != PathClass::Tailnet);
+        late_set.spawn(async move { (class, f.await) });
     }
     let mut connecting: JoinSet<ConnectDone<D::Stream>> = JoinSet::new();
     let mut connected: Vec<Ranked<ConnectedPath<D::Stream>>> = Vec::new();
@@ -832,12 +843,19 @@ pub async fn race<D: Dialer>(
         let hedging = oldest_verify.is_some_and(|t| now.duration_since(t) >= cfg.hedge_after);
         let verification_blocks = (!verifying.is_empty() && !hedging) || !connected.is_empty();
         let stagger_due = last_connect.is_none_or(|t| now.duration_since(t) >= cfg.stagger) || connecting.is_empty();
-        if !pending.is_empty() && !verification_blocks && stagger_due {
+        // MagicDNS answers from a local cache, so a tailnet name is often the first to resolve. While a USB4 or LAN
+        // path can still appear, its address waits for the head start; otherwise the first name to resolve wins.
+        let tailnet_due = start + cfg.tailnet_delay;
+        let held = now < tailnet_due
+            && pending.first().is_some_and(|r| r.item.class == PathClass::Tailnet)
+            && (higher_lookups > 0 || higher_connecting > 0);
+        if !pending.is_empty() && !held && !verification_blocks && stagger_due {
             let Ranked { rank, item: cand } = pending.remove(0);
             diag.verbose(|| format!("connect {}", cand.label()));
             let fut = dialer.connect(cand.addr);
             let connect_timeout = cfg.connect_timeout;
             last_connect = Some(Instant::now());
+            higher_connecting += usize::from(cand.class != PathClass::Tailnet);
             connecting.spawn(async move {
                 let t0 = Instant::now();
                 let r = match tokio::time::timeout(connect_timeout, fut).await {
@@ -863,7 +881,9 @@ pub async fn race<D: Dialer>(
         // Sleep until the next stagger or hedge point, or the deadline.
         let mut wake = deadline;
         if !pending.is_empty() && !verification_blocks {
-            if let Some(t) = last_connect {
+            if held {
+                wake = wake.min(tailnet_due);
+            } else if let Some(t) = last_connect {
                 wake = wake.min(t + cfg.stagger);
             }
         }
@@ -875,6 +895,7 @@ pub async fn race<D: Dialer>(
         tokio::select! {
             Some(done) = connecting.join_next(), if !connecting.is_empty() => {
                 let Ok((cand, rank, result, dur)) = done else { continue };
+                higher_connecting -= usize::from(cand.class != PathClass::Tailnet);
                 match result {
                     Ok(stream) => insert_ranked(&mut connected, Ranked { rank, item: (cand, stream, dur) }),
                     Err(e) => {
@@ -930,7 +951,8 @@ pub async fn race<D: Dialer>(
                 drop(stream);
             }
             Some(done) = late_set.join_next(), if !late_set.is_empty() => {
-                if let Ok(cands) = done {
+                if let Ok((class, cands)) = done {
+                    higher_lookups -= usize::from(class != PathClass::Tailnet);
                     for c in cands {
                         add(&mut pending, &mut seen, c);
                     }
@@ -1044,21 +1066,44 @@ impl NameResolver for SystemResolver {
     }
 }
 
+/// The host names to look up under the LAN and tailnet domains: the peer's name, its registry aliases that are
+/// single labels, and the name the caller typed. A name is only a lead: the pinned key decides who answered.
+#[must_use]
+pub fn lookup_labels(canonical: &str, typed: &str, peers: &[PeerRegistryEntry]) -> Vec<String> {
+    let aliases = peers
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(canonical))
+        .into_iter()
+        .flat_map(|p| p.aliases.iter().map(String::as_str));
+    let mut labels = vec![canonical.to_ascii_lowercase()];
+    for name in aliases.chain([typed]) {
+        let label = name.to_ascii_lowercase();
+        let single = !label.is_empty()
+            && !label.starts_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if single && !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    labels
+}
+
 /// Builds the late DNS lookups for the allowed classes.
 pub fn dns_lookups(
     resolver: Arc<dyn NameResolver>,
-    canonical: &str,
+    hosts: &[String],
     port: u16,
     allowed: &[PathClass],
     lan_domain: &str,
     tailnet_domain: &str,
 ) -> Vec<LateCandidates> {
-    dns_names(canonical, lan_domain, tailnet_domain)
-        .into_iter()
+    hosts
+        .iter()
+        .flat_map(|host| dns_names(host, lan_domain, tailnet_domain))
         .filter(|(class, _)| allowed.contains(class))
         .map(|(class, name)| {
             let resolver = Arc::clone(&resolver);
-            let fut: LateCandidates = Box::pin(async move {
+            let fut: BoxFuture<Vec<Candidate>> = Box::pin(async move {
                 let addrs = tokio::task::spawn_blocking(move || resolver.resolve(&name))
                     .await
                     .unwrap_or_default();
@@ -1077,7 +1122,7 @@ pub fn dns_lookups(
                     })
                     .collect()
             });
-            fut
+            (class, fut)
         })
         .collect()
 }
@@ -1115,13 +1160,14 @@ pub fn wake_and_rescan(peer: PeerTarget, interfaces: Vec<Usb4Interface>, settle:
         }
     }
     let known: HashSet<Ipv6Addr> = interfaces.iter().flat_map(|i| i.neighbors.iter().copied()).collect();
-    Some(Box::pin(async move {
+    let rescan: BoxFuture<Vec<Candidate>> = Box::pin(async move {
         tokio::time::sleep(settle).await;
         let now = tokio::task::spawn_blocking(live_usb4_interfaces)
             .await
             .unwrap_or_default();
         now.iter().flat_map(|i| neighbor_leads(&peer, i, &known)).collect()
-    }))
+    });
+    Some((PathClass::Usb4, rescan))
 }
 
 /// Copies stdin to the socket and the socket to stdout until the server closes, then exits.
@@ -1568,7 +1614,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         }
         let mut late = dns_lookups(
             Arc::new(SystemResolver),
-            &target.canonical,
+            &lookup_labels(&target.canonical, &args.host, &peers),
             port,
             classes,
             &args.lan_domain,
@@ -1881,9 +1927,9 @@ mod tests {
         }
         let rec = Arc::new(Recording(Mutex::new(Vec::new())));
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
-        for f in dns_lookups(
+        for (_, f) in dns_lookups(
             Arc::clone(&rec) as Arc<dyn NameResolver>,
-            "dtm-p1gen9",
+            &["dtm-p1gen9".to_string()],
             22,
             &all,
             DEFAULT_LAN_DOMAIN,
@@ -1903,7 +1949,7 @@ mod tests {
         rec.0.lock().unwrap().clear();
         assert!(dns_lookups(
             Arc::clone(&rec) as Arc<dyn NameResolver>,
-            "dtm-p1gen9",
+            &["dtm-p1gen9".to_string()],
             22,
             &[PathClass::Usb4],
             "a",
@@ -2400,12 +2446,15 @@ mod tests {
         let win = race(
             Arc::clone(&dialer),
             Vec::new(),
-            vec![Box::pin(async {
-                vec![
-                    cand("[2001:db8:100:1::9]:22", PathClass::Lan, CandidateSource::LanDns),
-                    cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns),
-                ]
-            })],
+            vec![(
+                PathClass::Lan,
+                Box::pin(async {
+                    vec![
+                        cand("[2001:db8:100:1::9]:22", PathClass::Lan, CandidateSource::LanDns),
+                        cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns),
+                    ]
+                }),
+            )],
             &gen9_pins(),
             &RaceConfig::default(),
             &Diagnostics::default(),
@@ -2436,9 +2485,10 @@ mod tests {
                 PathClass::Usb4,
                 CandidateSource::Usb4ShortLinkLocal,
             )],
-            vec![Box::pin(async {
-                vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)]
-            })],
+            vec![(
+                PathClass::Lan,
+                Box::pin(async { vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)] }),
+            )],
             &gen9_pins(),
             &RaceConfig::default(),
             &Diagnostics::default(),
@@ -2570,7 +2620,7 @@ mod tests {
             deadline,
             ..RaceConfig::default()
         };
-        let unresolved: LateCandidates = Box::pin(std::future::pending());
+        let unresolved: LateCandidates = (PathClass::Lan, Box::pin(std::future::pending()));
         for late in [Vec::new(), vec![unresolved]] {
             let dialer = FakeDialer::new(&[
                 (primary, good(5, 60_000)),
@@ -2643,15 +2693,18 @@ mod tests {
                 interface: None,
                 hinted: false,
             }],
-            vec![Box::pin(async move {
-                vec![Candidate {
-                    addr: right,
-                    class: PathClass::Tailnet,
-                    source: CandidateSource::TailnetDns,
-                    interface: None,
-                    hinted: false,
-                }]
-            })],
+            vec![(
+                PathClass::Tailnet,
+                Box::pin(async move {
+                    vec![Candidate {
+                        addr: right,
+                        class: PathClass::Tailnet,
+                        source: CandidateSource::TailnetDns,
+                        interface: None,
+                        hinted: false,
+                    }]
+                }),
+            )],
             &gen9_pins(),
             &RaceConfig::default(),
             &Diagnostics::default(),
@@ -2667,6 +2720,190 @@ mod tests {
             .any(|a| a.candidate.addr == wrong && a.outcome.contains("mismatch")));
         t1.abort();
         t2.abort();
+    }
+
+    /// A lookup that answers after `ms` with `found`.
+    fn after(class: PathClass, ms: u64, found: Vec<Candidate>) -> LateCandidates {
+        let answer: BoxFuture<Vec<Candidate>> = Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            found
+        });
+        (class, answer)
+    }
+
+    const LAN_ADDR: &str = "192.0.2.10:22";
+    const TAILNET_ADDR: &str = "198.51.100.2:22";
+
+    fn lan() -> Candidate {
+        cand(LAN_ADDR, PathClass::Lan, CandidateSource::LanDns)
+    }
+
+    fn tailnet() -> Candidate {
+        cand(TAILNET_ADDR, PathClass::Tailnet, CandidateSource::TailnetDns)
+    }
+
+    /// The winner and how long selection took, with the timings seen on a fleet host at home: the tailnet name
+    /// answers at once and the LAN name later, and the tailnet probe is a little the quicker.
+    async fn select(lan_path: Behaviour, initial: Vec<Candidate>, late: Vec<LateCandidates>) -> (String, Duration) {
+        let dialer = FakeDialer::new(&[(LAN_ADDR, lan_path), (TAILNET_ADDR, good(3, 126))]);
+        let started = Instant::now();
+        let win = race(
+            dialer,
+            initial,
+            late,
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("one path verifies");
+        (win.candidate.addr.to_string(), started.elapsed())
+    }
+
+    // Protects: at home the LAN carries the session although the tailnet name resolves first and its path
+    // verifies slightly sooner. Detects: the first name to resolve winning whatever its class, which sent fleet
+    // hosts on one LAN through the tailnet. Positive control: both paths verify (the away test uses the tailnet
+    // one). Needs: nothing (fake dialer and lookups, paused clock). Breadcrumb: race, RaceConfig::tailnet_delay.
+    #[tokio::test(start_paused = true)]
+    async fn a_verified_lan_path_beats_a_slightly_faster_tailnet_path() {
+        let late = vec![
+            after(PathClass::Tailnet, 1, vec![tailnet()]),
+            after(PathClass::Lan, 50, vec![lan()]),
+        ];
+        let (winner, _) = select(good(1, 140), Vec::new(), late).await;
+        assert_eq!(winner, LAN_ADDR);
+    }
+
+    // Protects: a remembered tailnet path does not keep a host off the LAN. Detects: the hint being dialled
+    // before any lookup answers, so one tailnet win repeats for good. Needs: nothing. Breadcrumb: rank_of, race.
+    #[tokio::test(start_paused = true)]
+    async fn a_tailnet_hint_does_not_keep_a_host_off_the_lan() {
+        let hinted = Candidate {
+            hinted: true,
+            ..tailnet()
+        };
+        let late = vec![
+            after(PathClass::Tailnet, 1, vec![tailnet()]),
+            after(PathClass::Lan, 50, vec![lan()]),
+        ];
+        let (winner, _) = select(good(1, 140), vec![hinted], late).await;
+        assert_eq!(winner, LAN_ADDR);
+    }
+
+    // Protects: a host that is away connects over the tailnet without a long wait: at once when the LAN name has
+    // no address, and after the head start when its address is dead or the lookup never answers. Detects: the
+    // head start applied when nothing else can appear, or a dead LAN holding the tailnet until the 3 s connect
+    // timeout. Needs: nothing. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn an_away_host_reaches_the_tailnet_without_a_long_wait() {
+        let head_start = RaceConfig::default().tailnet_delay;
+        let dead = Behaviour {
+            connect: Conn::Hang,
+            probe_ms: 0,
+            key: None,
+        };
+        let (winner, took) = select(
+            dead.clone(),
+            Vec::new(),
+            vec![
+                after(PathClass::Tailnet, 1, vec![tailnet()]),
+                after(PathClass::Lan, 5, Vec::new()),
+            ],
+        )
+        .await;
+        assert_eq!(winner, TAILNET_ADDR);
+        assert!(took < head_start, "no LAN address: {took:?}");
+        let unanswered: LateCandidates = (PathClass::Lan, Box::pin(std::future::pending()));
+        for late in [after(PathClass::Lan, 5, vec![lan()]), unanswered] {
+            let (winner, took) = select(
+                dead.clone(),
+                Vec::new(),
+                vec![after(PathClass::Tailnet, 1, vec![tailnet()]), late],
+            )
+            .await;
+            assert_eq!(winner, TAILNET_ADDR);
+            assert!(took < head_start * 2, "{took:?}");
+        }
+    }
+
+    // Protects: the head start is for USB4 and LAN paths only. A tailnet address that is already there is dialled
+    // at once when the only thing outstanding is another tailnet lookup. Detects: a `--path tailnet` run, or the
+    // tailnet phase after relays, sitting out the head start and missing a deadline shorter than it. Needs:
+    // nothing (fake dialer, paused clock). Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn an_outstanding_tailnet_lookup_does_not_hold_a_tailnet_address() {
+        let cfg = RaceConfig {
+            deadline: RaceConfig::default().tailnet_delay * 2 / 3,
+            ..RaceConfig::default()
+        };
+        let unanswered: LateCandidates = (PathClass::Tailnet, Box::pin(std::future::pending()));
+        let win = race(
+            FakeDialer::new(&[(TAILNET_ADDR, good(3, 126))]),
+            vec![tailnet()],
+            vec![unanswered],
+            &gen9_pins(),
+            &cfg,
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("the tailnet address is dialled within the deadline");
+        assert_eq!(win.candidate.addr.to_string(), TAILNET_ADDR);
+    }
+
+    // Protects: a host is found under the names its registry aliases and the typed name give, each with the same
+    // pinned key. Detects: `connect` asking only for the main name although only the alias has DNS records.
+    // Positive control: the main name is still asked first; dotted aliases are not turned into names. Needs:
+    // nothing (recording resolver). Breadcrumb: lookup_labels, dns_lookups.
+    #[tokio::test]
+    async fn single_label_aliases_and_the_typed_name_are_looked_up() {
+        let peers: Vec<PeerRegistryEntry> = serde_json::from_value(serde_json::json!([
+            {"name": "example-server", "aliases": ["example-server-bmc", "Example-S1", "example-server.local"]}
+        ]))
+        .expect("entries parse");
+        let labels = lookup_labels("example-server", "example-typed", &peers);
+        assert_eq!(
+            labels,
+            ["example-server", "example-server-bmc", "example-s1", "example-typed"]
+        );
+        assert_eq!(
+            lookup_labels("example-server", "example-server.lan.example.test", &[]),
+            ["example-server"]
+        );
+        let rec = Arc::new(Recorder::default());
+        for (_, f) in dns_lookups(
+            Arc::clone(&rec) as Arc<dyn NameResolver>,
+            &labels,
+            22,
+            &[PathClass::Lan],
+            "lan.example.test",
+            "vpn.example.test",
+        ) {
+            f.await;
+        }
+        let mut asked = rec.0.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "example-s1.lan.example.test.",
+                "example-server-bmc.lan.example.test.",
+                "example-server.lan.example.test.",
+                "example-typed.lan.example.test.",
+            ]
+        );
+    }
+
+    /// Records the names it is asked for.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl NameResolver for Recorder {
+        fn resolve(&self, fqdn: &str) -> Vec<IpAddr> {
+            self.0.lock().unwrap().push(fqdn.to_string());
+            Vec::new()
+        }
     }
 
     // Protects: the deadline bounds the whole selection and every attempt is reported.

@@ -139,6 +139,10 @@ it that way.
    section 4). Link-local and loopback answers are dropped.
 3. **Tailnet**: `<host>.vpn.dtmventures.com.`.
 
+Both are also asked under each single-label registry alias of the peer (`<alias>.lan…`, `<alias>.vpn…`) and under the
+name you typed, when it differs. A host whose DNS records use an alias is then found without a registry edit. These
+are leads like any other: the key pinned for the peer decides.
+
 Names are absolute (trailing dot), so neither a search suffix nor the bare-name hosts section is
 consulted. DNS runs concurrently with the USB4 attempts and its answers join the race when they
 arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%p` overrides it.
@@ -150,6 +154,11 @@ arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%
 - TCP connects start in candidate order, one every 250 ms (RFC 8305 "connection attempt
   delay"), or at once when the previous attempt fails. Each connect has its own 3 s timeout, so a
   black-holed AAAA never holds up the next candidate.
+- **The LAN gets a head start over the tailnet.** MagicDNS answers from a local cache, so a tailnet name often
+  resolves first, and without this the first name to resolve won: hosts on one LAN went through the tailnet. A tailnet
+  address is dialled only 300 ms after the start while a USB4 or LAN path can still appear (one of their lookups or
+  connects is outstanding), and at once when none can. So a host that is away waits no time when the LAN name has
+  no address, and 300 ms when its address is dead.
 - The first connection that completes is **verified**: a second, separate connection to the same
   address runs a keyscan-equivalent ([`ssh_wire`](../../Native/pcai_core/pcai_tb_cli/src/ssh_wire.rs)):
   identification, a KEXINIT offering curve25519 and only the host-key algorithms pinned for the
@@ -198,7 +207,8 @@ the port changes, or when its interface GUID **or** index is no longer live (a n
 instance). A routed USB4 hint (a ULA or a routed /30 end) counts only if this run's egress proof built that
 same address on the same interface instance; otherwise the OS could carry it over LAN or VPN, even under
 `--path usb4`, and the hint is dropped. A LAN or tailnet hint is not put first while a USB4
-interface is live, so a replugged link wins again instead of the last fallback sticking.
+interface is live, so a replugged link wins again instead of the last fallback sticking. A tailnet hint is never put
+first: it would be dialled before any lookup answered, and one tailnet win would repeat.
 `--no-hint` disables it.
 
 ## ssh configuration

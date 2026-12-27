@@ -2800,6 +2800,31 @@ mod tests {
         }
     }
 
+    // Protects: the head start is for USB4 and LAN paths only. A tailnet address that is already there is dialled
+    // at once when the only thing outstanding is another tailnet lookup. Detects: a `--path tailnet` run, or the
+    // tailnet phase after relays, sitting out the head start and missing a deadline shorter than it. Needs:
+    // nothing (fake dialer, paused clock). Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn an_outstanding_tailnet_lookup_does_not_hold_a_tailnet_address() {
+        let cfg = RaceConfig {
+            deadline: RaceConfig::default().tailnet_delay * 2 / 3,
+            ..RaceConfig::default()
+        };
+        let unanswered: LateCandidates = Box::pin(std::future::pending());
+        let win = race(
+            FakeDialer::new(&[(TAILNET_ADDR, good(3, 126))]),
+            vec![tailnet()],
+            vec![unanswered],
+            &gen9_pins(),
+            &cfg,
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("the tailnet address is dialled within the deadline");
+        assert_eq!(win.candidate.addr.to_string(), TAILNET_ADDR);
+    }
+
     // Protects: a host is found under the names its registry aliases and the typed name give, each with the same
     // pinned key. Detects: `connect` asking only for the main name although only the alias has DNS records.
     // Positive control: the main name is still asked first; dotted aliases are not turned into names. Needs:

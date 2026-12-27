@@ -83,7 +83,9 @@ it that way.
      over a cable, as [`route-plan`](../usb4/multi-hop-routing.md) installs on a transit path, is what makes the
      address a candidate, and without one the derived addresses are never dialled. They follow the direct pairwise
      address and precede the link-locals, which cannot reach a host that is not on the link. The proof covers this
-     host's hop only: how the transit host forwards is its own routing, and the pinned key decides who answered;
+     host's hop only: how the transit host forwards is its own routing, and the pinned key decides who answered.
+     A caller that asks about this host's own cable passes `--no-routed`, which drops the routed ends and the ULAs,
+     takes no `--via`, and neither reads nor writes a hint;
    - the peer's registry short link-local `fe80::d700:<nodeIdHex>` and its SHA-256-derived
      `fe80::d700:<h0>:<h1>:<h2>` ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)),
      each scoped to the interface's **current** index. ssh would reject a zone by name

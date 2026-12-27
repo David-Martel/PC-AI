@@ -1197,9 +1197,31 @@ pub struct ConnectArgs {
     pub away: bool,
     /// True when `--location` was given; otherwise [`LOCATION_ENV`] decides.
     pub location_explicit: bool,
+    /// `--no-routed`: only what a cable to this host carries; see `ConnectArgs::scoped`.
+    pub no_routed: bool,
 }
 
 impl ConnectArgs {
+    /// With `--no-routed`, keeps only what a cable to this host itself carries: the direct pairwise address,
+    /// the link-locals and the neighbour leads. Routed /30 ends and ULAs are dropped, since either can be
+    /// reached through another host.
+    fn scoped(&self, mut target: PeerTarget) -> PeerTarget {
+        if self.no_routed {
+            target.routed_v4.clear();
+            target.ulas.clear();
+        }
+        target
+    }
+
+    /// The hint file, unless this run neither reads nor writes one. `--no-routed` is such a run: hints are
+    /// keyed by host and path classes, so a narrowed run would drop or replace the plain `connect`'s.
+    fn hint_path(&self) -> Option<PathBuf> {
+        if self.no_hint || self.no_routed {
+            return None;
+        }
+        self.hint_file.clone().or_else(default_hint_file)
+    }
+
     /// Return both the phase order and the first-hop constraint for this connection.
     pub(crate) fn relay_plan(&self, depth_reached: bool, away: bool) -> (Vec<Phase>, bool) {
         if self.prefer_usb4_relay && !away && !depth_reached && !self.via.is_empty() {
@@ -1215,6 +1237,8 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
 
   --port <n>                 Port (ssh passes %p); default: registry sshPort, else 22
   --path <list>              Restrict path classes: usb4,lan,tailnet (default: all)
+  --no-routed                Only addresses on a cable to this host: no routed /30 end, no ULA, no --via, and
+                             no hint is read or written
   --host-key-alias <alias>   known_hosts name to verify against (default: canonical host)
   --known-hosts <file>       known_hosts file to read (repeatable; default ~/.ssh/known_hosts{,2})
   --registry <path>          thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
@@ -1302,6 +1326,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         ssh_program: PathBuf::from("ssh"),
         away: false,
         location_explicit: false,
+        no_routed: false,
     };
     let mut i = 0;
     let mut verify_explicit = false;
@@ -1349,6 +1374,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--registry" => parsed.registry = Some(PathBuf::from(value(&mut i, flag)?)),
             "--hint-file" => parsed.hint_file = Some(PathBuf::from(value(&mut i, flag)?)),
             "--no-hint" => parsed.no_hint = true,
+            "--no-routed" => parsed.no_routed = true,
             "--lan-domain" => parsed.lan_domain = value(&mut i, flag)?,
             "--tailnet-domain" => parsed.tailnet_domain = value(&mut i, flag)?,
             "--connect-timeout-ms" => parsed.race.connect_timeout = millis(value(&mut i, flag)?, flag)?,
@@ -1395,6 +1421,10 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
     anyhow::ensure!(
         !parsed.prefer_usb4_relay || !parsed.via.is_empty(),
         "--prefer-usb4-relay requires at least one --via"
+    );
+    anyhow::ensure!(
+        !parsed.no_routed || parsed.via.is_empty(),
+        "--no-routed leaves out paths through another host, so it takes no --via"
     );
     anyhow::ensure!(
         parsed.host.parse::<IpAddr>().is_err(),
@@ -1463,6 +1493,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let target = PeerTarget::from_identity(&id, port)
         .with_pairwise_v4_in(&local_name, &id.pool())
         .with_routed_v4_in(&local_name, &fleet, &id.pool());
+    let target = args.scoped(target);
     let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
@@ -1491,11 +1522,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     } else {
         Vec::new()
     };
-    let hint_path = if args.no_hint {
-        None
-    } else {
-        args.hint_file.clone().or_else(default_hint_file)
-    };
+    let hint_path = args.hint_path();
     let key = hint_key(&target.canonical, &args.paths);
     let hint = hint_path.as_deref().and_then(|p| read_hint(p, &key));
     let mut hint_status = HintStatus::None;
@@ -2132,6 +2159,66 @@ mod tests {
             "{:?}",
             win.attempts[0]
         );
+    }
+
+    // Protects: a caller asking about this host's own cable (pcai-link-names, the NUC storage repair) finds it
+    // although a routed path to the same peer answers first. Here the cable carries no IPv4 and connects slower
+    // than the route through another host. Detects: the direct link reported as absent because a `usb4-routed`
+    // winner is not a cable. Positive control: without the flag the same candidates give the routed one. Needs:
+    // nothing (fake dialer, injected route table, paused clock). Breadcrumb: ConnectArgs::scoped, race.
+    #[tokio::test(start_paused = true)]
+    async fn no_routed_finds_the_cable_when_a_routed_path_answers_first() {
+        let pair = crate::identity::compute_commutative_pairwise_ipv4("example-relay", "dtm-p1gen9").unwrap();
+        let end: Ipv4Addr = pair.peer_ipv4_address.parse().unwrap();
+        let source = IpAddr::V6(ll("fd00:db8:1::8"));
+        let target = PeerTarget {
+            routed_v4: vec![end],
+            ..gen9()
+        };
+        let ports = [usb4(6, "g", &[])];
+        let routed = format!("{end}:22");
+        let cable = "[fe80::5e:53:1%6]:22";
+        for (argv, winner) in [
+            (vec!["dtm-p1gen9"], routed.as_str()),
+            (vec!["dtm-p1gen9", "--no-routed"], cable),
+        ] {
+            let argv: Vec<String> = argv.into_iter().map(String::from).collect();
+            let args = parse_connect_args(&argv).expect("parses");
+            // The OS would send both the routed end and the ULA out of the USB4 interface.
+            let built = usb4_candidates(&args.scoped(target.clone()), &ports, &|_| Some(source));
+            let dialer = FakeDialer::new(&[(routed.as_str(), good(5, 20)), (cable, good(400, 20))]);
+            let win = race(
+                dialer,
+                built.clone(),
+                Vec::new(),
+                &gen9_pins(),
+                &RaceConfig::default(),
+                &Diagnostics::default(),
+            )
+            .await
+            .map_err(|f| f.reason)
+            .expect("one path verifies");
+            assert_eq!(win.candidate.addr.to_string(), winner, "{argv:?} {built:?}");
+        }
+    }
+
+    // Protects: `--no-routed` offers only addresses on a cable to this host, and leaves the plain connect's
+    // memory alone. A ULA can be reached through another host as a routed /30 end can, so both go; relays are
+    // refused, being another host by definition; and no hint is read or written, because the hint is keyed by
+    // host and path classes only. Detects: a narrowed run dropping or replacing the plain run's hint. Positive
+    // control: without the flag the ULA is listed and the hint file is used. Needs: nothing. Breadcrumb:
+    // ConnectArgs::scoped, ConnectArgs::hint_path, parse_connect_args.
+    #[test]
+    fn no_routed_drops_ulas_relays_and_the_hint() {
+        let args = |v: &[&str]| parse_connect_args(&v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+        let plain = args(&["dtm-p1gen9", "--hint-file", "h.json"]).expect("parses");
+        let narrowed = args(&["dtm-p1gen9", "--hint-file", "h.json", "--no-routed"]).expect("parses");
+        assert!(!plain.scoped(gen9()).ulas.is_empty());
+        assert!(narrowed.scoped(gen9()).ulas.is_empty());
+        assert_eq!(narrowed.scoped(gen9()).link_locals, gen9().link_locals);
+        assert_eq!(plain.hint_path(), Some(PathBuf::from("h.json")));
+        assert_eq!(narrowed.hint_path(), None);
+        assert!(args(&["dtm-p1gen9", "--no-routed", "--via", "example-relay"]).is_err());
     }
 
     // Protects: a routed USB4 end is identified by the pinned host key alone. A machine with another key at that

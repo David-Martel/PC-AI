@@ -234,7 +234,7 @@ function Read-NucPeerProof {
     if ($pin -cnotmatch '^SHA256:[a-zA-Z0-9+/]{43}$') { throw 'Storage host has no protected SSH pin.' }
     $identity = Invoke-NucResolver $exe @('identity','--computer',[Environment]::MachineName,'--peer',$Server,'--registry',$registry,'--compact')
     if ($identity.Code -ne 0 -or !$identity.Data) { throw 'Cannot derive USB4 endpoint pair.' }
-    $resolution = Invoke-NucResolver $exe @('connect',$Server,'--path','usb4','--no-hint','--resolve-only',
+    $resolution = Invoke-NucResolver $exe @('connect',$Server,'--path','usb4','--no-routed','--no-hint','--resolve-only',
         '--deadline-ms','6500','--registry',$registry,'--known-hosts',$keys)
     if ($resolution.Code -eq 1 -and $resolution.Data.schema -eq 'pcai.ssh-resolve/v1' -and !$resolution.Data.selected -and
         $resolution.Data.error -match '^(every candidate failed|no candidate verified within \d+ ms)$') { return }

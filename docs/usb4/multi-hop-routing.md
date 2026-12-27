@@ -147,7 +147,8 @@ had `Dhcp Disabled`.
 Once the plan's host routes are applied, plain [`pcai-tb connect`](../networking/ssh-resolution.md#candidates-in-order)
 finds them without `--via`: for each other registry host it derives the target's end of their /30 and tries it when the
 OS would send there out of a USB4 interface (source `usb4-routed`). Check with
-`pcai-tb connect <target> --path usb4 --no-hint --resolve-only`.
+`pcai-tb connect <target> --path usb4 --no-hint --resolve-only`. To ask only about this host's own cable, add
+`--no-routed`, as [`pcai-link-names`](../../Native/pcai_core/pcai_link_names/README.md) does.
 
 ## Re-keying after an adapter moves
 

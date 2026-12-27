@@ -187,7 +187,7 @@ Describe 'Read-NucPeerProof' {
         $proof.Resolution | Should -Be 'connect'
         Should -Invoke Invoke-NucResolver -Times 1 -Exactly -ParameterFilter {
             $Exe -eq "$script:Root\bin\pcai-tb.exe" -and
-            ($Arguments -join ' ') -eq "connect storage-peer.example --path usb4 --no-hint --resolve-only --deadline-ms 6500 --registry $script:Root\bin\link-peers.json --known-hosts $script:Root\bin\link-pins"
+            ($Arguments -join ' ') -eq "connect storage-peer.example --path usb4 --no-routed --no-hint --resolve-only --deadline-ms 6500 --registry $script:Root\bin\link-peers.json --known-hosts $script:Root\bin\link-pins"
         }
     }
 

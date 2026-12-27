@@ -7,8 +7,8 @@ one this change closes. It is a review document: the numbers and file names come
 2026-12-14, and the places where that look could not settle a question are marked as unverified.
 
 The change adds [`pcai-tb transit-profile`](../../Native/pcai_core/pcai_tb_cli/src/transit_profile.rs), a renderer for
-the Linux offload `.link` profile and the forwarding sysctl drop-in. It prints text and installs nothing. Every other
-gap below stays open.
+the Linux offload `.link` profile and the forwarding sysctl drop-in. It prints text and installs nothing. The
+[routed-only MS01 example](#routed-only-ms01) also resolves the stale bridge declaration in G6.
 
 The gap table was re-checked against `main` on 2026-12-16, after the route re-keying (`route-rekey`) and the
 address-plane guards landed. Neither adds Linux forwarding, offload or sysctl handling: `route_plan.rs` still emits
@@ -68,10 +68,36 @@ Two observations change how the table should be read.
 | G3 | `route-plan` emits Windows commands only. A Linux transit host has no planned forwarding, address or route lines, and naming a Linux host in `transit_hosts` would yield PowerShell commands that cannot run there. | Open. Needs a Linux action set (`ip route`, sysctl, a journal equivalent) and a decision on whether Linux hosts join `route-plan` or get their own plan. |
 | G4 | IPv6 transit. the reference host's edges are IPv6-only `/64` ULAs, and its IPv6 forwarding is off; `route-plan` is IPv4 only. Nothing in either place forwards across the ULA fabric. | Open, and the first question is the owner's: is IPv6 transit wanted at all? If so, the plan needs `/128` ULA host routes through the neighbor's link-local address with the outgoing interface scope, and IPv6 forwarding on the transit host's USB4 interfaces. |
 | G5 | No check that a host declared as a transit host actually has forwarding on and offload off. | Open. A `verify-custody`-style check could read `/proc/sys/net/ipv4/ip_forward` and `ethtool -k` output, but nothing declares a Linux host as a forwarder. `route-plan` has `transit_hosts` in its policy file, and the registry has `alwaysOnTransitCapable`, which is a power-state claim about a link; neither says "this host forwards". |
-| G6 | The bridge design is retired on the reference host, but `switch` and `verify-custody` still model it. A registry entry that declares the topology makes `verify-custody` fail closed, because the state file and namespace it looks for are gone. This is read from the code and was not run against the reference host. | Open. Needs an explicit "retired" state for the topology, or removal of the entry. Do not port the bridge. |
+| G6 | MS01 retired its SFP+ bridge. A stale declaration still requires namespace and journal custody. | Resolved in the [example](../../Config/thunderbolt-peers.example.json) by removing that topology and its transparent link. Verify actual isolation separately. |
 | G7 | Forwarding scope. The reference sysctl is global (`ip_forward` covers every interface, including the uplink). The Windows plan enables forwarding only on the planned USB4 interfaces. Linux can scope IPv4 forwarding per interface, but USB4 interface names are not stable across re-enumeration and sysctl keys load before the link exists, which is why a global key is the practical choice. | Open, accepted for now. Pair the global setting with a firewall `FORWARD` policy that admits only the intended pairs; the reference host's routed-traffic policy was not read. |
 | G8 | Offload effect is unmeasured. The reference files do not say why offload is off, and [fabric deployment](fabric-deployment.md) says to preserve offloads until measured evidence justifies a reversible change. | Open. Benchmark one hop with and without the profile before installing it on another host. |
 | G9 | MTU and enrolled-edge profile layout. | No gap: both sides use 62000 and the same layout. |
+
+## Routed-only MS01
+
+Keep the X710 SFP+ and I226 copper networks on their separate assigned VLANs. Only explicitly enrolled USB4
+peers are eligible for host routes. A link in the example grants no forwarding permission. Both MS01 USB4
+examples start disconnected with no always-on transit. The wired LAN canaries remain independent benchmark
+endpoints. Match their interface names to local inventory before using them.
+
+The [registry test](../../Native/pcai_core/pcai_tb_cli/tests/example_config_guard.rs) checks the shipped example.
+It does not change the [private registry](peer-networking.md). On an already retired MS01, remove only the
+`minisforum` entry in `sfpSwitchTopologies` and the `ms01-gen9-sfp-dock-bridge` link from that private registry.
+Keep custody declarations for any active switches.
+
+With no matching topology, [`switch` and `verify-custody`](../../Native/pcai_core/pcai_tb_cli/src/switch.rs)
+can return success with `MatchedTopology` null. The namespace check is inapplicable. The switch-only `observe`
+command refuses an unenrolled host. None of these results proves the bridge is absent.
+
+Check isolation locally before admitting traffic. These inspections do not apply routes.
+
+1. Inspect `ip netns list`, `ip -d link show` and `bridge link show`. Confirm the retired namespace is absent
+   and both physical networks are in the root namespace with no bridge master. Inspect any unexpected namespace
+   separately. Check VLAN assignment against the switch port profiles, including untagged access ports.
+2. Compare `ip -4 route show table all`, `ip -6 route show table all`, `ip rule show` and `ip -6 rule show`
+   with local assignments and enrolled peer destinations. Check the active firewall forwarding policy for
+   cross-VLAN transit and USB4 permissions. Stop on unexpected bridge membership, missing evidence, unknown
+   peers or unapproved routes. Resolve the discrepancy before enabling transit.
 
 ## What this change adds
 
@@ -113,8 +139,7 @@ Two cautions are written into the rendered text and repeated here.
 
 1. Is IPv6 transit across the ULA fabric wanted (G4)? The answer sets whether the next change extends `route-plan` or
    leaves IPv6 forwarding off permanently.
-2. Should Linux transit hosts be declared in the registry so that `verify-custody` can check them (G5), and should the
-   retired bridge topology become an explicit retired state (G6)?
+2. Should Linux transit hosts be declared in the registry so that `verify-custody` can check them (G5)?
 3. Should offload-off become a default for any host the registry marks as a transit host, or stay a per-host choice until
    a one-hop measurement exists (G8)?
 

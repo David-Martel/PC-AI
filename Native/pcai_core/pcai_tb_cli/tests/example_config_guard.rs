@@ -289,6 +289,55 @@ fn guard_flags_out_of_policy_values_and_accepts_documentation_values() {
     assert_eq!(findings_in(&serde_json::json!({ "address": "21.30.0.1" })).len(), 1);
 }
 
+// Protects the routed-only MS01 example while preserving the independent wired benchmark pair.
+// Detects a retired switch, a bridge in either direction, or an example granting transit by default.
+// Needs only Config/thunderbolt-peers.example.json. See docs/usb4/switch-mode-parity.md G6
+// and switch::collect_switch_status_with_options for topology and canary selection.
+#[test]
+fn ms01_example_keeps_routed_usb4_links_and_wired_canaries_without_switch_custody() {
+    use pcai_tb::identity::{canonicalize_peer_name, load_peer_registry, Usb4LifecycleState};
+
+    let path = config_dir().join("thunderbolt-peers.example.json");
+    let (registry, _) = load_peer_registry(Some(&path)).expect("valid example");
+    let registry = registry.expect("registry present");
+    let canonical = |host: &str| canonicalize_peer_name(host, &registry.fleet_peers);
+    assert_eq!(canonical("ms01"), "minisforum");
+    assert!(
+        registry
+            .sfp_switch_topologies
+            .iter()
+            .all(|t| canonical(&t.host) != "minisforum"),
+        "MS01 no longer owns a switch namespace"
+    );
+
+    let mut ids = Vec::new();
+    for link in &registry.topology_links {
+        if canonical(&link.source_host) == "minisforum" || canonical(&link.target_host) == "minisforum" {
+            assert_eq!(canonical(&link.source_host), "minisforum");
+            assert_eq!(canonical(&link.target_host), "dtm-p1gen9");
+            assert_eq!(link.link_intent, "routed-p2p");
+            assert!(link.bridge_domain.is_none());
+            assert_eq!(link.always_on_transit_capable, Some(false));
+            assert_eq!(link.lifecycle_state_hint, Some(Usb4LifecycleState::Disconnected));
+            ids.push(link.link_id.as_str());
+        }
+    }
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["ms01-plugable-dock-usb4-routed", "ms01-plugable-gen9-hostport-control"]
+    );
+
+    let ipam = registry.ipam_allocations.as_ref().expect("IPAM reservations");
+    assert!(ipam.shared_switch_subnets.is_empty());
+    for host in ["minisforum", "dtm-p1gen9"] {
+        assert!(ipam
+            .bridged_lan_canary_endpoints
+            .iter()
+            .any(|ep| canonical(&ep.host) == host));
+    }
+}
+
 // Protects that each shipped example is usable, not just clean: the registry example loads and validates
 // through the same loader the real file uses, and keeps the structure the loaders read.
 // Detects an example that was sanitised into something the validators reject.

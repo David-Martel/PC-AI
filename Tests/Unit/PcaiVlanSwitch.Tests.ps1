@@ -148,6 +148,21 @@ Describe 'Set-PcaiVlanSwitch' {
         $text | Select-Object -First 1 | Should -BeLike 'Set-PcaiVlanSwitch.ps1 -AdapterName*'
         Should -Invoke Get-NetAdapter -Times 0 -Exactly
     }
+    # .NET and PowerShell resolve a relative path against different folders, so the lock
+    # and the saved settings could land in two places.
+    It 'keeps a relative state path in the current folder, for setting and removing' {
+        $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive "$([guid]::NewGuid())")
+        $script:Options.StatePath = 'relative.json'
+        Push-Location $folder
+        try {
+            & $script:Sut @script:Options | Out-Null
+            Test-Path (Join-Path $folder 'relative.json') | Should -BeTrue
+            & $script:Sut -AdapterName nic -StatePath relative.json -Remove | Out-Null
+        }
+        finally { Pop-Location }
+        @(Get-ChildItem $folder).Count | Should -Be 0
+        $global:PcaiVlanFake.Switch | Should -BeNullOrEmpty
+    }
     It 'refuses <Case>' -ForEach @(
         @{ Case = 'a missing VLAN'; Call = @{ AdapterName = 'nic'; ExpectedAddress = '*' } }, @{ Case = 'a missing address'; Call = @{ AdapterName = 'nic'; VlanId = 15 } },
         @{ Case = 'a missing adapter'; Call = @{ VlanId = 15; ExpectedAddress = '*' } }) {

@@ -126,10 +126,37 @@ Describe 'Set-PcaiVlanSwitch' {
         $script:Options.AdapterName = $Name
         { & $script:Sut @script:Options } | Should -Throw '*without wildcards*'
     }
-    It 'changes nothing with -WhatIf' {
-        & $script:Sut @script:Options -WhatIf
+    It 'changes nothing with <Flag> when it <Action>' -ForEach @(
+        @{ Flag = 'DryRun'; Action = 'sets' }, @{ Flag = 'WhatIf'; Action = 'sets' },
+        @{ Flag = 'DryRun'; Action = 'removes' }, @{ Flag = 'WhatIf'; Action = 'removes' }) {
+        # A folder of its own, so that a created folder, lock or state file shows.
+        $script:Options.StatePath = Join-Path $TestDrive "$([guid]::NewGuid())\state.json"
+        $call = $script:Options
+        if ($Action -eq 'removes') {
+            & $script:Sut @script:Options | Out-Null
+            $call = @{ AdapterName = 'nic'; StatePath = $script:Options.StatePath; Remove = $true }
+        }
+        $before = $global:PcaiVlanFake.Clone()
+        $files = @(Get-ChildItem -LiteralPath $TestDrive -Recurse | ForEach-Object { "$($_.FullName) $(if (-not $_.PSIsContainer) { $_.LastWriteTimeUtc.Ticks })" })
+        $call[$Flag] = $true
+        & $script:Sut @call | Out-Null
+        foreach ($key in $before.Keys) { $global:PcaiVlanFake[$key] | Should -Be $before[$key] -Because $key }
+        @(Get-ChildItem -LiteralPath $TestDrive -Recurse | ForEach-Object { "$($_.FullName) $(if (-not $_.PSIsContainer) { $_.LastWriteTimeUtc.Ticks })" }) | Should -Be $files
+    }
+    It 'prints the usage for <Flag> and looks at nothing' -ForEach @(@{ Flag = '-h' }, @{ Flag = '-Help' }, @{ Flag = '--help' }) {
+        Invoke-Expression "& '$script:Sut' $Flag" | Select-Object -First 1 | Should -BeLike 'Set-PcaiVlanSwitch.ps1 -AdapterName*'
+        Should -Invoke Get-NetAdapter -Times 0 -Exactly
+    }
+    It 'refuses <Case>' -ForEach @(
+        @{ Case = 'a missing VLAN'; Call = @{ AdapterName = 'nic'; ExpectedAddress = '*' } }, @{ Case = 'a missing address'; Call = @{ AdapterName = 'nic'; VlanId = 15 } },
+        @{ Case = 'a missing adapter'; Call = @{ VlanId = 15; ExpectedAddress = '*' } }) {
+        { & $script:Sut @Call } | Should -Throw '*See -Help*'
         Should -Invoke New-VMSwitch -Times 0 -Exactly
-        Test-Path $script:State | Should -BeFalse
+    }
+    It 'refuses an existing switch without an adapter' {
+        $global:PcaiVlanFake.Switch = New-FakeSwitch
+        $global:PcaiVlanFake.Switch.NetAdapterInterfaceGuid = $null
+        { & $script:Sut @script:Options } | Should -Throw '*other settings: another adapter*'
     }
     It 'waits for a running CI job before it <Action>' -ForEach @(@{ Action = 'sets' }, @{ Action = 'removes' }) {
         $call = @{ AdapterName = 'nic'; StatePath = $script:State; Remove = $true }

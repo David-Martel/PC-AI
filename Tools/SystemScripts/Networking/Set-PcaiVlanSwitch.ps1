@@ -12,6 +12,10 @@
     See docs/networking/usb-10g-and-wsl.md.
 .PARAMETER ExpectedAddress
     Wildcard that the new IPv4 address must match, for example 10.0.15.*
+.PARAMETER DryRun
+    Prints the plan and changes nothing: no switch, no adapter setting, no file. -WhatIf does the same.
+.PARAMETER Help
+    Prints the usage. -h and --help work too.
 .PARAMETER Remove
     Removes the switch and restores the adapter settings saved before the change.
 .EXAMPLE
@@ -19,16 +23,27 @@
 #>
 [CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Set')]
 param(
-    [Parameter(Mandatory)][string]$AdapterName,
-    [Parameter(Mandatory, ParameterSetName = 'Set')][ValidateRange(1, 4094)][int]$VlanId,
-    [Parameter(Mandatory, ParameterSetName = 'Set')][string]$ExpectedAddress,
+    [string]$AdapterName,
+    [Parameter(ParameterSetName = 'Set')][ValidateRange(1, 4094)][int]$VlanId,
+    [Parameter(ParameterSetName = 'Set')][string]$ExpectedAddress,
     [Parameter(ParameterSetName = 'Set')][ValidateSet(1514, 4088, 9014)][int]$JumboPacket = 9014,
     [string]$SwitchName = 'pcai-vlan',
     [ValidateRange(1, 300)][int]$TimeoutSeconds = 40,
-    [string]$StatePath = (Join-Path $env:ProgramData "pcai-network\$SwitchName.json"),
-    [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove
+    [string]$StatePath,
+    [Parameter(Mandatory, ParameterSetName = 'Remove')][switch]$Remove,
+    [switch]$DryRun,
+    [Alias('h', '?')][switch]$Help,
+    [Parameter(ValueFromRemainingArguments)][string[]]$CliArgs
 )
 $ErrorActionPreference = 'Stop'
+if ($Help -or $CliArgs -contains '--help') {
+    'Set-PcaiVlanSwitch.ps1 -AdapterName <name> -VlanId <1-4094> -ExpectedAddress <wildcard> [-JumboPacket 9014] [-SwitchName pcai-vlan] [-DryRun]'
+    'Set-PcaiVlanSwitch.ps1 -AdapterName <name> [-SwitchName pcai-vlan] -Remove [-DryRun]'
+    return
+}
+if ($CliArgs) { throw "Unknown arguments: $($CliArgs -join ' ')" }
+if (-not $AdapterName -or (-not $Remove -and (-not $VlanId -or -not $ExpectedAddress))) { throw 'Give -AdapterName with -VlanId and -ExpectedAddress, or with -Remove. See -Help.' }
+if (-not $StatePath) { $StatePath = Join-Path $env:ProgramData "pcai-network\$SwitchName.json" }
 $hostNic = "vEthernet ($SwitchName)"
 # The keywords that different drivers use for a VLAN number of their own.
 $tagKeywords = 'RegVlanID', 'VlanID'
@@ -65,7 +80,8 @@ function Save-State($State, [switch]$Update) {
 }
 
 function Test-OnAdapter($Switch, $Card) {
-    $guids = @($Switch.NetAdapterInterfaceGuid | ForEach-Object { ([guid]$_).ToString() })
+    # An internal or private switch has no adapter.
+    $guids = @($Switch.NetAdapterInterfaceGuid | Where-Object { $_ } | ForEach-Object { ([guid]$_).ToString() })
     @($Switch).Count -eq 1 -and $guids -contains ([guid]$Card.InterfaceGuid).ToString()
 }
 
@@ -94,6 +110,7 @@ function Assert-NoJob {
 $nic = @(Get-NetAdapter -Name $AdapterName)
 if ($nic.Count -ne 1) { throw "$AdapterName names $($nic.Count) adapters." }
 $plan = if ($Remove) { "remove $SwitchName and restore the adapter" } else { "create $SwitchName with VLAN $VlanId; open connections drop once" }
+if ($DryRun) { return "Dry run: $AdapterName, $plan." }
 if ($WhatIfPreference) { $null = $PSCmdlet.ShouldProcess($AdapterName, $plan); return }
 
 New-Item -ItemType Directory -Force -Path (Split-Path $StatePath) | Out-Null

@@ -12,7 +12,7 @@ right. It removes only a switch that it can prove it made; the original settings
 
 ```powershell
 $s = './Tools/SystemScripts/Networking/Set-PcaiVlanSwitch.ps1'
-& $s -AdapterName 'Ethernet 12' -VlanId 15 -ExpectedAddress '10.0.15.*' -WhatIf   # then again without -WhatIf
+& $s -AdapterName 'Ethernet 12' -VlanId 15 -ExpectedAddress '10.0.15.*' -DryRun   # then again without -DryRun
 & $s -AdapterName 'Ethernet 12' -Remove                                           # undo
 Invoke-Pester Tests/Unit/PcaiVlanSwitch.Tests.ps1                                 # changes no real network
 ```

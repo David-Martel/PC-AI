@@ -144,7 +144,8 @@ Describe 'Set-PcaiVlanSwitch' {
         @(Get-ChildItem -LiteralPath $TestDrive -Recurse | ForEach-Object { "$($_.FullName) $(if (-not $_.PSIsContainer) { $_.LastWriteTimeUtc.Ticks })" }) | Should -Be $files
     }
     It 'prints the usage for <Flag> and looks at nothing' -ForEach @(@{ Flag = '-h' }, @{ Flag = '-Help' }, @{ Flag = '--help' }) {
-        Invoke-Expression "& '$script:Sut' $Flag" | Select-Object -First 1 | Should -BeLike 'Set-PcaiVlanSwitch.ps1 -AdapterName*'
+        $text = switch ($Flag) { '-h' { & $script:Sut -h } '-Help' { & $script:Sut -Help } '--help' { & $script:Sut --help } }
+        $text | Select-Object -First 1 | Should -BeLike 'Set-PcaiVlanSwitch.ps1 -AdapterName*'
         Should -Invoke Get-NetAdapter -Times 0 -Exactly
     }
     It 'refuses <Case>' -ForEach @(

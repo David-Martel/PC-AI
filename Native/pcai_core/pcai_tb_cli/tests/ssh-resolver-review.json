@@ -1310,7 +1310,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "ea90d5c6e4826b90862cede60136b1bad958b8f400bdd8839711cd3f0ae8d161"
+          "sha256": "837defa241f48bb51efd5cc9679bcc4da8d46147a51fc0c832aa82d94c420b31"
         }
       ]
     },
@@ -1325,7 +1325,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "ea90d5c6e4826b90862cede60136b1bad958b8f400bdd8839711cd3f0ae8d161"
+          "sha256": "837defa241f48bb51efd5cc9679bcc4da8d46147a51fc0c832aa82d94c420b31"
         }
       ]
     },
@@ -1340,7 +1340,7 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "ea90d5c6e4826b90862cede60136b1bad958b8f400bdd8839711cd3f0ae8d161"
+          "sha256": "837defa241f48bb51efd5cc9679bcc4da8d46147a51fc0c832aa82d94c420b31"
         }
       ]
     },
@@ -1355,7 +1355,22 @@
       "source_files": [
         {
           "path": "src/ssh_connect.rs",
-          "sha256": "ea90d5c6e4826b90862cede60136b1bad958b8f400bdd8839711cd3f0ae8d161"
+          "sha256": "837defa241f48bb51efd5cc9679bcc4da8d46147a51fc0c832aa82d94c420b31"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::an_outstanding_tailnet_lookup_does_not_hold_a_tailnet_address",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "92afa4768244cb65237857f1d085a998b6886d95",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "837defa241f48bb51efd5cc9679bcc4da8d46147a51fc0c832aa82d94c420b31"
         }
       ]
     }

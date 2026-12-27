@@ -662,8 +662,9 @@ pub struct RaceFailure {
     pub attempts: Vec<AttemptRecord>,
 }
 
-/// Late candidates (DNS answers, neighbours found after a wake).
-pub type LateCandidates = BoxFuture<Vec<Candidate>>;
+/// Late candidates (DNS answers, neighbours found after a wake) and the path class they belong to, which tells
+/// [`race`] whether a USB4 or LAN path can still appear.
+pub type LateCandidates = (PathClass, BoxFuture<Vec<Candidate>>);
 
 /// Diagnostics sink: verbose lines only with `-v`; security warnings always.
 #[derive(Debug, Clone, Default)]
@@ -763,9 +764,13 @@ pub async fn race<D: Dialer>(
     for c in initial {
         add(&mut pending, &mut seen, c);
     }
-    let mut late_set: JoinSet<Vec<Candidate>> = JoinSet::new();
-    for f in late {
-        late_set.spawn(f);
+    let mut late_set: JoinSet<(PathClass, Vec<Candidate>)> = JoinSet::new();
+    // USB4 and LAN lookups and connects still running: what the tailnet's head start waits for.
+    let mut higher_lookups = 0usize;
+    let mut higher_connecting = 0usize;
+    for (class, f) in late {
+        higher_lookups += usize::from(class != PathClass::Tailnet);
+        late_set.spawn(async move { (class, f.await) });
     }
     let mut connecting: JoinSet<ConnectDone<D::Stream>> = JoinSet::new();
     let mut connected: Vec<Ranked<ConnectedPath<D::Stream>>> = Vec::new();
@@ -843,17 +848,14 @@ pub async fn race<D: Dialer>(
         let tailnet_due = start + cfg.tailnet_delay;
         let held = now < tailnet_due
             && pending.first().is_some_and(|r| r.item.class == PathClass::Tailnet)
-            && !(connecting.is_empty()
-                && connected.is_empty()
-                && verifying.is_empty()
-                && retry_hedges.is_empty()
-                && late_set.is_empty());
+            && (higher_lookups > 0 || higher_connecting > 0);
         if !pending.is_empty() && !held && !verification_blocks && stagger_due {
             let Ranked { rank, item: cand } = pending.remove(0);
             diag.verbose(|| format!("connect {}", cand.label()));
             let fut = dialer.connect(cand.addr);
             let connect_timeout = cfg.connect_timeout;
             last_connect = Some(Instant::now());
+            higher_connecting += usize::from(cand.class != PathClass::Tailnet);
             connecting.spawn(async move {
                 let t0 = Instant::now();
                 let r = match tokio::time::timeout(connect_timeout, fut).await {
@@ -893,6 +895,7 @@ pub async fn race<D: Dialer>(
         tokio::select! {
             Some(done) = connecting.join_next(), if !connecting.is_empty() => {
                 let Ok((cand, rank, result, dur)) = done else { continue };
+                higher_connecting -= usize::from(cand.class != PathClass::Tailnet);
                 match result {
                     Ok(stream) => insert_ranked(&mut connected, Ranked { rank, item: (cand, stream, dur) }),
                     Err(e) => {
@@ -948,7 +951,8 @@ pub async fn race<D: Dialer>(
                 drop(stream);
             }
             Some(done) = late_set.join_next(), if !late_set.is_empty() => {
-                if let Ok(cands) = done {
+                if let Ok((class, cands)) = done {
+                    higher_lookups -= usize::from(class != PathClass::Tailnet);
                     for c in cands {
                         add(&mut pending, &mut seen, c);
                     }
@@ -1071,7 +1075,7 @@ pub fn lookup_labels(canonical: &str, typed: &str, peers: &[PeerRegistryEntry]) 
         .find(|p| p.name.eq_ignore_ascii_case(canonical))
         .into_iter()
         .flat_map(|p| p.aliases.iter().map(String::as_str));
-    let mut labels = vec![canonical.to_string()];
+    let mut labels = vec![canonical.to_ascii_lowercase()];
     for name in aliases.chain([typed]) {
         let label = name.to_ascii_lowercase();
         let single = !label.is_empty()
@@ -1099,7 +1103,7 @@ pub fn dns_lookups(
         .filter(|(class, _)| allowed.contains(class))
         .map(|(class, name)| {
             let resolver = Arc::clone(&resolver);
-            let fut: LateCandidates = Box::pin(async move {
+            let fut: BoxFuture<Vec<Candidate>> = Box::pin(async move {
                 let addrs = tokio::task::spawn_blocking(move || resolver.resolve(&name))
                     .await
                     .unwrap_or_default();
@@ -1118,7 +1122,7 @@ pub fn dns_lookups(
                     })
                     .collect()
             });
-            fut
+            (class, fut)
         })
         .collect()
 }
@@ -1156,13 +1160,14 @@ pub fn wake_and_rescan(peer: PeerTarget, interfaces: Vec<Usb4Interface>, settle:
         }
     }
     let known: HashSet<Ipv6Addr> = interfaces.iter().flat_map(|i| i.neighbors.iter().copied()).collect();
-    Some(Box::pin(async move {
+    let rescan: BoxFuture<Vec<Candidate>> = Box::pin(async move {
         tokio::time::sleep(settle).await;
         let now = tokio::task::spawn_blocking(live_usb4_interfaces)
             .await
             .unwrap_or_default();
         now.iter().flat_map(|i| neighbor_leads(&peer, i, &known)).collect()
-    }))
+    });
+    Some((PathClass::Usb4, rescan))
 }
 
 /// Copies stdin to the socket and the socket to stdout until the server closes, then exits.
@@ -1922,7 +1927,7 @@ mod tests {
         }
         let rec = Arc::new(Recording(Mutex::new(Vec::new())));
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
-        for f in dns_lookups(
+        for (_, f) in dns_lookups(
             Arc::clone(&rec) as Arc<dyn NameResolver>,
             &["dtm-p1gen9".to_string()],
             22,
@@ -2441,12 +2446,15 @@ mod tests {
         let win = race(
             Arc::clone(&dialer),
             Vec::new(),
-            vec![Box::pin(async {
-                vec![
-                    cand("[2001:db8:100:1::9]:22", PathClass::Lan, CandidateSource::LanDns),
-                    cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns),
-                ]
-            })],
+            vec![(
+                PathClass::Lan,
+                Box::pin(async {
+                    vec![
+                        cand("[2001:db8:100:1::9]:22", PathClass::Lan, CandidateSource::LanDns),
+                        cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns),
+                    ]
+                }),
+            )],
             &gen9_pins(),
             &RaceConfig::default(),
             &Diagnostics::default(),
@@ -2477,9 +2485,10 @@ mod tests {
                 PathClass::Usb4,
                 CandidateSource::Usb4ShortLinkLocal,
             )],
-            vec![Box::pin(async {
-                vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)]
-            })],
+            vec![(
+                PathClass::Lan,
+                Box::pin(async { vec![cand("192.0.2.9:22", PathClass::Lan, CandidateSource::LanDns)] }),
+            )],
             &gen9_pins(),
             &RaceConfig::default(),
             &Diagnostics::default(),
@@ -2611,7 +2620,7 @@ mod tests {
             deadline,
             ..RaceConfig::default()
         };
-        let unresolved: LateCandidates = Box::pin(std::future::pending());
+        let unresolved: LateCandidates = (PathClass::Lan, Box::pin(std::future::pending()));
         for late in [Vec::new(), vec![unresolved]] {
             let dialer = FakeDialer::new(&[
                 (primary, good(5, 60_000)),
@@ -2684,15 +2693,18 @@ mod tests {
                 interface: None,
                 hinted: false,
             }],
-            vec![Box::pin(async move {
-                vec![Candidate {
-                    addr: right,
-                    class: PathClass::Tailnet,
-                    source: CandidateSource::TailnetDns,
-                    interface: None,
-                    hinted: false,
-                }]
-            })],
+            vec![(
+                PathClass::Tailnet,
+                Box::pin(async move {
+                    vec![Candidate {
+                        addr: right,
+                        class: PathClass::Tailnet,
+                        source: CandidateSource::TailnetDns,
+                        interface: None,
+                        hinted: false,
+                    }]
+                }),
+            )],
             &gen9_pins(),
             &RaceConfig::default(),
             &Diagnostics::default(),
@@ -2711,11 +2723,12 @@ mod tests {
     }
 
     /// A lookup that answers after `ms` with `found`.
-    fn after(ms: u64, found: Vec<Candidate>) -> LateCandidates {
-        Box::pin(async move {
+    fn after(class: PathClass, ms: u64, found: Vec<Candidate>) -> LateCandidates {
+        let answer: BoxFuture<Vec<Candidate>> = Box::pin(async move {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             found
-        })
+        });
+        (class, answer)
     }
 
     const LAN_ADDR: &str = "192.0.2.10:22";
@@ -2754,7 +2767,10 @@ mod tests {
     // one). Needs: nothing (fake dialer and lookups, paused clock). Breadcrumb: race, RaceConfig::tailnet_delay.
     #[tokio::test(start_paused = true)]
     async fn a_verified_lan_path_beats_a_slightly_faster_tailnet_path() {
-        let late = vec![after(1, vec![tailnet()]), after(50, vec![lan()])];
+        let late = vec![
+            after(PathClass::Tailnet, 1, vec![tailnet()]),
+            after(PathClass::Lan, 50, vec![lan()]),
+        ];
         let (winner, _) = select(good(1, 140), Vec::new(), late).await;
         assert_eq!(winner, LAN_ADDR);
     }
@@ -2767,7 +2783,10 @@ mod tests {
             hinted: true,
             ..tailnet()
         };
-        let late = vec![after(1, vec![tailnet()]), after(50, vec![lan()])];
+        let late = vec![
+            after(PathClass::Tailnet, 1, vec![tailnet()]),
+            after(PathClass::Lan, 50, vec![lan()]),
+        ];
         let (winner, _) = select(good(1, 140), vec![hinted], late).await;
         assert_eq!(winner, LAN_ADDR);
     }
@@ -2787,14 +2806,22 @@ mod tests {
         let (winner, took) = select(
             dead.clone(),
             Vec::new(),
-            vec![after(1, vec![tailnet()]), after(5, Vec::new())],
+            vec![
+                after(PathClass::Tailnet, 1, vec![tailnet()]),
+                after(PathClass::Lan, 5, Vec::new()),
+            ],
         )
         .await;
         assert_eq!(winner, TAILNET_ADDR);
         assert!(took < head_start, "no LAN address: {took:?}");
-        let unanswered: LateCandidates = Box::pin(std::future::pending());
-        for late in [after(5, vec![lan()]), unanswered] {
-            let (winner, took) = select(dead.clone(), Vec::new(), vec![after(1, vec![tailnet()]), late]).await;
+        let unanswered: LateCandidates = (PathClass::Lan, Box::pin(std::future::pending()));
+        for late in [after(PathClass::Lan, 5, vec![lan()]), unanswered] {
+            let (winner, took) = select(
+                dead.clone(),
+                Vec::new(),
+                vec![after(PathClass::Tailnet, 1, vec![tailnet()]), late],
+            )
+            .await;
             assert_eq!(winner, TAILNET_ADDR);
             assert!(took < head_start * 2, "{took:?}");
         }
@@ -2810,7 +2837,7 @@ mod tests {
             deadline: RaceConfig::default().tailnet_delay * 2 / 3,
             ..RaceConfig::default()
         };
-        let unanswered: LateCandidates = Box::pin(std::future::pending());
+        let unanswered: LateCandidates = (PathClass::Tailnet, Box::pin(std::future::pending()));
         let win = race(
             FakeDialer::new(&[(TAILNET_ADDR, good(3, 126))]),
             vec![tailnet()],
@@ -2845,7 +2872,7 @@ mod tests {
             ["example-server"]
         );
         let rec = Arc::new(Recorder::default());
-        for f in dns_lookups(
+        for (_, f) in dns_lookups(
             Arc::clone(&rec) as Arc<dyn NameResolver>,
             &labels,
             22,

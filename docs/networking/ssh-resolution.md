@@ -156,8 +156,8 @@ arrive. The registry's `sshPort` is the default port (dtm-work: 31415); ssh's `%
   black-holed AAAA never holds up the next candidate.
 - **The LAN gets a head start over the tailnet.** MagicDNS answers from a local cache, so a tailnet name often
   resolves first, and without this the first name to resolve won: hosts on one LAN went through the tailnet. A tailnet
-  address is dialled only 300 ms after the start while a USB4 or LAN path can still appear (a lookup, a connect or a
-  verification is outstanding), and at once when none can. So a host that is away waits no time when the LAN name has
+  address is dialled only 300 ms after the start while a USB4 or LAN path can still appear (one of their lookups or
+  connects is outstanding), and at once when none can. So a host that is away waits no time when the LAN name has
   no address, and 300 ms when its address is dead.
 - The first connection that completes is **verified**: a second, separate connection to the same
   address runs a keyscan-equivalent ([`ssh_wire`](../../Native/pcai_core/pcai_tb_cli/src/ssh_wire.rs)):

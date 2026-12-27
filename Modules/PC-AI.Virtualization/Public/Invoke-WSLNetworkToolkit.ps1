@@ -3,6 +3,11 @@
 .SYNOPSIS
     Wrapper for the external WSL network toolkit script.
 
+.DESCRIPTION
+    If the external script is missing, a supported request can use the internal
+    health or repair command. Any unsupported option rejects the entire request
+    before either command runs. Check Success, ExitCode and Unsupported.
+
 .PARAMETER ScriptPath
     Path to the WSL network recovery script (default: C:\Scripts\wsl-network-recovery.ps1)
 
@@ -20,6 +25,12 @@
 
 .PARAMETER Full
     Run full repair sequence (including HNS reset)
+
+.PARAMETER ApplyConfig
+    Request configuration changes. Requires the external script.
+
+.PARAMETER TestNetworkingMode
+    Request a networking mode test. Requires the external script.
 #>
 function Invoke-WSLNetworkToolkit {
     [CmdletBinding()]
@@ -163,20 +174,33 @@ function Invoke-WSLNetworkToolkit {
         $requestedFlags += 'Check'
     }
 
-    $unsupported = @()
-    if ($Optimize -or $ApplyConfig -or $TestNetworkingMode -or $FixDns -or $ResetAdapters -or $ResetWinsock -or $RestartHns -or $RestartWslService -or $DisableVmqOnWsl -or $NetworkingMode) {
-        $unsupported = @(
-            if ($Optimize) { 'Optimize' }
-            if ($ApplyConfig) { 'ApplyConfig' }
-            if ($TestNetworkingMode) { 'TestNetworkingMode' }
-            if ($FixDns) { 'FixDns' }
-            if ($ResetAdapters) { 'ResetAdapters' }
-            if ($ResetWinsock) { 'ResetWinsock' }
-            if ($RestartHns) { 'RestartHns' }
-            if ($RestartWslService) { 'RestartWslService' }
-            if ($DisableVmqOnWsl) { 'DisableVmqOnWsl' }
-            if ($NetworkingMode) { "NetworkingMode=$NetworkingMode" }
-        ) | Where-Object { $_ }
+    $unsupported = @(
+        if ($Optimize) { 'Optimize' }
+        if ($ApplyConfig) { 'ApplyConfig' }
+        if ($TestNetworkingMode) { 'TestNetworkingMode' }
+        if ($FixDns) { 'FixDns' }
+        if ($ResetAdapters) { 'ResetAdapters' }
+        if ($ResetWinsock) { 'ResetWinsock' }
+        if ($RestartHns) { 'RestartHns' }
+        if ($RestartWslService) { 'RestartWslService' }
+        if ($DisableVmqOnWsl) { 'DisableVmqOnWsl' }
+        if ($NetworkingMode) { "NetworkingMode=$NetworkingMode" }
+    )
+
+    # A partial repair could restart WSL without applying the requested configuration.
+    if ($unsupported.Count -gt 0) {
+        return [PSCustomObject]@{
+            ScriptPath     = $ScriptPath
+            Arguments      = $args
+            HostShell      = 'internal'
+            ExitCode       = 1
+            Output         = "Missing toolkit script '$ScriptPath'. Unsupported options: $($unsupported -join ', ')."
+            Success        = $false
+            Fallback       = $true
+            FallbackMode   = 'Unsupported'
+            RequestedFlags = $requestedFlags
+            Unsupported    = $unsupported
+        }
     }
 
     $fallbackResult = $null

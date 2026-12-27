@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "sourceBaseline": "b0040237fc5a526db570ddc61f64c6a9a16c21d6",
+  "reviewedAtUtc": null,
+  "reviewer": "pending independent review",
+  "reviewerType": "pending independent review",
+  "authorFamily": "codex",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and exact Pester It AST extent.",
+  "sourceBindings": {
+    "Modules/PC-AI.Virtualization/Public/Invoke-WSLNetworkToolkit.ps1": "5d2f246598a3ab575073931cdf50a414509a6eabfef81c489323ad269e424356",
+    "Tests/Unit/Virtualization-Fallback.Tests.ps1": "3bfaf42eeae4d74852b40a348332d98f4c68c0b30b87e72ff81e6b79d2169ae0",
+    "DIAGNOSE.md": "f783d3530947cd9cac77a65fc3cebc03739e5c8b68939b96803d0fb3e08d5da7"
+  },
+  "selectors": [
+    {
+      "selector": "refuses <Reason> before dispatching any fallback",
+      "source": "Tests/Unit/Virtualization-Fallback.Tests.ps1",
+      "sha256": "bca4721d3472fe3cda4fe874e771af2a3173cf8763a74e26a4a62236d1d18920",
+      "disposition": "unreviewed",
+      "reviewScope": "Four synthetic requests to the missing-script path previously returned success. The cases require a failed result with the unsupported flags and zero health or repair dispatches, including mixed requests."
+    },
+    {
+      "selector": "uses health fallback for check mode",
+      "source": "Tests/Unit/Virtualization-Fallback.Tests.ps1",
+      "sha256": "be5ab91f4e9c3940d08a0224f8bba26750f53021a5a6a6419e25ceefd8e8086a",
+      "disposition": "unreviewed",
+      "reviewScope": "A supported check must reach the mocked health command exactly once and report success. Preserves the existing return-field assertions."
+    },
+    {
+      "selector": "uses repair fallback for repair mode",
+      "source": "Tests/Unit/Virtualization-Fallback.Tests.ps1",
+      "sha256": "0951c67d72169d2fa1d74ef5b27630aeed256de409bd2ae1dc5ca871c9d695be",
+      "disposition": "unreviewed",
+      "reviewScope": "A supported repair must reach the mocked repair command exactly once and report success. Preserves the existing return-field assertions."
+    }
+  ],
+  "validation": {
+    "target": "Tests/Unit/Virtualization-Fallback.Tests.ps1",
+    "before": "Pester 5.9.2, four failing cases and three passing controls.",
+    "after": "Pester 5.9.2, seven passed with zero skipped. Module-scoped mocks, no live WSL operations."
+  }
+}

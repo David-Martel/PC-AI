@@ -614,6 +614,9 @@ pub struct RaceConfig {
     /// After this long verifying one candidate, a second connected candidate may be verified too.
     pub hedge_after: Duration,
     pub max_verifying: usize,
+    /// How long a tailnet address waits to be dialled while a USB4 or LAN path can still appear. MagicDNS answers
+    /// from a local cache, so without this head start the first name to resolve wins, whatever its path.
+    pub tailnet_delay: Duration,
     pub deadline: Duration,
 }
 
@@ -624,6 +627,7 @@ impl Default for RaceConfig {
             connect_timeout: Duration::from_millis(3000),
             verify_timeout: Duration::from_millis(30_000),
             hedge_after: Duration::from_millis(2000),
+            tailnet_delay: Duration::from_millis(300),
             max_verifying: 2,
             deadline: Duration::from_millis(50_000),
         }
@@ -1044,17 +1048,24 @@ impl NameResolver for SystemResolver {
     }
 }
 
+/// The host names to look up for a peer under the LAN and tailnet domains.
+#[must_use]
+pub fn lookup_labels(canonical: &str, _typed: &str, _peers: &[PeerRegistryEntry]) -> Vec<String> {
+    vec![canonical.to_string()]
+}
+
 /// Builds the late DNS lookups for the allowed classes.
 pub fn dns_lookups(
     resolver: Arc<dyn NameResolver>,
-    canonical: &str,
+    hosts: &[String],
     port: u16,
     allowed: &[PathClass],
     lan_domain: &str,
     tailnet_domain: &str,
 ) -> Vec<LateCandidates> {
-    dns_names(canonical, lan_domain, tailnet_domain)
-        .into_iter()
+    hosts
+        .iter()
+        .flat_map(|host| dns_names(host, lan_domain, tailnet_domain))
         .filter(|(class, _)| allowed.contains(class))
         .map(|(class, name)| {
             let resolver = Arc::clone(&resolver);
@@ -1568,7 +1579,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         }
         let mut late = dns_lookups(
             Arc::new(SystemResolver),
-            &target.canonical,
+            &lookup_labels(&target.canonical, &args.host, &peers),
             port,
             classes,
             &args.lan_domain,
@@ -1883,7 +1894,7 @@ mod tests {
         let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
         for f in dns_lookups(
             Arc::clone(&rec) as Arc<dyn NameResolver>,
-            "dtm-p1gen9",
+            &["dtm-p1gen9".to_string()],
             22,
             &all,
             DEFAULT_LAN_DOMAIN,
@@ -1903,7 +1914,7 @@ mod tests {
         rec.0.lock().unwrap().clear();
         assert!(dns_lookups(
             Arc::clone(&rec) as Arc<dyn NameResolver>,
-            "dtm-p1gen9",
+            &["dtm-p1gen9".to_string()],
             22,
             &[PathClass::Usb4],
             "a",
@@ -2667,6 +2678,150 @@ mod tests {
             .any(|a| a.candidate.addr == wrong && a.outcome.contains("mismatch")));
         t1.abort();
         t2.abort();
+    }
+
+    /// A lookup that answers after `ms` with `found`.
+    fn after(ms: u64, found: Vec<Candidate>) -> LateCandidates {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            found
+        })
+    }
+
+    const LAN_ADDR: &str = "192.0.2.10:22";
+    const TAILNET_ADDR: &str = "198.51.100.2:22";
+
+    fn lan() -> Candidate {
+        cand(LAN_ADDR, PathClass::Lan, CandidateSource::LanDns)
+    }
+
+    fn tailnet() -> Candidate {
+        cand(TAILNET_ADDR, PathClass::Tailnet, CandidateSource::TailnetDns)
+    }
+
+    /// The winner and how long selection took, with the timings seen on a fleet host at home: the tailnet name
+    /// answers at once and the LAN name later, and the tailnet probe is a little the quicker.
+    async fn select(lan_path: Behaviour, initial: Vec<Candidate>, late: Vec<LateCandidates>) -> (String, Duration) {
+        let dialer = FakeDialer::new(&[(LAN_ADDR, lan_path), (TAILNET_ADDR, good(3, 126))]);
+        let started = Instant::now();
+        let win = race(
+            dialer,
+            initial,
+            late,
+            &gen9_pins(),
+            &RaceConfig::default(),
+            &Diagnostics::default(),
+        )
+        .await
+        .map_err(|f| f.reason)
+        .expect("one path verifies");
+        (win.candidate.addr.to_string(), started.elapsed())
+    }
+
+    // Protects: at home the LAN carries the session although the tailnet name resolves first and its path
+    // verifies slightly sooner. Detects: the first name to resolve winning whatever its class, which sent fleet
+    // hosts on one LAN through the tailnet. Positive control: both paths verify (the away test uses the tailnet
+    // one). Needs: nothing (fake dialer and lookups, paused clock). Breadcrumb: race, RaceConfig::tailnet_delay.
+    #[tokio::test(start_paused = true)]
+    async fn a_verified_lan_path_beats_a_slightly_faster_tailnet_path() {
+        let late = vec![after(1, vec![tailnet()]), after(50, vec![lan()])];
+        let (winner, _) = select(good(1, 140), Vec::new(), late).await;
+        assert_eq!(winner, LAN_ADDR);
+    }
+
+    // Protects: a remembered tailnet path does not keep a host off the LAN. Detects: the hint being dialled
+    // before any lookup answers, so one tailnet win repeats for good. Needs: nothing. Breadcrumb: rank_of, race.
+    #[tokio::test(start_paused = true)]
+    async fn a_tailnet_hint_does_not_keep_a_host_off_the_lan() {
+        let hinted = Candidate {
+            hinted: true,
+            ..tailnet()
+        };
+        let late = vec![after(1, vec![tailnet()]), after(50, vec![lan()])];
+        let (winner, _) = select(good(1, 140), vec![hinted], late).await;
+        assert_eq!(winner, LAN_ADDR);
+    }
+
+    // Protects: a host that is away connects over the tailnet without a long wait: at once when the LAN name has
+    // no address, and after the head start when its address is dead or the lookup never answers. Detects: the
+    // head start applied when nothing else can appear, or a dead LAN holding the tailnet until the 3 s connect
+    // timeout. Needs: nothing. Breadcrumb: race.
+    #[tokio::test(start_paused = true)]
+    async fn an_away_host_reaches_the_tailnet_without_a_long_wait() {
+        let head_start = RaceConfig::default().tailnet_delay;
+        let dead = Behaviour {
+            connect: Conn::Hang,
+            probe_ms: 0,
+            key: None,
+        };
+        let (winner, took) = select(
+            dead.clone(),
+            Vec::new(),
+            vec![after(1, vec![tailnet()]), after(5, Vec::new())],
+        )
+        .await;
+        assert_eq!(winner, TAILNET_ADDR);
+        assert!(took < head_start, "no LAN address: {took:?}");
+        let unanswered: LateCandidates = Box::pin(std::future::pending());
+        for late in [after(5, vec![lan()]), unanswered] {
+            let (winner, took) = select(dead.clone(), Vec::new(), vec![after(1, vec![tailnet()]), late]).await;
+            assert_eq!(winner, TAILNET_ADDR);
+            assert!(took < head_start * 2, "{took:?}");
+        }
+    }
+
+    // Protects: a host is found under the names its registry aliases and the typed name give, each with the same
+    // pinned key. Detects: `connect` asking only for the main name although only the alias has DNS records.
+    // Positive control: the main name is still asked first; dotted aliases are not turned into names. Needs:
+    // nothing (recording resolver). Breadcrumb: lookup_labels, dns_lookups.
+    #[tokio::test]
+    async fn single_label_aliases_and_the_typed_name_are_looked_up() {
+        let peers: Vec<PeerRegistryEntry> = serde_json::from_value(serde_json::json!([
+            {"name": "example-server", "aliases": ["example-server-bmc", "Example-S1", "example-server.local"]}
+        ]))
+        .expect("entries parse");
+        let labels = lookup_labels("example-server", "example-typed", &peers);
+        assert_eq!(
+            labels,
+            ["example-server", "example-server-bmc", "example-s1", "example-typed"]
+        );
+        assert_eq!(
+            lookup_labels("example-server", "example-server.lan.example.test", &[]),
+            ["example-server"]
+        );
+        let rec = Arc::new(Recorder::default());
+        for f in dns_lookups(
+            Arc::clone(&rec) as Arc<dyn NameResolver>,
+            &labels,
+            22,
+            &[PathClass::Lan],
+            "lan.example.test",
+            "vpn.example.test",
+        ) {
+            f.await;
+        }
+        let mut asked = rec.0.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "example-s1.lan.example.test.",
+                "example-server-bmc.lan.example.test.",
+                "example-server.lan.example.test.",
+                "example-typed.lan.example.test.",
+            ]
+        );
+    }
+
+    /// Records the names it is asked for.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl NameResolver for Recorder {
+        fn resolve(&self, fqdn: &str) -> Vec<IpAddr> {
+            self.0.lock().unwrap().push(fqdn.to_string());
+            Vec::new()
+        }
     }
 
     // Protects: the deadline bounds the whole selection and every attempt is reported.

@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'Native/pcai_core/pcai_tb_cli/**'
+      - 'Native/pcai_core/pcai_link_names/**'
       - 'Native/pcai_core/Cargo.toml'
       - 'Native/pcai_core/Cargo.lock'
       # Native resolves optional train/core path dependencies from the Deploy workspace.
@@ -231,7 +232,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'pcai-usb4-contracts'
-          cargo test --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb
+          cargo test --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb -p pcai_link_names
           if ($LASTEXITCODE -ne 0) { throw 'USB4 lifecycle contracts failed' }
       # Protects the public observation-only command. Detects ignored mutation
       # options, stale edge reuse and blocking special-file input. Needs Python
@@ -259,7 +260,7 @@ jobs:
         shell: pwsh
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'pcai-usb4-contracts'
-          cargo clippy --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path Native/pcai_core/Cargo.toml -p pcai-tb -p pcai_link_names --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'USB4 lifecycle analysis failed' }
       # Protects target-cfg portability for ARM64 on each supported host OS.
       # This checks production and test targets without linking/running ARM64
@@ -281,10 +282,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 target type checks failed' }
 
   # Hosts install these instead of compiling. Built on hosted runners, so no distributed binary comes from a
-  # fleet machine, and only from main after the contracts above passed. ubuntu-22.04 keeps the glibc floor low.
+  # fleet machine, and only from main after every job above passed. ubuntu-22.04 keeps the glibc floor low.
   binaries:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: lifecycle
+    needs: [linux-profile, lifecycle]
     strategy:
       fail-fast: false
       matrix:

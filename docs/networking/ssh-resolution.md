@@ -28,19 +28,32 @@ Invoke-CargoWrapper -ArgumentList @('--raw', 'build', '-p', 'pcai-tb', '--releas
 Invoke-CargoWrapper -ArgumentList @('--raw', 'clippy', '-p', 'pcai-tb', '--all-targets', '--', '-D', 'warnings')
 Invoke-CargoWrapper -ArgumentList @('--raw', 'test', '-p', 'pcai-tb')
 Invoke-Pester -Path Tests/Unit/PcaiUsb4Reregister.Tests.ps1, Tests/Unit/PcaiLinkHealth.Tests.ps1
+```
 
-# Or install what CI built, without compiling: "USB4 lifecycle contracts" publishes pcai-tb and pcai-link-names
-# from main as pcai-usb4-bin-windows-x64 and pcai-usb4-bin-linux-x64 (kept 90 days; run it by hand for a new one).
-# `--event push` matters: a pull request's run is not a main build. On Linux, chmod +x the two binaries.
+Install the binary per user (nothing here needs elevation), in **one** of two ways.
+
+From your own build:
+
+```powershell
+Copy-Item Native/pcai_core/target/release/pcai-tb.exe ~/bin/pcai-tb.exe
+```
+
+From CI, without compiling. "USB4 lifecycle contracts" publishes `pcai-tb` and `pcai-link-names` from `main` as
+`pcai-usb4-bin-windows-x64` and `pcai-usb4-bin-linux-x64`, kept 90 days; dispatch it on `main` for a fresh one.
+`--event push` matters, because a pull request's run is not a `main` build. On Linux, `chmod +x` the two programs.
+
+```powershell
 $run = gh run list --repo David-Martel/PC-AI --workflow usb4-lifecycle.yml --branch main --event push --status success --limit 1 --json databaseId,headSha | ConvertFrom-Json
 $dir = (New-Item -ItemType Directory (Join-Path $env:TEMP "pcai-usb4-bin-$($run.databaseId)")).FullName
 gh run download $run.databaseId --repo David-Martel/PC-AI --name pcai-usb4-bin-windows-x64 --dir $dir
 if ((Get-Content "$dir/SOURCE_COMMIT") -ne $run.headSha) { throw 'artifact is not from the listed commit' }
 Get-Content "$dir/SHA256SUMS" | ForEach-Object { $hash, $name = $_ -split '  '; if ((Get-FileHash "$dir/$name").Hash -ne $hash) { throw "hash mismatch: $name" } }
 Copy-Item "$dir/pcai-tb.exe" ~/bin/pcai-tb.exe
+```
 
-# Install (per user; nothing here needs elevation)
-Copy-Item Native/pcai_core/target/release/pcai-tb.exe ~/bin/pcai-tb.exe
+Then set up and use it:
+
+```powershell
 pcai-tb ssh-known-hosts --seed                     # plan: which already-trusted keys to copy to host names
 pcai-tb ssh-known-hosts --seed --apply             # append them (backup: known_hosts.before-pcai-<sha8>)
 pcai-tb ssh-config                                 # print the fragment

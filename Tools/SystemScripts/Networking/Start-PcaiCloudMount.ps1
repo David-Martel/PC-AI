@@ -240,6 +240,12 @@ function Get-PcaiCloudMountTask {
     if ($tokens.Count -lt 4 -or $tokens[1] -ne 'mount' -or $tokens[3] -ne "${Letter}:") { throw 'Task is not the expected mount drive.' }
     if (@($tokens | Where-Object { $_ -match '^--read-only(?:=|$)' }).Count -ne 1 -or
         $tokens -notcontains '--read-only') { throw 'Task is not unambiguously read-only.' }
+    # Every new PowerShell asks each drive for its label. Without this rclone then asks the cloud for its quota, and a
+    # cloud that does not answer stops every PowerShell on the computer.
+    $disabled = for ($i = 0; $i -lt $tokens.Count; $i++) {
+        if ($tokens[$i] -eq '--disable' -and $i + 1 -lt $tokens.Count) { $tokens[$i + 1] } elseif ($tokens[$i].StartsWith('--disable=')) { $tokens[$i].Substring(10) }
+    }
+    if (@($disabled).Count -ne 1 -or ($disabled -split ',') -notcontains 'About') { throw 'Task must use --disable About, or a silent cloud stops every new PowerShell.' }
     foreach ($pair in @(@('--cache-dir', $Cache), @('--volname', $Unc))) {
         if (@($tokens | Where-Object { $_ -eq $pair[0] -or $_.StartsWith($pair[0] + '=') }).Count -ne 1) { throw 'Task cache/provider flag is ambiguous.' }
         $index = [Array]::IndexOf($tokens, $pair[0])

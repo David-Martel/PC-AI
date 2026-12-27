@@ -33,7 +33,7 @@ BeforeAll {
         try { $actualGuid = $lease.VolumeGuid } finally { $lease.Dispose() }
         $marker = Join-Path $Root 'api-entered.txt'
         $childMarker = Join-Path $Root 'descendant.json'
-        $arguments = 'mount remote: U: --read-only --cache-dir F:\RcloneCache\gmail-u --volname \\dropbox-cloud\gmail-u'
+        $arguments = 'mount remote: U: --read-only --cache-dir F:\RcloneCache\gmail-u --volname \\dropbox-cloud\gmail-u --disable About'
         $xml = '<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Principals><Principal id="Author"><UserId>' + $script:Sid + '</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy></Settings><Actions Context="Author"><Exec><Command>C:\Owned\rclone.exe</Command><Arguments>' + $arguments + '</Arguments></Exec></Actions></Task>'
         $xml64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($xml))
         $api = @'
@@ -44,7 +44,7 @@ $script:File = '__FILE__'
 $script:OwnerSid = '__SID__'
 $script:BackingGuid = '__GUID__'
 $script:Xml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__XML64__'))
-$script:OwnedArguments = 'mount remote: U: --read-only --cache-dir F:\RcloneCache\gmail-u --volname \\dropbox-cloud\gmail-u'
+$script:OwnedArguments = 'mount remote: U: --read-only --cache-dir F:\RcloneCache\gmail-u --volname \\dropbox-cloud\gmail-u --disable About'
 $script:Started = [IO.File]::Exists($script:Marker)
 function Get-PcaiCloudMountContext { [pscustomobject]@{ Sid = $script:OwnerSid; SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId; Elevated = $false } }
 if ($script:Mode -eq 'Compile') {
@@ -409,7 +409,7 @@ Describe 'Registered task pinning and live owner qualification' {
         $script:TaskFixture = [pscustomobject]@{
             Principal = [pscustomobject]@{ RunLevel = 'Limited'; LogonType = 'Interactive'; UserId = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
             Settings = [pscustomobject]@{ Enabled = $true; MultipleInstances = 'IgnoreNew' }
-            Actions = @([pscustomobject]@{ Execute = 'C:\Owned\rclone.exe'; Arguments = 'mount remote: U: --read-only --cache-dir F:\RcloneCache\gmail-u --volname \\dropbox-cloud\gmail-u' })
+            Actions = @([pscustomobject]@{ Execute = 'C:\Owned\rclone.exe'; Arguments = 'mount remote: U: --read-only --cache-dir F:\RcloneCache\gmail-u --volname \\dropbox-cloud\gmail-u --disable About' })
             State = 'Running'
         }
         Update-OwnedTaskFixtureXml
@@ -441,6 +441,18 @@ Describe 'Registered task pinning and live owner qualification' {
         $script:TaskFixture.Actions[0].Arguments = $script:TaskFixture.Actions[0].Arguments.Replace('--read-only', '')
         Update-OwnedTaskFixtureXml
         { Get-PcaiCloudMountTask 'Owned-Fixture' $script:XmlHash $script:Sid U 'F:\RcloneCache\gmail-u' '\\dropbox-cloud\gmail-u' } | Should -Throw '*read-only*'
+    }
+    # Protects: new PowerShell windows. Detects: a mount whose drive label waits for the cloud. Needs: nothing live.
+    It 'rejects a mount that would ask the cloud for its quota: <Flags>' -ForEach @(
+        @{ Flags = '' }, @{ Flags = ' --disable Copy' }, @{ Flags = ' --disable About --disable Copy' }) {
+        $script:TaskFixture.Actions[0].Arguments = $script:TaskFixture.Actions[0].Arguments.Replace(' --disable About', $Flags)
+        Update-OwnedTaskFixtureXml
+        { Get-PcaiCloudMountTask 'Owned-Fixture' $script:XmlHash $script:Sid U 'F:\RcloneCache\gmail-u' '\\dropbox-cloud\gmail-u' } | Should -Throw '*--disable About*'
+    }
+    It 'accepts the option in a list' {
+        $script:TaskFixture.Actions[0].Arguments = $script:TaskFixture.Actions[0].Arguments.Replace(' --disable About', ' --disable=Copy,About')
+        Update-OwnedTaskFixtureXml
+        { Get-PcaiCloudMountTask 'Owned-Fixture' $script:XmlHash $script:Sid U 'F:\RcloneCache\gmail-u' '\\dropbox-cloud\gmail-u' } | Should -Not -Throw
     }
     It 'rejects a second read-only flag that overrides the first' {
         $script:TaskFixture.Actions[0].Arguments += ' --read-only=false'

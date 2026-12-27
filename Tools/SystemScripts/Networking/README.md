@@ -190,7 +190,8 @@ bytes of the `Export-ScheduledTask` string, rather than a BOM-bearing file.
 Permanent cache/backing volume GUIDs, the actual image-to-partition association,
 backing-file ancestry/identity and free-space reserves must also match. Machine
 defaults describe this workstation; override them only with reviewed identities
-for another host. A nullable image Number is resolved from its canonical live
+for another host. The action must have `--disable About`; see [below](#a-silent-cloud-and-new-powershell-windows).
+A nullable image Number is resolved from its canonical live
 PhysicalDrive path, with malformed/conflicting identities rejected.
 
 ```powershell
@@ -215,6 +216,15 @@ bytes, and validate the actual Limited task namespace. Keep source tests, an
 AlreadyRunning probe, first provider start, and subsequent logon/reboot/resume
 acceptance as distinct evidence. Changing a provider action requires fresh task
 review and a new XML pin.
+
+### A silent cloud and new PowerShell windows
+
+Every PowerShell start asks each drive letter for its label. For an rclone drive that call also asks the cloud for its
+quota, at most once per `--dir-cache-time`. While Dropbox throttled an account on December 26, 2026, no new PowerShell
+started on the laptop for nine minutes, and every agent hook timed out. Against a test cloud that stayed silent for
+12 s the label took 12.0 s; with `--disable About` it took 0 s. Windows then shows a made-up free space for the drive.
+A stopped PowerShell can be diagnosed from another shell with `dotnet-stack report -p <pid>`; look for
+`DriveInfo.get_VolumeLabel`.
 
 Portable controls run in `Tests/Boot/CloudMountGate.Tests.ps1`; attached-machine
 controls are explicitly in `Tests/LocalMachine/CloudMountGate.Local.ps1`. The

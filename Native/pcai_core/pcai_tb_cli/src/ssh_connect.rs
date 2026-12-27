@@ -1571,6 +1571,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         .with_pairwise_v4_in(&local_name, &id.pool())
         .with_routed_v4_in(&local_name, &fleet, &id.pool());
     let target = args.scoped(target);
+    args.paths = args.effective_paths(&peers, &target.canonical);
     let alias = args.key_alias(&peers, &target.canonical);
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()

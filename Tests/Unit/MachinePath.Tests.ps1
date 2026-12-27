@@ -354,6 +354,17 @@ Describe 'Get-MachinePathPreview' {
         $p = & $script:Ask @($script:First) @() @() @()
         ($p.Changes | Where-Object Status -eq 'LOST').Command | Should -Be @('tool', 'both', 'only')
     }
+    It 'reports a script that only PowerShell would start, moved and lost' {
+        # cmd.exe starts tool.exe in both orders, but PowerShell takes tool.ps1 where that directory comes first.
+        $wrap = Join-Path $TestDrive 'preview-ps1'; $exe = Join-Path $TestDrive 'preview-exe'; New-Item -ItemType Directory -Force -Path $wrap, $exe | Out-Null
+        Set-Content (Join-Path $wrap 'tool.ps1') 'x'; Set-Content (Join-Path $wrap 'only.ps1') 'x'; Set-Content (Join-Path $exe 'tool.exe') 'x'
+        $p = & $script:Ask @($wrap, $exe) @($exe, $wrap)
+        "$($p.Changes.Count) $($p.Changes[0].Status) $($p.Changes[0].Command) $($p.Changes[0].Shell)" | Should -Be '1 MOVED tool PowerShell'
+        $p = & $script:Ask @($wrap, $exe) @($exe)
+        ($p.Changes | Where-Object Command -eq 'only').Status | Should -Be 'LOST'
+        $p = & $script:Ask @($wrap) @() @() @()
+        ($p.Changes | Sort-Object Command | ForEach-Object { "$($_.Status) $($_.Command) $($_.Shell)" }) | Should -Be @('LOST only PowerShell', 'LOST tool PowerShell')
+    }
     It 'is printed by the dry run' {
         # The live PATH is only read. The line is there whatever the count is.
         $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\Repair-MachinePath.ps1') -SkipArchive -SkipWrappers 2>&1 | Out-String

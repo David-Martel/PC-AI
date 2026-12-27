@@ -936,7 +936,8 @@ function Get-MachinePathPreview {
     .SYNOPSIS
         What a planned PATH would change for a new session: whether kept user entries change order, and which commands would start another program.
     .DESCRIPTION
-        Reads directories only. Uses the order of a real Windows session: the machine PATH, then the user PATH.
+        Reads directories only. Uses the order of a real Windows session: the machine PATH, then the user PATH. A command is judged twice,
+        because PowerShell starts a .ps1 that cmd.exe does not see; a change that only PowerShell notices has Shell = 'PowerShell'.
     #>
     [CmdletBinding()]
     param(
@@ -949,11 +950,15 @@ function Get-MachinePathPreview {
     $baseline = {
         param($Entries)
         $dirs = @($Entries | Where-Object { $_ } | ForEach-Object { Resolve-MachinePathEntry -Entry $_ -Context $Context } | Where-Object { [IO.Directory]::Exists($_) } | Select-Object -Unique)
-        if ($dirs) { Get-MachineResolutionBaseline -Commands $Commands -Directories $dirs -NoHash } else { $Commands | ForEach-Object { [pscustomobject]@{ Command = $_; Winner = $null; Hash = $null } } }
+        if ($dirs) { Get-MachineResolutionBaseline -Commands $Commands -Directories $dirs -NoHash } else { $Commands | ForEach-Object { [pscustomobject]@{ Command = $_; Winner = $null; WinnerPwsh = $null; Hash = $null } } }
     }
+    $before = @(& $baseline (@($MachineEntries) + @($UserEntries))); $after = @(& $baseline (@($PlannedMachineEntries) + @($PlannedUserEntries)))
+    $asPwsh = { param($Rows) $Rows | ForEach-Object { [pscustomobject]@{ Command = $_.Command; Winner = $_.WinnerPwsh; Hash = $null } } }
+    $any = @(Compare-MachineResolutionBaseline -Before $before -After $after | Select-Object *, @{ n = 'Shell'; e = { 'any' } })
+    $pwsh = @(Compare-MachineResolutionBaseline -Before @(& $asPwsh $before) -After @(& $asPwsh $after) | Where-Object { $c = $_; -not ($any | Where-Object { $_.Command -eq $c.Command -and $_.Before -eq $c.Before -and $_.After -eq $c.After }) } | Select-Object *, @{ n = 'Shell'; e = { 'PowerShell' } })
     [pscustomobject]@{
         UserReordered = (@($now | Where-Object { $then -contains $_ }) -join ';') -ne (@($then | Where-Object { $now -contains $_ }) -join ';')
-        Changes       = @(Compare-MachineResolutionBaseline -Before @(& $baseline (@($MachineEntries) + @($UserEntries))) -After @(& $baseline (@($PlannedMachineEntries) + @($PlannedUserEntries))))
+        Changes       = @($any) + @($pwsh)
     }
 }
 

@@ -2502,6 +2502,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 lan_addresses: vec!["192.0.2.228".to_string()],
                 default_shares: vec!["C$".to_string()],
                 host_key_alias: None,
+                paths: None,
             },
             PeerRegistryEntry {
                 name: "dtm-p1gen9".to_string(),
@@ -2517,6 +2518,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 lan_addresses: vec!["192.0.2.6".to_string()],
                 default_shares: vec!["C$".to_string()],
                 host_key_alias: None,
+                paths: None,
             },
             PeerRegistryEntry {
                 name: "minisforum".to_string(),
@@ -2532,6 +2534,7 @@ $e=[Management.Automation.ErrorRecord]::new([InvalidOperationException]::new('No
                 lan_addresses: vec!["192.0.2.5".to_string()],
                 default_shares: Vec::new(),
                 host_key_alias: None,
+                paths: None,
             },
         ]
     }

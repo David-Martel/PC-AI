@@ -22,6 +22,7 @@ fn peer(name: &str) -> PeerRegistryEntry {
         lan_addresses: vec!["192.0.2.10".into()],
         default_shares: Vec::new(),
         host_key_alias: None,
+        paths: None,
     }
 }
 

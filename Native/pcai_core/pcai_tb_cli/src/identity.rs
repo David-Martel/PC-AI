@@ -1,4 +1,5 @@
 use crate::address_plane::PairwisePool;
+use crate::ssh_connect::PathClass;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -461,6 +462,10 @@ pub struct PeerRegistryEntry {
     /// port-22 and other-port servers differ: `[example-server.example.test]:31415`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key_alias: Option<String>,
+    /// The path classes `connect` may use to reach this peer, when `--path` does not say: any of `usb4`, `lan`
+    /// and `tailnet`. Absent means all. `ssh-config` writes no alias or relay for a class left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<PathClass>>,
 }
 
 impl PeerRegistryEntry {
@@ -731,6 +736,14 @@ pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
                 peer.name
             );
         }
+    }
+
+    for peer in &reg.fleet_peers {
+        anyhow::ensure!(
+            peer.paths.as_ref().is_none_or(|p| !p.is_empty()),
+            "fleetPeers '{}': paths must name at least one of usb4, lan and tailnet, or be left out",
+            peer.name
+        );
     }
 
     // Validate Linux /30 profile dictionary if present as an object
@@ -1810,6 +1823,39 @@ pub fn known_fleet_peer_names(explicit_registry: Option<&Path>, exclude_host: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Protects: a mistyped path class never widens or empties what `connect` may use. Detects: a registry with an
+    // unknown, alternative or empty list loading and then being ignored. Positive control: the three names and an
+    // absent value load. Needs: a temp directory. Breadcrumb: PeerRegistryEntry::paths, validate_peer_registry.
+    #[test]
+    fn a_peer_paths_list_with_an_unknown_or_no_value_is_rejected() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("registry.json");
+        let load = |paths: serde_json::Value| {
+            let registry = serde_json::json!({
+                "schemaVersion": 1,
+                "fleetPeers": [{"name": "example-server", "paths": paths}],
+            });
+            std::fs::write(&path, registry.to_string()).expect("written");
+            load_peer_registry(Some(&path))
+        };
+        for good in [
+            serde_json::json!(["usb4", "lan", "tailnet"]),
+            serde_json::json!(["lan", "tailnet"]),
+            serde_json::Value::Null,
+        ] {
+            assert!(load(good.clone()).is_ok(), "{good}");
+        }
+        for bad in [
+            serde_json::json!(["wifi"]),
+            serde_json::json!(["lan", "ts"]),
+            serde_json::json!(["LAN"]),
+            serde_json::json!("lan"),
+            serde_json::json!([]),
+        ] {
+            assert!(load(bad.clone()).is_err(), "{bad}");
+        }
+    }
 
     // Protects: what `ssh-config` writes after `HostKeyAlias` is one plain name, the same one `connect` checks.
     // Detects: a registry value that adds a line, a pattern or an option to an ssh config, or that ssh would read

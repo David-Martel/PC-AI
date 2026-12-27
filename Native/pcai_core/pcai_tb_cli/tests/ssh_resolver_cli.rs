@@ -324,3 +324,38 @@ fn ssh_config_links_render_the_verified_relay_on_the_bare_alias() {
     assert!(String::from_utf8_lossy(&applied.stderr).contains("--apply"));
     assert!(!fragment.exists());
 }
+
+// Protects: a real run follows the peer's registry `paths`, and `--path` wins. Detects: the field parsed but never
+// applied to the run. No key is pinned, so nothing is contacted: the report names the classes and fails closed.
+// Needs: the built binary and a temp directory. Breadcrumb: src/ssh_connect.rs run_connect.
+#[test]
+fn connect_reports_the_registrys_paths_for_a_peer() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("registry.json");
+    std::fs::write(
+        &registry,
+        r#"{"schemaVersion":1,"fleetPeers":[{"name":"example-nas","paths":["tailnet"]}]}"#,
+    )
+    .unwrap();
+    let kh = dir.path().join("known_hosts");
+    std::fs::write(&kh, "").unwrap();
+    for (extra, expected) in [(None, "tailnet"), (Some("lan"), "lan")] {
+        let mut args = vec![
+            "connect",
+            "example-nas",
+            "--registry",
+            registry.to_str().unwrap(),
+            "--known-hosts",
+            kh.to_str().unwrap(),
+            "--no-hint",
+            "--resolve-only",
+        ];
+        if let Some(path) = extra {
+            args.extend(["--path", path]);
+        }
+        let out = pcai_tb(&args);
+        assert_eq!(out.status.code(), Some(1));
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["paths"], serde_json::json!([expected]), "{report}");
+    }
+}

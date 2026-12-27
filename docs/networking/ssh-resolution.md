@@ -89,7 +89,9 @@ it that way.
 
 ## Candidates, in order
 
-`connect` builds them on every run. Nothing is remembered except the hint described later.
+`connect` builds them on every run. Nothing is remembered except the hint described later. A peer whose registry
+entry sets [`paths`](../../Native/pcai_core/pcai_tb_cli/README.md#peer-registry-location) gets only those classes, unless
+`--path` says otherwise.
 
 1. **USB4**, for each USB4/Thunderbolt interface that is Up now
    ([`usb4_candidates`](../../Native/pcai_core/pcai_tb_cli/src/ssh_connect.rs)):

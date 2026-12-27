@@ -5,6 +5,32 @@
   "guide": "docs/networking/ssh-resolution.md",
   "reviews": [
     {
+      "selector": "example_config_guard::ms01_example_keeps_routed_usb4_links_and_wired_canaries_without_switch_custody",
+      "disposition": "keep",
+      "reviewer": "codex-p1gen9-fleetperf",
+      "reviewer_type": "agent",
+      "reviewed_utc": "2026-12-27T00:50:05Z",
+      "base_commit": "f860de28a15b050ef77dc2586a54ebccfbed0cad",
+      "reviewed_test_blob": "5519b9f18a63be7c4a951e77c4b5d73a3c3dbfb2",
+      "selector_sha256": "491730ef2ba54aa1db885df62af90e4ef07d34d4a0e093a623b17ce080dbcc21",
+      "selector_extent": "From #[test] through the function's closing brace, excluding the final newline.",
+      "rationale": "The original example failed on MS01 switch custody. Removing the topology alone left a transparent link and still failed. Alias-aware checks and two named disconnected links reject default transit and prevent an empty example from passing. The wired benchmark endpoints remain required. This separate technical review covers the shipped example only.",
+      "source_files": [
+        {
+          "path": "tests/example_config_guard.rs",
+          "sha256": "1290e232813df8217a1f165edb25393132e86d78cb6b9dd79845c9b530090aa1"
+        },
+        {
+          "path": "../../../Config/thunderbolt-peers.example.json",
+          "sha256": "b70ff5213d99c69ad5f9e9249929172ee0141b747f18145948d798bcd81fa2ee"
+        },
+        {
+          "path": "src/identity.rs",
+          "sha256": "ebfa75b62c97eefabd0d2ac67bf1348c1837c02f5c8fc17bc629ea19c7970e36"
+        }
+      ]
+    },
+    {
       "selector": "example_config_guard::shipped_example_configs_hold_only_documentation_values",
       "disposition": "unreviewed",
       "reviewer": null,

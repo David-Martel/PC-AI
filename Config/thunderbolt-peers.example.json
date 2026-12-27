@@ -52,44 +52,7 @@
     ],
     "sharedSwitchSubnets": []
   },
-  "sfpSwitchTopologies": [
-    {
-      "host": "minisforum",
-      "namespace": "ms01-switch",
-      "bridge": "sw0",
-      "stateDir": "/var/lib/ms01-network-switch",
-      "extensionStateDir": "/var/lib/ms01-usb4-extension",
-      "observeStateDir": "/var/lib/ms01-network-observe",
-      "enrollmentPath": "/etc/ms01-network-switch/enrollment.json",
-      "usb4EnrollmentPath": "/etc/ms01-network-switch/usb4-enrollment.json",
-      "sfpPorts": [
-        {
-          "name": "enp2s0f0np0",
-          "pci": "0000:02:00.0",
-          "mac": "00:00:5E:00:53:01",
-          "vendor": "0x8086",
-          "device": "0x1572",
-          "driver": "i40e",
-          "role": "uplink-lab-switch",
-          "speedGbps": 10
-        },
-        {
-          "name": "enp2s0f1np1",
-          "pci": "0000:02:00.1",
-          "mac": "00:00:5E:00:53:02",
-          "vendor": "0x8086",
-          "device": "0x1572",
-          "driver": "i40e",
-          "role": "downlink-dtm-p1gen9",
-          "connectedPeer": "dtm-p1gen9",
-          "connectedPeerMac": "00:00:5E:00:53:03",
-          "connectedPeerIpv4": "192.0.2.1",
-          "speedGbps": 10
-        }
-      ],
-      "usb4Extensions": []
-    }
-  ],
+  "sfpSwitchTopologies": [],
   "topologyLinks": [
     {
       "linkId": "gen7-gen9-usb4-hub-chain",
@@ -138,22 +101,6 @@
         "dtm-p1gen7": "00-00-5E-00-53-05"
       },
       "notes": "Example note. Describe the real cabling in your own registry."
-    },
-    {
-      "linkId": "ms01-gen9-sfp-dock-bridge",
-      "sourceHost": "minisforum",
-      "sourceInterface": "enp2s0f1np1",
-      "sourceHubModel": "Intel X710 SFP+ (ms01-switch/sw0)",
-      "sourceHubId": "0000:02:00.1",
-      "targetHost": "dtm-p1gen9",
-      "targetInterface": "Ethernet 2",
-      "targetHubModel": "Lenovo ThinkPad Thunderbolt 5 Smart Dock 7500 (I226-LMvP)",
-      "targetHubId": "PCI\\VEN_8086&DEV_5503&SUBSYS_234E17AA&REV_04\\000000000000",
-      "linkIntent": "transparent-bridge",
-      "bridgeDomain": "ms01-switch/sw0",
-      "l3Subnets": ["198.51.100.0/24", "fd00:db8:2::/64"],
-      "lifecycleStateHint": "ready",
-      "alwaysOnTransitCapable": true
     },
     {
       "linkId": "ms01-plugable-dock-usb4-routed",

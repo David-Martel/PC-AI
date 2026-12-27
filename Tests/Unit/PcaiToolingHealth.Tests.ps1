@@ -1008,6 +1008,28 @@ $env:PCAI_PROBE_RAN = '1'
         $r.FirstError | Should -BeNullOrEmpty
         $r.TimedOut | Should -BeFalse
     }
+    # Protects: full profile validation from a caller that opts out of normal shell startup.
+    # Detects: inheriting the short circuit can hide a broken profile. Clearing it in the caller changes later shells.
+    # Needs: a synthetic profile in TestDrive and a child pwsh. No installed profile runs.
+    # Breadcrumb: Measure-PcaiProfileLoad in Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1
+    # and the fast return in Config/PowerShell/Profile/Microsoft.PowerShell_profile.ps1.
+    It 'checks the full profile without changing the caller fast startup setting' {
+        $p = New-ProbeProfile 'fast-startup' @'
+if ($env:PCAI_PROFILE_FAST -eq '1') { return }
+throw 'full profile failed after fast startup guard'
+'@
+        $saved = $env:PCAI_PROFILE_FAST
+        try {
+            $env:PCAI_PROFILE_FAST = '1'
+            $r = Measure-PcaiProfileLoad -ProfilePath $p
+            $env:PCAI_PROFILE_FAST | Should -BeExactly '1'
+            $r.TimedOut | Should -BeFalse
+            $r.ExitCode | Should -Be 3
+            $r.FirstError | Should -Match 'full profile failed after fast startup guard'
+        } finally {
+            $env:PCAI_PROFILE_FAST = $saved
+        }
+    }
     It 'rejects a profile that throws, and names the message' {
         $p = New-ProbeProfile 'throws' "throw 'pcai probe boom'"
         $r = Measure-PcaiProfileLoad -ProfilePath $p

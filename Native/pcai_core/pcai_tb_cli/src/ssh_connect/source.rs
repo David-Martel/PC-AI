@@ -202,6 +202,7 @@ mod tests {
             ],
             ulas: Vec::new(),
             pairwise_v4: None,
+            routed_v4: Vec::new(),
         }
     }
 

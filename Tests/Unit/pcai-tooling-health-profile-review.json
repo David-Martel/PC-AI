@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "reviewedAtUtc": "2026-12-27T01:29:00Z",
+  "reviewer": "codex-p1gen9-fleetperf",
+  "reviewerType": "independent technical agent",
+  "sourceBaseline": "8b4eae00fd9f824a24282ee2124cade025cb5b25",
+  "reviewedTestBlob": "17431db35ab801bf25ab71a03500dff7d354545d",
+  "reviewedCommandBlob": "04ddc3a3300d6eb7a6cd697ce4ef955b8c89e91c",
+  "hashConvention": "SHA-256 of UTF-8 LF file text and exact Pester It AST extent",
+  "sourceBindings": {
+    "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1": "ecf6311e597438ff9a1811a1c88c45113dc13f6ee1fe270cc5971b00492c75f9",
+    "Tests/Unit/PcaiToolingHealth.Tests.ps1": "53b55ba1935d5193ecaae9a32f728375ffbb025462bf58676e2ba7c0f4143021",
+    "docs/usb4/link-health.md": "208de807285dc5acb9e22d53a81c34092d443fe8dac1f11f45bc6eafb20a87c6",
+    "Config/PowerShell/Profile/Microsoft.PowerShell_profile.ps1": "e955fd342370a6f4ab01bda4ae94cef95083a93577e55b59b495e32849ed328d"
+  },
+  "selectors": [
+    {
+      "selector": "checks the full profile without changing the caller fast startup setting",
+      "source": "Tests/Unit/PcaiToolingHealth.Tests.ps1",
+      "sha256": "fd2122c501d9628f6534c58cfa3fb2c08956125c2a19aad0f0368fd34c3a158e",
+      "codeUnderTest": "Tools/SystemScripts/Machine/Invoke-PcaiToolingHealth.ps1",
+      "disposition": "keep",
+      "reviewScope": "Inheriting the opt-out hid a synthetic failure and returned 0 instead of 3. The reviewer checked the child environment and fixture, then independently ran this selector with PCAI_PROFILE_FAST=1. The child reported the failure and the caller retained its setting. No installed profile or scheduled task was exercised."
+    }
+  ]
+}

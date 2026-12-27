@@ -1,6 +1,6 @@
 //! The Windows part: ask the resolver, check the key exchange, and replace the hosts file.
 
-use crate::{address, confirmed, enrolled, render, run_within, Map};
+use crate::{address, confirmed, enrolled, render, run_within, Map, RESOLVE_OPTIONS};
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{
@@ -118,17 +118,9 @@ fn verify_exchange(base: &Path, name: &str, pin: &str, ip: Ipv4Addr) -> Result<(
 fn resolve(base: &Path, name: &str, pin: &str) -> Result<Option<Ipv4Addr>> {
     let mut command = Command::new(base.join("pcai-tb.exe"));
     command
-        .args([
-            "connect",
-            name,
-            "--path",
-            "usb4",
-            "--no-hint",
-            "--resolve-only",
-            "--deadline-ms",
-            "6500",
-            "--registry",
-        ])
+        .args(["connect", name])
+        .args(RESOLVE_OPTIONS)
+        .arg("--registry")
         .arg(base.join("link-peers.json"))
         .arg("--known-hosts")
         .arg(base.join("link-pins"))

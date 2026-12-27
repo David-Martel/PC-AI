@@ -24,7 +24,6 @@ pub fn publish(directory: &Path, name: &str, bytes: &[u8], expected_uid: u32) ->
     {
         use anyhow::{ensure, Context};
         use std::{
-            ffi::CString,
             fs::OpenOptions,
             io::Write,
             os::{
@@ -46,31 +45,27 @@ pub fn publish(directory: &Path, name: &str, bytes: &[u8], expected_uid: u32) ->
             matches!(metadata.mode() & 0o7777, 0o700 | 0o750),
             "Status directory must have mode 0700 or 0750"
         );
-        let target = CString::new(format!("{name}.json"))?;
+        let target_name = format!("{name}.json");
         let stage_name = format!(".{name}.{}.tmp", std::process::id());
-        let stage = CString::new(stage_name.as_str())?;
         let fd = dir.as_raw_fd();
-        // fstatat does not follow an existing record symlink; all paths remain relative
-        // to the held directory even if its original pathname is moved concurrently.
-        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: `fd` is an open directory descriptor owned by `dir`, `target` is NUL-terminated,
-        // and `stat` is a valid out-pointer for `libc::fstatat`.
-        let status = unsafe { libc::fstatat(fd, target.as_ptr(), stat.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
-        if status == 0 {
-            // SAFETY: `libc::fstatat` returned 0, guaranteeing `stat` was fully initialized by the OS.
-            let stat = unsafe { stat.assume_init() };
-            ensure!(
-                stat.st_mode & libc::S_IFMT == libc::S_IFREG,
-                "Existing status target must be a regular file"
-            );
-        } else {
-            let error = std::io::Error::last_os_error();
-            ensure!(
-                error.kind() == std::io::ErrorKind::NotFound,
-                "Cannot inspect status target: {error}"
-            );
+        let pinned_dir = Path::new("/proc/self/fd").join(fd.to_string());
+        let pinned_target = pinned_dir.join(&target_name);
+        let pinned_stage = pinned_dir.join(&stage_name);
+        // symlink_metadata does not follow an existing record symlink; resolving through
+        // /proc/self/fd/<fd> keeps all operations relative to the held directory even if
+        // its original pathname is moved concurrently.
+        match std::fs::symlink_metadata(&pinned_target) {
+            Ok(target_meta) => {
+                ensure!(
+                    target_meta.file_type().is_file(),
+                    "Existing status target must be a regular file"
+                );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).context("Cannot inspect status target");
+            }
         }
-        let pinned_stage = Path::new("/proc/self/fd").join(fd.to_string()).join(&stage_name);
         // A preexisting stage is foreign to this invocation: create_new fails and
         // never enters the cleanup block, preserving its contents.
         let mut file = OpenOptions::new()
@@ -78,26 +73,21 @@ pub fn publish(directory: &Path, name: &str, bytes: &[u8], expected_uid: u32) ->
             .create_new(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(pinned_stage)
+            .open(&pinned_stage)
             .context("Cannot exclusively create status stage")?;
         let mut published = false;
         let result = (|| -> Result<()> {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            // SAFETY: `fd` is an open directory descriptor owned by `dir`, and `stage`/`target` are NUL-terminated C strings.
-            let renamed = unsafe { libc::renameat(fd, stage.as_ptr(), fd, target.as_ptr()) };
-            if renamed != 0 {
-                return Err(std::io::Error::last_os_error()).context("Cannot publish status stage");
-            }
+            std::fs::rename(&pinned_stage, &pinned_target).context("Cannot publish status stage")?;
             published = true;
             dir.sync_all().context("Cannot sync published status directory")?;
             Ok(())
         })();
         // Once rename succeeds there is no stage to remove; never unlink target.
         if result.is_err() && !published {
-            // SAFETY: `fd` is an open directory descriptor owned by `dir`, and `stage` is a NUL-terminated C string.
-            let _ = unsafe { libc::unlinkat(fd, stage.as_ptr(), 0) };
+            let _ = std::fs::remove_file(&pinned_stage);
         }
         result
     }
@@ -128,8 +118,14 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        // SAFETY: `libc::geteuid` is an always-safe POSIX query with no pointer arguments or preconditions.
-        (dir, unsafe { libc::geteuid() })
+        let status = std::fs::read_to_string("/proc/self/status").expect("read /proc/self/status");
+        let euid = status
+            .lines()
+            .find_map(|line| line.strip_prefix("Uid:"))
+            .and_then(|rest| rest.split_whitespace().nth(1))
+            .and_then(|uid| uid.parse::<u32>().ok())
+            .expect("effective uid in /proc/self/status");
+        (dir, euid)
     }
     #[cfg(target_os = "linux")]
     // Protect atomic replacement and private mode; real filesystem fixture, no service privileges required.

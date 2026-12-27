@@ -310,11 +310,26 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn append_pod<T: Copy>(target: &mut Vec<u8>, value: &T) {
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD header types
-    // (`ProcessListCompactHeader`), so all `size_of::<T>()` bytes of `*value` are initialized.
-    let bytes = unsafe { std::slice::from_raw_parts((value as *const T) as *const u8, std::mem::size_of::<T>()) };
-    target.extend_from_slice(bytes);
+fn append_compact_process_header(target: &mut Vec<u8>, header: &ProcessListCompactHeader) {
+    // Explicit field encoding matches the 72-byte repr(C) wire layout without
+    // casting struct references to raw byte slices.
+    target.extend_from_slice(&(header.status as u32).to_ne_bytes());
+    target.extend_from_slice(&header.reserved.to_ne_bytes());
+    target.extend_from_slice(&header.total_processes.to_ne_bytes());
+    target.extend_from_slice(&header.total_threads.to_ne_bytes());
+    target.extend_from_slice(&header.system_cpu_usage.to_ne_bytes());
+    target.extend_from_slice(&header._cpu_padding);
+    for value in [
+        header.system_memory_used_bytes,
+        header.system_memory_total_bytes,
+        header.elapsed_ms,
+    ] {
+        target.extend_from_slice(&value.to_ne_bytes());
+    }
+    target.extend_from_slice(&header.sort_by_offset.to_ne_bytes());
+    target.extend_from_slice(&header.sort_by_length.to_ne_bytes());
+    target.extend_from_slice(&header.entry_count.to_ne_bytes());
+    target.extend_from_slice(&header.string_bytes.to_ne_bytes());
 }
 
 fn append_compact_process_entry(target: &mut Vec<u8>, entry: &ProcessListCompactEntry) {
@@ -402,7 +417,7 @@ pub fn pack_top_processes_compact(
             + (entries.len() * std::mem::size_of::<ProcessListCompactEntry>())
             + string_data.len(),
     );
-    append_pod(&mut packed, &header);
+    append_compact_process_header(&mut packed, &header);
     for entry in &entries {
         append_compact_process_entry(&mut packed, entry);
     }
@@ -627,9 +642,45 @@ mod tests {
 
     #[test]
     fn compact_layout_remains_unchanged() {
+        assert_eq!(std::mem::size_of::<PcaiStatus>(), 4);
         assert_eq!(std::mem::size_of::<ProcessListCompactHeader>(), 72);
         assert_eq!(std::mem::size_of::<ProcessListCompactEntry>(), 48);
+        assert_eq!(std::mem::offset_of!(ProcessListCompactHeader, system_cpu_usage), 16);
+        assert_eq!(
+            std::mem::offset_of!(ProcessListCompactHeader, system_memory_used_bytes),
+            24
+        );
+        assert_eq!(std::mem::offset_of!(ProcessListCompactHeader, sort_by_offset), 48);
         assert_eq!(std::mem::offset_of!(ProcessListCompactEntry, memory_bytes), 40);
+    }
+
+    #[test]
+    fn compact_header_encodes_fields_and_zeroes_cpu_padding() {
+        let header = ProcessListCompactHeader {
+            status: PcaiStatus::Success,
+            reserved: 0x0102_0304,
+            total_processes: 11,
+            total_threads: 44,
+            system_cpu_usage: 12.5,
+            _cpu_padding: [0; 4],
+            system_memory_used_bytes: 1000,
+            system_memory_total_bytes: 2000,
+            elapsed_ms: 5,
+            sort_by_offset: 2,
+            sort_by_length: 6,
+            entry_count: 3,
+            string_bytes: 99,
+        };
+        let mut bytes = Vec::new();
+        append_compact_process_header(&mut bytes, &header);
+        assert_eq!(bytes.len(), 72);
+        assert_eq!(&bytes[0..4], &(PcaiStatus::Success as u32).to_ne_bytes());
+        assert_eq!(&bytes[4..8], &0x0102_0304_u32.to_ne_bytes());
+        assert_eq!(&bytes[16..20], &12.5_f32.to_ne_bytes());
+        assert_eq!(&bytes[20..24], &[0_u8; 4]);
+        assert_eq!(&bytes[24..32], &1000_u64.to_ne_bytes());
+        assert_eq!(&bytes[48..52], &2_u32.to_ne_bytes());
+        assert_eq!(&bytes[64..72], &99_u64.to_ne_bytes());
     }
 
     #[test]

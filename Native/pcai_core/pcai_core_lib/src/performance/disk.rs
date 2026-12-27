@@ -114,22 +114,32 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn append_pod<T: Copy>(target: &mut Vec<u8>, value: &T) {
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD header types
-    // (`DiskUsageCompactHeader`), so all `size_of::<T>()` bytes of `*value` are initialized.
-    let bytes = unsafe { std::slice::from_raw_parts((value as *const T) as *const u8, std::mem::size_of::<T>()) };
-    target.extend_from_slice(bytes);
+fn append_compact_disk_header(target: &mut Vec<u8>, header: &DiskUsageCompactHeader) {
+    // Explicit field encoding matches the 64-byte repr(C) wire layout without
+    // casting struct references to raw byte slices.
+    target.extend_from_slice(&(header.status as u32).to_ne_bytes());
+    target.extend_from_slice(&header.reserved.to_ne_bytes());
+    for value in [
+        header.total_size_bytes,
+        header.total_files,
+        header.total_dirs,
+        header.elapsed_ms,
+    ] {
+        target.extend_from_slice(&value.to_ne_bytes());
+    }
+    target.extend_from_slice(&header.root_path_offset.to_ne_bytes());
+    target.extend_from_slice(&header.root_path_length.to_ne_bytes());
+    target.extend_from_slice(&header.entry_count.to_ne_bytes());
+    target.extend_from_slice(&header.string_bytes.to_ne_bytes());
 }
 
-fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
-    if values.is_empty() {
-        return;
-    }
-
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD entry slices
-    // (`DiskUsageCompactEntry`), so all `size_of_val(values)` contiguous bytes are initialized.
-    let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) };
-    target.extend_from_slice(bytes);
+fn append_compact_disk_entry(target: &mut Vec<u8>, entry: &DiskUsageCompactEntry) {
+    // Explicit field encoding matches the 24-byte repr(C) wire layout without
+    // casting struct slices to raw byte slices.
+    target.extend_from_slice(&entry.path_offset.to_ne_bytes());
+    target.extend_from_slice(&entry.path_length.to_ne_bytes());
+    target.extend_from_slice(&entry.size_bytes.to_ne_bytes());
+    target.extend_from_slice(&entry.file_count.to_ne_bytes());
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
@@ -181,8 +191,10 @@ pub fn pack_disk_usage_compact(
             + (compact_entries.len() * std::mem::size_of::<DiskUsageCompactEntry>())
             + string_data.len(),
     );
-    append_pod(&mut packed, &header);
-    append_pod_slice(&mut packed, &compact_entries);
+    append_compact_disk_header(&mut packed, &header);
+    for entry in &compact_entries {
+        append_compact_disk_entry(&mut packed, entry);
+    }
     packed.extend_from_slice(&string_data);
     Ok(bytes_to_buffer(packed))
 }
@@ -582,5 +594,50 @@ mod tests {
 
             assert_eq!(calculate_dir_size(&root), (705, 2));
         }
+    }
+
+    #[test]
+    fn compact_disk_layout_and_encoding_match_repr_c() {
+        assert_eq!(std::mem::size_of::<PcaiStatus>(), 4);
+        assert_eq!(std::mem::size_of::<DiskUsageCompactHeader>(), 64);
+        assert_eq!(std::mem::size_of::<DiskUsageCompactEntry>(), 24);
+        assert_eq!(std::mem::offset_of!(DiskUsageCompactHeader, root_path_offset), 40);
+        assert_eq!(std::mem::offset_of!(DiskUsageCompactEntry, size_bytes), 8);
+
+        let header = DiskUsageCompactHeader {
+            status: PcaiStatus::Success,
+            reserved: 7,
+            total_size_bytes: 9999,
+            total_files: 12,
+            total_dirs: 4,
+            elapsed_ms: 15,
+            root_path_offset: 0,
+            root_path_length: 8,
+            entry_count: 3,
+            string_bytes: 64,
+        };
+        let mut hbytes = Vec::new();
+        append_compact_disk_header(&mut hbytes, &header);
+        assert_eq!(hbytes.len(), 64);
+        assert_eq!(&hbytes[0..4], &(PcaiStatus::Success as u32).to_ne_bytes());
+        assert_eq!(&hbytes[4..8], &7_u32.to_ne_bytes());
+        assert_eq!(&hbytes[8..16], &9999_u64.to_ne_bytes());
+        assert_eq!(&hbytes[40..44], &0_u32.to_ne_bytes());
+        assert_eq!(&hbytes[44..48], &8_u32.to_ne_bytes());
+        assert_eq!(&hbytes[56..64], &64_u64.to_ne_bytes());
+
+        let entry = DiskUsageCompactEntry {
+            path_offset: 8,
+            path_length: 5,
+            size_bytes: 2048,
+            file_count: 6,
+        };
+        let mut ebytes = Vec::new();
+        append_compact_disk_entry(&mut ebytes, &entry);
+        assert_eq!(ebytes.len(), 24);
+        assert_eq!(&ebytes[0..4], &8_u32.to_ne_bytes());
+        assert_eq!(&ebytes[4..8], &5_u32.to_ne_bytes());
+        assert_eq!(&ebytes[8..16], &2048_u64.to_ne_bytes());
+        assert_eq!(&ebytes[16..24], &6_u64.to_ne_bytes());
     }
 }

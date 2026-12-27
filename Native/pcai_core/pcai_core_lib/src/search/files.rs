@@ -154,20 +154,34 @@ pub struct DirectoryManifestResult {
     pub truncated: bool,
 }
 
-fn append_pod<T: Copy>(target: &mut Vec<u8>, value: &T) {
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD header types (`FileSearchCompactHeader`).
-    let bytes = unsafe { std::slice::from_raw_parts((value as *const T) as *const u8, std::mem::size_of::<T>()) };
-    target.extend_from_slice(bytes);
+fn append_compact_file_header(target: &mut Vec<u8>, header: &FileSearchCompactHeader) {
+    // Explicit field encoding matches the 64-byte repr(C) wire layout without
+    // casting struct references to raw byte slices.
+    target.extend_from_slice(&(header.status as u32).to_ne_bytes());
+    target.extend_from_slice(&header.reserved.to_ne_bytes());
+    for value in [
+        header.files_scanned,
+        header.files_matched,
+        header.total_size,
+        header.elapsed_ms,
+        header.entry_count,
+        header.string_bytes,
+    ] {
+        target.extend_from_slice(&value.to_ne_bytes());
+    }
+    target.push(header.truncated);
+    target.extend_from_slice(&header._padding);
 }
 
-fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
-    if values.is_empty() {
-        return;
-    }
-
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD entry slices (`FileSearchCompactEntry`).
-    let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) };
-    target.extend_from_slice(bytes);
+fn append_compact_file_entry(target: &mut Vec<u8>, entry: &FileSearchCompactEntry) {
+    // Explicit field encoding matches the 32-byte repr(C) wire layout without
+    // casting struct slices to raw byte slices.
+    target.extend_from_slice(&entry.path_offset.to_ne_bytes());
+    target.extend_from_slice(&entry.path_length.to_ne_bytes());
+    target.extend_from_slice(&entry.size.to_ne_bytes());
+    target.extend_from_slice(&entry.modified.to_ne_bytes());
+    target.push(entry.readonly);
+    target.extend_from_slice(&entry._padding);
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
@@ -212,8 +226,10 @@ fn pack_file_search_result(result: &FileSearchResult) -> Result<PcaiByteBuffer, 
             + (entries.len() * std::mem::size_of::<FileSearchCompactEntry>())
             + string_data.len(),
     );
-    append_pod(&mut packed, &header);
-    append_pod_slice(&mut packed, &entries);
+    append_compact_file_header(&mut packed, &header);
+    for entry in &entries {
+        append_compact_file_entry(&mut packed, entry);
+    }
     packed.extend_from_slice(&string_data);
     Ok(bytes_to_buffer(packed))
 }
@@ -1098,5 +1114,52 @@ mod tests {
 
         crate::string::pcai_free_byte_buffer(&mut buf);
         assert!(buf.data.is_null());
+    }
+
+    #[test]
+    fn compact_file_layout_and_encoding_match_repr_c() {
+        assert_eq!(std::mem::size_of::<PcaiStatus>(), 4);
+        assert_eq!(std::mem::size_of::<FileSearchCompactHeader>(), 64);
+        assert_eq!(std::mem::size_of::<FileSearchCompactEntry>(), 32);
+        assert_eq!(std::mem::offset_of!(FileSearchCompactHeader, truncated), 56);
+        assert_eq!(std::mem::offset_of!(FileSearchCompactEntry, readonly), 24);
+
+        let header = FileSearchCompactHeader {
+            status: PcaiStatus::Success,
+            reserved: 0x0506_0708,
+            files_scanned: 100,
+            files_matched: 20,
+            total_size: 4096,
+            elapsed_ms: 9,
+            entry_count: 20,
+            string_bytes: 512,
+            truncated: 1,
+            _padding: [0; 7],
+        };
+        let mut hbytes = Vec::new();
+        append_compact_file_header(&mut hbytes, &header);
+        assert_eq!(hbytes.len(), 64);
+        assert_eq!(&hbytes[0..4], &(PcaiStatus::Success as u32).to_ne_bytes());
+        assert_eq!(&hbytes[4..8], &0x0506_0708_u32.to_ne_bytes());
+        assert_eq!(&hbytes[24..32], &4096_u64.to_ne_bytes());
+        assert_eq!(hbytes[56], 1);
+        assert_eq!(&hbytes[57..64], &[0_u8; 7]);
+
+        let entry = FileSearchCompactEntry {
+            path_offset: 3,
+            path_length: 9,
+            size: 1024,
+            modified: 1_700_000_000,
+            readonly: 1,
+            _padding: [0; 7],
+        };
+        let mut ebytes = Vec::new();
+        append_compact_file_entry(&mut ebytes, &entry);
+        assert_eq!(ebytes.len(), 32);
+        assert_eq!(&ebytes[0..4], &3_u32.to_ne_bytes());
+        assert_eq!(&ebytes[8..16], &1024_u64.to_ne_bytes());
+        assert_eq!(&ebytes[16..24], &1_700_000_000_u64.to_ne_bytes());
+        assert_eq!(ebytes[24], 1);
+        assert_eq!(&ebytes[25..32], &[0_u8; 7]);
     }
 }

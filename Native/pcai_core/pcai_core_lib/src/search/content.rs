@@ -112,22 +112,37 @@ pub struct ContentSearchResult {
     pub truncated: bool,
 }
 
-fn append_pod<T: Copy>(target: &mut Vec<u8>, value: &T) {
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD header types
-    // (`ContentSearchCompactHeader`), so all `size_of::<T>()` bytes of `*value` are initialized.
-    let bytes = unsafe { std::slice::from_raw_parts((value as *const T) as *const u8, std::mem::size_of::<T>()) };
-    target.extend_from_slice(bytes);
+fn append_compact_content_header(target: &mut Vec<u8>, header: &ContentSearchCompactHeader) {
+    // Explicit field encoding matches the 64-byte repr(C) wire layout without
+    // casting struct references to raw byte slices.
+    target.extend_from_slice(&(header.status as u32).to_ne_bytes());
+    target.extend_from_slice(&header.reserved.to_ne_bytes());
+    for value in [
+        header.files_scanned,
+        header.files_matched,
+        header.total_matches,
+        header.elapsed_ms,
+        header.entry_count,
+        header.string_bytes,
+    ] {
+        target.extend_from_slice(&value.to_ne_bytes());
+    }
+    target.push(header.truncated);
+    target.extend_from_slice(&header._padding);
 }
 
-fn append_pod_slice<T: Copy>(target: &mut Vec<u8>, values: &[T]) {
-    if values.is_empty() {
-        return;
+fn append_compact_content_entry(target: &mut Vec<u8>, entry: &ContentSearchCompactEntry) {
+    // Explicit field encoding matches the 24-byte repr(C) wire layout without
+    // casting struct slices to raw byte slices.
+    for value in [
+        entry.path_offset,
+        entry.path_length,
+        entry.line_offset,
+        entry.line_length,
+    ] {
+        target.extend_from_slice(&value.to_ne_bytes());
     }
-
-    // SAFETY: Private helper called only with zero-padding `#[repr(C)]` POD entry slices
-    // (`ContentSearchCompactEntry`), so all `size_of_val(values)` contiguous bytes are initialized.
-    let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) };
-    target.extend_from_slice(bytes);
+    target.extend_from_slice(&entry.line_number.to_ne_bytes());
 }
 
 fn usize_to_u32(value: usize) -> Result<u32, PcaiStatus> {
@@ -176,8 +191,10 @@ fn pack_content_search_result(result: &ContentSearchResult) -> Result<PcaiByteBu
             + (entries.len() * std::mem::size_of::<ContentSearchCompactEntry>())
             + string_data.len(),
     );
-    append_pod(&mut packed, &header);
-    append_pod_slice(&mut packed, &entries);
+    append_compact_content_header(&mut packed, &header);
+    for entry in &entries {
+        append_compact_content_entry(&mut packed, entry);
+    }
     packed.extend_from_slice(&string_data);
     Ok(bytes_to_buffer(packed))
 }
@@ -1262,5 +1279,50 @@ mod tests {
                 "run {run}: expected truncated=true when a later file contains an overflow match"
             );
         }
+    }
+
+    #[test]
+    fn compact_content_layout_and_encoding_match_repr_c() {
+        assert_eq!(std::mem::size_of::<PcaiStatus>(), 4);
+        assert_eq!(std::mem::size_of::<ContentSearchCompactHeader>(), 64);
+        assert_eq!(std::mem::size_of::<ContentSearchCompactEntry>(), 24);
+        assert_eq!(std::mem::offset_of!(ContentSearchCompactHeader, truncated), 56);
+        assert_eq!(std::mem::offset_of!(ContentSearchCompactEntry, line_number), 16);
+
+        let header = ContentSearchCompactHeader {
+            status: PcaiStatus::Success,
+            reserved: 0x0102_0304,
+            files_scanned: 10,
+            files_matched: 3,
+            total_matches: 7,
+            elapsed_ms: 42,
+            entry_count: 2,
+            string_bytes: 128,
+            truncated: 1,
+            _padding: [0; 7],
+        };
+        let mut hbytes = Vec::new();
+        append_compact_content_header(&mut hbytes, &header);
+        assert_eq!(hbytes.len(), 64);
+        assert_eq!(&hbytes[0..4], &(PcaiStatus::Success as u32).to_ne_bytes());
+        assert_eq!(&hbytes[4..8], &0x0102_0304_u32.to_ne_bytes());
+        assert_eq!(&hbytes[8..16], &10_u64.to_ne_bytes());
+        assert_eq!(&hbytes[48..56], &128_u64.to_ne_bytes());
+        assert_eq!(hbytes[56], 1);
+        assert_eq!(&hbytes[57..64], &[0_u8; 7]);
+
+        let entry = ContentSearchCompactEntry {
+            path_offset: 1,
+            path_length: 2,
+            line_offset: 3,
+            line_length: 4,
+            line_number: 0x1122_3344_5566_7788,
+        };
+        let mut ebytes = Vec::new();
+        append_compact_content_entry(&mut ebytes, &entry);
+        assert_eq!(ebytes.len(), 24);
+        assert_eq!(&ebytes[0..4], &1_u32.to_ne_bytes());
+        assert_eq!(&ebytes[12..16], &4_u32.to_ne_bytes());
+        assert_eq!(&ebytes[16..24], &0x1122_3344_5566_7788_u64.to_ne_bytes());
     }
 }

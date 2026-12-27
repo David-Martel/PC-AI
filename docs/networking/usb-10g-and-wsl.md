@@ -7,7 +7,8 @@ jumbo VLAN tagged. WSL was 3.0.5.0.
 ## Put the adapter on the VLAN with a Hyper-V switch
 
 [`Set-PcaiVlanSwitch.ps1`](../../Tools/SystemScripts/Networking/Set-PcaiVlanSwitch.ps1) needs Hyper-V and an elevated
-PowerShell 7. Open connections on the adapter drop once. It puts everything back if no matching address arrives.
+PowerShell 7. Open connections on the adapter drop once. It reads the result back and undoes everything if something is not
+right. It removes only a switch that it can prove it made; the original settings are in `%ProgramData%\pcai-network`.
 
 ```powershell
 $s = './Tools/SystemScripts/Networking/Set-PcaiVlanSwitch.ps1'

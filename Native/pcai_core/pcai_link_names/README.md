@@ -47,9 +47,16 @@ program may replace once. Any other line that already uses a `-tb` name stops th
 Then create a scheduled task that runs `pcai-link-names.exe --apply` as SYSTEM at startup and every five minutes. A
 privileged task must never run a program from a user's folder.
 
+Install a new `pcai-tb.exe` and `pcai-link-names.exe` together; if one at a time, `pcai-tb.exe` first. The name check
+passes `--no-routed`, which an older `pcai-tb` rejects, so every check then fails. An older `pcai-link-names` does not
+pass it, so it fails on a peer whenever a routed answer arrives first. Both failures are safe: the failed name is
+removed and the run exits 1. The [storage repair](../../../docs/usb4/fleet-storage.md) passes the same option, so it
+needs the new `pcai-tb.exe` too, and stops with an error on an older one.
+
 ## How a peer is verified
 
-1. [`resolve`](src/windows.rs) asks `pcai-tb` for a USB4 address whose key matches the fingerprint.
+1. [`resolve`](src/windows.rs) asks `pcai-tb` for a USB4 address whose key matches the fingerprint, with
+   `--no-routed`: only this host's own cable counts, even when a path through another host answers faster.
 2. [`address`](src/lib.rs) accepts only a private IPv4 address assigned to that pair. A hosts file cannot hold a
    link-local IPv6 address with its interface.
 3. [`verify_exchange`](src/windows.rs) connects with the Windows SSH client, with every sign-in method off. It requires

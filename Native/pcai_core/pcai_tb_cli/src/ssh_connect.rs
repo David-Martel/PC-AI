@@ -90,6 +90,8 @@ pub enum CandidateSource {
     Usb4Ula,
     /// The peer's end of the pairwise /30 both hosts derive from their names.
     Usb4PairwiseIpv4,
+    /// The peer's end of the pairwise /30 it derives with a third fleet host, when this host routes it over USB4.
+    Usb4Routed,
     LanDns,
     TailnetDns,
 }
@@ -161,6 +163,8 @@ pub struct PeerTarget {
     pub ulas: Vec<Ipv6Addr>,
     /// This host's and the peer's ends of their pairwise /30, when this host's name is known.
     pub pairwise_v4: Option<(Ipv4Addr, Ipv4Addr)>,
+    /// The peer's end of the /30 it derives with each other registry host; see [`Self::with_routed_v4_in`].
+    pub routed_v4: Vec<Ipv4Addr>,
 }
 
 impl PeerTarget {
@@ -190,6 +194,7 @@ impl PeerTarget {
             link_locals,
             ulas,
             pairwise_v4: None,
+            routed_v4: Vec::new(),
         }
     }
 
@@ -208,24 +213,55 @@ impl PeerTarget {
             .and_then(|p| Some((p.local_ipv4_address.parse().ok()?, p.peer_ipv4_address.parse().ok()?)));
         self
     }
+
+    /// Adds the peer's end of the /30 it derives with each of `others` (canonical registry names), for a
+    /// peer reached through a third host. This host and the peer itself contribute nothing. Each end is only
+    /// a lead until [`usb4_candidates`] sees the OS route it out of a USB4 interface.
+    #[must_use]
+    pub fn with_routed_v4_in(mut self, local: &str, others: &[String], pool: &PairwisePool) -> Self {
+        if local.eq_ignore_ascii_case(&self.canonical) {
+            return self;
+        }
+        for other in others.iter().filter(|o| !o.eq_ignore_ascii_case(local)) {
+            // Equal names (the peer itself) derive no pair.
+            let Ok(pair) = compute_commutative_pairwise_ipv4_in(other, &self.canonical, pool) else {
+                continue;
+            };
+            if let Ok(end) = pair.peer_ipv4_address.parse() {
+                if !self.routed_v4.contains(&end) {
+                    self.routed_v4.push(end);
+                }
+            }
+        }
+        self
+    }
 }
 
 /// Most neighbour leads tried per interface.
 const MAX_NEIGHBOR_LEADS: usize = 4;
 
-/// Builds the USB4 candidates: per live interface, the peer's end of the pairwise /30 when this host's end
-/// is on that interface and the OS routes the peer's end out from it, then the deterministic link-locals and neighbour leads (scoped to the interface's
-/// current index); then ULAs that pass the egress proof. The /30 is tried first because a cable that
-/// carries only IPv4 would otherwise fail every attempt.
+/// Builds the USB4 candidates, in this order:
+///
+/// 1. the peer's end of the pairwise /30, per live interface that holds this host's end of it and only when
+///    the OS routes the peer's end out from that end;
+/// 2. routed ends ([`PeerTarget::routed_v4`]) that pass the egress proof, ahead of the link-local attempts,
+///    which cannot reach a peer one hop away;
+/// 3. per interface, the deterministic link-locals and neighbour leads, scoped to its current index;
+/// 4. ULAs that pass the egress proof.
+///
+/// The /30 is tried first because a cable that carries only IPv4 would otherwise fail every attempt.
+///
+/// The egress proof covers this host's hop only: how a transit host forwards a routed address is its own
+/// routing, and the pinned host key still decides who answered.
 pub fn usb4_candidates(
     peer: &PeerTarget,
     interfaces: &[Usb4Interface],
     egress_source: &dyn Fn(IpAddr) -> Option<IpAddr>,
 ) -> Vec<Candidate> {
     let mut out = Vec::new();
-    for iface in interfaces {
-        let own: HashSet<IpAddr> = iface.addresses.iter().copied().collect();
-        if let Some((local, peer_v4)) = peer.pairwise_v4 {
+    if let Some((local, peer_v4)) = peer.pairwise_v4 {
+        for iface in interfaces {
+            let own: HashSet<IpAddr> = iface.addresses.iter().copied().collect();
             // Holding this host's end is not enough: a more specific LAN or VPN route could still carry
             // the peer's end, so the OS must pick this host's end as the source (the ULA egress proof).
             if own.contains(&IpAddr::V4(local))
@@ -241,8 +277,23 @@ pub fn usb4_candidates(
                 });
             }
         }
+    }
+    for end in &peer.routed_v4 {
+        let dst = IpAddr::V4(*end);
+        if out.iter().any(|c| c.addr.ip() == dst) {
+            continue;
+        }
+        out.extend(egress_proven(
+            dst,
+            CandidateSource::Usb4Routed,
+            peer.port,
+            interfaces,
+            egress_source,
+        ));
+    }
+    for iface in interfaces {
         for (ip, source) in &peer.link_locals {
-            if own.contains(&IpAddr::V6(*ip)) {
+            if iface.addresses.contains(&IpAddr::V6(*ip)) {
                 continue;
             }
             out.push(Candidate {
@@ -256,23 +307,38 @@ pub fn usb4_candidates(
         out.extend(neighbor_leads(peer, iface, &HashSet::new()));
     }
     for ula in &peer.ulas {
-        let dst = IpAddr::V6(*ula);
-        let Some(src) = egress_source(dst) else { continue };
-        let Some(iface) = interfaces.iter().find(|i| i.addresses.contains(&src)) else {
-            continue;
-        };
-        if iface.addresses.contains(&dst) {
-            continue;
-        }
-        out.push(Candidate {
-            addr: SocketAddr::new(dst, peer.port),
-            class: PathClass::Usb4,
-            source: CandidateSource::Usb4Ula,
-            interface: Some(iface.reference()),
-            hinted: false,
-        });
+        out.extend(egress_proven(
+            IpAddr::V6(*ula),
+            CandidateSource::Usb4Ula,
+            peer.port,
+            interfaces,
+            egress_source,
+        ));
     }
     out
+}
+
+/// A routed address as a USB4 candidate, only when the OS would send to it from an address of a live USB4
+/// interface (the egress proof) and no USB4 interface holds it (that would be this host).
+fn egress_proven(
+    dst: IpAddr,
+    source: CandidateSource,
+    port: u16,
+    interfaces: &[Usb4Interface],
+    egress_source: &dyn Fn(IpAddr) -> Option<IpAddr>,
+) -> Option<Candidate> {
+    if interfaces.iter().any(|i| i.addresses.contains(&dst)) {
+        return None;
+    }
+    let from = egress_source(dst)?;
+    let iface = interfaces.iter().find(|i| i.addresses.contains(&from))?;
+    Some(Candidate {
+        addr: SocketAddr::new(dst, port),
+        class: PathClass::Usb4,
+        source,
+        interface: Some(iface.reference()),
+        hinted: false,
+    })
 }
 
 fn neighbor_leads(peer: &PeerTarget, iface: &Usb4Interface, skip: &HashSet<Ipv6Addr>) -> Vec<Candidate> {
@@ -1131,9 +1197,31 @@ pub struct ConnectArgs {
     pub away: bool,
     /// True when `--location` was given; otherwise [`LOCATION_ENV`] decides.
     pub location_explicit: bool,
+    /// `--no-routed`: only what a cable to this host carries; see `ConnectArgs::scoped`.
+    pub no_routed: bool,
 }
 
 impl ConnectArgs {
+    /// With `--no-routed`, keeps only what a cable to this host itself carries: the direct pairwise address,
+    /// the link-locals and the neighbour leads. Routed /30 ends and ULAs are dropped, since either can be
+    /// reached through another host.
+    fn scoped(&self, mut target: PeerTarget) -> PeerTarget {
+        if self.no_routed {
+            target.routed_v4.clear();
+            target.ulas.clear();
+        }
+        target
+    }
+
+    /// The hint file, unless this run neither reads nor writes one. `--no-routed` is such a run: hints are
+    /// keyed by host and path classes, so a narrowed run would drop or replace the plain `connect`'s.
+    fn hint_path(&self) -> Option<PathBuf> {
+        if self.no_hint || self.no_routed {
+            return None;
+        }
+        self.hint_file.clone().or_else(default_hint_file)
+    }
+
     /// Return both the phase order and the first-hop constraint for this connection.
     pub(crate) fn relay_plan(&self, depth_reached: bool, away: bool) -> (Vec<Phase>, bool) {
         if self.prefer_usb4_relay && !away && !depth_reached && !self.via.is_empty() {
@@ -1149,6 +1237,8 @@ pub const CONNECT_USAGE: &str = "USAGE: pcai-tb connect <host> [OPTIONS]   (an s
 
   --port <n>                 Port (ssh passes %p); default: registry sshPort, else 22
   --path <list>              Restrict path classes: usb4,lan,tailnet (default: all)
+  --no-routed                Only addresses on a cable to this host: no routed /30 end, no ULA, no --via, and
+                             no hint is read or written
   --host-key-alias <alias>   known_hosts name to verify against (default: canonical host)
   --known-hosts <file>       known_hosts file to read (repeatable; default ~/.ssh/known_hosts{,2})
   --registry <path>          thunderbolt-peers.json (then env PCAI_TB_REGISTRY, then the per-OS default)
@@ -1236,6 +1326,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         ssh_program: PathBuf::from("ssh"),
         away: false,
         location_explicit: false,
+        no_routed: false,
     };
     let mut i = 0;
     let mut verify_explicit = false;
@@ -1283,6 +1374,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--registry" => parsed.registry = Some(PathBuf::from(value(&mut i, flag)?)),
             "--hint-file" => parsed.hint_file = Some(PathBuf::from(value(&mut i, flag)?)),
             "--no-hint" => parsed.no_hint = true,
+            "--no-routed" => parsed.no_routed = true,
             "--lan-domain" => parsed.lan_domain = value(&mut i, flag)?,
             "--tailnet-domain" => parsed.tailnet_domain = value(&mut i, flag)?,
             "--connect-timeout-ms" => parsed.race.connect_timeout = millis(value(&mut i, flag)?, flag)?,
@@ -1331,6 +1423,10 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         "--prefer-usb4-relay requires at least one --via"
     );
     anyhow::ensure!(
+        !parsed.no_routed || parsed.via.is_empty(),
+        "--no-routed leaves out paths through another host, so it takes no --via"
+    );
+    anyhow::ensure!(
         parsed.host.parse::<IpAddr>().is_err(),
         "connect takes a fleet host name, not an IP address"
     );
@@ -1367,20 +1463,22 @@ pub struct ResolveReport {
     pub relay_attempts: Vec<RelayAttempt>,
 }
 
-/// Runs `pcai-tb connect`. On success with relaying this never returns.
-///
-/// # Errors
-/// Fails on bad arguments or registry errors; selection failures exit with status 255.
-/// This host's canonical fleet name: the OS host name matched against the registry, as `ssh-config` and the
-/// handshake derive it, so both ends compute the same pairwise /30.
-fn local_canonical(registry: Option<&Path>) -> String {
+/// This host's canonical fleet name (the OS host name matched against the registry, as `ssh-config` and the
+/// handshake derive it, so both ends compute the same pairwise /30) and every registry host's name.
+fn fleet_names(registry: Option<&Path>) -> (String, Vec<String>) {
     let peers = load_peer_registry_checked(registry)
         .ok()
         .and_then(|(r, _)| r)
         .map(|r| r.fleet_peers)
         .unwrap_or_default();
-    canonicalize_peer_name(&local_hostname(), &peers)
+    let names = peers.iter().map(|p| p.name.to_ascii_lowercase()).collect();
+    (canonicalize_peer_name(&local_hostname(), &peers), names)
 }
+
+/// Runs `pcai-tb connect`. On success with relaying this never returns.
+///
+/// # Errors
+/// Fails on bad arguments or registry errors; selection failures exit with status 255.
 pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     if raw_args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!("{CONNECT_USAGE}");
@@ -1391,8 +1489,11 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let diag = Diagnostics { verbose: args.verbose };
     let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
     let port = args.port.unwrap_or(id.ssh_port);
+    let (local_name, fleet) = fleet_names(args.registry.as_deref());
     let target = PeerTarget::from_identity(&id, port)
-        .with_pairwise_v4_in(&local_canonical(args.registry.as_deref()), &id.pool());
+        .with_pairwise_v4_in(&local_name, &id.pool())
+        .with_routed_v4_in(&local_name, &fleet, &id.pool());
+    let target = args.scoped(target);
     let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
@@ -1421,11 +1522,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     } else {
         Vec::new()
     };
-    let hint_path = if args.no_hint {
-        None
-    } else {
-        args.hint_file.clone().or_else(default_hint_file)
-    };
+    let hint_path = args.hint_path();
     let key = hint_key(&target.canonical, &args.paths);
     let hint = hint_path.as_deref().and_then(|p| read_hint(p, &key));
     let mut hint_status = HintStatus::None;
@@ -1671,6 +1768,9 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod usb4_pairwise_tests;
 
+#[cfg(test)]
+mod usb4_routed_tests;
+
 /// Tests for candidate building, hints and the race. Review register:
 /// tests/ssh-resolver-review.json.
 #[cfg(test)]
@@ -1694,6 +1794,7 @@ mod tests {
             ],
             ulas: vec![ll("fd00:db8:1::1")],
             pairwise_v4: None,
+            routed_v4: Vec::new(),
         }
     }
 
@@ -2058,6 +2159,114 @@ mod tests {
             "{:?}",
             win.attempts[0]
         );
+    }
+
+    // Protects: a caller asking about this host's own cable (pcai-link-names, the NUC storage repair) finds it
+    // although a routed path to the same peer answers first. Here the cable carries no IPv4 and connects slower
+    // than the route through another host. Detects: the direct link reported as absent because a `usb4-routed`
+    // winner is not a cable. Positive control: without the flag the same candidates give the routed one. Needs:
+    // nothing (fake dialer, injected route table, paused clock). Breadcrumb: ConnectArgs::scoped, race.
+    #[tokio::test(start_paused = true)]
+    async fn no_routed_finds_the_cable_when_a_routed_path_answers_first() {
+        let pair = crate::identity::compute_commutative_pairwise_ipv4("example-relay", "dtm-p1gen9").unwrap();
+        let end: Ipv4Addr = pair.peer_ipv4_address.parse().unwrap();
+        let source = IpAddr::V6(ll("fd00:db8:1::8"));
+        let target = PeerTarget {
+            routed_v4: vec![end],
+            ..gen9()
+        };
+        let ports = [usb4(6, "g", &[])];
+        let routed = format!("{end}:22");
+        let cable = "[fe80::5e:53:1%6]:22";
+        for (argv, winner) in [
+            (vec!["dtm-p1gen9"], routed.as_str()),
+            (vec!["dtm-p1gen9", "--no-routed"], cable),
+        ] {
+            let argv: Vec<String> = argv.into_iter().map(String::from).collect();
+            let args = parse_connect_args(&argv).expect("parses");
+            // The OS would send both the routed end and the ULA out of the USB4 interface.
+            let built = usb4_candidates(&args.scoped(target.clone()), &ports, &|_| Some(source));
+            let dialer = FakeDialer::new(&[(routed.as_str(), good(5, 20)), (cable, good(400, 20))]);
+            let win = race(
+                dialer,
+                built.clone(),
+                Vec::new(),
+                &gen9_pins(),
+                &RaceConfig::default(),
+                &Diagnostics::default(),
+            )
+            .await
+            .map_err(|f| f.reason)
+            .expect("one path verifies");
+            assert_eq!(win.candidate.addr.to_string(), winner, "{argv:?} {built:?}");
+        }
+    }
+
+    // Protects: `--no-routed` offers only addresses on a cable to this host, and leaves the plain connect's
+    // memory alone. A ULA can be reached through another host as a routed /30 end can, so both go; relays are
+    // refused, being another host by definition; and no hint is read or written, because the hint is keyed by
+    // host and path classes only. Detects: a narrowed run dropping or replacing the plain run's hint. Positive
+    // control: without the flag the ULA is listed and the hint file is used. Needs: nothing. Breadcrumb:
+    // ConnectArgs::scoped, ConnectArgs::hint_path, parse_connect_args.
+    #[test]
+    fn no_routed_drops_ulas_relays_and_the_hint() {
+        let args = |v: &[&str]| parse_connect_args(&v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+        let plain = args(&["dtm-p1gen9", "--hint-file", "h.json"]).expect("parses");
+        let narrowed = args(&["dtm-p1gen9", "--hint-file", "h.json", "--no-routed"]).expect("parses");
+        assert!(!plain.scoped(gen9()).ulas.is_empty());
+        assert!(narrowed.scoped(gen9()).ulas.is_empty());
+        assert_eq!(narrowed.scoped(gen9()).link_locals, gen9().link_locals);
+        assert_eq!(plain.hint_path(), Some(PathBuf::from("h.json")));
+        assert_eq!(narrowed.hint_path(), None);
+        assert!(args(&["dtm-p1gen9", "--no-routed", "--via", "example-relay"]).is_err());
+    }
+
+    // Protects: a routed USB4 end is identified by the pinned host key alone. A machine with another key at that
+    // address is discarded and the LAN wins; the same address with the pinned key wins. Detects: trusting a
+    // derived address because a route leads to it. Needs: nothing (fake dialer, injected route table, paused
+    // clock). Breadcrumb: usb4_candidates, race.
+    #[tokio::test(start_paused = true)]
+    async fn a_routed_usb4_end_with_the_wrong_host_key_is_rejected() {
+        let pair = crate::identity::compute_commutative_pairwise_ipv4("example-relay", "dtm-p1gen9").unwrap();
+        let end: Ipv4Addr = pair.peer_ipv4_address.parse().unwrap();
+        let source = IpAddr::V6(ll("fe80::5e:53:4"));
+        let target = PeerTarget {
+            link_locals: Vec::new(),
+            ulas: Vec::new(),
+            routed_v4: vec![end],
+            ..gen9()
+        };
+        let ports = [usb4(6, "g", &[])];
+        let built = usb4_candidates(&target, &ports, &|dst| (dst == IpAddr::V4(end)).then_some(source));
+        assert_eq!(built.len(), 1, "{built:?}");
+        let routed = built[0].addr.to_string();
+        let lan = "[2001:db8::9]:22";
+        for (key, winner) in [(66u8, lan), (9, routed.as_str())] {
+            let behaviour = Behaviour {
+                connect: Conn::Ok(5),
+                probe_ms: 20,
+                key: Some(crate::ssh_wire::tests::ed25519_blob(key)),
+            };
+            let dialer = FakeDialer::new(&[(routed.as_str(), behaviour), (lan, good(10, 30))]);
+            let mut candidates = built.clone();
+            candidates.push(cand(lan, PathClass::Lan, CandidateSource::LanDns));
+            let win = race(
+                dialer,
+                candidates,
+                Vec::new(),
+                &gen9_pins(),
+                &RaceConfig::default(),
+                &Diagnostics::default(),
+            )
+            .await
+            .map_err(|f| f.reason)
+            .expect("one path verifies");
+            assert_eq!(win.candidate.addr.to_string(), winner);
+            let rejected = win.attempts.iter().any(|a| {
+                a.candidate.source == CandidateSource::Usb4Routed && a.outcome.starts_with("host key mismatch")
+            });
+            assert_eq!(rejected, key == 66, "{:?}", win.attempts);
+        }
     }
 
     // Protects: a dead LAN AAAA (foreign prefix from the RA leak: the connect never completes)

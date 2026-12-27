@@ -77,6 +77,15 @@ it that way.
      route could carry the peer's end elsewhere, and the dial names only the destination. It comes first because a cable that carries only IPv4 fails every
      IPv6 attempt. This host's name is the OS host name matched against the registry, as `ssh-config` and
      the handshake derive it;
+   - **routed ends**, for a peer one or more hops away: for every other host in the registry, the peer's end of the
+     /30 those two derive, **only when the OS would send to it from an address of a live USB4 interface** and no USB4
+     interface of this host holds it (source `usb4-routed`). Nothing about the topology is written down: a host route
+     over a cable, as [`route-plan`](../usb4/multi-hop-routing.md) installs on a transit path, is what makes the
+     address a candidate, and without one the derived addresses are never dialled. They follow the direct pairwise
+     address and precede the link-locals, which cannot reach a host that is not on the link. The proof covers this
+     host's hop only: how the transit host forwards is its own routing, and the pinned key decides who answered.
+     A caller that asks about this host's own cable passes `--no-routed`, which drops the routed ends and the ULAs,
+     takes no `--via`, and neither reads nor writes a hint;
    - the peer's registry short link-local `fe80::d700:<nodeIdHex>` and its SHA-256-derived
      `fe80::d700:<h0>:<h1>:<h2>` ([identity](../../Native/pcai_core/pcai_tb_cli/src/identity.rs)),
      each scoped to the interface's **current** index. ssh would reject a zone by name
@@ -163,8 +172,8 @@ After a verified selection, `connect` records the winner in
 under `host|path classes`, so `<host>-ts` and `<host>` keep separate entries. Next time that
 candidate starts first; it is still verified like any other. It is dropped when it fails, when
 the port changes, or when its interface GUID **or** index is no longer live (a new adapter
-instance). A USB4 ULA hint counts only if this run's egress proof built that same ULA on the
-same interface instance; otherwise the OS could carry it over LAN or VPN, even under
+instance). A routed USB4 hint (a ULA or a routed /30 end) counts only if this run's egress proof built that
+same address on the same interface instance; otherwise the OS could carry it over LAN or VPN, even under
 `--path usb4`, and the hint is dropped. A LAN or tailnet hint is not put first while a USB4
 interface is live, so a replugged link wins again instead of the last fallback sticking.
 `--no-hint` disables it.

@@ -22,6 +22,17 @@ const MARK: &str = "# pcai-live-usb4";
 /// Peer name to its verified address. `None` withdraws the name.
 pub type Map = BTreeMap<String, Option<Ipv4Addr>>;
 
+/// The `pcai-tb connect` options of every name check, after the peer's name.
+pub const RESOLVE_OPTIONS: &[&str] = &[
+    "--path",
+    "usb4",
+    "--no-routed",
+    "--no-hint",
+    "--resolve-only",
+    "--deadline-ms",
+    "6500",
+];
+
 /// Accepts only an answer about this peer, over USB4, on a pairwise private address.
 ///
 /// # Errors
@@ -231,6 +242,15 @@ pub fn confirmed(log: &str, pid: u32, pin: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Protects the hosts names from a path through another host. Detects a name check without `--no-routed`: a
+    /// routed answer can arrive before the cable's and hide it, so a cabled peer loses its name. Positive control:
+    /// the check still asks about USB4 only. Needs nothing. Breadcrumb: `resolve`.
+    #[test]
+    fn name_checks_ask_about_this_hosts_cable_only() {
+        assert!(RESOLVE_OPTIONS.contains(&"--no-routed"), "{RESOLVE_OPTIONS:?}");
+        assert!(RESOLVE_OPTIONS.windows(2).any(|w| w == ["--path", "usb4"]));
+    }
 
     /// Protect `resolve()` from a public key without completed exchange. Needs local OpenSSH log samples.
     #[test]

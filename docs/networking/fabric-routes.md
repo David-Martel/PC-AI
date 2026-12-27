@@ -28,8 +28,9 @@ location). Without `--from` the origin is this computer's name.
 
 ## Why a relay graph
 
-The resolver in [fleet SSH resolution](ssh-resolution.md) tries one host's own paths: USB4 if this host is cabled to it,
-then the LAN, then the tailnet. A fleet with several point-to-point USB4 cables has better paths than that. If host A
+The resolver in [fleet SSH resolution](ssh-resolution.md) tries one host's own paths: USB4 if this host is cabled to it
+or already routes to it over a cable ([multi-hop routing](../usb4/multi-hop-routing.md)), then the LAN, then the
+tailnet. A fleet with several point-to-point USB4 cables has better paths than that. If host A
 reaches host B over the LAN and B is cabled to C over USB4, then A to C through B (an `ssh -W` hop, what ProxyJump does)
 uses the cable for the second leg and keeps working when C's own LAN path is down. A plain list of C's routes never
 offers that path.

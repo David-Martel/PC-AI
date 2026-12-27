@@ -467,7 +467,9 @@ impl PeerRegistryEntry {
     /// The name the peer's host key is pinned under: `hostKeyAlias`, else the lower-cased peer name.
     #[must_use]
     pub fn key_name(&self) -> String {
-        self.name.to_ascii_lowercase()
+        self.host_key_alias
+            .clone()
+            .unwrap_or_else(|| self.name.to_ascii_lowercase())
     }
 }
 
@@ -696,6 +698,13 @@ pub fn validate_ula_prefix(prefix: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a registry `hostKeyAlias` can be written into an ssh config unquoted and reach ssh unchanged.
+fn is_plain_host_key_alias(alias: &str) -> bool {
+    (1..=255).contains(&alias.len())
+        && !alias.starts_with('-')
+        && alias.chars().all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
+}
+
 pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
     match &reg.schema_version {
         Some(serde_json::Value::Number(n)) if n.as_u64() == Some(1) => {}
@@ -712,6 +721,17 @@ pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
     // only the top-level key: a bad legacy value would otherwise load and produce non-ULA addresses.
     validate_ula_prefix(&registry_ula_prefix(Some(reg)))?;
     registry_pairwise_pool(Some(reg))?;
+
+    // `ssh-config` writes this after `HostKeyAlias`, so only characters that ssh reads as they stand are allowed.
+    for peer in &reg.fleet_peers {
+        if let Some(alias) = &peer.host_key_alias {
+            anyhow::ensure!(
+                is_plain_host_key_alias(alias),
+                "fleetPeers '{}': hostKeyAlias must be 1 to 255 of letters, digits and . - _ [ ] : and not start with -",
+                peer.name
+            );
+        }
+    }
 
     // Validate Linux /30 profile dictionary if present as an object
     if let Some(serde_json::Value::Object(ref map)) = reg.peers {

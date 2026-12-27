@@ -1202,9 +1202,17 @@ pub struct ConnectArgs {
 }
 
 impl ConnectArgs {
-    /// The `known_hosts` name this run checks the host key against.
-    fn key_alias(&self, _peers: &[PeerRegistryEntry], canonical: &str) -> String {
-        self.host_key_alias.clone().unwrap_or_else(|| canonical.to_string())
+    /// The `known_hosts` name this run checks the host key against: `--host-key-alias`, else the registry's
+    /// `hostKeyAlias` for the peer, else its name. `ssh-config` writes the same registry value as `HostKeyAlias`.
+    /// Exactly this name is looked up: a key stored under another spelling is not accepted.
+    fn key_alias(&self, peers: &[PeerRegistryEntry], canonical: &str) -> String {
+        if let Some(explicit) = &self.host_key_alias {
+            return explicit.clone();
+        }
+        peers
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(canonical))
+            .map_or_else(|| canonical.to_string(), PeerRegistryEntry::key_name)
     }
 
     /// With `--no-routed`, keeps only what a cable to this host itself carries: the direct pairwise address,

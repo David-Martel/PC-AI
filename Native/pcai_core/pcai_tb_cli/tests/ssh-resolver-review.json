@@ -1373,6 +1373,66 @@
           "sha256": "837defa241f48bb51efd5cc9679bcc4da8d46147a51fc0c832aa82d94c420b31"
         }
       ]
+    },
+    {
+      "selector": "ssh_connect::tests::the_registrys_paths_apply_unless_path_is_given",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a96c21d64c8e06c3f047747de8d9386a9df76f7",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "9f601442ead68e3ec03b55a29e7c5cbfab43f30c75acf3e935d838a3272decd7"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::a_peer_paths_list_with_an_unknown_or_no_value_is_rejected",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a96c21d64c8e06c3f047747de8d9386a9df76f7",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/identity.rs",
+          "sha256": "4b0ccc8c3b7b2db33177bb8e2c19d9c62c782e7f1ca54110166992c1374acb04"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_config::tests::a_peer_without_usb4_gets_no_usb4_alias_or_relay",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a96c21d64c8e06c3f047747de8d9386a9df76f7",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_config.rs",
+          "sha256": "bd5d5f37979c21d14d8511f42d0e2ff9c0770f2ef5153101da964db744d84d89"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_resolver_cli::connect_reports_the_registrys_paths_for_a_peer",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "4a96c21d64c8e06c3f047747de8d9386a9df76f7",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "tests/ssh_resolver_cli.rs",
+          "sha256": "72abb77f5041dbb589f164c15c13a44ba8d3f97fd3da0a0b433d1b11a811ccd2"
+        }
+      ]
     }
   ]
 }

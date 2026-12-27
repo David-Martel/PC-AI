@@ -1250,9 +1250,18 @@ pub struct ConnectArgs {
 }
 
 impl ConnectArgs {
-    /// The path classes of this run.
-    fn effective_paths(&self, _peers: &[PeerRegistryEntry], _canonical: &str) -> Vec<PathClass> {
-        self.paths.clone()
+    /// The path classes of this run: what `--path` says, else the registry's `paths` for the peer, else all.
+    fn effective_paths(&self, peers: &[PeerRegistryEntry], canonical: &str) -> Vec<PathClass> {
+        let registry = peers
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(canonical))
+            .and_then(|p| p.paths.as_ref());
+        match registry {
+            Some(allowed) if !self.paths_explicit => {
+                self.paths.iter().copied().filter(|c| allowed.contains(c)).collect()
+            }
+            _ => self.paths.clone(),
+        }
     }
 
     /// The `known_hosts` name this run checks the host key against: `--host-key-alias`, else the registry's
@@ -1562,7 +1571,6 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         .with_pairwise_v4_in(&local_name, &id.pool())
         .with_routed_v4_in(&local_name, &fleet, &id.pool());
     let target = args.scoped(target);
-    args.paths = args.effective_paths(&peers, &target.canonical);
     let alias = args.key_alias(&peers, &target.canonical);
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()

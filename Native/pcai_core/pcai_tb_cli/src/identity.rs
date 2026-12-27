@@ -1,4 +1,5 @@
 use crate::address_plane::PairwisePool;
+use crate::ssh_connect::PathClass;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -464,7 +465,7 @@ pub struct PeerRegistryEntry {
     /// The path classes `connect` may use to reach this peer, when `--path` does not say: any of `usb4`, `lan`
     /// and `tailnet`. Absent means all. `ssh-config` writes no alias or relay for a class left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paths: Option<Vec<String>>,
+    pub paths: Option<Vec<PathClass>>,
 }
 
 impl PeerRegistryEntry {
@@ -735,6 +736,14 @@ pub fn validate_peer_registry(reg: &PeerRegistryFile) -> Result<()> {
                 peer.name
             );
         }
+    }
+
+    for peer in &reg.fleet_peers {
+        anyhow::ensure!(
+            peer.paths.as_ref().is_none_or(|p| !p.is_empty()),
+            "fleetPeers '{}': paths must name at least one of usb4, lan and tailnet, or be left out",
+            peer.name
+        );
     }
 
     // Validate Linux /30 profile dictionary if present as an object

@@ -68,6 +68,17 @@ load. Regenerate the ssh fragment after changing it, so that `ssh` and `connect`
 `ssh-known-hosts --seed` still copies keys to the peer name. Do not set it in the registry of
 [`pcai-link-names`](../pcai_link_names/README.md) or the NUC storage repair: both require the peer name.
 
+A peer may set `paths`: the path classes `connect` may use to reach it, any of `usb4`, `lan` and `tailnet`. Set it for
+a host without USB4, so that `connect` does not try link-local leads that can only time out or reach another host:
+
+```json
+{ "name": "example-nas", "paths": ["lan", "tailnet"] }
+```
+
+Without the field every class is used. `--path` on the command line wins over it. `ssh-config` writes no alias pinned
+to a class left out (no `-tb` above) and no `--via` relay whose second hop uses it; regenerate the fragment after
+changing the field. Any other value, or an empty list, makes the registry fail to load.
+
 The repository ships [`Config/thunderbolt-peers.example.json`](../../../Config/thunderbolt-peers.example.json) with
 documentation values only (RFC 5737 IPv4, RFC 3849 IPv6, RFC 7042 MACs). Copy it to the default location and
 replace the values with your fleet's to start; `Config/thunderbolt-peers.json` is gitignored so a real copy cannot

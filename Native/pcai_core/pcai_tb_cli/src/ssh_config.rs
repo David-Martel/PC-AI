@@ -14,6 +14,7 @@ use crate::fabric_routes::{RouteStatus, RoutesReport};
 use crate::identity::{canonicalize_peer_name, load_peer_registry, local_hostname, PeerRegistryEntry};
 use crate::inventory::RouteKind;
 use crate::known_hosts::{default_known_hosts_files, home_dir, load_known_hosts, plan_seed, SeedPlan, SeedSource};
+use crate::ssh_connect::PathClass;
 use crate::ssh_connect::{DEFAULT_LAN_DOMAIN, DEFAULT_TAILNET_DOMAIN};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -207,7 +208,17 @@ pub fn render_fragment(peers: &[PeerRegistryEntry], opts: &RenderOptions) -> any
             continue;
         }
         let port = peer.ssh_port.unwrap_or(22);
-        let aliases = host_aliases(peer);
+        // A class the registry's `paths` leaves out gets no pinned alias (its `--path` would override the
+        // registry) and no relay whose second hop uses it.
+        let allows = |class: &str| {
+            peer.paths
+                .as_ref()
+                .is_none_or(|p| PathClass::parse(class).is_ok_and(|c| p.contains(&c)))
+        };
+        let aliases: Vec<_> = host_aliases(peer)
+            .into_iter()
+            .filter(|(_, path)| path.is_none_or(allows))
+            .collect();
         out.push_str(&format!(
             "\n# {name}: port {port}{}\n",
             peer.node_id_hex
@@ -225,6 +236,7 @@ pub fn render_fragment(peers: &[PeerRegistryEntry], opts: &RenderOptions) -> any
                 Some((relay, kind)) => plain_host_name(relay) && matches!(kind, "usb4" | "lan"),
                 None => plain_host_name(spec),
             })
+            .filter(|spec| allows(spec.split_once(':').map_or("usb4", |(_, kind)| kind)))
             .map(|spec| format!(" --via {spec}"))
             .collect();
         for (alias, path) in &aliases {

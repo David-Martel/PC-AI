@@ -97,8 +97,8 @@ $plan = if ($Remove) { "remove $SwitchName and restore the adapter" } else { "cr
 if ($WhatIfPreference) { $null = $PSCmdlet.ShouldProcess($AdapterName, $plan); return }
 
 New-Item -ItemType Directory -Force -Path (Split-Path $StatePath) | Out-Null
-# One run at a time. The file goes away with the process, also after a crash.
-$lock = [IO.FileStream]::new("$StatePath.lock", 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+# One run at a time. (As plain text the option would be taken for a Boolean.) The file goes away with the process, also after a crash.
+$lock = [IO.FileStream]::new("$StatePath.lock", 'OpenOrCreate', 'ReadWrite', 'None', 1, [IO.FileOptions]::DeleteOnClose)
 try {
     if ($Remove) {
         if (-not (Test-Path -LiteralPath $StatePath)) { throw "No saved state at $StatePath. This script did not create $SwitchName." }

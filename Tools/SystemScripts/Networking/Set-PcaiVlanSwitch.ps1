@@ -44,6 +44,8 @@ if ($Help -or $CliArgs -contains '--help') {
 if ($CliArgs) { throw "Unknown arguments: $($CliArgs -join ' ')" }
 if (-not $AdapterName -or (-not $Remove -and (-not $VlanId -or -not $ExpectedAddress))) { throw 'Give -AdapterName with -VlanId and -ExpectedAddress, or with -Remove. See -Help.' }
 if (-not $StatePath) { $StatePath = Join-Path $env:ProgramData "pcai-network\$SwitchName.json" }
+# A full path, because .NET and PowerShell resolve a relative one differently.
+$StatePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StatePath)
 $hostNic = "vEthernet ($SwitchName)"
 # The keywords that different drivers use for a VLAN number of their own.
 $tagKeywords = 'RegVlanID', 'VlanID'

@@ -26,6 +26,7 @@ fn peer() -> PeerTarget {
         )],
         ulas: Vec::new(),
         pairwise_v4: None,
+        routed_v4: Vec::new(),
     }
 }
 

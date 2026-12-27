@@ -142,6 +142,13 @@ interface where it is enabled, and removing the address would not restore it, so
 apply refuses a DHCP-enabled interface. The USB4 interfaces observed on 2026-11-21
 had `Dhcp Disabled`.
 
+## How `connect` uses a routed path
+
+Once the plan's host routes are applied, plain [`pcai-tb connect`](../networking/ssh-resolution.md#candidates-in-order)
+finds them without `--via`: for each other registry host it derives the target's end of their /30 and tries it when the
+OS would send there out of a USB4 interface (source `usb4-routed`). Check with
+`pcai-tb connect <target> --path usb4 --no-hint --resolve-only`.
+
 ## Re-keying after an adapter moves
 
 A plan names each adapter by ifIndex, GUID and MAC. The /30 and the host routes do not depend on

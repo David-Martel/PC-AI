@@ -331,7 +331,7 @@ Describe 'Resolution baseline' {
 
 Describe 'Get-MachinePathPreview' {
     # Why: on 2026-12-26 the dry run on dtm-p1gen7 listed duplicates only, and applying it moved .local\bin before bin,
-    # which changed the program behind 44 of 106 commands. Detects a dry run that is silent about order or its effect.
+    # which changed the program behind 25 of 106 commands. Detects a dry run that is silent about order or its effect.
     BeforeAll {
         $script:First = Join-Path $TestDrive 'preview-a'; $script:Second = Join-Path $TestDrive 'preview-b'; $script:SysDir = Join-Path $TestDrive 'preview-sys'
         New-Item -ItemType Directory -Force -Path $script:First, $script:Second, $script:SysDir | Out-Null

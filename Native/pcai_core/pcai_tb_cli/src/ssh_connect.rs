@@ -693,7 +693,9 @@ struct Ranked<T> {
 }
 
 fn rank_of(c: &Candidate, seq: usize) -> (u8, usize) {
-    if c.hinted {
+    // A remembered tailnet address is not put first: it would be dialled before any lookup answers, so one tailnet
+    // win would repeat for good.
+    if c.hinted && c.class != PathClass::Tailnet {
         return (0, seq);
     }
     let class = match c.class {
@@ -836,7 +838,17 @@ pub async fn race<D: Dialer>(
         let hedging = oldest_verify.is_some_and(|t| now.duration_since(t) >= cfg.hedge_after);
         let verification_blocks = (!verifying.is_empty() && !hedging) || !connected.is_empty();
         let stagger_due = last_connect.is_none_or(|t| now.duration_since(t) >= cfg.stagger) || connecting.is_empty();
-        if !pending.is_empty() && !verification_blocks && stagger_due {
+        // MagicDNS answers from a local cache, so a tailnet name is often the first to resolve. While a USB4 or LAN
+        // path can still appear, its address waits for the head start; otherwise the first name to resolve wins.
+        let tailnet_due = start + cfg.tailnet_delay;
+        let held = now < tailnet_due
+            && pending.first().is_some_and(|r| r.item.class == PathClass::Tailnet)
+            && !(connecting.is_empty()
+                && connected.is_empty()
+                && verifying.is_empty()
+                && retry_hedges.is_empty()
+                && late_set.is_empty());
+        if !pending.is_empty() && !held && !verification_blocks && stagger_due {
             let Ranked { rank, item: cand } = pending.remove(0);
             diag.verbose(|| format!("connect {}", cand.label()));
             let fut = dialer.connect(cand.addr);
@@ -867,7 +879,9 @@ pub async fn race<D: Dialer>(
         // Sleep until the next stagger or hedge point, or the deadline.
         let mut wake = deadline;
         if !pending.is_empty() && !verification_blocks {
-            if let Some(t) = last_connect {
+            if held {
+                wake = wake.min(tailnet_due);
+            } else if let Some(t) = last_connect {
                 wake = wake.min(t + cfg.stagger);
             }
         }
@@ -1048,10 +1062,26 @@ impl NameResolver for SystemResolver {
     }
 }
 
-/// The host names to look up for a peer under the LAN and tailnet domains.
+/// The host names to look up under the LAN and tailnet domains: the peer's name, its registry aliases that are
+/// single labels, and the name the caller typed. A name is only a lead: the pinned key decides who answered.
 #[must_use]
-pub fn lookup_labels(canonical: &str, _typed: &str, _peers: &[PeerRegistryEntry]) -> Vec<String> {
-    vec![canonical.to_string()]
+pub fn lookup_labels(canonical: &str, typed: &str, peers: &[PeerRegistryEntry]) -> Vec<String> {
+    let aliases = peers
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(canonical))
+        .into_iter()
+        .flat_map(|p| p.aliases.iter().map(String::as_str));
+    let mut labels = vec![canonical.to_string()];
+    for name in aliases.chain([typed]) {
+        let label = name.to_ascii_lowercase();
+        let single = !label.is_empty()
+            && !label.starts_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if single && !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    labels
 }
 
 /// Builds the late DNS lookups for the allowed classes.

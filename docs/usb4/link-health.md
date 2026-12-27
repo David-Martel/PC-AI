@@ -27,6 +27,12 @@ The [repository discovery tests](../../Tests/Unit/PcaiToolingHealth.Tests.ps1)
 exercise both cases. The [review record](../../Tests/Unit/pcai-tooling-health-checkout-review.json)
 binds the new fixture to its source.
 
+The full tooling check loads PowerShell profiles in a child process. It clears the SSH session variables
+and `PCAI_PROFILE_FAST` in that child so the [profile shim](../../Config/PowerShell/Profile/Microsoft.PowerShell_profile.ps1)
+cannot skip the private profile for those reasons. The caller keeps its startup settings. Quick checks and
+dry runs skip profile execution. The [profile test record](../../Tests/Unit/pcai-tooling-health-profile-review.json)
+links this behavior to a failing synthetic profile.
+
 Every installed copy uses the [fleet checkout preflight](../../Tools/GitOps/README.md#fleet-checkout-preflight).
 Its configuration can keep a deployment checkout report-only while regular
 developer checkouts receive the same verified fast-forward on each host. The

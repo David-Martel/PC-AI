@@ -2,9 +2,9 @@
 //!
 //! `ssh-config` renders `~/.ssh/config.d/pcai-fleet.conf` from the registry's `fleetPeers`: per
 //! host, `<host>` (every path class), `<host>-tb`, `<host>-lan` and `<host>-ts` (one class each),
-//! all routed through `pcai-tb connect` and verified against `HostKeyAlias <host>`. No IP literal
-//! is ever written. `HostName` is the LAN FQDN, shown by ssh but unused because the ProxyCommand
-//! makes the connection.
+//! all routed through `pcai-tb connect` and verified against `HostKeyAlias <host>`, or the peer's
+//! registry `hostKeyAlias`. No IP literal is ever written. `HostName` is the LAN FQDN, shown by ssh
+//! but unused because the ProxyCommand makes the connection.
 //!
 //! ssh takes the first value it reads for each option, and an `Include` inside a `Host` or
 //! `Match` block is conditional on that block. So the installer (`--install-include`) puts the
@@ -242,7 +242,7 @@ pub fn render_fragment(peers: &[PeerRegistryEntry], opts: &RenderOptions) -> any
         all.rotate_right(1);
         out.push_str(&format!("Host {}\n", all.join(" ")));
         out.push_str(&format!("    HostName {name}.{}\n", opts.lan_domain.trim_matches('.')));
-        out.push_str(&format!("    HostKeyAlias {name}\n"));
+        out.push_str(&format!("    HostKeyAlias {}\n", peer.key_name()));
         out.push_str(&format!("    Port {port}\n"));
         if let Some(user) = peer.ssh_user.as_deref().filter(|u| !u.trim().is_empty()) {
             out.push_str(&format!("    User {user}\n"));
@@ -900,6 +900,7 @@ mod tests {
             win_rm_port: None,
             lan_addresses: vec!["192.0.2.90".into()],
             default_shares: Vec::new(),
+            host_key_alias: None,
         }
     }
 

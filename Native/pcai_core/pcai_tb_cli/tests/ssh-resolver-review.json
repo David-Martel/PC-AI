@@ -1238,6 +1238,66 @@
           "sha256": "c8312023a811da7fb47329b9f4dd5e40539511bd40eafe01ec3916a9c68d115f"
         }
       ]
+    },
+    {
+      "selector": "ssh_connect::tests::connect_and_ssh_config_use_the_registrys_host_key_alias",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "341e37b9578fe147081ed5dd946dcb3530813902",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "ed62164890ec5eb364e316f7c53aaa37f958c53c2112a11b922bf5200f74eb69"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::an_explicit_host_key_alias_wins_over_the_registry",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "341e37b9578fe147081ed5dd946dcb3530813902",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "ed62164890ec5eb364e316f7c53aaa37f958c53c2112a11b922bf5200f74eb69"
+        }
+      ]
+    },
+    {
+      "selector": "ssh_connect::tests::a_key_that_differs_from_the_aliased_one_is_refused",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "341e37b9578fe147081ed5dd946dcb3530813902",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/ssh_connect.rs",
+          "sha256": "ed62164890ec5eb364e316f7c53aaa37f958c53c2112a11b922bf5200f74eb69"
+        }
+      ]
+    },
+    {
+      "selector": "identity::tests::a_host_key_alias_that_ssh_config_cannot_carry_is_rejected",
+      "disposition": "unreviewed",
+      "reviewer": null,
+      "reviewer_type": null,
+      "reviewed_utc": null,
+      "base_commit": "341e37b9578fe147081ed5dd946dcb3530813902",
+      "rationale": "Protects/Detects/Needs/Breadcrumb are in the comment above the test. Awaiting an independent (non-author) review in the PR.",
+      "source_files": [
+        {
+          "path": "src/identity.rs",
+          "sha256": "0ccf39c6991d6fd8ea9dd5590305d95528ffe894ccecddeab607cf6ad1b2d188"
+        }
+      ]
     }
   ]
 }

@@ -54,6 +54,20 @@ the default. When no default file exists the command still runs on its built-in 
 to stderr (never to stdout, so `--compact` JSON stays clean) that names every path it searched. The executable's
 directory, the working directory and any checkout are not searched.
 
+A peer may set `hostKeyAlias`: the `known_hosts` name its SSH host key is stored under, when that is not the peer
+name. It is for a host that runs one SSH server on port 22 and another elsewhere, with different keys, because the
+bare name can hold only one of them:
+
+```json
+{ "name": "example-server", "sshPort": 31415, "hostKeyAlias": "[example-server.example.test]:31415" }
+```
+
+`connect` looks up exactly that name, `ssh-config` writes it as `HostKeyAlias`, and `--host-key-alias` still wins.
+It is 1 to 255 letters, digits and `. - _ [ ] :`, not starting with `-`; another value makes the registry fail to
+load. Regenerate the ssh fragment after changing it, so that `ssh` and `connect` keep checking the same name.
+`ssh-known-hosts --seed` still copies keys to the peer name. Do not set it in the registry of
+[`pcai-link-names`](../pcai_link_names/README.md) or the NUC storage repair: both require the peer name.
+
 The repository ships [`Config/thunderbolt-peers.example.json`](../../../Config/thunderbolt-peers.example.json) with
 documentation values only (RFC 5737 IPv4, RFC 3849 IPv6, RFC 7042 MACs). Copy it to the default location and
 replace the values with your fleet's to start; `Config/thunderbolt-peers.json` is gitignored so a real copy cannot

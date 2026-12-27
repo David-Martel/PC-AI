@@ -229,6 +229,10 @@ Host dtm-p1gen9 dtm-p1gen9-tb dtm-p1gen9-lan dtm-p1gen9-ts
     ConnectTimeout 60
 ```
 
+`HostKeyAlias` is the peer name unless the registry gives the peer a `hostKeyAlias`, which `connect` then checks
+too: [peer registry](../../Native/pcai_core/pcai_tb_cli/README.md#peer-registry-location). ssh looks an alias up
+exactly as written, so a key stored as `[name]:31415` needs the alias spelled that way.
+
 ### Relays and the fleet identity
 
 `--links <file>` (repeatable; `pcai.fabric-links/1` observations, as `pcai-tb fabric discover` writes them) adds

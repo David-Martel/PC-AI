@@ -931,7 +931,38 @@ function Compare-MachineResolutionBaseline {
     }
 }
 
-Export-ModuleMember -Function Get-MachineFirstRemainingCandidate, Test-MachineReplacementWins, Get-MachineExtensionlessSibling, Get-MachineBashShimTarget, Get-GitGuardWrapperText, Test-MachineTextReference, Test-MachineShimReplacement, Get-MachineTaskActionText, Get-MachineBuildJobCap, Get-MachineReferenceCorpus, Get-MachineEffectivePathDirectories, Get-MachinePathRevertCommand, Get-MachineFileHash, ConvertTo-MachineLongPath, New-MachinePathFinding, Get-MachinePathContext, Expand-MachinePathToken, Read-MachinePathPolicy,
+function Get-MachinePathPreview {
+    <#
+    .SYNOPSIS
+        What a planned PATH would change for a new session: whether kept user entries change order, and which commands would start another program.
+    .DESCRIPTION
+        Reads directories only. Uses the order of a real Windows session: the machine PATH, then the user PATH. A command is judged twice,
+        because PowerShell starts a .ps1 that cmd.exe does not see; a change that only PowerShell notices has Shell = 'PowerShell'.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowEmptyCollection()][string[]]$UserEntries = @(), [AllowEmptyCollection()][string[]]$MachineEntries = @(),
+        [AllowEmptyCollection()][string[]]$PlannedUserEntries = @(), [AllowEmptyCollection()][string[]]$PlannedMachineEntries = @(),
+        [Parameter(Mandatory)][string[]]$Commands, [Parameter(Mandatory)]$Context
+    )
+    $resolve = { param($Entries) @($Entries | Where-Object { $_ } | ForEach-Object { (Resolve-MachinePathEntry -Entry $_ -Context $Context).TrimEnd('\').ToLowerInvariant() } | Select-Object -Unique) }
+    $now = @(& $resolve $UserEntries); $then = @(& $resolve $PlannedUserEntries)
+    $baseline = {
+        param($Entries)
+        $dirs = @($Entries | Where-Object { $_ } | ForEach-Object { Resolve-MachinePathEntry -Entry $_ -Context $Context } | Where-Object { [IO.Directory]::Exists($_) } | Select-Object -Unique)
+        if ($dirs) { Get-MachineResolutionBaseline -Commands $Commands -Directories $dirs -NoHash } else { $Commands | ForEach-Object { [pscustomobject]@{ Command = $_; Winner = $null; WinnerPwsh = $null; Hash = $null } } }
+    }
+    $before = @(& $baseline (@($MachineEntries) + @($UserEntries))); $after = @(& $baseline (@($PlannedMachineEntries) + @($PlannedUserEntries)))
+    $asPwsh = { param($Rows) $Rows | ForEach-Object { [pscustomobject]@{ Command = $_.Command; Winner = $_.WinnerPwsh; Hash = $null } } }
+    $any = @(Compare-MachineResolutionBaseline -Before $before -After $after | Select-Object *, @{ n = 'Shell'; e = { 'any' } })
+    $pwsh = @(Compare-MachineResolutionBaseline -Before @(& $asPwsh $before) -After @(& $asPwsh $after) | Where-Object { $c = $_; -not ($any | Where-Object { $_.Command -eq $c.Command -and $_.Before -eq $c.Before -and $_.After -eq $c.After }) } | Select-Object *, @{ n = 'Shell'; e = { 'PowerShell' } })
+    [pscustomobject]@{
+        UserReordered = (@($now | Where-Object { $then -contains $_ }) -join ';') -ne (@($then | Where-Object { $now -contains $_ }) -join ';')
+        Changes       = @($any) + @($pwsh)
+    }
+}
+
+Export-ModuleMember -Function Get-MachinePathPreview, Get-MachineFirstRemainingCandidate, Test-MachineReplacementWins, Get-MachineExtensionlessSibling, Get-MachineBashShimTarget, Get-GitGuardWrapperText, Test-MachineTextReference, Test-MachineShimReplacement, Get-MachineTaskActionText, Get-MachineBuildJobCap, Get-MachineReferenceCorpus, Get-MachineEffectivePathDirectories, Get-MachinePathRevertCommand, Get-MachineFileHash, ConvertTo-MachineLongPath, New-MachinePathFinding, Get-MachinePathContext, Expand-MachinePathToken, Read-MachinePathPolicy,
     Get-MachinePathRegistry, Resolve-MachinePathEntry, Test-MachinePathEntries, Get-MachineCommandIndex, Resolve-MachineCommand,
     Test-MachinePathShadows, Test-MachinePathExtensionless, Get-MachineVariantFile, Test-MachinePathWrappers, ConvertTo-MachineLiteralEntry, Get-MachinePathPlan, Backup-MachinePath,
     Send-MachineEnvironmentChange, Set-MachinePathValue, Get-MachineResolutionBaseline, Compare-MachineResolutionBaseline

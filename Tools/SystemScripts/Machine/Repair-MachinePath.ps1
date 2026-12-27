@@ -123,6 +123,12 @@ foreach ($r in $plan.Removed | Where-Object { $_.Scope -eq 'User' -or $IncludeMa
 foreach ($l in $plan.Literalized) { "  literal [Machine] {0} -> {1}{2}" -f $l.From, $l.To, $(if (-not $IncludeMachine) { ' (needs -IncludeMachine)' } else { '' }) }
 $cargoMissing = @($policy.RequiredUserEntries | Where-Object { $_ -and ($plan.UserEntries -notcontains $_) -and (Test-Path -LiteralPath $_) })
 foreach ($c in $cargoMissing) { "  note: required entry not placed: $c" }
+# "Only duplicates are removed" can still start other programs, because the policy also puts its own directories first.
+$preview = Get-MachinePathPreview -UserEntries $user.Entries -MachineEntries $machine.Entries -PlannedUserEntries $plan.UserEntries `
+    -PlannedMachineEntries $(if ($IncludeMachine) { $plan.MachineEntries } else { $machine.Entries }) -Commands $policy.BaselineCommands -Context $ctx
+if ($preview.UserReordered) { '  reorder [User] kept entries change order (the policy directories go first)' }
+'  commands that would start another program: {0} of {1}' -f @($preview.Changes.Command | Select-Object -Unique).Count, @($policy.BaselineCommands).Count
+$preview.Changes | ForEach-Object { '    {0} {1}{2}: {3} -> {4}' -f $_.Status, $_.Command, $(if ($_.Shell -eq 'PowerShell') { ' (PowerShell only)' } else { '' }), $_.Before, $_.After }
 
 # ---- 2. archive candidates --------------------------------------------------------------------------------------
 $archive = [System.Collections.Generic.List[object]]::new()

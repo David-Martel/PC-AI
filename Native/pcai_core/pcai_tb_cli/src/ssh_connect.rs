@@ -1219,6 +1219,8 @@ pub struct ConnectArgs {
     pub host: String,
     pub port: Option<u16>,
     pub paths: Vec<PathClass>,
+    /// True when `--path` was given; see `ConnectArgs::effective_paths`.
+    pub paths_explicit: bool,
     pub host_key_alias: Option<String>,
     pub known_hosts: Vec<PathBuf>,
     pub registry: Option<PathBuf>,
@@ -1248,6 +1250,11 @@ pub struct ConnectArgs {
 }
 
 impl ConnectArgs {
+    /// The path classes of this run.
+    fn effective_paths(&self, _peers: &[PeerRegistryEntry], _canonical: &str) -> Vec<PathClass> {
+        self.paths.clone()
+    }
+
     /// The `known_hosts` name this run checks the host key against: `--host-key-alias`, else the registry's
     /// `hostKeyAlias` for the peer, else its name. `ssh-config` writes the same registry value as `HostKeyAlias`.
     /// Exactly this name is looked up: a key stored under another spelling is not accepted.
@@ -1368,6 +1375,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         host: String::new(),
         port: None,
         paths: vec![PathClass::Usb4, PathClass::Lan, PathClass::Tailnet],
+        paths_explicit: false,
         host_key_alias: None,
         known_hosts: Vec::new(),
         registry: None,
@@ -1413,6 +1421,7 @@ pub fn parse_connect_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
                 parsed.port = Some(port);
             }
             "--path" => {
+                parsed.paths_explicit = true;
                 let raw = value(&mut i, flag)?;
                 if raw.eq_ignore_ascii_case("auto") || raw.eq_ignore_ascii_case("all") {
                     continue_paths_all(&mut parsed.paths);
@@ -1542,7 +1551,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         eprintln!("{CONNECT_USAGE}");
         return Ok(());
     }
-    let args = parse_connect_args(raw_args)?;
+    let mut args = parse_connect_args(raw_args)?;
     let t0 = std::time::Instant::now();
     let diag = Diagnostics { verbose: args.verbose };
     let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
@@ -1553,6 +1562,7 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
         .with_pairwise_v4_in(&local_name, &id.pool())
         .with_routed_v4_in(&local_name, &fleet, &id.pool());
     let target = args.scoped(target);
+    args.paths = args.effective_paths(&peers, &target.canonical);
     let alias = args.key_alias(&peers, &target.canonical);
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
@@ -2322,6 +2332,32 @@ mod tests {
             .collect();
         assert_eq!(written, ["[example-server.example.test]:31415", "example-plain"]);
         assert_eq!(checked, written);
+    }
+
+    // Protects: a peer's registry `paths` limits what `connect` tries, and `--path` wins. Detects: USB4 leads
+    // built and waited for against a peer that has no USB4, or a command-line choice overridden. Positive
+    // control: a peer without the field keeps every class. Needs: nothing. Breadcrumb:
+    // ConnectArgs::effective_paths.
+    #[test]
+    fn the_registrys_paths_apply_unless_path_is_given() {
+        let peers: Vec<PeerRegistryEntry> = serde_json::from_value(serde_json::json!([
+            {"name": "Example-NAS", "paths": ["lan", "tailnet"]},
+            {"name": "example-plain"}
+        ]))
+        .expect("entries parse");
+        let all = [PathClass::Usb4, PathClass::Lan, PathClass::Tailnet];
+        let run = |v: &[&str], host: &str| connect_args(v).effective_paths(&peers, host);
+        assert_eq!(
+            run(&["example-nas"], "example-nas"),
+            [PathClass::Lan, PathClass::Tailnet]
+        );
+        assert_eq!(
+            run(&["example-nas", "--path", "usb4"], "example-nas"),
+            [PathClass::Usb4]
+        );
+        assert_eq!(run(&["example-nas", "--path", "all"], "example-nas"), all);
+        assert_eq!(run(&["example-plain"], "example-plain"), all);
+        assert_eq!(run(&["example-unknown"], "example-unknown"), all);
     }
 
     // Protects: `--host-key-alias` wins over the registry. Detects: an explicit choice silently replaced.

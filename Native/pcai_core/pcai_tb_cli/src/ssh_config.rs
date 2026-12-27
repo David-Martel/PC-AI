@@ -901,6 +901,7 @@ mod tests {
             lan_addresses: vec!["192.0.2.90".into()],
             default_shares: Vec::new(),
             host_key_alias: None,
+            paths: None,
         }
     }
 
@@ -921,6 +922,40 @@ mod tests {
             relay_source: None,
             identity_file: None,
         }
+    }
+
+    // Protects: the fragment follows the registry's `paths`: no alias pinned to a class the peer does not have, and
+    // no relay whose second hop uses it. Detects: a `-tb` alias, whose `--path usb4` would override the registry,
+    // or a USB4 relay written for a LAN-only peer. Positive control: a peer without the field keeps all four
+    // names. Needs: nothing. Breadcrumb: render_fragment.
+    #[test]
+    fn a_peer_without_usb4_gets_no_usb4_alias_or_relay() {
+        let peers: Vec<PeerRegistryEntry> = serde_json::from_value(serde_json::json!([
+            {"name": "example-nas", "paths": ["lan", "tailnet"]},
+            {"name": "example-plain"}
+        ]))
+        .expect("entries parse");
+        let mut options = opts();
+        options.relays.insert(
+            "example-nas".into(),
+            vec!["example-a:usb4".into(), "example-b:lan".into(), "example-c".into()],
+        );
+        let text = render_fragment(&peers, &options).expect("renders");
+        assert!(!text.contains("example-nas-tb"), "{text}");
+        assert!(!text.contains("connect example-nas --port %p --path usb4"), "{text}");
+        assert!(
+            !text.contains("example-a:usb4") && !text.contains("--via example-c"),
+            "{text}"
+        );
+        assert!(text.contains("--via example-b:lan"), "{text}");
+        assert!(
+            text.contains("Host example-nas example-nas-lan example-nas-ts\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Host example-plain example-plain-tb example-plain-lan example-plain-ts\n"),
+            "{text}"
+        );
     }
 
     // Protects: the fragment pins every alias to HostKeyAlias <host>, routes it through

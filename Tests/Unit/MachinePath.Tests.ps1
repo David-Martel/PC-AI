@@ -329,6 +329,39 @@ Describe 'Resolution baseline' {
     }
 }
 
+Describe 'Get-MachinePathPreview' {
+    # Why: on 2026-12-26 the dry run on dtm-p1gen7 listed duplicates only, and applying it moved .local\bin before bin,
+    # which changed the program behind 44 of 106 commands. Detects a dry run that is silent about order or its effect.
+    BeforeAll {
+        $script:First = Join-Path $TestDrive 'preview-a'; $script:Second = Join-Path $TestDrive 'preview-b'; $script:SysDir = Join-Path $TestDrive 'preview-sys'
+        New-Item -ItemType Directory -Force -Path $script:First, $script:Second, $script:SysDir | Out-Null
+        foreach ($d in $script:First, $script:Second) { Set-Content (Join-Path $d 'tool.exe') 'x'; Set-Content (Join-Path $d 'both.exe') 'x' }
+        Set-Content (Join-Path $script:SysDir 'both.exe') 'x'; Set-Content (Join-Path $script:First 'only.exe') 'x'
+        $script:Ask = { param($User, $Planned, $Machine = @($script:SysDir), $PlannedMachine = $Machine) Get-MachinePathPreview -UserEntries $User -MachineEntries $Machine -PlannedUserEntries $Planned -PlannedMachineEntries $PlannedMachine -Commands 'tool', 'both', 'only' -Context $script:Ctx }
+    }
+    It 'reports a new order and the command it moves, but not one that the machine PATH decides' {
+        $p = & $script:Ask @($script:First, $script:Second) @($script:Second, $script:First)
+        $p.UserReordered | Should -BeTrue
+        $p.Changes.Count | Should -Be 1
+        "$($p.Changes[0].Status) $($p.Changes[0].Command) $($p.Changes[0].After)" | Should -Be "MOVED tool $(Join-Path $script:Second 'tool.exe')"
+    }
+    It 'is quiet when only a duplicate goes (positive control for a harmless plan)' {
+        $p = & $script:Ask @($script:First, $script:Second, "$($script:First)\") @($script:First, $script:Second)
+        $p.UserReordered | Should -BeFalse
+        $p.Changes.Count | Should -Be 0
+    }
+    It 'reports commands that would be lost, also with an empty plan' {
+        $p = & $script:Ask @($script:First) @() @() @()
+        ($p.Changes | Where-Object Status -eq 'LOST').Command | Should -Be @('tool', 'both', 'only')
+    }
+    It 'is printed by the dry run' {
+        # The live PATH is only read. The line is there whatever the count is.
+        $out = & pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot '..\..\Tools\SystemScripts\Machine\Repair-MachinePath.ps1') -SkipArchive -SkipWrappers 2>&1 | Out-String
+        $out | Should -Match 'commands that would start another program: \d+ of \d+'
+        $out | Should -Match 'Dry run\.'
+    }
+}
+
 Describe 'Get-MachineBuildJobCap' {
     # Why: the synchronizer persisted eight build jobs everywhere, overriding the NUC and dtm-work profiles that cap native builds at two.
     BeforeAll {

@@ -120,6 +120,9 @@ pwsh -NoProfile -File Tools/SystemScripts/Machine/Repair-MachinePath.ps1 -Apply 
 pwsh -NoProfile -File Tools/SystemScripts/Machine/Repair-MachinePath.ps1 -Apply         # PATH and wrappers; archival stays report-only
 ```
 
+The plan also says whether the kept user entries change order and which commands would then start another program. Read
+that list before `-Apply`: removing duplicates alone changes no command, but the policy head block can.
+
 `-Apply` writes `<profile>\.machine\backups\path\<host>.{user,machine}.path.bak-<hash>` (first line `kind=...`, second line the
 raw value), a before/after resolution baseline and a before/after `Get-Command -All` capture from a fresh `pwsh` and from
 an agent-home environment, and prints every command whose winner changed. A command that stops resolving exits 2.

@@ -165,6 +165,8 @@ try {
         '--vfs-cache-mode', 'writes', '--cache-dir', $CachePath, '--vfs-cache-max-size', '20G',
         '--vfs-cache-min-free-space', '50G', '--buffer-size', '16M', '--dir-cache-time', '1m',
         '--volname', 'p1gen7-d', '--log-level', 'INFO', '--log-file', $LogPath,
+        # Without this a peer that is away can stop every new PowerShell, which asks each drive for its label.
+        '--disable', 'About',
         '-o', 'FileSecurity=D:P(A;;FA;;;WD)', '--no-console')
     $start = [Diagnostics.ProcessStartInfo]::new($RcloneExecutable)
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true

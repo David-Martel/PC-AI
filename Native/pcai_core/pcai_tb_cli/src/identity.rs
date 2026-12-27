@@ -456,6 +456,19 @@ pub struct PeerRegistryEntry {
     pub lan_addresses: Vec<String>,
     #[serde(default)]
     pub default_shares: Vec<String>,
+    /// The `known_hosts` name the peer's SSH host key is stored under, when it is not the peer name. `connect` uses
+    /// it verbatim and `ssh-config` writes it as `HostKeyAlias`, so both look for the same key. For a peer whose
+    /// port-22 and other-port servers differ: `[example-server.example.test]:31415`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key_alias: Option<String>,
+}
+
+impl PeerRegistryEntry {
+    /// The name the peer's host key is pinned under: `hostKeyAlias`, else the lower-cased peer name.
+    #[must_use]
+    pub fn key_name(&self) -> String {
+        self.name.to_ascii_lowercase()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1777,6 +1790,54 @@ pub fn known_fleet_peer_names(explicit_registry: Option<&Path>, exclude_host: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Protects: what `ssh-config` writes after `HostKeyAlias` is one plain name, the same one `connect` checks.
+    // Detects: a registry value that adds a line, a pattern or an option to an ssh config, or that ssh would read
+    // differently (quotes, escapes, comments). Positive control: the bracketed and plain forms load. Needs: a
+    // temp directory. Breadcrumb: validate_peer_registry.
+    #[test]
+    fn a_host_key_alias_that_ssh_config_cannot_carry_is_rejected() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("registry.json");
+        let load = |alias: &str| {
+            let registry = serde_json::json!({
+                "schemaVersion": 1,
+                "fleetPeers": [{"name": "example-server", "hostKeyAlias": alias}],
+            });
+            std::fs::write(&path, registry.to_string()).expect("written");
+            load_peer_registry(Some(&path))
+        };
+        let long = "a".repeat(256);
+        for good in [
+            "[example-server.example.test]:31415",
+            "example-server_wsl",
+            "[2001:db8::9]:31415",
+        ] {
+            assert!(load(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            " ",
+            "a b",
+            "a\tb",
+            "a\nProxyCommand=x",
+            "a\u{7}",
+            "*",
+            "a?b",
+            "a,b",
+            "-oProxyCommand=x",
+            "!a",
+            "a\"b",
+            "a'b",
+            "a\\b",
+            "#a",
+            "=a",
+            "a%h",
+            &long,
+        ] {
+            assert!(load(bad).is_err(), "{bad:?}");
+        }
+    }
 
     // Protects registry-independent discovery defaults and bridge custody.
     // Detects retired peers or bridge IDs being seeded without a configuration.

@@ -25,7 +25,7 @@
 use crate::address_plane::PairwisePool;
 use crate::identity::{
     canonicalize_peer_name, compute_commutative_pairwise_ipv4_in, load_peer_registry_checked, local_hostname,
-    resolve_peer_identity, ThunderboltPeerIdentity,
+    resolve_peer_identity, PeerRegistryEntry, ThunderboltPeerIdentity,
 };
 use crate::known_hosts::{
     default_known_hosts_files, load_known_hosts, pinned_keys_for, verdict, KeyVerdict, PinnedKeys,
@@ -1202,6 +1202,11 @@ pub struct ConnectArgs {
 }
 
 impl ConnectArgs {
+    /// The `known_hosts` name this run checks the host key against.
+    fn key_alias(&self, _peers: &[PeerRegistryEntry], canonical: &str) -> String {
+        self.host_key_alias.clone().unwrap_or_else(|| canonical.to_string())
+    }
+
     /// With `--no-routed`, keeps only what a cable to this host itself carries: the direct pairwise address,
     /// the link-locals and the neighbour leads. Routed /30 ends and ULAs are dropped, since either can be
     /// reached through another host.
@@ -1464,15 +1469,14 @@ pub struct ResolveReport {
 }
 
 /// This host's canonical fleet name (the OS host name matched against the registry, as `ssh-config` and the
-/// handshake derive it, so both ends compute the same pairwise /30) and every registry host's name.
-fn fleet_names(registry: Option<&Path>) -> (String, Vec<String>) {
+/// handshake derive it, so both ends compute the same pairwise /30) and the registry's hosts.
+fn fleet(registry: Option<&Path>) -> (String, Vec<PeerRegistryEntry>) {
     let peers = load_peer_registry_checked(registry)
         .ok()
         .and_then(|(r, _)| r)
         .map(|r| r.fleet_peers)
         .unwrap_or_default();
-    let names = peers.iter().map(|p| p.name.to_ascii_lowercase()).collect();
-    (canonicalize_peer_name(&local_hostname(), &peers), names)
+    (canonicalize_peer_name(&local_hostname(), &peers), peers)
 }
 
 /// Runs `pcai-tb connect`. On success with relaying this never returns.
@@ -1489,12 +1493,13 @@ pub async fn run_connect(raw_args: &[String]) -> anyhow::Result<()> {
     let diag = Diagnostics { verbose: args.verbose };
     let id = resolve_peer_identity(Some(&args.host), None, args.registry.as_deref())?;
     let port = args.port.unwrap_or(id.ssh_port);
-    let (local_name, fleet) = fleet_names(args.registry.as_deref());
+    let (local_name, peers) = fleet(args.registry.as_deref());
+    let fleet: Vec<String> = peers.iter().map(|p| p.name.to_ascii_lowercase()).collect();
     let target = PeerTarget::from_identity(&id, port)
         .with_pairwise_v4_in(&local_name, &id.pool())
         .with_routed_v4_in(&local_name, &fleet, &id.pool());
     let target = args.scoped(target);
-    let alias = args.host_key_alias.clone().unwrap_or_else(|| target.canonical.clone());
+    let alias = args.key_alias(&peers, &target.canonical);
     let files = if args.known_hosts.is_empty() {
         default_known_hosts_files()
     } else {
@@ -2219,6 +2224,103 @@ mod tests {
         assert_eq!(plain.hint_path(), Some(PathBuf::from("h.json")));
         assert_eq!(narrowed.hint_path(), None);
         assert!(args(&["dtm-p1gen9", "--no-routed", "--via", "example-relay"]).is_err());
+    }
+
+    /// A peer whose other-port server has its key under a bracketed name, and one without the field.
+    fn aliased_peers() -> Vec<PeerRegistryEntry> {
+        serde_json::from_value(serde_json::json!([
+            {"name": "Example-Server", "sshPort": 31415, "hostKeyAlias": "[example-server.example.test]:31415"},
+            {"name": "example-plain", "sshPort": 22}
+        ]))
+        .expect("entries parse")
+    }
+
+    fn connect_args(v: &[&str]) -> ConnectArgs {
+        parse_connect_args(&v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>()).expect("parses")
+    }
+
+    // Protects: `connect` and the config `ssh-config` writes check the same known_hosts name, the peer's
+    // `hostKeyAlias`. Detects: `connect` picking a path that ssh, which does the real check, then refuses.
+    // Positive control: a peer without the field keeps its bare name in both. Needs: nothing.
+    // Breadcrumb: ConnectArgs::key_alias, ssh_config::render_fragment.
+    #[test]
+    fn connect_and_ssh_config_use_the_registrys_host_key_alias() {
+        let peers = aliased_peers();
+        let opts = crate::ssh_config::RenderOptions {
+            pcai_tb: PathBuf::from("/fixture/pcai-tb"),
+            known_hosts: PathBuf::from("/fixture/known_hosts"),
+            connect_timeout_s: 60,
+            lan_domain: "lan.example.test".into(),
+            registry_path: PathBuf::from("/fixture/thunderbolt-peers.json"),
+            skip_host: None,
+            relays: crate::ssh_config::RelayMap::new(),
+            relay_source: None,
+            identity_file: None,
+        };
+        let fragment = crate::ssh_config::render_fragment(&peers, &opts).expect("renders");
+        let written: Vec<&str> = fragment
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("HostKeyAlias "))
+            .collect();
+        let checked: Vec<String> = ["example-server", "example-plain"]
+            .iter()
+            .map(|h| connect_args(&[h]).key_alias(&peers, h))
+            .collect();
+        assert_eq!(written, ["[example-server.example.test]:31415", "example-plain"]);
+        assert_eq!(checked, written);
+    }
+
+    // Protects: `--host-key-alias` wins over the registry. Detects: an explicit choice silently replaced.
+    // Positive control: without the flag the same peer gives the registry value. Needs: nothing.
+    // Breadcrumb: ConnectArgs::key_alias.
+    #[test]
+    fn an_explicit_host_key_alias_wins_over_the_registry() {
+        let peers = aliased_peers();
+        let plain = connect_args(&["example-server"]);
+        assert_eq!(
+            plain.key_alias(&peers, "example-server"),
+            "[example-server.example.test]:31415"
+        );
+        let explicit = connect_args(&["example-server", "--host-key-alias", "chosen.example.test"]);
+        assert_eq!(explicit.key_alias(&peers, "example-server"), "chosen.example.test");
+    }
+
+    // Protects: with `hostKeyAlias` set, only the key stored under it is accepted; the key under the bare name
+    // belongs to another server. Detects: a fall back to the bare name, or an unknown key taken. Positive
+    // control: the key stored under the alias verifies. Needs: nothing (fake dialer, paused clock).
+    // Breadcrumb: ConnectArgs::key_alias, race.
+    #[tokio::test(start_paused = true)]
+    async fn a_key_that_differs_from_the_aliased_one_is_refused() {
+        let key = |seed| {
+            base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                crate::ssh_wire::tests::ed25519_blob(seed),
+            )
+        };
+        let file = format!(
+            "example-server ssh-ed25519 {}\n[example-server.example.test]:31415 ssh-ed25519 {}\n",
+            key(22),
+            key(31)
+        );
+        let alias = connect_args(&["example-server"]).key_alias(&aliased_peers(), "example-server");
+        let pinned = pinned_keys_for(&alias, &parse_known_hosts(&file, Path::new("kh")));
+        for (offered, accepted) in [(22, false), (31, true)] {
+            let behaviour = Behaviour {
+                connect: Conn::Ok(5),
+                probe_ms: 20,
+                key: Some(crate::ssh_wire::tests::ed25519_blob(offered)),
+            };
+            let outcome = race(
+                FakeDialer::new(&[("[2001:db8::9]:31415", behaviour)]),
+                vec![cand("[2001:db8::9]:31415", PathClass::Lan, CandidateSource::LanDns)],
+                Vec::new(),
+                &pinned,
+                &RaceConfig::default(),
+                &Diagnostics::default(),
+            )
+            .await;
+            assert_eq!(outcome.is_ok(), accepted, "key {offered}");
+        }
     }
 
     // Protects: a routed USB4 end is identified by the pinned host key alone. A machine with another key at that

@@ -73,3 +73,15 @@ fn withdraws_names_of_peers_no_longer_configured() {
     let left = check(&text, serde_json::Value::Null, true);
     assert_eq!(left, format!("# preserve\r\n{others}"));
 }
+
+/// Protects a plain `-tb` name from a path through another host, and the run from failing on one. Detects a
+/// `usb4-routed` answer (`pcai-tb connect` reaching a peer one hop away) reported as a failed check, or published as
+/// if the peer were on this host's cable. It reads as not connected: our old line goes and the exit is 0. Positive
+/// control: the same answer from the direct pairwise address is published in `follows_peer_only_and_withdraws_on_loss`.
+/// Needs the CLI. Breadcrumb: `address`.
+#[test]
+fn a_routed_answer_reads_as_not_connected() {
+    let routed = json!({"schema":"pcai.ssh-resolve/v1","host":"lab-a","fingerprint":"SHA256:EXAMPLE","selected":{"class":"usb4","addr":"172.20.20.2:22","source":"usb4-routed","interface":{"guid":"port-a","index":13}}});
+    let text = "172.20.20.2\tlab-a-tb\t# pcai-live-usb4\r\n# preserve\r\n";
+    assert_eq!(check(text, routed, true), "# preserve\r\n");
+}

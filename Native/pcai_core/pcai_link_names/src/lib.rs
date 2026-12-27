@@ -49,6 +49,10 @@ pub fn address(name: &str, o: &Value) -> Result<Option<Ipv4Addr>> {
         .parse::<SocketAddr>()?;
     ensure!(target.port() == 22, "unexpected port");
     if let SocketAddr::V4(v) = target {
+        // A routed answer reaches the peer through another host: it is not on this cable, so no name.
+        if s["source"] == "usb4-routed" {
+            return Ok(None);
+        }
         ensure!(
             s["source"] == "usb4-pairwise-ipv4" && v.ip().is_private(),
             "ineligible route"

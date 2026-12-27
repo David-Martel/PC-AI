@@ -2,7 +2,10 @@
 
 Gives each USB4 peer a host name that ends in `-tb`, such as `lab-a-tb`, in the Windows hosts file. A name exists only
 while the peer answers over the cable with its enrolled SSH key. When the cable moves, the address follows. When the
-peer is gone, or no longer in the settings, the name goes too. Ordinary network names are left alone.
+peer is gone, or no longer in the settings, the name goes too. Ordinary network names are left alone. A peer that
+`pcai-tb connect` reaches only through another host (source `usb4-routed`) is not on this cable and gets no name.
+Install a `pcai-link-names` that knows this before, or with, a `pcai-tb` that reports it: an older one fails its run
+on such an answer.
 
 Use the names for diagnostics. They do not replace host-key checks in the program that connects.
 

@@ -257,6 +257,13 @@ When diagnostics mention WSL, Docker, Hyper-V, or HNS:
 - Check Docker Desktop health and WSL integration status.
 - For networking errors, recommend running:
     - `Invoke-WSLNetworkToolkit -Diagnose`
+    - If the [toolkit wrapper](Modules/PC-AI.Virtualization/Public/Invoke-WSLNetworkToolkit.ps1)
+      cannot find the recovery script, it can still run a basic health check or repair.
+      Requests with unsupported options such as `-ApplyConfig` or `-TestNetworkingMode`
+      return `Success = $false`, `ExitCode = 1` and `FallbackMode = Unsupported`.
+      Check `ScriptPath` and `Unsupported`. No part of a mixed request runs.
+      The [fallback tests](Tests/Unit/Virtualization-Fallback.Tests.ps1) exercise
+      both refusal and supported requests with mocked commands.
 - For Docker startup issues:
     - `Invoke-WSLDockerHealthCheck`
 

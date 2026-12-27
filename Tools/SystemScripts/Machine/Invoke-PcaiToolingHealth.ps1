@@ -321,10 +321,9 @@ foreach ($pcaiFile in $pcaiPaths) {
 exit $pcaiBad
 '@
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
-    # The profile shim returns early for SSH command sessions (it keeps ssh transfers clean), so a
-    # probe started from an SSH session would never load the private profile. Clear the SSH
-    # variables for the child so it loads the full chain, as a local terminal does.
-    $unset = @('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY')
+    # The profile shim returns early for SSH commands and fast startup. Clear both shortcuts
+    # only in the probe child so a broken private profile cannot pass the full health check.
+    $unset = @('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY', 'PCAI_PROFILE_FAST')
     $environment = @{}
     if ($ProfilePath) { $environment['PCAI_TOOLING_PROFILE_PATHS'] = ($ProfilePath -join "`n") } else { $unset += 'PCAI_TOOLING_PROFILE_PATHS' }
     $r = Invoke-PcaiToolingCommand -FilePath $pwsh -ArgumentList @('-NoLogo', '-NoProfile', '-EncodedCommand', $encoded) -TimeoutSeconds $TimeoutSeconds `

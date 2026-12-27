@@ -63,10 +63,13 @@ specific release, in this order:
    git push origin v0.2.0
    ```
 
-Pushing a `v*` tag is the trigger for [release.yml](../.github/workflows/release.yml) (the PowerShell module package)
-and [release-cuda.yml](../.github/workflows/release-cuda.yml) (the native ZIPs). Both workflows are disabled in the
-repository settings today (see the workflow table in [CLAUDE.md](../CLAUDE.md)), so a tag records the release but
-publishes nothing. Re-enabling them is a separate decision.
+Pushing a numeric version tag such as `v0.2.0` can publish a GitHub release. The active
+[PowerShell release workflow](../.github/workflows/release.yml) requires a tag push, a valid numeric version
+and a verified package artifact. A release candidate such as `v0.3.0-rc.1` triggers the workflow but fails its
+numeric version check. Manual dispatch builds an artifact without publishing a release.
+
+The [native ZIP workflow](../.github/workflows/release-cuda.yml) is manually disabled. Before pushing a tag,
+check the [workflow table](../CLAUDE.md) and confirm both workflow states in GitHub Actions.
 
 ## Untagged builds
 

@@ -1,5 +1,5 @@
 [build]
-incremental = true
+incremental = false
 
 [net]
 git-fetch-with-cli = true

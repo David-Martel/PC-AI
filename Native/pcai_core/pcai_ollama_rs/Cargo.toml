@@ -16,7 +16,7 @@ tokio.workspace = true
 ollama-rs.workspace = true
 schemars.workspace = true
 url.workspace = true
-mimalloc = "0.1"
+mimalloc = "3.7"
 tempfile = "3.27"
 
 

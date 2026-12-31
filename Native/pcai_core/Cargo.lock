@@ -4626,6 +4626,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcai_knowledge"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pcai_link_names"
 version = "0.2.0"
 dependencies = [

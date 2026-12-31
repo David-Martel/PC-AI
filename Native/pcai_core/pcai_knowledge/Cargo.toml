@@ -1,0 +1,22 @@
+[package]
+name = "pcai_knowledge"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Read-only search in the shared memory and the document index, for local models"
+
+[[bin]]
+name = "pcai-knowledge"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints]
+workspace = true

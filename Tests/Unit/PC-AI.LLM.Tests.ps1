@@ -593,14 +593,14 @@ Describe 'Set-LLMConfig' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
 }
 
 Describe 'PC-AI.LLM single-parse import contract' -Tag 'Unit', 'LLM', 'Fast', 'Portable' {
-    It 'exports all 19 manifest-declared functions and caches ModuleRoot' {
+    It 'exports all 21 manifest-declared functions and caches ModuleRoot' {
         $mod = Get-Module 'PC-AI.LLM'
         $mod | Should -Not -BeNullOrEmpty
         $expectedRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\Modules\PC-AI.LLM')).Path
         (& $mod { $script:ModuleRoot }) | Should -BeExactly $expectedRoot
         $manifest = Import-PowerShellDataFile -Path (Join-Path $expectedRoot 'PC-AI.LLM.psd1')
         $exported = @($mod.ExportedFunctions.Keys | Sort-Object)
-        $exported.Count | Should -Be 19
+        $exported.Count | Should -Be 21
         $exported | Should -Be @($manifest.FunctionsToExport | Sort-Object)
     }
 

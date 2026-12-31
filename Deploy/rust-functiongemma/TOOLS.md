@@ -211,6 +211,18 @@ Parameters:
 - dataset (string, optional)
 - metrics (string, optional)
 
+### pcai_search_memory
+Search the owner's shared memory (a knowledge graph) for stored facts about projects, computers, services, policies, issues and past measurements. Matches whole words only.
+
+Parameters:
+- query (string, required)
+
+### pcai_search_documents
+Search the owner's local document index (project READMEs, guides, design notes) and return matching passages. For vendor error codes use SearchDocs instead.
+
+Parameters:
+- query (string, required)
+
 ## Negative examples (NO_TOOL)
 - Hello, how are you today?
 - What is the capital of France?

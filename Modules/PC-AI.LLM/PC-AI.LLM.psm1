@@ -176,6 +176,8 @@ Export-ModuleMember -Function @(
     'Invoke-DocSearch'
     'Get-SystemInfoTool'
     'Invoke-LogSearch'
+    'Search-PcaiMemory'
+    'Search-PcaiDocument'
     'Resolve-PcaiEndpoint'
     'Test-OllamaConnection'
     'Test-OpenAIConnection'

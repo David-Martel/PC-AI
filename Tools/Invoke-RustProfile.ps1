@@ -88,6 +88,7 @@ $WorkspaceCrates = @{
     'pcai-media-server' = 'pcai_media_server'
     'shared_mcp_header' = 'shared_mcp_header'
     'shared_mcp_bridge' = 'shared_mcp_bridge'
+    'pcai_knowledge'    = 'pcai_knowledge'
 }
 $WorkspaceCrateNames = @($WorkspaceCrates.Keys | Sort-Object)
 

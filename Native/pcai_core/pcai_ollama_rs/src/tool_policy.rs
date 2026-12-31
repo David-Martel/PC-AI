@@ -63,9 +63,7 @@ impl ToolCatalog {
             }
         }
         // A schema without `properties` says nothing about names. An empty one allows none.
-        let Some(properties) = schema.get("properties") else {
-            return None;
-        };
+        let properties = schema.get("properties")?;
         for (key, value) in arguments {
             let Some(property) = properties.get(key) else {
                 return Some(format!("there is no argument '{key}'"));

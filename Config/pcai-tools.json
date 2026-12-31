@@ -2,6 +2,7 @@
 	"tools": [
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_machine_capabilities",
 				"description": "Read fresh Windows fleet hardware, device presence, driver candidates and provider capabilities; expectations and stated adapter budgets remain separate from live observations.",
@@ -11,6 +12,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_test_media_toolchain",
 				"description": "Read installed Windows FFmpeg/GStreamer compiled media backends and current GPU inventory. Does not validate runtime encoding, open capture devices, write reports or install software.",
@@ -20,6 +22,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "SearchDocs",
 				"description": "Search vendor documentation for error codes and device guidance.",
@@ -58,6 +61,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "GetSystemInfo",
 				"description": "Query system diagnostics for storage, network, USB, BIOS, or OS details.",
@@ -100,6 +104,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "SearchLogs",
 				"description": "Search local log files for a regex pattern (native-first).",
@@ -149,6 +154,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_device_errors",
 				"description": "Get devices reporting ConfigManager errors (Device Manager).",
@@ -165,6 +171,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_disk_status",
 				"description": "Get disk SMART/status details for physical drives.",
@@ -181,6 +188,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_system_events",
 				"description": "Get recent system events related to disk/USB/storage issues.",
@@ -204,6 +212,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_usb_status",
 				"description": "Get USB device and controller status (optionally errors only).",
@@ -227,6 +236,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_network_status",
 				"description": "Get physical network adapter status.",
@@ -243,6 +253,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_llm_status",
 				"description": "Get status of local LLM endpoints/providers.",
@@ -297,6 +308,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_wsl_status",
 				"description": "Get WSL status, versions, and distributions.",
@@ -353,6 +365,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_disk_usage",
 				"description": "Get high-performance disk usage summary for a path.",
@@ -381,6 +394,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_top_processes",
 				"description": "Get top resource-consuming processes.",
@@ -410,6 +424,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_memory_stats",
 				"description": "Get system memory statistics (native).",
@@ -506,6 +521,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_get_docker_status",
 				"description": "Return Docker Desktop health and runtime status.",
@@ -760,6 +776,7 @@
 		},
 		{
 			"type": "function",
+			"read_only": true,
 			"function": {
 				"name": "pcai_media_status",
 				"description": "Get the current status of the media pipeline (initialized, model loaded, device).",

@@ -121,6 +121,7 @@ public sealed class ToolExecutorTests : IDisposable
           "tools": [
             {
               "type": "function",
+              "read_only": true,
               "function": { "name": "pcai_get_machine_capabilities", "description": "test", "parameters": { "type": "object", "properties": {}, "additionalProperties": false } },
               "pcai_mapping": { "script": "Tools/Get-PcaiMachineCapabilities.ps1", "params": {} }
             }
@@ -142,11 +143,13 @@ public sealed class ToolExecutorTests : IDisposable
           "tools": [
             {
               "type": "function",
+              "read_only": true,
               "function": { "name": "pcai_get_machine_capabilities", "description": "a", "parameters": { "type": "object", "properties": {} } },
               "pcai_mapping": { "script": "Tools/Get-PcaiMachineCapabilities.ps1", "params": {} }
             },
             {
               "type": "function",
+              "read_only": true,
               "function": { "name": "pcai_get_machine_capabilities", "description": "b", "parameters": { "type": "object", "properties": {} } },
               "pcai_mapping": { "script": "Tools/Get-PcaiMachineCapabilities.ps1", "params": {} }
             }
@@ -161,6 +164,45 @@ public sealed class ToolExecutorTests : IDisposable
         Assert.Contains("unique", dupEnvelope.RootElement.GetProperty("error").GetString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Why: a model picks the tool. Only "read_only": true may run without the user, and the user must see the arguments.
+    // Needs: a fake command that writes a marker file. No real tool is called. Breadcrumb: ToolExecutor.ExecuteToolAsync.
+    [Theory]
+    [InlineData("\"read_only\": true,", null, true)]
+    [InlineData("\"read_only\": false,", null, false)]
+    [InlineData("", null, false)]
+    [InlineData("\"read_only\": \"true\",", null, false)]
+    [InlineData("", false, false)]
+    [InlineData("", true, true)]
+    public async Task ExecuteToolAsync_RunsUnmarkedToolsOnlyAfterTheUserConfirms(string mark, bool? userAnswer, bool runs)
+    {
+        var marker = Path.Combine(_tempRepoRoot, "marker.txt");
+        File.WriteAllText(_toolsPath, $$"""
+        { "tools": [ { {{mark}} "function": { "name": "fake_tool", "description": "fake" },
+          "pcai_mapping": { "cmdlet": "Set-Content", "params": { "LiteralPath": "$path", "Value": "ran" } } } ] }
+        """);
+        using var args = JsonDocument.Parse(JsonSerializer.Serialize(new { path = marker }));
+        string? shown = null;
+        var interlock = userAnswer is bool answer
+            ? new SafetyInterlock((_, description) => { shown = description; return Task.FromResult(answer); })
+            : null;
+
+        var envelope = await new ToolExecutor(_toolsPath, interlock: interlock).ExecuteToolAsync("fake_tool", args.RootElement);
+
+        Assert.Equal(runs, File.Exists(marker));
+        Assert.Equal(!runs, envelope.Contains("NOT RUN"));
+        if (userAnswer != null)
+        {
+            Assert.Contains("marker.txt", shown);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteToolAsync_DoesNotRunAnUnknownTool()
+    {
+        File.WriteAllText(_toolsPath, """{ "tools": [] }""");
+        using var args = JsonDocument.Parse("{}");
+        Assert.Contains("Unknown tool", await new ToolExecutor(_toolsPath).ExecuteToolAsync("fake_unknown", args.RootElement));
+    }
     [Fact]
     public void FormatErrorJson_EscapesWindowsPathsQuotesAndNewlines()
     {

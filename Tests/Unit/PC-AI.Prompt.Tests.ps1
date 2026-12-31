@@ -41,6 +41,7 @@ Describe "PC-AI Prompt Enrichment" -Tag 'Unit', 'Portable' {
     It "Should correctly call a tool by name using the mapping" {
         $Tools = @(
             @{
+                read_only = $true
                 function = @{
                     name = "test_tool"
                     description = "A test tool"

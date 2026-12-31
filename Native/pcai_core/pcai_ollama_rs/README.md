@@ -22,6 +22,12 @@ ID-less responses retain their existing shape. Each tool invocation owns its
 arguments file for the duration of the call. On Unix the runner creates that
 file inside a directory private to the current user.
 
+The model picks the tools, so the runner starts only those that the
+[tool catalog](../../../Config/pcai-tools.json) marks `"read_only": true`. Every
+other call, also of an unknown tool, is returned in `proposedTools`, and the
+model is told that it did not run
+([how to add a mark](../../../ARCHITECTURE.md#extending-tool-coverage)).
+
 The [Rust selectors](src/main.rs) check caller metadata, concurrent echo tool
 invocations, and the local HTTP continuation after two same-name calls. The
 continuation test uses a typed synthetic catalog and leaves production catalog

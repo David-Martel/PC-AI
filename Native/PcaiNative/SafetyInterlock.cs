@@ -1,8 +1,7 @@
 namespace PcaiNative;
 
 /// <summary>
-/// Handles safety verification for destructive tools.
-/// Defaults to requiring user confirmation for impactful actions.
+/// Asks the user before a tool runs that the catalog does not mark read-only.
 /// </summary>
 public sealed class SafetyInterlock
 {
@@ -22,10 +21,9 @@ public sealed class SafetyInterlock
     /// <summary>
     /// Verifies if a tool call is safe to proceed.
     /// </summary>
-    public async Task<bool> VerifyActionAsync(string toolName, string description, bool isDestructive)
+    public async Task<bool> VerifyActionAsync(string toolName, string description, bool needsConfirmation)
     {
-        // If the tool is not marked as destructive, proceed
-        if (!isDestructive) return true;
+        if (!needsConfirmation) return true;
 
         // Otherwise, request confirmation
         return await _handler(toolName, description);

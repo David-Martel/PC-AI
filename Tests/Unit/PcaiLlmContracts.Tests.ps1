@@ -166,6 +166,14 @@ Describe 'LLM native request serialization and private cleanup' -Tag 'Unit', 'LL
         Should -Invoke Remove-Item -Exactly -Times 1 -ParameterFilter { $Path -eq $script:CapturedRequestPath -and $Force }
         [IO.File]::Exists($script:CapturedRequestPath) | Should -BeFalse
     }
+    # Protects a benchmark from running the tools it offers: the runner returns the calls of its last round unexecuted
+    # (Rust test one_round_records_calls_without_running_them).
+    It 'asks for a single tool round when calls are only recorded' {
+        $null = Invoke-OllamaNativeChat -Messages @(@{ role = 'user'; content = 'fixture' }) -EnableTools -RecordToolCallsOnly
+        $script:CapturedPayload.maxToolRounds | Should -Be 1
+        $null = Invoke-OllamaNativeChat -Messages @(@{ role = 'user'; content = 'fixture' }) -EnableTools
+        $script:CapturedPayload.maxToolRounds | Should -Be 4
+    }
     It 'attempts exact request-file cleanup when the native provider rejects the request' {
         Mock Invoke-OllamaNativeCli { [pscustomobject]@{ ok = $false; error = 'Synthetic request rejection' } }
         { Invoke-OllamaNativeChat -Messages @(@{ role = 'user'; content = 'fixture' }) } | Should -Throw '*Synthetic request rejection*'

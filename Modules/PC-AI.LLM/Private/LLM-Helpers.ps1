@@ -688,10 +688,10 @@ function Invoke-ToolByName {
     # Execute Cmdlet
     try {
         $cmdResult = & $mapping.cmdlet @params
-        if ($cmdResult -is [PSCustomObject] -or $cmdResult -is [hashtable]) {
-            return ($cmdResult | ConvertTo-Json -Depth 6)
-        }
-        return [string]$cmdResult
+        # A list of objects cast to [string] is only blanks, and silence reads like a broken tool.
+        if ($null -eq $cmdResult) { return 'The tool ran and found nothing to report.' }
+        if ($cmdResult -is [string]) { return $cmdResult }
+        return (Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $cmdResult -Depth 6)
     } catch {
         return "Error executing tool $Name ($($mapping.cmdlet)): $($_.Exception.Message)"
     }

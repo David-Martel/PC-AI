@@ -129,3 +129,5 @@ RuntimeConfigNoRoslyn.Tests.ps1
 Usb4LifecycleWorkflow.Tests.ps1
 # Scoring and runner of the tool-call evaluation, with a fake web request.
 ToolCallScoring.Tests.ps1
+# Text that a model reads from a tool, in both PowerShell paths, with a fake module.
+ToolResultText.Tests.ps1

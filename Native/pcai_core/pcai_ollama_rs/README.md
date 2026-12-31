@@ -28,6 +28,21 @@ other call, also of an unknown tool, is returned in `proposedTools`, and the
 model is told that it did not run
 ([how to add a mark](../../../ARCHITECTURE.md#extending-tool-coverage)).
 
+## Limits of a chat with tools
+
+[`tool_policy.rs`](src/tool_policy.rs) holds the rules:
+
+- **Arguments** are checked against the tool's schema before anything runs. A misfit is returned in
+  `rejectedTools`, and the model is told what is wrong. It may correct its arguments once.
+- **Repeats** do not run again: the model is pointed to the first result.
+- **Stop:** when a round ran nothing new, or in the last round, the next request offers no tools. The model then has
+  to answer in words.
+- **Time:** one tool has `ollama.tool_timeout_seconds` (60), the whole chat `ollama.timeout_ms`. A tool that fails or
+  is too slow is reported to the model and does not end the chat.
+- **Size:** a result is cut at 8192 characters, and the tool definitions count when the context size is chosen.
+
+`ollama.think` turns the thinking of a model on or off. Without it the model's default applies.
+
 The [Rust selectors](src/main.rs) check caller metadata, concurrent echo tool
 invocations, and the local HTTP continuation after two same-name calls. The
 continuation test uses a typed synthetic catalog and leaves production catalog

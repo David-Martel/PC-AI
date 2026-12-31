@@ -333,6 +333,8 @@ function Invoke-OllamaNativeChat {
             ExecutedTools = @($result.executedTools)
             # Calls that did not run, because the catalog does not mark the tool read-only.
             ProposedTools = @($result.PSObject.Properties['proposedTools'].Value | Where-Object { $_ })
+            # Calls that did not run, because their arguments do not fit the tool.
+            RejectedTools = @($result.PSObject.Properties['rejectedTools'].Value | Where-Object { $_ })
             total_duration = if ($result.timing) { $result.timing.totalDurationNs } else { $null }
             raw = $result
         }

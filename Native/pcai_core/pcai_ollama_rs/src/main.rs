@@ -1,8 +1,12 @@
-use std::collections::HashSet;
+mod tool_policy;
+
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
+
+use tool_policy::{output_within, Progress, ToolCatalog};
 
 /// Resolve the Ollama API base URL from environment or well-known default.
 fn default_ollama_url() -> String {
@@ -17,7 +21,7 @@ use mimalloc::MiMalloc;
 use ollama_rs::generation::chat::request::ChatMessageRequest;
 use ollama_rs::generation::chat::{ChatMessage, MessageRole};
 use ollama_rs::generation::parameters::{KeepAlive, TimeUnit};
-use ollama_rs::generation::tools::{ToolCall, ToolCallFunction, ToolInfo};
+use ollama_rs::generation::tools::{ToolCall, ToolCallFunction};
 use ollama_rs::models::{LocalModel, ModelOptions};
 use ollama_rs::Ollama;
 use serde::{Deserialize, Serialize};
@@ -109,6 +113,12 @@ struct OllamaConfig {
     strict_model_selection: bool,
     #[serde(default, rename = "toolInvokerPath")]
     tool_invoker_path: String,
+    /// Time limit for one tool. The whole chat has `timeout_ms`.
+    #[serde(default)]
+    tool_timeout_seconds: u64,
+    /// Whether a thinking model thinks before it picks a tool. Missing: the model's own default.
+    #[serde(default)]
+    think: Option<bool>,
 }
 
 impl OllamaConfig {
@@ -256,6 +266,8 @@ struct ChatResponse {
     executed_tools: Vec<ExecutedTool>,
     /// Calls that the catalog does not mark read-only. They did not run; the user decides.
     proposed_tools: Vec<RequestToolCall>,
+    /// Calls that did not run because their arguments do not fit the tool.
+    rejected_tools: Vec<RequestToolCall>,
     timing: Option<TimingSummary>,
     error: Option<String>,
 }
@@ -536,6 +548,17 @@ async fn run_chat(
     run_chat_with_tools(client, config, repo_root, request, resolved_model, &tools_path, catalog).await
 }
 
+const DEFAULT_TOOL_TIMEOUT_SECS: u64 = 60;
+/// The PowerShell path (`Invoke-FunctionGemmaReAct -ResultLimit`) uses the same limit.
+const MAX_RESULT_CHARS: usize = 8192;
+
+fn cap(text: String) -> String {
+    match text.char_indices().nth(MAX_RESULT_CHARS) {
+        None => text,
+        Some((end, _)) => format!("{}\n[CUT: the result was longer]", &text[..end]),
+    }
+}
+
 async fn run_chat_with_tools(
     client: &Ollama,
     config: &RootConfig,
@@ -545,7 +568,11 @@ async fn run_chat_with_tools(
     tools_path: &Path,
     catalog: ToolCatalog,
 ) -> Result<ChatResponse> {
-    let ToolCatalog { tools, read_only } = catalog;
+    let limit = |value: u64, default: u64| if value == 0 { default } else { value };
+    let deadline = Instant::now() + Duration::from_millis(limit(config.ollama.timeout_ms, 90_000));
+    let tool_limit = Duration::from_secs(limit(config.ollama.tool_timeout_seconds, DEFAULT_TOOL_TIMEOUT_SECS));
+    let mut progress = Progress::default();
+    let mut rejected_tools = Vec::new();
     let tool_invoker_path = resolve_repo_path(repo_root, &config.ollama.tool_invoker_path);
     let mut messages = convert_messages(request.messages.clone());
     let mut executed_tools = Vec::new();
@@ -553,17 +580,24 @@ async fn run_chat_with_tools(
     let max_tool_rounds = request.max_tool_rounds.max(1);
 
     for round in 0..max_tool_rounds {
-        let prompt_chars = messages.iter().map(|message| message.content.len()).sum::<usize>();
+        // The first round always offers the tools. Later ones do until the model stops making progress, and the last
+        // one does not, so that a chat ends with an answer in words and not with one more call.
+        let offer_tools = round == 0 || !(progress.stop || round + 1 == max_tool_rounds);
+        let tool_chars = if offer_tools { catalog.chars } else { 0 };
+        let prompt_chars = tool_chars + messages.iter().map(|message| message.content.len()).sum::<usize>();
         let mut chat_request = ChatMessageRequest::new(resolved_model.clone(), messages.clone())
             .options(build_options(config, &request, prompt_chars));
         chat_request = apply_keep_alive(chat_request, config.ollama.keep_alive_seconds);
-        if !tools.is_empty() {
-            chat_request = chat_request.tools(tools.clone());
+        if offer_tools && !catalog.tools.is_empty() {
+            chat_request = chat_request.tools(catalog.tools.clone());
+        }
+        if let Some(think) = config.ollama.think {
+            chat_request = chat_request.think(think);
         }
 
-        let response = client
-            .send_chat_messages(chat_request)
+        let response = tokio::time::timeout_at(deadline.into(), client.send_chat_messages(chat_request))
             .await
+            .context("the chat reached its time limit (ollama.timeout_ms)")?
             .context("ollama-rs chat request failed")?;
         let tool_calls = response
             .message
@@ -587,7 +621,7 @@ async fn run_chat_with_tools(
         // Return early when no more tool rounds are needed.  Move `content`
         // out of `msg` instead of cloning — `messages` is not updated on this
         // path since the loop is exiting anyway.
-        if tool_calls.is_empty() || tools.is_empty() || round + 1 >= max_tool_rounds {
+        if tool_calls.is_empty() || !offer_tools || catalog.tools.is_empty() || round + 1 >= max_tool_rounds {
             return Ok(ChatResponse {
                 ok: true,
                 provider: "ollama",
@@ -596,6 +630,7 @@ async fn run_chat_with_tools(
                 tool_calls,
                 executed_tools,
                 proposed_tools,
+                rejected_tools,
                 timing,
                 error: None,
             });
@@ -604,48 +639,61 @@ async fn run_chat_with_tools(
         // Only push the assistant turn when the loop continues with tool calls.
         messages.push(msg);
 
+        let (mut ran, mut wrong) = (0, 0);
         for call in tool_calls {
             // The model picks the call, so the default is not to run it. An unmarked or unknown tool is proposed.
-            if !read_only.contains(&call.name) {
-                messages.push(ChatMessage {
-                    tool_call_id: call.id.clone(),
-                    tool_name: Some(call.name.clone()),
-                    ..ChatMessage::tool(format!(
-                        "NOT RUN: '{}' is not marked read-only in the tool catalog. Tell the user what you propose \
-                         and why; only the user can run it.",
-                        call.name
-                    ))
-                });
-                proposed_tools.push(call);
-                continue;
-            }
-            let repo_root_owned = repo_root.to_path_buf();
-            let tool_invoker_owned = tool_invoker_path.clone();
-            let tools_path_owned = tools_path.to_path_buf();
-            let tool_name = call.name.clone();
-            let tool_args = call.arguments.clone();
-            // Offload synchronous PowerShell execution so sibling tasks, loopback HTTP
-            // fixtures, and timeout futures keep running on the Tokio runtime.
-            let result = tokio::task::spawn_blocking(move || {
-                invoke_pcai_tool(
-                    &repo_root_owned,
-                    &tool_invoker_owned,
-                    &tools_path_owned,
-                    &tool_name,
-                    &tool_args,
+            let reply = if let Some(problem) = catalog.argument_problem(&call.name, &call.arguments) {
+                wrong += 1;
+                rejected_tools.push(call.clone());
+                format!("NOT RUN: {problem}. Correct the call, or ask the user for what is missing.")
+            } else if !catalog.read_only.contains(&call.name) {
+                proposed_tools.push(call.clone());
+                format!(
+                    "NOT RUN: '{}' is not marked read-only in the tool catalog. Tell the user what you propose and why; \
+                     only the user can run it.",
+                    call.name
                 )
-            })
-            .await
-            .context("pcai tool worker task panicked")??;
+            } else if !progress.is_new(&call.name, &call.arguments) {
+                "NOT RUN AGAIN: the result of this call is above. Use it.".to_string()
+            } else {
+                ran += 1;
+                let left = deadline.saturating_duration_since(Instant::now());
+                let (root, invoker, tools_file, picked) = (
+                    repo_root.to_path_buf(),
+                    tool_invoker_path.clone(),
+                    tools_path.to_path_buf(),
+                    call.clone(),
+                );
+                // Offload synchronous PowerShell execution so sibling tasks, loopback HTTP
+                // fixtures, and timeout futures keep running on the Tokio runtime.
+                let outcome = tokio::task::spawn_blocking(move || {
+                    invoke_pcai_tool(
+                        &root,
+                        &invoker,
+                        &tools_file,
+                        &picked.name,
+                        &picked.arguments,
+                        tool_limit.min(left),
+                    )
+                })
+                .await
+                .context("pcai tool worker task panicked")?;
+                // A tool that fails or is too slow is something to tell the user, not a reason to lose the chat.
+                let result = cap(outcome.unwrap_or_else(|error| format!("FAILED: {error:#}")));
+                executed_tools.push(ExecutedTool {
+                    call: call.clone(),
+                    result: result.clone(),
+                });
+                result
+            };
             messages.push(ChatMessage {
-                tool_call_id: call.id.clone(),
-                tool_name: Some(call.name.clone()),
-                ..ChatMessage::tool(result.clone())
+                tool_call_id: call.id,
+                tool_name: Some(call.name),
+                ..ChatMessage::tool(reply)
             });
-            executed_tools.push(ExecutedTool { call, result });
         }
+        progress.end_round(ran, wrong);
     }
-
     bail!("ollama tool loop exhausted without producing a final response")
 }
 
@@ -777,30 +825,6 @@ fn apply_keep_alive(request: ChatMessageRequest, keep_alive_seconds: i64) -> Cha
     }
 }
 
-/// The tools offered to the model, and the names of those that may run without the user.
-#[derive(Default)]
-struct ToolCatalog {
-    tools: Vec<ToolInfo>,
-    read_only: HashSet<String>,
-}
-
-/// Names whose every definition carries `"read_only": true`. A missing mark, `false` or a text value is not enough.
-fn read_only_names(tools: &Value) -> HashSet<String> {
-    let mut marked = HashSet::new();
-    let mut unmarked = HashSet::new();
-    for tool in tools.as_array().into_iter().flatten() {
-        if let Some(name) = tool.pointer("/function/name").and_then(Value::as_str) {
-            if tool.get("read_only") == Some(&Value::Bool(true)) {
-                marked.insert(name.to_string());
-            } else {
-                unmarked.insert(name.to_string());
-            }
-        }
-    }
-    marked.retain(|name| !unmarked.contains(name));
-    marked
-}
-
 fn load_tools(path: &Path) -> Result<ToolCatalog> {
     let content = read_json_text(path)?;
     let catalog: Value =
@@ -809,10 +833,7 @@ fn load_tools(path: &Path) -> Result<ToolCatalog> {
         .get("tools")
         .cloned()
         .ok_or_else(|| anyhow!("tool catalog missing top-level 'tools' array"))?;
-    let read_only = read_only_names(&tools_value);
-    let tools: Vec<ToolInfo> =
-        serde_json::from_value(tools_value).context("deserialize tools into ollama-rs format")?;
-    Ok(ToolCatalog { tools, read_only })
+    ToolCatalog::from_value(tools_value)
 }
 
 fn tool_arguments_directory() -> Result<tempfile::TempDir> {
@@ -832,12 +853,14 @@ fn invoke_pcai_tool(
     tools_path: &Path,
     tool_name: &str,
     arguments: &Value,
+    limit: Duration,
 ) -> Result<String> {
     let args_dir = tool_arguments_directory()?;
     let args_file = args_dir.path().join("arguments.json");
     fs::write(&args_file, serde_json::to_vec(arguments)?).with_context(|| format!("write {}", args_file.display()))?;
 
-    let output = Command::new("pwsh")
+    let mut command = Command::new("pwsh");
+    command
         .arg("-NoLogo")
         .arg("-NoProfile")
         .arg("-File")
@@ -849,9 +872,8 @@ fn invoke_pcai_tool(
         .arg("-ToolName")
         .arg(tool_name)
         .arg("-ArgumentsPath")
-        .arg(&args_file)
-        .output()
-        .with_context(|| format!("run tool invoker for {tool_name}"))?;
+        .arg(&args_file);
+    let output = output_within(&mut command, limit).with_context(|| format!("run tool invoker for {tool_name}"))?;
 
     if !output.status.success() {
         bail!(
@@ -894,8 +916,8 @@ fn resolve_repo_path(repo_root: &Path, raw: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_client, convert_messages, invoke_pcai_tool, llm_config_in, load_tools, read_only_names,
-        run_chat_with_tools, split_base_url, RequestMessage, RootConfig, ToolCatalog, ToolInfo,
+        build_client, convert_messages, invoke_pcai_tool, llm_config_in, load_tools, run_chat_with_tools,
+        split_base_url, RequestMessage, RootConfig, ToolCatalog,
     };
     use serde_json::{json, Value};
     use std::{fs, thread};
@@ -977,8 +999,26 @@ Wait-FixturePhase read
         fs::write(&second, invoker).unwrap();
         let tool_name = format!("fixture_{}", root.file_name().unwrap().to_string_lossy());
         let (first_result, second_result) = thread::scope(|scope| {
-            let a = scope.spawn(|| invoke_pcai_tool(root, &first, &tools, &tool_name, &json!({"value": "first"})));
-            let b = scope.spawn(|| invoke_pcai_tool(root, &second, &tools, &tool_name, &json!({"value": "second"})));
+            let a = scope.spawn(|| {
+                invoke_pcai_tool(
+                    root,
+                    &first,
+                    &tools,
+                    &tool_name,
+                    &json!({"value": "first"}),
+                    Duration::from_secs(60),
+                )
+            });
+            let b = scope.spawn(|| {
+                invoke_pcai_tool(
+                    root,
+                    &second,
+                    &tools,
+                    &tool_name,
+                    &json!({"value": "second"}),
+                    Duration::from_secs(60),
+                )
+            });
             (a.join().unwrap().unwrap(), b.join().unwrap().unwrap())
         });
         assert_eq!((first_result.as_str(), second_result.as_str()), ("first", "second"));
@@ -1038,13 +1078,12 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
 "#,
         )
         .unwrap();
-        let tools: Vec<ToolInfo> = serde_json::from_value(json!([
-            {"type": "function", "function": {
+        let tools = ToolCatalog::from_value(json!([
+            {"type": "function", "read_only": true, "function": {
                 "name": "fixture", "description": "Echo a fixture value", "parameters": {"type": "object"}
             }}
         ]))
         .unwrap();
-        let read_only = ["fixture".to_string()].into();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let server = tokio::spawn(async move {
@@ -1091,7 +1130,7 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
                 request,
                 "fixture".into(),
                 &root.join("tools.json"),
-                ToolCatalog { tools, read_only },
+                tools,
             ),
         )
         .await
@@ -1144,8 +1183,8 @@ Start-Sleep -Milliseconds 400
 "#,
         )
         .unwrap();
-        let tools: Vec<ToolInfo> = serde_json::from_value(json!([
-            {"type": "function", "function": {
+        let tools = ToolCatalog::from_value(json!([
+            {"type": "function", "read_only": true, "function": {
                 "name": "slow_fixture", "description": "Sleep then echo", "parameters": {"type": "object"}
             }}
         ]))
@@ -1173,7 +1212,6 @@ Start-Sleep -Milliseconds 400
             .await
         });
 
-        let read_only = ["slow_fixture".to_string()].into();
         let ticks = Arc::new(AtomicUsize::new(0));
         let ticker_ticks = Arc::clone(&ticks);
         let ticker = tokio::spawn(async move {
@@ -1200,7 +1238,7 @@ Start-Sleep -Milliseconds 400
                 request,
                 "fixture".into(),
                 &root.join("tools.json"),
-                ToolCatalog { tools, read_only },
+                tools,
             ),
         )
         .await
@@ -1371,17 +1409,73 @@ param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)
         assert!(!catalog.read_only.contains("pcai_restart_wsl"));
     }
 
-    // Protects: a second, unmarked definition cannot hide behind a marked one of the same name.
-    // Detects: a name counted as read-only after its first definition. Needs: JSON only.
-    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (read_only_names)
-    #[test]
-    fn a_name_is_read_only_only_when_every_definition_is_marked() {
-        let tools = json!([
-            {"read_only": true, "function": {"name": "twice"}},
-            {"function": {"name": "twice"}},
-            {"read_only": true, "function": {"name": "once"}}
-        ]);
-        assert_eq!(read_only_names(&tools), ["once".to_string()].into());
+    // Protects: a chat from a model that calls tools badly: one correction, no repeat, and an answer in words at the
+    // end, also when the tool itself fails. Detects: a wrong call that runs, a failed tool that ends the chat, a
+    // repeated call that runs again, or tools still offered after the model stopped making progress.
+    // Needs: loopback HTTP, pwsh and a fake invoker that fails and counts its runs.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (run_chat_with_tools), tool_policy.rs (Progress)
+    #[tokio::test]
+    async fn a_chat_ends_in_words_after_one_correction_and_no_repeat() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(
+            root.join("broken.ps1"),
+            "param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)\n\
+             Add-Content -LiteralPath (Join-Path $RepoRoot 'runs.txt') -Value $ToolName\n\
+             [Console]::Error.WriteLine('fixture is broken')\nexit 1\n",
+        )
+        .unwrap();
+        let catalog = ToolCatalog::from_value(json!([{"type": "function", "read_only": true, "function": {
+            "name": "fake_read", "description": "fake",
+            "parameters": {"type": "object", "properties": {"n": {"type": "integer"}}}
+        }}]))
+        .unwrap();
+        let call = |arguments: Value| json!([{"function": {"name": "fake_read", "arguments": arguments}}]);
+        let replies = [
+            json!({"role": "assistant", "content": "", "tool_calls": call(json!({"n": "one"}))}),
+            json!({"role": "assistant", "content": "", "tool_calls": call(json!({"n": 1}))}),
+            json!({"role": "assistant", "content": "", "tool_calls": call(json!({"n": 1}))}),
+            json!({"role": "assistant", "content": "The tool is broken."}),
+        ];
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for message in replies {
+                let reply = json!({"model": "fixture", "created_at": "", "done": true, "message": message});
+                let socket = listener.accept().await.unwrap().0;
+                requests.push(answer(socket, "POST /api/chat HTTP/1.1", reply).await);
+            }
+            requests
+        });
+        let mut config = RootConfig::default();
+        config.ollama.tool_invoker_path = "broken.ps1".into();
+        config.ollama.think = Some(false);
+        let request = serde_json::from_value(json!({
+            "messages": [{"role": "user", "content": "fixture"}],
+            "enableTools": true, "maxToolRounds": 8
+        }))
+        .unwrap();
+        let tools_path = root.join("tools.json");
+        let result = run_chat_with_tools(&client, &config, root, request, "fixture".into(), &tools_path, catalog)
+            .await
+            .unwrap();
+        let requests = timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+
+        assert_eq!(result.content, "The tool is broken.");
+        assert_eq!(result.rejected_tools.len(), 1);
+        assert_eq!(result.executed_tools.len(), 1);
+        assert_eq!(fs::read_to_string(root.join("runs.txt")).unwrap().lines().count(), 1);
+        let told = |round: usize| {
+            let messages = requests[round]["messages"].as_array().unwrap();
+            messages.last().unwrap()["content"].as_str().unwrap().to_string()
+        };
+        assert!(told(1).contains("'n' must be of type"), "{}", told(1));
+        assert!(told(2).contains("fixture is broken"), "{}", told(2));
+        assert!(told(3).starts_with("NOT RUN AGAIN"), "{}", told(3));
+        let offered: Vec<bool> = requests.iter().map(|request| request["tools"].is_array()).collect();
+        assert_eq!(offered, [true, true, true, false]);
+        assert_eq!(requests[0]["think"], false);
     }
 
     // Protects: temporary tool arguments are inaccessible to other Unix users.

@@ -235,6 +235,7 @@ function Send-OllamaRequest {
             ToolCalls = $response.ToolCalls
             ExecutedTools = $response.ExecutedTools
             ProposedTools = $response.ProposedTools
+            RejectedTools = $response.RejectedTools
         }
 
         return $result

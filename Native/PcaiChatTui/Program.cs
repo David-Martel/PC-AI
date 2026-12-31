@@ -214,7 +214,7 @@ public static class Program
 
         var stream = string.Equals(mode, "stream", StringComparison.OrdinalIgnoreCase);
         var react = string.Equals(mode, "react", StringComparison.OrdinalIgnoreCase) || mode == "diagnose";
-        var toolsPath = options.ToolsPath ?? config.ToolsPath ?? PathResolver.ResolvePath("Config/pcai-tools.json");
+        var toolsPath = options.ToolsPath ?? PathResolver.ResolveToolsPath(config.ToolsPath);
 
         await RunInteractiveAsync(
             http,
@@ -364,6 +364,11 @@ public static class Program
         {
             Console.Write($"{mode}> ");
             var input = Console.ReadLine();
+            if (input is null)
+            {
+                return; // The input has ended; asking again would never stop.
+            }
+
             if (string.IsNullOrWhiteSpace(input))
             {
                 continue;
@@ -1535,11 +1540,16 @@ public sealed class ChatMessage
 internal static class PathResolver
 {
     private static readonly Lazy<string> ProjectRoot = new(() =>
+        FindProjectRoot(AppContext.BaseDirectory, Environment.GetEnvironmentVariable("PCAI_ROOT")));
+
+    // An installed copy has no Config folder above it, so PCAI_ROOT can name the checkout. The current folder is not
+    // searched: the tool catalog says what may run without asking, and it must not come from just any folder.
+    internal static string FindProjectRoot(string baseDirectory, string? configuredRoot)
     {
-        var current = AppContext.BaseDirectory;
+        var current = baseDirectory;
         while (!string.IsNullOrWhiteSpace(current))
         {
-            if (File.Exists(Path.Combine(current, "PC-AI.ps1")) || Directory.Exists(Path.Combine(current, "Config")))
+            if (IsProjectRoot(current))
             {
                 return current;
             }
@@ -1547,11 +1557,21 @@ internal static class PathResolver
             current = Directory.GetParent(current)?.FullName;
         }
 
-        return AppContext.BaseDirectory;
-    });
+        return !string.IsNullOrWhiteSpace(configuredRoot) && IsProjectRoot(configuredRoot)
+            ? configuredRoot
+            : baseDirectory;
+    }
+
+    // Other programs have a folder called Config as well, so its name alone proves nothing.
+    private static bool IsProjectRoot(string folder) =>
+        File.Exists(Path.Combine(folder, "PC-AI.ps1")) || File.Exists(Path.Combine(folder, "Config", "pcai-tools.json"));
 
     public static string ResolvePath(string relativePath)
     {
         return Path.Combine(ProjectRoot.Value, relativePath);
     }
+
+    // A relative path from the settings belongs to the project as well, never to the current folder.
+    public static string ResolveToolsPath(string? configured) =>
+        ResolvePath(string.IsNullOrWhiteSpace(configured) ? "Config/pcai-tools.json" : configured);
 }

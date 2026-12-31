@@ -129,3 +129,5 @@ RuntimeConfigNoRoslyn.Tests.ps1
 Usb4LifecycleWorkflow.Tests.ps1
 # Scoring and runner of the tool-call evaluation, with a fake web request.
 ToolCallScoring.Tests.ps1
+# Runner of the plain-language questions, with a fake model.
+PlainLanguageEvaluation.Tests.ps1

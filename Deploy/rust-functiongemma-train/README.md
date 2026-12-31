@@ -45,6 +45,17 @@ checkpoint names. The CPU fixtures check parameter updates and checkpoint
 preservation. CUDA training and model-scale throughput require accelerator
 qualification.
 
+The trainer inherits `mimalloc` from the [Deploy workspace](../Cargo.toml).
+The [native library](../../Native/pcai_core/pcai_core_lib/Cargo.toml) also
+references the trainer by path, so an allocator upgrade affects both lockfiles.
+Update the native consumers and both locks together. From the repository root,
+check each graph without rewriting its lockfile, even on a CPU-only host.
+
+```sh
+cargo metadata --locked --format-version 1 --manifest-path Deploy/Cargo.toml
+cargo metadata --locked --format-version 1 --manifest-path Native/pcai_core/Cargo.toml
+```
+
 ## Runtime + training split
 Runtime and training are separate Rust crates:
 

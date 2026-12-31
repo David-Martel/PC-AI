@@ -35,7 +35,7 @@ tower-http = { version = "0.7", features = ["trace"] }
 clap = { version = "4", features = ["derive"] }
 base64 = "0.22"
 image = "0.25"
-mimalloc = "0.1"
+mimalloc = "3.7"
 
 [lints]
 workspace = true

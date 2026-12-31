@@ -313,10 +313,10 @@ public static class Program
             react = false;
         }
 
-        // Initialize PowerShell host + orchestrator for tool routing (HTTP only)
-        using var psHost = react ? new PowerShellHost() : null;
+        // Orchestrator for tool routing (HTTP only). Tools run in pwsh: an in-process host has no command modules here,
+        // not even Get-ChildItem, and cannot start at all in a single-file build.
         var interlock = react ? new SafetyInterlock(SafetyInterlock.ConsoleConfirmationHandler) : null;
-        var toolExecutor = react ? new ToolExecutor(toolsPath, psHost, interlock) : null;
+        var toolExecutor = react ? new ToolExecutor(toolsPath, psHost: null, interlock) : null;
         using var openAiClient = react ? new PcaiOpenAiClient(baseUrl) : null;
         var orchestrator = react ? new ReActOrchestrator(openAiClient!, toolExecutor!, model) : null;
 
@@ -364,6 +364,11 @@ public static class Program
         {
             Console.Write($"{mode}> ");
             var input = Console.ReadLine();
+            if (input is null)
+            {
+                return; // The input has ended; asking again would never stop.
+            }
+
             if (string.IsNullOrWhiteSpace(input))
             {
                 continue;
@@ -1535,8 +1540,13 @@ public sealed class ChatMessage
 internal static class PathResolver
 {
     private static readonly Lazy<string> ProjectRoot = new(() =>
+        FindProjectRoot(AppContext.BaseDirectory, Environment.GetEnvironmentVariable("PCAI_ROOT")));
+
+    // An installed copy has no Config folder above it, so PCAI_ROOT can name the checkout. The current folder is not
+    // searched: the tool catalog says what may run without asking, and it must not come from just any folder.
+    internal static string FindProjectRoot(string baseDirectory, string? configuredRoot)
     {
-        var current = AppContext.BaseDirectory;
+        var current = baseDirectory;
         while (!string.IsNullOrWhiteSpace(current))
         {
             if (File.Exists(Path.Combine(current, "PC-AI.ps1")) || Directory.Exists(Path.Combine(current, "Config")))
@@ -1547,8 +1557,10 @@ internal static class PathResolver
             current = Directory.GetParent(current)?.FullName;
         }
 
-        return AppContext.BaseDirectory;
-    });
+        return !string.IsNullOrWhiteSpace(configuredRoot) && Directory.Exists(Path.Combine(configuredRoot, "Config"))
+            ? configuredRoot
+            : baseDirectory;
+    }
 
     public static string ResolvePath(string relativePath)
     {

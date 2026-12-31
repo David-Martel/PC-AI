@@ -144,9 +144,15 @@ public sealed class ReActOrchestrator
             var message = choice.GetProperty("message");
             var content = message.GetProperty("content").GetString() ?? "";
 
+            // Look for tool calls in the message (standard OpenAI tool_calls)
+            var wantsTools = message.TryGetProperty("tool_calls", out var toolCalls)
+                && toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0;
+
             if (!string.IsNullOrEmpty(content))
             {
-                if (content.Contains("Final Answer:"))
+                // Text without a tool call is the answer: most models leave out the words "Final Answer:", and asking
+                // again made them repeat their tool calls.
+                if (!wantsTools || content.Contains("Final Answer:"))
                 {
                     OnFinalAnswer?.Invoke(content);
                     return;
@@ -154,10 +160,10 @@ public sealed class ReActOrchestrator
                 OnThought?.Invoke(content);
             }
 
-            // Look for tool calls in the message (standard OpenAI tool_calls)
-            if (message.TryGetProperty("tool_calls", out var toolCalls))
+            if (wantsTools)
             {
-                var assistantMessage = new { role = "assistant", content = content, tool_calls = toolCalls };
+                // The next request holds this message, and by then this step's JsonDocument is disposed.
+                var assistantMessage = new { role = "assistant", content = content, tool_calls = toolCalls.Clone() };
                 messages.Add(assistantMessage);
 
                 foreach (var tc in toolCalls.EnumerateArray())
@@ -179,13 +185,6 @@ public sealed class ReActOrchestrator
                         content = result
                     });
                 }
-            }
-            else if (!string.IsNullOrEmpty(content))
-            {
-                // If the model spoke but didn't call a tool or give a Final Answer, treat as part of thought
-                messages.Add(new { role = "assistant", content = content });
-
-                if (content.Contains("Final Answer:")) return;
             }
             else
             {

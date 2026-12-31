@@ -213,6 +213,9 @@ PcaiChatTui.exe --provider pcai-inference --mode stream
 
 # ReAct tool-routing mode
 PcaiChatTui.exe --provider pcai-inference --mode react --tools Config\pcai-tools.json
+
+# A copy outside the checkout finds Config through PCAI_ROOT. It needs pwsh and the .NET 8 runtime.
+$env:PCAI_ROOT = 'C:\path\to\PC-AI'
 ```
 
 ## Evaluation and Benchmarking

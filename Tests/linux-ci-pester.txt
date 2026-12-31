@@ -127,3 +127,5 @@ PcaiPathCompressionContracts.Tests.ps1
 PcaiServiceHealthContracts.Tests.ps1
 RuntimeConfigNoRoslyn.Tests.ps1
 Usb4LifecycleWorkflow.Tests.ps1
+# Scoring and runner of the tool-call evaluation, with a fake web request.
+ToolCallScoring.Tests.ps1

@@ -8,15 +8,23 @@ public sealed class PathResolverTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "pcai-path-tests-" + Guid.NewGuid().ToString("N"));
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
 
     private string Folder(string path) => Directory.CreateDirectory(Path.Combine(_root, path)).FullName;
+
+    private void Project(string path) => File.WriteAllText(Path.Combine(Folder(path + "/Config"), "pcai-tools.json"), "{}");
 
     [Fact]
     public void FindProjectRoot_InsideACheckout_PrefersThatCheckout()
     {
-        Folder("checkout/Config");
-        Folder("other/Config");
+        Project("checkout");
+        Project("other");
         var bin = Folder("checkout/bin/app");
 
         Assert.Equal(Path.Combine(_root, "checkout"), PathResolver.FindProjectRoot(bin, Path.Combine(_root, "other")));
@@ -25,8 +33,30 @@ public sealed class PathResolverTests : IDisposable
     [Fact]
     public void FindProjectRoot_InstalledCopy_UsesTheConfiguredRoot()
     {
-        Folder("checkout/Config");
+        Project("checkout");
         var bin = Folder("installed");
+
+        Assert.Equal(Path.Combine(_root, "checkout"), PathResolver.FindProjectRoot(bin, Path.Combine(_root, "checkout")));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Config/pcai-tools.json")]
+    public void ResolveToolsPath_RelativeSetting_IsNeverTakenFromTheCurrentFolder(string? configured)
+    {
+        var resolved = PathResolver.ResolveToolsPath(configured);
+
+        Assert.True(Path.IsPathFullyQualified(resolved), resolved);
+        Assert.Equal(PathResolver.ResolvePath("Config/pcai-tools.json"), resolved);
+        Assert.Equal(Path.Combine(_root, "own.json"), PathResolver.ResolveToolsPath(Path.Combine(_root, "own.json")));
+    }
+
+    [Fact]
+    public void FindProjectRoot_ForeignConfigFolderAbove_IsNotTheProject()
+    {
+        Folder("Config");
+        Project("checkout");
+        var bin = Folder("installed/bin");
 
         Assert.Equal(Path.Combine(_root, "checkout"), PathResolver.FindProjectRoot(bin, Path.Combine(_root, "checkout")));
     }

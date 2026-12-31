@@ -90,7 +90,8 @@ public sealed class ReActOrchestratorTests : IDisposable
         string? answer = null;
         var interlock = new SafetyInterlock((name, _) => { asked.Add(name); return Task.FromResult(confirm); });
         using var client = new PcaiOpenAiClient(baseUrl);
-        var orchestrator = new ReActOrchestrator(client, new ToolExecutor(_toolsPath, psHost: null, interlock), "fixture");
+        using var host = new PowerShellHost();
+        var orchestrator = new ReActOrchestrator(client, new ToolExecutor(_toolsPath, host, interlock), "fixture");
         orchestrator.OnToolResult += (_, result) => results.Add(result);
         orchestrator.OnError += errors.Add;
         orchestrator.OnFinalAnswer += text => answer = text;

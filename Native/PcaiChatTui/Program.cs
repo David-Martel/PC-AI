@@ -214,7 +214,7 @@ public static class Program
 
         var stream = string.Equals(mode, "stream", StringComparison.OrdinalIgnoreCase);
         var react = string.Equals(mode, "react", StringComparison.OrdinalIgnoreCase) || mode == "diagnose";
-        var toolsPath = options.ToolsPath ?? config.ToolsPath ?? PathResolver.ResolvePath("Config/pcai-tools.json");
+        var toolsPath = options.ToolsPath ?? PathResolver.ResolveToolsPath(config.ToolsPath);
 
         await RunInteractiveAsync(
             http,
@@ -313,10 +313,10 @@ public static class Program
             react = false;
         }
 
-        // Orchestrator for tool routing (HTTP only). Tools run in pwsh: an in-process host has no command modules here,
-        // not even Get-ChildItem, and cannot start at all in a single-file build.
+        // Initialize PowerShell host + orchestrator for tool routing (HTTP only)
+        using var psHost = react ? new PowerShellHost() : null;
         var interlock = react ? new SafetyInterlock(SafetyInterlock.ConsoleConfirmationHandler) : null;
-        var toolExecutor = react ? new ToolExecutor(toolsPath, psHost: null, interlock) : null;
+        var toolExecutor = react ? new ToolExecutor(toolsPath, psHost, interlock) : null;
         using var openAiClient = react ? new PcaiOpenAiClient(baseUrl) : null;
         var orchestrator = react ? new ReActOrchestrator(openAiClient!, toolExecutor!, model) : null;
 
@@ -1549,7 +1549,7 @@ internal static class PathResolver
         var current = baseDirectory;
         while (!string.IsNullOrWhiteSpace(current))
         {
-            if (File.Exists(Path.Combine(current, "PC-AI.ps1")) || Directory.Exists(Path.Combine(current, "Config")))
+            if (IsProjectRoot(current))
             {
                 return current;
             }
@@ -1557,13 +1557,21 @@ internal static class PathResolver
             current = Directory.GetParent(current)?.FullName;
         }
 
-        return !string.IsNullOrWhiteSpace(configuredRoot) && Directory.Exists(Path.Combine(configuredRoot, "Config"))
+        return !string.IsNullOrWhiteSpace(configuredRoot) && IsProjectRoot(configuredRoot)
             ? configuredRoot
             : baseDirectory;
     }
+
+    // Other programs have a folder called Config as well, so its name alone proves nothing.
+    private static bool IsProjectRoot(string folder) =>
+        File.Exists(Path.Combine(folder, "PC-AI.ps1")) || File.Exists(Path.Combine(folder, "Config", "pcai-tools.json"));
 
     public static string ResolvePath(string relativePath)
     {
         return Path.Combine(ProjectRoot.Value, relativePath);
     }
+
+    // A relative path from the settings belongs to the project as well, never to the current folder.
+    public static string ResolveToolsPath(string? configured) =>
+        ResolvePath(string.IsNullOrWhiteSpace(configured) ? "Config/pcai-tools.json" : configured);
 }

@@ -227,4 +227,28 @@ public sealed class ToolExecutorTests : IDisposable
         Assert.Contains("\"quoted\"", err, StringComparison.Ordinal);
         Assert.True(ToolExecutor.IsErrorPayload(output));
     }
+
+    // Why: a tool starts a backend, a later one uses it. With a new process for each call the second one always failed.
+    [Fact]
+    public async Task PowerShellHost_KeepsModuleStateBetweenCalls()
+    {
+        using var host = new PowerShellHost();
+        await host.ExecuteAsync("$null = New-Module -Name Fixture -ScriptBlock { $script:Ready = $false; function Start-Fixture { $script:Ready = $true }; function Get-Fixture { $script:Ready } } | Import-Module -Global -PassThru");
+
+        Assert.Equal("[false]", await host.ExecuteAsync("Get-Fixture"));
+        await host.ExecuteAsync("Start-Fixture");
+        Assert.Equal("[true]", await host.ExecuteAsync("Get-Fixture"));
+    }
+
+    // Why: a tool that hangs must not block the chat, and a tool's own printed lines must not become its result.
+    [Fact]
+    public async Task PowerShellHost_AfterATimeoutAndPrintedLines_StillAnswers()
+    {
+        using var host = new PowerShellHost();
+        Assert.Contains("timed out", await host.ExecuteAsync("Start-Sleep 60", TimeSpan.FromSeconds(3)), StringComparison.Ordinal);
+
+        var output = await host.ExecuteAsync("Write-Host 'progress'; [Console]::Out.WriteLine('noise'); Write-Error 'one part failed'; @{ name = 'Gerät \"1\"' } | ConvertTo-Json -Compress");
+
+        Assert.Equal("{\"name\":\"Gerät \\\"1\\\"\"}", output);
+    }
 }

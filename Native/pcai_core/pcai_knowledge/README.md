@@ -32,14 +32,15 @@ The section `knowledge` of the [AI settings](../../../docs/settings.md#ai-settin
 | `<source>.timeoutSeconds` | Limit for the whole search, 1 to 120 | 15 |
 | `maxResultChars` | Size of the results, 200 to 20000 characters | 3000, about 750 tokens |
 
-A server command can hold private paths, so put yours in `Config/llm-config.local.json`, which Git ignores.
+A command without a folder means the program beside `pcai-knowledge`, where the build above puts
+`shared-mcp-bridge`. Only then `PATH` is searched. A server command can hold private paths, so put yours in `Config/llm-config.local.json`, which Git ignores.
 
 ## Contract
 
 | Outcome | Exit | stdout | stderr |
 |---|---|---|---|
 | Search done, also with no hit | 0 | `source`, `query`, `note`, `results`, `omitted` | empty |
-| Server off, too slow, failed or not configured | 1 | empty | one sentence that names the search and the reason |
+| Server off, too slow, failed, not configured, or its answer cannot be read | 1 | empty | one sentence that names the search and the reason |
 | Wrong arguments, or a query that is empty or over 200 characters | 2 | empty | the reason and the usage |
 
 - **It cannot write.** The method is fixed in the program (`search_nodes`, `search`). The query is only ever a value.

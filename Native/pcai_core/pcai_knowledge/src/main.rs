@@ -43,11 +43,29 @@ impl Source {
         }
     }
 
+    /// The list that every answer of this source has, also when nothing was found.
+    fn list(self) -> &'static str {
+        match self {
+            Self::Memory => "/entities",
+            Self::Documents => "/results",
+        }
+    }
+
+    /// The data of a tool result: `structuredContent`, or JSON in a text part, because MCP makes the first one optional.
+    /// Anything else is an error. An answer that cannot be read must not look like a search without a hit.
+    fn data(self, result: &Value) -> Result<Value, String> {
+        let texts = array(result, "/content").filter_map(|part| serde_json::from_str(part["text"].as_str()?).ok());
+        std::iter::once(result["structuredContent"].clone())
+            .chain(texts)
+            .find(|data: &Value| data.pointer(self.list()).is_some_and(Value::is_array))
+            .ok_or_else(|| "the server's answer has an unknown form".to_string())
+    }
+
     /// Turns the server's answer into short entries, the most relevant text first.
     fn entries(self, answer: &Value, query: &str) -> Vec<String> {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         match self {
-            Self::Memory => array(answer, "/entities")
+            Self::Memory => array(answer, self.list())
                 .flat_map(|entity| {
                     let label = format!("{} ({})", text(&entity["name"]), text(&entity["entityType"]));
                     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
@@ -59,7 +77,7 @@ impl Source {
                     facts.into_iter().map(move |fact| format!("{label}: {fact}"))
                 })
                 .collect(),
-            Self::Documents => array(answer, "/results")
+            Self::Documents => array(answer, self.list())
                 .map(|hit| {
                     format!(
                         "{} [{}]: {}",
@@ -115,6 +133,18 @@ fn settings(source: Source, config: Option<&PathBuf>) -> Result<Settings, String
     })
 }
 
+/// A bare program name means the one that was built with this client, if there is one. `PATH` comes after that.
+fn beside_me(program: &str) -> PathBuf {
+    let name = PathBuf::from(program);
+    if name.components().count() != 1 {
+        return name;
+    }
+    let sibling = std::env::current_exe()
+        .ok()
+        .map(|me| me.with_file_name(format!("{program}{}", std::env::consts::EXE_SUFFIX)));
+    sibling.filter(|path| path.is_file()).unwrap_or(name)
+}
+
 /// A server that is stopped when this value goes away, also after an error.
 struct Server(Child);
 
@@ -139,7 +169,7 @@ impl Server {
         let (program, args) = command
             .split_first()
             .ok_or("no command is configured under 'knowledge' in the AI settings")?;
-        let mut child = Command::new(program)
+        let mut child = Command::new(beside_me(program))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -202,7 +232,7 @@ fn search(source: Source, query: &str, settings: &Settings) -> Result<Value, Str
     if result["isError"] == json!(true) {
         return Err("the search itself failed".to_string());
     }
-    Ok(result["structuredContent"].clone())
+    source.data(&result)
 }
 
 /// One line without control characters, so that stored text cannot imitate the layout around it.

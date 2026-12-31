@@ -25,6 +25,13 @@ fn fake_server() {
             (Some("tools/call"), "silent") => continue,
             (Some("tools/call"), "stops") => return,
             (Some("tools/call"), "fails") => json!({"isError": true, "content": []}),
+            (Some("tools/call"), "text only") => {
+                let data = json!({"entities": [{"name": "a", "entityType": "b", "observations": ["c"]}]});
+                json!({"content": [{"type": "text", "text": "1 found"}, {"type": "text", "text": data.to_string()}]})
+            }
+            (Some("tools/call"), "none") => json!({"structuredContent": {"entities": []}}),
+            (Some("tools/call"), "prose") => json!({"content": [{"type": "text", "text": "Found 1 entity: a"}]}),
+            (Some("tools/call"), "other shape") => json!({"structuredContent": {"nodes": []}}),
             (Some("tools/call"), "documents") => json!({"structuredContent": {"results": [
                 {"title": "Flash guide", "file": "docs/flash.md", "snippet": "Use the probe.\nThen reset."}
             ]}}),
@@ -147,6 +154,42 @@ fn document_answer_names_the_file() {
         answer["results"],
         json!(["Flash guide [docs/flash.md]: Use the probe. Then reset."])
     );
+}
+
+#[test]
+fn an_unreadable_answer_is_a_failure_and_not_an_empty_search() {
+    let nothing = stdout_json(&Run::new("none").search("memory", "x"));
+    assert_eq!(nothing["results"], json!([]), "a search without a hit is an answer");
+    let text = stdout_json(&Run::new("text only").search("memory", "x"));
+    assert_eq!(
+        text["results"],
+        json!(["a (b): c"]),
+        "MCP makes structuredContent optional"
+    );
+    for mode in ["prose", "other shape"] {
+        let reason = refusal(&Run::new(mode).search("memory", "x"));
+        assert!(reason.contains("unknown form"), "{mode}: {reason}");
+    }
+}
+
+#[test]
+fn a_bare_name_starts_the_server_that_was_built_beside_the_client() {
+    let run = Run::new("");
+    let beside = |name: &str| run.dir.path().join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_pcai-knowledge"), beside("client")).expect("copy client");
+    std::fs::copy(
+        std::env::current_exe().expect("test binary"),
+        beside("pcai-fake-bridge"),
+    )
+    .expect("copy server");
+    let command = json!(["pcai-fake-bridge", "--ignored", "--exact", "fake_server", "--nocapture"]);
+    let output = Command::new(beside("client"))
+        .args(["memory", "--query", "gpu", "--config"])
+        .arg(run.config(&json!({"memory": {"command": command, "timeoutSeconds": 20}})))
+        .env("FAKE_LOG", run.log())
+        .output()
+        .expect("run the copied client");
+    assert_eq!(stdout_json(&output)["results"].as_array().map(Vec::len), Some(2));
 }
 
 #[test]

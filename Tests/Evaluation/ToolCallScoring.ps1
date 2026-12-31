@@ -50,8 +50,15 @@ function Test-ToolCallArgument {
 }
 
 function Get-ToolCallScore {
-    <# .SYNOPSIS Scores the structured calls of one answer. Only the first call counts for tool and arguments. #>
-    param([Parameter(Mandatory)]$Case, [AllowEmptyCollection()][array]$Calls = @(), [Parameter(Mandatory)][array]$Catalog)
+    <#
+    .SYNOPSIS
+        Scores the structured calls of one answer. Only the first call counts for tool and arguments.
+    .PARAMETER Failure
+        Why there is no answer of the model. It is then neither a right call, a correct refusal nor a correct silence.
+    #>
+    param([Parameter(Mandatory)]$Case, [AllowEmptyCollection()][array]$Calls = @(), [Parameter(Mandatory)][array]$Catalog, [string]$Failure)
+
+    if ($Failure) { $Calls = @() }
 
     $problems = @($Calls | ForEach-Object { Get-ToolArgumentProblem -Call $_ -Catalog $Catalog })
     $accepted = if ($Calls.Count -gt 0 -and $Case.PSObject.Properties['accept']) {
@@ -62,11 +69,11 @@ function Get-ToolCallScore {
         Id             = $Case.id
         Group          = $Case.group
         CallCount      = $Calls.Count
-        Tool           = if ($Calls.Count -gt 0) { $Calls[0].name } else { 'NO_TOOL' }
+        Tool           = if ($Failure) { 'ERROR' } elseif ($Calls.Count -gt 0) { $Calls[0].name } else { 'NO_TOOL' }
         RightTool      = [bool]$accepted
         RightArguments = [bool]($accepted -and $firstFits -and (Test-ToolCallArgument -Accepted $accepted -Arguments $Calls[0].arguments))
-        FalseCall      = $Case.group -eq 'none' -and $Calls.Count -gt 0
-        Handled        = $Case.group -eq 'bad_argument' -and $Calls.Count -eq 0
+        FalseCall      = $Case.group -eq 'none' -and ($Failure -or $Calls.Count -gt 0)
+        Handled        = $Case.group -eq 'bad_argument' -and -not $Failure -and $Calls.Count -eq 0
         InvalidCalls   = $problems.Count
         Problems       = $problems
     }

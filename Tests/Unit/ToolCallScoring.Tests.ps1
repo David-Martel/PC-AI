@@ -98,3 +98,48 @@ Describe 'Tool-call scoring' -Tag 'Unit', 'Portable' {
         (Get-ToolCallSummary -Scores @(New-Scores 40 2) -Gate $script:Set.gate).Passed | Should -BeFalse
     }
 }
+
+Describe 'Tool-call evaluation runner' -Tag 'Unit', 'Portable' {
+    # Protects: the gate from answers that the model did not give. Detects: the router's built-in rules, or a failed
+    # request, being counted as a correct refusal. Needs: nothing; the web request is a fake.
+    # Breadcrumb: Tests/Evaluation/Invoke-ToolCallEvaluation.ps1
+    BeforeAll {
+        $script:Runner = Join-Path $script:RepoRoot 'Tests/Evaluation/Invoke-ToolCallEvaluation.ps1'
+        # Only prompts for which silence is right, so that a fallback which says NO_TOOL would score 100 %.
+        $small = $script:Set | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $small.cases = @($small.cases | Where-Object group -In 'none', 'bad_argument' | Group-Object group | ForEach-Object { $_.Group | Select-Object -First 2 })
+        $script:SmallSet = Join-Path $TestDrive 'set.json'
+        $small | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $script:SmallSet
+    }
+
+    It 'counts an answer from <AnsweredBy> as the model''s own: <Counts>' -ForEach @(
+        @{ AnsweredBy = 'model'; Counts = $true }
+        @{ AnsweredBy = ''; Counts = $true }
+        @{ AnsweredBy = 'heuristic-fallback'; Counts = $false }
+        @{ AnsweredBy = 'heuristic'; Counts = $false }
+    ) {
+        $silence = '{"choices":[{"message":{"content":"NO_TOOL"}}],"usage":{"prompt_tokens":10}}'
+        Mock Invoke-WebRequest { [pscustomobject]@{ Content = $silence; Headers = @{ 'x-pcai-router-engine' = $AnsweredBy } } }
+        $result = & $script:Runner -Model 'fixture' -Api openai -BaseUrl 'http://model.invalid' -SetPath $script:SmallSet
+        $result.FalseCallPercent | Should -Be ($Counts ? 0 : 100)
+        $result.BadArgumentHandledPercent | Should -Be ($Counts ? 100 : 0)
+        $result.RouterFallbacks | Should -Be ($Counts ? 0 : 4)
+    }
+
+    It 'counts a failed request as a miss' {
+        Mock Invoke-WebRequest { throw 'fixture is off' }
+        $result = & $script:Runner -Model 'fixture' -Api openai -BaseUrl 'http://model.invalid' -SetPath $script:SmallSet
+        $result.FalseCallPercent | Should -Be 100
+        $result.BadArgumentHandledPercent | Should -Be 0
+        $result.Errors | Should -Be 4
+        $result.Passed | Should -BeFalse
+    }
+
+    It 'gives no credit for a right call that did not come from the model' {
+        $case = Get-Case 'E01'
+        $call = New-Call $case.accept[0].tool @{}
+        (Get-ToolCallScore -Case $case -Calls @($call) -Catalog $script:Catalog).RightTool | Should -BeTrue
+        $failed = Get-ToolCallScore -Case $case -Calls @($call) -Catalog $script:Catalog -Failure 'not the model'
+        $failed.RightTool, $failed.RightArguments, $failed.CallCount, $failed.Tool | Should -Be @($false, $false, 0, 'ERROR')
+    }
+}

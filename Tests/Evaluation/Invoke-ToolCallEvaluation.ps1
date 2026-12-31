@@ -90,9 +90,9 @@ $scores = foreach ($case in $set.cases) {
         $watch.Stop()
         $failure = $_.Exception.Message
     }
-    $score = Get-ToolCallScore -Case $case -Calls $calls -Catalog $catalog
-    # A failed request is neither a correct refusal nor a correct silence, so it must not improve a rate.
-    if ($failure) { $score.FalseCall = $case.group -eq 'none'; $score.Handled = $false; $score.Tool = 'ERROR' }
+    # The router also answers with its built-in rules, when the model is off or its output is unusable. HTTP says 200 then.
+    if (-not $failure -and $engine -and $engine -ne 'model') { $failure = "answered by the router's $engine, not by the model" }
+    $score = Get-ToolCallScore -Case $case -Calls $calls -Catalog $catalog -Failure $failure
     $score | Add-Member -PassThru -NotePropertyMembers @{
         Prompt = $case.prompt; Calls = $calls; Content = $content; Milliseconds = $watch.ElapsedMilliseconds
         PromptTokens = $promptTokens; Engine = $engine; Error = $failure
@@ -110,7 +110,7 @@ $summary | Add-Member -NotePropertyMembers @{
     P95Milliseconds = $times[[math]::Min([math]::Floor($times.Count * 0.95), $times.Count - 1)]
     MaxPromptTokens = ($scores.PromptTokens | Measure-Object -Maximum).Maximum
     Errors = @($scores | Where-Object Error).Count
-    # Answers that the router's built-in rules gave because the model output was unusable.
+    # Part of Errors: answers from the router's built-in rules.
     RouterFallbacks = @($scores | Where-Object { $_.Engine -and $_.Engine -ne 'model' }).Count
     SetVersion = $set.version; Tools = $catalog.Count
 }

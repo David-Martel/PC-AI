@@ -91,8 +91,13 @@ Native inference is exposed through `pcai_inference.dll` and shared across:
 
 1. Add a tool definition in `Config/pcai-tools.json`.
 2. Map it to a PowerShell cmdlet/module in the `pcai_mapping` section.
-3. Add scenario examples in `Deploy/rust-functiongemma-train/examples/scenarios.json`.
-4. Rebuild training data and fine-tune FunctionGemma.
+3. Add `"read_only": true` beside `function` only after you have read the code behind the tool. It must not write a
+   file, start or stop anything, start a stopped WSL distribution, download, or contact an address that the model
+   chooses. A tool without the mark never runs on a model's word: the call comes back as a proposal, and in the terminal
+   chat you are asked first. [ToolReadOnlyGate.Tests.ps1](Tests/Unit/ToolReadOnlyGate.Tests.ps1) lists the reviewed
+   tools, so a new mark changes that test too.
+4. Add scenario examples in `Deploy/rust-functiongemma-train/examples/scenarios.json`.
+5. Rebuild training data and fine-tune FunctionGemma.
 
 FunctionGemma uses the native function-call tag format:
 

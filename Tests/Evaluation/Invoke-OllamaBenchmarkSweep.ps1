@@ -289,6 +289,8 @@ foreach ($candidate in $candidateModels) {
                     TimeoutSeconds = [int]$benchmarkConfig['requestTimeoutSec']
                     MaxRetries = 1
                     EnableTools = $true
+                    # The scenarios include restarting WSL and stopping services. A benchmark records calls and runs none.
+                    RecordToolCallsOnly = $true
                     NumCtx = [int](Get-ObjectValue -Object $profile -Name 'numCtx')
                     NumThread = [int](Get-ObjectValue -Object $profile -Name 'numThread')
                     TopP = [double](Get-ObjectValue -Object $profile -Name 'topP')
@@ -300,22 +302,19 @@ foreach ($candidate in $candidateModels) {
                 }
 
                 $response = Send-OllamaRequest @toolParams
-                $executedTool = $null
-                if ($response.ExecutedTools -and $response.ExecutedTools.Count -gt 0) {
-                    $executedTool = $response.ExecutedTools[0]
-                }
+                $pickedTool = @($response.ToolCalls) | Where-Object { $_ } | Select-Object -First 1
 
                 $expectedTool = if ($scenario.PSObject.Properties['tool_name']) { [string]$scenario.tool_name } else { '' }
                 $expectsNoTool = ($scenario.PSObject.Properties['assistant_content'] -and [string]$scenario.assistant_content -eq 'NO_TOOL')
                 $toolNameMatch = if ($expectsNoTool) {
-                    -not $executedTool
+                    -not $pickedTool
                 } else {
-                    $executedTool -and $executedTool.name -eq $expectedTool
+                    $pickedTool -and $pickedTool.name -eq $expectedTool
                 }
                 $argMatch = if ($expectsNoTool) {
                     $toolNameMatch
-                } elseif ($executedTool) {
-                    Test-ExpectedArgumentsMatch -Expected $scenario.tool_arguments -Actual $executedTool.arguments
+                } elseif ($pickedTool) {
+                    Test-ExpectedArgumentsMatch -Expected $scenario.tool_arguments -Actual $pickedTool.arguments
                 } else {
                     $false
                 }
@@ -323,7 +322,7 @@ foreach ($candidate in $candidateModels) {
                 $toolScenarioResults += [pscustomobject]@{
                     Prompt = [string]$scenario.user_content
                     ExpectedTool = if ($expectsNoTool) { 'NO_TOOL' } else { $expectedTool }
-                    ActualTool = if ($executedTool) { [string]$executedTool.name } else { 'NO_TOOL' }
+                    ActualTool = if ($pickedTool) { [string]$pickedTool.name } else { 'NO_TOOL' }
                     ToolNameMatch = [bool]$toolNameMatch
                     ArgumentMatch = [bool]$argMatch
                     DurationSeconds = [double]$response.RequestDurationSeconds

@@ -109,6 +109,10 @@ function Send-OllamaRequest {
         [Parameter()]
         [switch]$EnableTools,
 
+        # Offers the tools and returns the calls in ToolCalls, but runs none. For benchmarks.
+        [Parameter()]
+        [switch]$RecordToolCallsOnly,
+
         [Parameter()]
         [ValidateRange(1, 600)]
         [int]$TimeoutSeconds = $script:ModuleConfig.DefaultTimeout,
@@ -157,6 +161,7 @@ function Send-OllamaRequest {
                     Stream = $Stream.IsPresent
                     TimeoutSeconds = $TimeoutSeconds
                     EnableTools = $EnableTools.IsPresent
+                    RecordToolCallsOnly = $RecordToolCallsOnly.IsPresent
                 }
 
                 if ($System) {
@@ -229,6 +234,7 @@ function Send-OllamaRequest {
             Timestamp = $startTime
             ToolCalls = $response.ToolCalls
             ExecutedTools = $response.ExecutedTools
+            ProposedTools = $response.ProposedTools
         }
 
         return $result

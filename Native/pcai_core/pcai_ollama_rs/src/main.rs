@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -253,6 +254,8 @@ struct ChatResponse {
     content: String,
     tool_calls: Vec<RequestToolCall>,
     executed_tools: Vec<ExecutedTool>,
+    /// Calls that the catalog does not mark read-only. They did not run; the user decides.
+    proposed_tools: Vec<RequestToolCall>,
     timing: Option<TimingSummary>,
     error: Option<String>,
 }
@@ -525,12 +528,12 @@ async fn run_chat(
             }
         })
         .unwrap_or_else(|| repo_root.join("Config").join("pcai-tools.json"));
-    let tools = if request.enable_tools && tools_path.exists() {
+    let catalog = if request.enable_tools && tools_path.exists() {
         load_tools(&tools_path)?
     } else {
-        Vec::new()
+        ToolCatalog::default()
     };
-    run_chat_with_tools(client, config, repo_root, request, resolved_model, &tools_path, tools).await
+    run_chat_with_tools(client, config, repo_root, request, resolved_model, &tools_path, catalog).await
 }
 
 async fn run_chat_with_tools(
@@ -540,11 +543,13 @@ async fn run_chat_with_tools(
     request: ChatRequest,
     resolved_model: String,
     tools_path: &Path,
-    tools: Vec<ToolInfo>,
+    catalog: ToolCatalog,
 ) -> Result<ChatResponse> {
+    let ToolCatalog { tools, read_only } = catalog;
     let tool_invoker_path = resolve_repo_path(repo_root, &config.ollama.tool_invoker_path);
     let mut messages = convert_messages(request.messages.clone());
     let mut executed_tools = Vec::new();
+    let mut proposed_tools = Vec::new();
     let max_tool_rounds = request.max_tool_rounds.max(1);
 
     for round in 0..max_tool_rounds {
@@ -590,6 +595,7 @@ async fn run_chat_with_tools(
                 content: msg.content,
                 tool_calls,
                 executed_tools,
+                proposed_tools,
                 timing,
                 error: None,
             });
@@ -599,6 +605,20 @@ async fn run_chat_with_tools(
         messages.push(msg);
 
         for call in tool_calls {
+            // The model picks the call, so the default is not to run it. An unmarked or unknown tool is proposed.
+            if !read_only.contains(&call.name) {
+                messages.push(ChatMessage {
+                    tool_call_id: call.id.clone(),
+                    tool_name: Some(call.name.clone()),
+                    ..ChatMessage::tool(format!(
+                        "NOT RUN: '{}' is not marked read-only in the tool catalog. Tell the user what you propose \
+                         and why; only the user can run it.",
+                        call.name
+                    ))
+                });
+                proposed_tools.push(call);
+                continue;
+            }
             let repo_root_owned = repo_root.to_path_buf();
             let tool_invoker_owned = tool_invoker_path.clone();
             let tools_path_owned = tools_path.to_path_buf();
@@ -757,26 +777,42 @@ fn apply_keep_alive(request: ChatMessageRequest, keep_alive_seconds: i64) -> Cha
     }
 }
 
-fn load_tools(path: &Path) -> Result<Vec<ToolInfo>> {
-    let content = read_json_text(path)?;
-    let catalog: Value =
-        serde_json::from_str(&content).with_context(|| format!("parse tool catalog {}", path.display()))?;
-    let mut tools_value = catalog
-        .get("tools")
-        .cloned()
-        .ok_or_else(|| anyhow!("tool catalog missing top-level 'tools' array"))?;
-    if let Some(items) = tools_value.as_array_mut() {
-        for item in items {
-            if let Some(raw_type) = item.get("type").and_then(Value::as_str) {
-                if raw_type.eq_ignore_ascii_case("function") {
-                    item["type"] = Value::String("Function".to_string());
-                }
+/// The tools offered to the model, and the names of those that may run without the user.
+#[derive(Default)]
+struct ToolCatalog {
+    tools: Vec<ToolInfo>,
+    read_only: HashSet<String>,
+}
+
+/// Names whose every definition carries `"read_only": true`. A missing mark, `false` or a text value is not enough.
+fn read_only_names(tools: &Value) -> HashSet<String> {
+    let mut marked = HashSet::new();
+    let mut unmarked = HashSet::new();
+    for tool in tools.as_array().into_iter().flatten() {
+        if let Some(name) = tool.pointer("/function/name").and_then(Value::as_str) {
+            if tool.get("read_only") == Some(&Value::Bool(true)) {
+                marked.insert(name.to_string());
+            } else {
+                unmarked.insert(name.to_string());
             }
         }
     }
+    marked.retain(|name| !unmarked.contains(name));
+    marked
+}
+
+fn load_tools(path: &Path) -> Result<ToolCatalog> {
+    let content = read_json_text(path)?;
+    let catalog: Value =
+        serde_json::from_str(&content).with_context(|| format!("parse tool catalog {}", path.display()))?;
+    let tools_value = catalog
+        .get("tools")
+        .cloned()
+        .ok_or_else(|| anyhow!("tool catalog missing top-level 'tools' array"))?;
+    let read_only = read_only_names(&tools_value);
     let tools: Vec<ToolInfo> =
         serde_json::from_value(tools_value).context("deserialize tools into ollama-rs format")?;
-    Ok(tools)
+    Ok(ToolCatalog { tools, read_only })
 }
 
 fn tool_arguments_directory() -> Result<tempfile::TempDir> {
@@ -858,8 +894,8 @@ fn resolve_repo_path(repo_root: &Path, raw: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_client, convert_messages, invoke_pcai_tool, llm_config_in, run_chat_with_tools, split_base_url,
-        RequestMessage, RootConfig, ToolInfo,
+        build_client, convert_messages, invoke_pcai_tool, llm_config_in, load_tools, read_only_names,
+        run_chat_with_tools, split_base_url, RequestMessage, RootConfig, ToolCatalog, ToolInfo,
     };
     use serde_json::{json, Value};
     use std::{fs, thread};
@@ -1008,6 +1044,7 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
             }}
         ]))
         .unwrap();
+        let read_only = ["fixture".to_string()].into();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let server = tokio::spawn(async move {
@@ -1054,7 +1091,7 @@ $value = (Get-Content -LiteralPath $ArgumentsPath -Raw | ConvertFrom-Json).value
                 request,
                 "fixture".into(),
                 &root.join("tools.json"),
-                tools,
+                ToolCatalog { tools, read_only },
             ),
         )
         .await
@@ -1136,6 +1173,7 @@ Start-Sleep -Milliseconds 400
             .await
         });
 
+        let read_only = ["slow_fixture".to_string()].into();
         let ticks = Arc::new(AtomicUsize::new(0));
         let ticker_ticks = Arc::clone(&ticks);
         let ticker = tokio::spawn(async move {
@@ -1162,7 +1200,7 @@ Start-Sleep -Milliseconds 400
                 request,
                 "fixture".into(),
                 &root.join("tools.json"),
-                tools,
+                ToolCatalog { tools, read_only },
             ),
         )
         .await
@@ -1176,6 +1214,174 @@ Start-Sleep -Milliseconds 400
             "expected sibling task to tick during blocking tool execution, got {}",
             ticks.load(Ordering::Relaxed)
         );
+    }
+
+    // Protects: the user's machine from a model's choice. Only a tool marked read-only may run without the user.
+    // Detects: a state-changing, unmarked, text-marked or unknown tool being executed, or a proposal that is lost.
+    // Needs: loopback HTTP, pwsh and a fake invoker that records each tool it runs. No real tool is called.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (run_chat_with_tools, read_only_names)
+    #[tokio::test]
+    async fn only_tools_marked_read_only_run() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(
+            root.join("record.ps1"),
+            r#"
+param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)
+[IO.File]::WriteAllText((Join-Path $RepoRoot "$ToolName.ran"), '')
+@{ ok = $true; result = 'ran' } | ConvertTo-Json -Compress
+"#,
+        )
+        .unwrap();
+        let tool = |name: &str, mark: Value| {
+            let mut tool = json!({"type": "function", "function": {
+                "name": name, "description": "fake", "parameters": {"type": "object"}
+            }});
+            if !mark.is_null() {
+                tool["read_only"] = mark;
+            }
+            tool
+        };
+        let tools_path = root.join("tools.json");
+        let catalog = json!({"tools": [
+            tool("fake_read", json!(true)),
+            tool("fake_change", json!(false)),
+            tool("fake_unmarked", Value::Null),
+            tool("fake_text_mark", json!("true")),
+        ]});
+        fs::write(&tools_path, catalog.to_string()).unwrap();
+
+        let refused = ["fake_change", "fake_unmarked", "fake_text_mark", "fake_unknown"];
+        let calls = std::iter::once("fake_read")
+            .chain(refused)
+            .map(|name| json!({"function": {"name": name, "arguments": {"value": name}}}))
+            .collect::<Vec<_>>();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": false, "message": {
+                    "role": "assistant", "content": "", "tool_calls": calls
+                }}),
+            )
+            .await;
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": true, "message": {
+                    "role": "assistant", "content": "done"
+                }}),
+            )
+            .await
+        });
+        let mut config = RootConfig::default();
+        config.ollama.tool_invoker_path = "record.ps1".into();
+        let request = serde_json::from_value(json!({
+            "messages": [{"role": "user", "content": "fixture"}],
+            "enableTools": true, "maxToolRounds": 2
+        }))
+        .unwrap();
+        let result = timeout(
+            Duration::from_secs(120),
+            run_chat_with_tools(
+                &client,
+                &config,
+                root,
+                request,
+                "fixture".into(),
+                &tools_path,
+                load_tools(&tools_path).unwrap(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let sent = timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+
+        assert!(
+            root.join("fake_read.ran").exists(),
+            "positive control: the marked tool runs"
+        );
+        for (position, name) in refused.iter().enumerate() {
+            assert!(!root.join(format!("{name}.ran")).exists(), "{name} must not run");
+            assert_eq!(result.proposed_tools[position].name, *name);
+            assert_eq!(result.proposed_tools[position].arguments, json!({"value": name}));
+            let told = sent["messages"][position + 3]["content"].as_str().unwrap();
+            assert!(
+                told.starts_with("NOT RUN"),
+                "the model must learn that {name} did not run: {told}"
+            );
+        }
+        assert_eq!(result.proposed_tools.len(), refused.len());
+        assert_eq!(result.executed_tools.len(), 1);
+    }
+
+    // Protects: benchmarks that offer the whole catalog and only record what the model picks (RecordToolCallsOnly).
+    // Detects: a call of the only round being run. Needs: loopback HTTP; the invoker path does not exist.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (run_chat_with_tools)
+    #[tokio::test]
+    async fn one_round_records_calls_without_running_them() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let tools_path = root.join("tools.json");
+        let catalog = json!({"tools": [{"type": "function", "read_only": true, "function": {
+            "name": "fake_read", "description": "fake", "parameters": {"type": "object"}
+        }}]});
+        fs::write(&tools_path, catalog.to_string()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = build_client(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            answer(
+                listener.accept().await.unwrap().0,
+                "POST /api/chat HTTP/1.1",
+                json!({"model": "fixture", "created_at": "", "done": true, "message": {
+                    "role": "assistant", "content": "",
+                    "tool_calls": [{"function": {"name": "fake_read", "arguments": {}}}]
+                }}),
+            )
+            .await
+        });
+        let mut config = RootConfig::default();
+        config.ollama.tool_invoker_path = "missing.ps1".into();
+        let request = serde_json::from_value(json!({
+            "messages": [{"role": "user", "content": "fixture"}],
+            "enableTools": true, "maxToolRounds": 1
+        }))
+        .unwrap();
+        let catalog = load_tools(&tools_path).unwrap();
+        let result = run_chat_with_tools(&client, &config, root, request, "fixture".into(), &tools_path, catalog)
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+        assert_eq!(result.tool_calls[0].name, "fake_read");
+        assert!(result.executed_tools.is_empty() && result.proposed_tools.is_empty());
+    }
+
+    // Protects: tool use as a whole. The client could not load the shipped catalog: it changed "function" to
+    // "Function", which ollama-rs 0.3.7 rejects. Detects: a catalog that the client's types refuse, or lost marks.
+    // Needs: Config/pcai-tools.json. Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (load_tools)
+    #[test]
+    fn the_shipped_catalog_loads_with_its_marks() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/pcai-tools.json");
+        let catalog = load_tools(&path).unwrap();
+        assert!(catalog.tools.len() > catalog.read_only.len());
+        assert!(catalog.read_only.contains("pcai_get_disk_status"));
+        assert!(!catalog.read_only.contains("pcai_restart_wsl"));
+    }
+
+    // Protects: a second, unmarked definition cannot hide behind a marked one of the same name.
+    // Detects: a name counted as read-only after its first definition. Needs: JSON only.
+    // Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (read_only_names)
+    #[test]
+    fn a_name_is_read_only_only_when_every_definition_is_marked() {
+        let tools = json!([
+            {"read_only": true, "function": {"name": "twice"}},
+            {"function": {"name": "twice"}},
+            {"read_only": true, "function": {"name": "once"}}
+        ]);
+        assert_eq!(read_only_names(&tools), ["once".to_string()].into());
     }
 
     // Protects: temporary tool arguments are inaccessible to other Unix users.

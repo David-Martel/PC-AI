@@ -8,6 +8,7 @@ BeforeAll {
     function New-FleetToolDefinition {
         param([string]$Name = 'pcai_get_machine_capabilities', [string]$Path = 'Tools/Get-PcaiMachineCapabilities.ps1', $Params = @{})
         return [pscustomobject]@{
+            read_only = $true
             function = [pscustomobject]@{ name = $Name }
             pcai_mapping = [pscustomobject]@{ script = $Path; params = [pscustomobject]$Params }
         }
@@ -73,6 +74,7 @@ if ($OutputPath -or $ValidateIntelQsv -or $ListCaptureDevices) { throw 'Read-onl
 
     It 'accepts an empty dictionary mapping and rejects malformed configured parameters' {
         $definition = @{
+            read_only = $true
             function = @{ name = 'pcai_get_machine_capabilities' }
             pcai_mapping = @{ script = 'Tools/Get-PcaiMachineCapabilities.ps1'; params = @{} }
         }
@@ -144,6 +146,7 @@ if ($OutputPath -or $ValidateIntelQsv -or $ListCaptureDevices) { throw 'Read-onl
     It 'preserves existing cmdlet parameter mapping and unhandled-tool behavior' {
         function Invoke-FleetFixtureCmdlet { param([string]$Value) [pscustomobject]@{ received = $Value; source = 'existing-cmdlet' } }
         $definition = [pscustomobject]@{
+            read_only = $true
             function = [pscustomobject]@{ name = 'existing_cmdlet' }
             pcai_mapping = [pscustomobject]@{ module = $null; cmdlet = 'Invoke-FleetFixtureCmdlet'; args = @(); params = [pscustomobject]@{ Value = '$value' } }
         }

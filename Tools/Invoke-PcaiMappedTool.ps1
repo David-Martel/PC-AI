@@ -78,6 +78,20 @@ try {
     }
     $argumentTable = ConvertTo-ArgumentTable -Value $argumentsObject
 
+    # A model picks the tool, so only "read_only": true runs. The same rule is in Invoke-ToolByName (PC-AI.LLM) and in
+    # Native/PcaiNative/ToolExecutor.cs. The refusal is a result, not an error, so that the chat goes on and tells the user.
+    $unmarked = @($toolCatalog.tools | Where-Object {
+            $_.function.name -eq $ToolName -and ($_.PSObject.Properties['read_only'].Value -isnot [bool] -or -not $_.read_only)
+        })
+    if ($unmarked.Count -gt 0) {
+        $proposal = $argumentTable | ConvertTo-Json -Depth 8 -Compress
+        @{
+            ok     = $true
+            result = "NOT RUN: '$ToolName' is not marked read-only in the tool catalog. Tell the user what you propose and why; only the user can run it. Proposed arguments: $proposal"
+        } | ConvertTo-Json -Depth 8 -Compress
+        exit 0
+    }
+
     if ($mapping.module) {
         $modulePath = Join-Path $RepoRoot ("Modules/{0}" -f $mapping.module)
         Import-Module $modulePath -Force -ErrorAction Stop | Out-Null

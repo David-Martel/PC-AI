@@ -243,7 +243,11 @@ function Invoke-OllamaNativeChat {
         [int]$Seed,
 
         [Parameter()]
-        [switch]$EnableTools
+        [switch]$EnableTools,
+
+        # Offers the tools and returns the calls in ToolCalls, but runs none, not even a read-only one.
+        [Parameter()]
+        [switch]$RecordToolCallsOnly
     )
 
     $selectedModel = $Model
@@ -259,7 +263,8 @@ function Invoke-OllamaNativeChat {
             model         = $selectedModel
             temperature   = $Temperature
             enableTools   = [bool]$EnableTools
-            maxToolRounds = 4
+            # The runner returns the calls of its last round without running them, so one round only records.
+            maxToolRounds = if ($RecordToolCallsOnly) { 1 } else { 4 }
             toolsPath     = $script:ModuleConfig.ToolsPath
             messages      = @()
         }
@@ -326,6 +331,8 @@ function Invoke-OllamaNativeChat {
             model    = $result.model
             ToolCalls = @($result.toolCalls)
             ExecutedTools = @($result.executedTools)
+            # Calls that did not run, because the catalog does not mark the tool read-only.
+            ProposedTools = @($result.PSObject.Properties['proposedTools'].Value | Where-Object { $_ })
             total_duration = if ($result.timing) { $result.timing.totalDurationNs } else { $null }
             raw = $result
         }
@@ -525,10 +532,29 @@ function Invoke-PcaiFleetToolCall {
     Invoke-ToolByName -Name $Name -Args $arguments -Tools @($definitions.tools) -ModuleRoot $ProjectRoot
 }
 
+function Test-PcaiToolReadOnly {
+    <#
+    .SYNOPSIS
+        True when every definition of a tool carries "read_only": true. A missing mark, false or a text value is not enough.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][object[]]$Definition)
+
+    foreach ($item in $Definition) {
+        $mark = if ($item -is [System.Collections.IDictionary]) { $item['read_only'] } else { $item.PSObject.Properties['read_only'].Value }
+        if ($mark -isnot [bool] -or -not $mark) { return $false }
+    }
+    return $true
+}
+
 function Invoke-ToolByName {
     <#
     .SYNOPSIS
         Executes a PC-AI tool by name using the pcai-tools.json mapping.
+    .DESCRIPTION
+        A model picks the tool, so only a tool that the catalog marks "read_only": true runs. Any other call comes back
+        as a proposal for the user. Tools/Invoke-PcaiMappedTool.ps1 and Native/PcaiNative/ToolExecutor.cs apply the same rule.
     #>
     [CmdletBinding()]
     param(
@@ -565,6 +591,10 @@ function Invoke-ToolByName {
     }
     if (-not $toolDef -or -not $toolDef.pcai_mapping) {
         return "Unhandled tool: $Name (no mapping found)"
+    }
+    if (-not (Test-PcaiToolReadOnly -Definition @($toolDef))) {
+        $proposal = $argTable | Microsoft.PowerShell.Utility\ConvertTo-Json -Depth 8 -Compress
+        return "NOT RUN: '$Name' is not marked read-only in the tool catalog. Tell the user what you propose and why; only the user can run it. Proposed arguments: $proposal"
     }
 
     $mapping = $toolDef.pcai_mapping
@@ -1088,7 +1118,10 @@ function Invoke-OllamaGenerate {
         [int]$TimeoutSeconds = $script:ModuleConfig.DefaultTimeout,
 
         [Parameter()]
-        [switch]$EnableTools
+        [switch]$EnableTools,
+
+        [Parameter()]
+        [switch]$RecordToolCallsOnly
     )
 
     if ($Stream) {
@@ -1107,6 +1140,7 @@ function Invoke-OllamaGenerate {
         Temperature     = $Temperature
         TimeoutSeconds  = $TimeoutSeconds
         EnableTools     = $EnableTools
+        RecordToolCallsOnly = $RecordToolCallsOnly
     }
     foreach ($option in @('MaxTokens', 'NumCtx', 'NumThread', 'TopP', 'TopK', 'RepeatLastN', 'RepeatPenalty', 'TfsZ', 'Seed')) {
         if ($PSBoundParameters.ContainsKey($option)) { $chatParams[$option] = $PSBoundParameters[$option] }

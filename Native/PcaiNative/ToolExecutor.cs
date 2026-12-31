@@ -53,6 +53,13 @@ public sealed class ToolExecutor
     }
 
     /// <summary>
+    /// True when every definition of the tool carries "read_only": true. A missing mark, false or a text value is not enough.
+    /// </summary>
+    private static bool IsReadOnly(JsonArray tools, string name) =>
+        tools.Where(t => t?["function"]?["name"]?.ToString() == name)
+            .All(t => t?["read_only"] is JsonValue mark && mark.TryGetValue<bool>(out var readOnly) && readOnly);
+
+    /// <summary>
     /// Executes a tool call by name and arguments.
     /// </summary>
     public async Task<string> ExecuteToolAsync(string name, JsonElement arguments)
@@ -76,15 +83,21 @@ public sealed class ToolExecutor
 
         var limits = GetToolLimits(toolDef);
 
-        // Safety INTERLOCK Check
-        if (_interlock != null)
+        // A model picks the tool, so only "read_only": true runs without the user. Invoke-ToolByName (PC-AI.LLM) and
+        // Tools/Invoke-PcaiMappedTool.ps1 apply the same rule. Without someone to ask, the call is only proposed.
+        if (!IsReadOnly(tools, name))
         {
-            var isDestructive = mapping["is_destructive"]?.GetValue<bool>() ?? false;
-            var description = toolDef["function"]?["description"]?.ToString() ?? "No description available.";
-
-            if (!await _interlock.VerifyActionAsync(name, description, isDestructive))
+            var proposal = arguments.ValueKind == JsonValueKind.Undefined ? "{}" : arguments.GetRawText();
+            if (_interlock == null)
             {
-                return BuildEnvelope(name, ToolExecutionResult.Fail("User rejected destructive tool execution."));
+                return BuildEnvelope(name, ToolExecutionResult.Fail(
+                    $"NOT RUN: '{name}' is not marked read-only in the tool catalog. Tell the user what you propose and why; only the user can run it. Proposed arguments: {proposal}"));
+            }
+
+            var description = toolDef["function"]?["description"]?.ToString() ?? "No description available.";
+            if (!await _interlock.VerifyActionAsync(name, $"{description} Arguments: {proposal}", needsConfirmation: true))
+            {
+                return BuildEnvelope(name, ToolExecutionResult.Fail("NOT RUN: the user did not confirm this tool call."));
             }
         }
 

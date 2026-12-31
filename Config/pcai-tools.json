@@ -824,6 +824,56 @@
 					"Metrics": "$metrics"
 				}
 			}
+		},
+		{
+			"type": "function",
+			"read_only": true,
+			"function": {
+				"name": "pcai_search_memory",
+				"description": "Search the owner's shared memory (a knowledge graph) for stored facts about projects, computers, services, policies, issues and past measurements. Matches whole words only.",
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"query": {
+							"type": "string",
+							"description": "One to three distinctive words, for example a project or computer name."
+						}
+					},
+					"required": ["query"]
+				}
+			},
+			"pcai_mapping": {
+				"module": "PC-AI.LLM",
+				"cmdlet": "Search-PcaiMemory",
+				"params": {
+					"Query": "$query"
+				}
+			}
+		},
+		{
+			"type": "function",
+			"read_only": true,
+			"function": {
+				"name": "pcai_search_documents",
+				"description": "Search the owner's local document index (project READMEs, guides, design notes) and return matching passages. For vendor error codes use SearchDocs instead.",
+				"parameters": {
+					"type": "object",
+					"properties": {
+						"query": {
+							"type": "string",
+							"description": "Keywords to look for in the documents."
+						}
+					},
+					"required": ["query"]
+				}
+			},
+			"pcai_mapping": {
+				"module": "PC-AI.LLM",
+				"cmdlet": "Search-PcaiDocument",
+				"params": {
+					"Query": "$query"
+				}
+			}
 		}
 	]
 }

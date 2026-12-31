@@ -48,6 +48,9 @@ For a graphics card with 8 GB, `qwen3:8b` is a good choice for `model`, `tool_mo
 In [40 requests that need the right tool](https://github.com/David-Martel/homeassistant/pull/283), run on December 26,
 2026, it got 39, `qwen3.5:9b` 36 and `qwen3.5:4b` 34. Those were requests to a smart home, not Windows diagnostics.
 
+The section `knowledge` names the servers behind the [memory and document search](../Native/pcai_core/pcai_knowledge/README.md)
+that a local model may use. Document search is off until you set its command.
+
 Every file is optional. A tool that needs one says so. The USB4 policies in `Config/` have no default place, because you
 pass their path on the command line.
 

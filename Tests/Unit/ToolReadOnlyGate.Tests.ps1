@@ -145,7 +145,7 @@ Describe 'Read-only marks in the tool catalog' -Tag 'Unit', 'Portable' {
             'GetSystemInfo', 'pcai_get_device_errors', 'pcai_get_disk_status', 'pcai_get_disk_usage', 'pcai_get_docker_status'
             'pcai_get_llm_status', 'pcai_get_machine_capabilities', 'pcai_get_memory_stats', 'pcai_get_network_status'
             'pcai_get_system_events', 'pcai_get_top_processes', 'pcai_get_usb_status', 'pcai_get_wsl_status'
-            'pcai_media_status', 'pcai_test_media_toolchain', 'SearchDocs', 'SearchLogs'
+            'pcai_media_status', 'pcai_search_documents', 'pcai_search_memory', 'pcai_test_media_toolchain', 'SearchDocs', 'SearchLogs'
         )
         @($script:Catalog | Where-Object { $_.PSObject.Properties['read_only'] -and $_.read_only -isnot [bool] }).Count | Should -Be 0
     }

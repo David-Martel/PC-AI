@@ -39,6 +39,8 @@
         'Invoke-DocSearch'
         'Get-SystemInfoTool'
         'Invoke-LogSearch'
+        'Search-PcaiMemory'
+        'Search-PcaiDocument'
     )
 
     # Cmdlets to export

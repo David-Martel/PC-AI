@@ -248,6 +248,18 @@
       "mode": "chat",
       "user_content": "What is the safest order to diagnose Docker + WSL issues?",
       "assistant_content": "NO_TOOL"
+    },
+    {
+      "mode": "chat",
+      "user_content": "Check the shared memory for facts about the print server.",
+      "tool_name": "pcai_search_memory",
+      "tool_arguments": {"query": "print server"}
+    },
+    {
+      "mode": "chat",
+      "user_content": "Find the backup procedure in our own guides.",
+      "tool_name": "pcai_search_documents",
+      "tool_arguments": {"query": "backup procedure"}
     }
   ]
 }

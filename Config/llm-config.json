@@ -69,6 +69,17 @@
 
     "_comment_env_tuning": "Set these Ollama env vars for optimal single-user performance: OLLAMA_NUM_PARALLEL=1 (single-user, no request queuing overhead), OLLAMA_SCHED_SPREAD=true (spread layers across dual GPUs for higher throughput), OLLAMA_MAX_LOADED_MODELS=1 (free VRAM from idle models), OLLAMA_FLASH_ATTENTION=1 (enable flash attention for reduced VRAM at long contexts)"
   },
+  "knowledge": {
+    "memory": {
+      "command": ["shared-mcp-bridge", "memory_mcp_rs", "http://127.0.0.1:8411/mcp"],
+      "timeoutSeconds": 15
+    },
+    "documents": {
+      "command": [],
+      "timeoutSeconds": 20
+    },
+    "maxResultChars": 3000
+  },
   "fallbackOrder": [
     "ollama",
     "pcai-inference"

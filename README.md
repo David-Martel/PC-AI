@@ -222,6 +222,9 @@ PcaiChatTui.exe --provider pcai-inference --mode react --tools Config\pcai-tools
 pwsh Tests\Evaluation\Invoke-InferenceEvaluation.ps1 `
   -Backend llamacpp-bin -Dataset diagnostic -MaxTestCases 5
 
+# Measure whether a local model picks the right tool. Records the calls, runs none of them.
+pwsh Tests\Evaluation\Invoke-ToolCallEvaluation.ps1 -Model qwen3:8b -Think off
+
 # Benchmark the native tooling stack
 pwsh Tests\Benchmarks\Invoke-PcaiToolingBenchmarks.ps1 -Suite quick
 ```

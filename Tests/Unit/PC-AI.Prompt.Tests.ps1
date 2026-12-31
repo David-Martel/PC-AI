@@ -61,7 +61,7 @@ Describe "PC-AI Prompt Enrichment" -Tag 'Unit', 'Portable' {
             Invoke-ToolByName -Name "test_tool" -Args @{} -Tools $ToolsArg -ModuleRoot $ModuleRootArg
         } $Tools $PcaiRoot
 
-        $expected = (Get-Date -Format "yyyy") | ConvertTo-Json -Compress
+        $expected = Get-Date -Format "yyyy"
         $result | Should -Be $expected
     }
 

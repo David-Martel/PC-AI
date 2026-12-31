@@ -21,7 +21,7 @@ function ConvertTo-PlainResult {
     param([Parameter(ValueFromPipeline)]$Value)
 
     if ($null -eq $Value) {
-        return ''
+        return 'The tool ran and found nothing to report.'
     }
 
     if ($Value -is [string]) {

@@ -10,11 +10,17 @@
     Tools/Invoke-FunctionGemmaEval.ps1 checks the trained scenarios on the router. This script uses held-out prompts,
     accepts equivalent tools and reports false calls on their own.
 .PARAMETER Api
-    'ollama' uses /api/chat, which can set the context size. 'openai' uses /v1/chat/completions, for the FunctionGemma router.
+    'ollama' uses /api/chat, which can set the context size. 'openai' uses /v1/chat/completions, or the
+    version that BaseUrl ends with, for the FunctionGemma router and OpenVINO Model Server (/v3).
 .PARAMETER NumCtx
     Context size for Ollama. The tool schemas count: when the prompt does not fit, the model never sees part of them.
 .PARAMETER Think
     'default' leaves the model's own setting, as the PC-AI Ollama client does.
+.PARAMETER SystemRole
+    Role of the system prompt on 'openai'. FunctionGemma expects 'developer'.
+.PARAMETER SystemPromptPath
+    Replaces the set's system prompt. For the FunctionGemma router, whose contract is to answer NO_TOOL:
+    Deploy/rust-functiongemma-train/examples/router_chat_prompt.md.
 .PARAMETER Unload
     Unloads the model afterwards (Ollama only).
 .EXAMPLE
@@ -31,6 +37,8 @@ param(
     [int]$Seed = 42,
     [ValidateSet('default', 'on', 'off')][string]$Think = 'default',
     [int]$TimeoutSeconds = 180,
+    [ValidateSet('system', 'developer')][string]$SystemRole = 'system',
+    [string]$SystemPromptPath,
     [string]$SetPath = (Join-Path $PSScriptRoot 'tool-call-set.json'),
     [string]$ToolsPath = (Join-Path $PSScriptRoot '../../Config/pcai-tools.json'),
     [string]$ReportPath,
@@ -45,18 +53,21 @@ $catalog = @((Get-Content -LiteralPath $ToolsPath -Raw | ConvertFrom-Json).tools
 $catalog += @($set.candidate_tools | Where-Object { $_.function.name -notin $catalog.function.name })
 $wireTools = @($catalog | ForEach-Object { @{ type = 'function'; function = $_.function } })
 
+$systemPrompt = if ($SystemPromptPath) { Get-Content -LiteralPath $SystemPromptPath -Raw } else { $set.system_prompt }
+
 $scores = foreach ($case in $set.cases) {
     $body = @{ model = $Model; stream = $false; tools = $wireTools }
     if ($Api -eq 'ollama') {
         $uri = "$BaseUrl/api/chat"
-        $body.messages = @(@{ role = 'system'; content = $set.system_prompt }, @{ role = 'user'; content = $case.prompt })
+        $body.messages = @(@{ role = 'system'; content = $systemPrompt }, @{ role = 'user'; content = $case.prompt })
         $body.options = @{ temperature = $Temperature; seed = $Seed; num_ctx = $NumCtx; num_predict = $MaxTokens }
         $body.keep_alive = '5m'
         if ($Think -ne 'default') { $body.think = $Think -eq 'on' }
     } else {
-        $uri = "$BaseUrl/v1/chat/completions"
-        $body.messages = @(@{ role = 'developer'; content = $set.system_prompt }, @{ role = 'user'; content = $case.prompt })
+        $uri = ($BaseUrl -match '/v\d+$' ? $BaseUrl : "$BaseUrl/v1") + '/chat/completions'
+        $body.messages = @(@{ role = $SystemRole; content = $systemPrompt }, @{ role = 'user'; content = $case.prompt })
         $body.max_tokens = $MaxTokens; $body.temperature = $Temperature; $body.seed = $Seed
+        if ($Think -ne 'default') { $body.chat_template_kwargs = @{ enable_thinking = $Think -eq 'on' } }
     }
 
     $calls = @(); $content = ''; $promptTokens = $null; $engine = $null; $failure = $null

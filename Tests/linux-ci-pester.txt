@@ -131,3 +131,5 @@ Usb4LifecycleWorkflow.Tests.ps1
 ToolCallScoring.Tests.ps1
 # Runner of the plain-language questions, with a fake model.
 PlainLanguageEvaluation.Tests.ps1
+# Text that a model reads from a tool, in both PowerShell paths, with a fake module.
+ToolResultText.Tests.ps1

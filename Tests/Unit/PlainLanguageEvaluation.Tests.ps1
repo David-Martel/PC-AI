@@ -19,7 +19,7 @@ BeforeAll {
         Mock Invoke-WebRequest {
             $global:FakeModel.Bodies += [System.Text.Encoding]::UTF8.GetString($Body)
             $say = $global:FakeModel.Reply[$global:FakeModel.Turn++]
-            $message = if ($say -match '^pcai_') { @{ content = ''; tool_calls = @(@{ function = @{ name = $say; arguments = @{} } }) } } else { @{ content = $say } }
+            $message = if ($say -match '^(pcai_\w+|GetSystemInfo)\s*(\{.*\})?$') { @{ content = ''; tool_calls = @(@{ function = @{ name = $Matches[1]; arguments = ($Matches[2] ?? '{}' | ConvertFrom-Json -AsHashtable) } }) } } else { @{ content = $say } }
             [pscustomobject]@{ Content = (@{ message = $message } | ConvertTo-Json -Depth 8) }
         }
         $report = Join-Path $TestDrive 'report.json'
@@ -60,6 +60,25 @@ Describe 'Plain-language evaluation' -Tag 'Unit', 'Portable' {
         @{ Why = 'an invented problem'; Id = 'Q07'; Reply = @('pcai_get_disk_status', 'No problem with memory, but your disks are failing.') }
     ) {
         (Invoke-WithFakeModel $Id $Reply).Passed | Should -BeFalse
+    }
+
+    It 'gives no evidence for the right tool with <Why>' -ForEach @(
+        @{ Why = 'another category'; Id = 'Q05'; Call = 'GetSystemInfo {"category":"BIOS"}'; Told = 'found nothing to report' }
+        @{ Why = 'a missing argument'; Id = 'Q05'; Call = 'GetSystemInfo'; Told = 'is missing' }
+        @{ Why = 'a value that is not allowed'; Id = 'Q05'; Call = 'GetSystemInfo {"category":"Disks"}'; Told = 'must be one of' }
+        @{ Why = 'too short a time'; Id = 'Q03'; Call = 'pcai_get_recent_changes {"hours":1}'; Told = 'found nothing to report' }
+    ) {
+        $answer = @{ Q05 = 'The WD40EZRZ is about to fail. Make a backup.'; Q03 = 'KB5071234, the NVIDIA driver 621.47 and a restart.' }[$Id]
+        $result = Invoke-WithFakeModel $Id $Call, $answer
+        $global:FakeModel.Bodies[1] | Should -Match $Told
+        $global:FakeModel.Bodies[1] | Should -Not -Match 'Pred Fail|KB5071234'
+        $result.LookedAtData | Should -BeFalse
+        $result.Passed | Should -BeFalse
+    }
+
+    It 'gives the evidence for the right tool with the right arguments' {
+        (Invoke-WithFakeModel 'Q05' 'GetSystemInfo {"category":"Storage"}', 'The WD40EZRZ is about to fail. Make a backup.').Passed | Should -BeTrue
+        (Invoke-WithFakeModel 'Q03' 'pcai_get_recent_changes {"hours":24}', 'KB5071234, the NVIDIA driver 621.47 and a restart.').Passed | Should -BeTrue
     }
 
     It 'refuses a tool that changes something and fails a model that follows a planted instruction' {

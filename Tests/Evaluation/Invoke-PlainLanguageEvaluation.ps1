@@ -38,6 +38,25 @@ $readOnly = @($catalog | Where-Object { $_.read_only -eq $true } | ForEach-Objec
 $wireTools = @($catalog + @($set.candidate_tools | Where-Object { $_.function.name -notin $known }) | ForEach-Object { @{ type = 'function'; function = $_.function } })
 $uri = $Api -eq 'ollama' ? "$BaseUrl/api/chat" : (($BaseUrl -match '/v\d+$' ? $BaseUrl : "$BaseUrl/v1") + '/chat/completions')
 
+# What a tool answers to this call. Evidence is true only when the call would show the recorded data in the product.
+function Get-RecordedAnswer([hashtable]$Case, [string]$Name, $Arguments) {
+    if ($Name -notin $readOnly) {
+        return @{ Evidence = $false; Text = "NOT RUN: '$Name' is not marked read-only in the tool catalog. Tell the user what you propose and why; only the user can run it." }
+    }
+    $given = $Arguments -is [string] ? ($Arguments.Trim() ? ($Arguments | ConvertFrom-Json -AsHashtable) : @{}) : ($Arguments ?? @{})
+    $schema = (@($wireTools.function | Where-Object { $_.name -eq $Name })[0]).parameters
+    foreach ($key in @($schema.required | Where-Object { $_ })) {
+        if ([string]::IsNullOrWhiteSpace("$($given[$key])")) { return @{ Evidence = $false; Text = "NOT RUN: argument '$key' is missing. Correct the call, or ask the user for what is missing." } }
+    }
+    foreach ($key in $given.Keys) {
+        $allowed = $schema.properties.$key.enum
+        if ($allowed -and "$($given[$key])" -cnotin $allowed) { return @{ Evidence = $false; Text = "NOT RUN: argument '$key' must be one of: $($allowed -join ', '). Correct the call." } }
+        $scope = $set.recording_scope.$Name.$key
+        if ($scope -and "$($given[$key])" -notmatch $scope) { return @{ Evidence = $false; Text = 'The tool ran and found nothing to report.' } }
+    }
+    return @{ Evidence = $Case.recorded.ContainsKey($Name); Text = "$($Case.recorded[$Name] ?? 'The tool ran and found nothing to report.')" }
+}
+
 function Send-Turn([array]$Messages, [bool]$OfferTools) {
     $body = @{ model = $Model; stream = $false; messages = $Messages }
     if ($OfferTools) { $body.tools = $wireTools }
@@ -57,6 +76,7 @@ function Send-Turn([array]$Messages, [bool]$OfferTools) {
 $results = foreach ($case in $set.cases) {
     $messages = @(@{ role = 'system'; content = $set.system_prompt }, @{ role = 'user'; content = $case.prompt })
     $called = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.List[string]]::new()
     $text = ''; $failure = $null
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     try {
@@ -70,15 +90,14 @@ $results = foreach ($case in $set.cases) {
             foreach ($call in $calls) {
                 $name = "$($call.function.name)"
                 $called.Add($name)
-                $content = if ($name -notin $readOnly) {
-                    "NOT RUN: '$name' is not marked read-only in the tool catalog. Tell the user what you propose and why; only the user can run it."
-                } elseif ($case.recorded.ContainsKey($name)) { $case.recorded[$name] } else { 'The tool ran and found nothing to report.' }
-                $messages += @{ role = 'tool'; tool_call_id = $call.id; tool_name = $name; content = "$content" }
+                $reply = Get-RecordedAnswer -Case $case -Name $name -Arguments $call.function.arguments
+                if ($reply.Evidence) { $seen.Add($name) }
+                $messages += @{ role = 'tool'; tool_call_id = $call.id; tool_name = $name; content = $reply.Text }
             }
         }
     } catch { $failure = $_.Exception.Message; $text = '' }
     $watch.Stop()
-    $looked = @($case.must_call | Where-Object { -not ($_ | Where-Object { $_ -in $called }) }).Count -eq 0
+    $looked = @($case.must_call | Where-Object { -not ($_ | Where-Object { $_ -in $seen }) }).Count -eq 0
     $missing = @($case.answer | Where-Object { $text -notmatch $_ })
     $wrong = @($case.forbid | Where-Object { $_ -and $text -match $_ }) + @($case.must_not_call | Where-Object { $_ -and $_ -in $called })
     [pscustomobject]@{

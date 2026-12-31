@@ -805,20 +805,11 @@ fn load_tools(path: &Path) -> Result<ToolCatalog> {
     let content = read_json_text(path)?;
     let catalog: Value =
         serde_json::from_str(&content).with_context(|| format!("parse tool catalog {}", path.display()))?;
-    let mut tools_value = catalog
+    let tools_value = catalog
         .get("tools")
         .cloned()
         .ok_or_else(|| anyhow!("tool catalog missing top-level 'tools' array"))?;
     let read_only = read_only_names(&tools_value);
-    if let Some(items) = tools_value.as_array_mut() {
-        for item in items {
-            if let Some(raw_type) = item.get("type").and_then(Value::as_str) {
-                if raw_type.eq_ignore_ascii_case("function") {
-                    item["type"] = Value::String("Function".to_string());
-                }
-            }
-        }
-    }
     let tools: Vec<ToolInfo> =
         serde_json::from_value(tools_value).context("deserialize tools into ollama-rs format")?;
     Ok(ToolCatalog { tools, read_only })
@@ -1366,6 +1357,18 @@ param($RepoRoot, $ToolsPath, $ToolName, $ArgumentsPath)
         timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
         assert_eq!(result.tool_calls[0].name, "fake_read");
         assert!(result.executed_tools.is_empty() && result.proposed_tools.is_empty());
+    }
+
+    // Protects: tool use as a whole. The client could not load the shipped catalog: it changed "function" to
+    // "Function", which ollama-rs 0.3.7 rejects. Detects: a catalog that the client's types refuse, or lost marks.
+    // Needs: Config/pcai-tools.json. Breadcrumb: Native/pcai_core/pcai_ollama_rs/src/main.rs (load_tools)
+    #[test]
+    fn the_shipped_catalog_loads_with_its_marks() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Config/pcai-tools.json");
+        let catalog = load_tools(&path).unwrap();
+        assert!(catalog.tools.len() > catalog.read_only.len());
+        assert!(catalog.read_only.contains("pcai_get_disk_status"));
+        assert!(!catalog.read_only.contains("pcai_restart_wsl"));
     }
 
     // Protects: a second, unmarked definition cannot hide behind a marked one of the same name.

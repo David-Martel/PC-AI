@@ -225,6 +225,9 @@ pwsh Tests\Evaluation\Invoke-InferenceEvaluation.ps1 `
 # Measure whether a local model picks the right tool. Records the calls, runs none of them.
 pwsh Tests\Evaluation\Invoke-ToolCallEvaluation.ps1 -Model qwen3:8b -Think off
 
+# Ask it questions such as "Why is my PC so slow right now?" and check the answer against recorded tool results.
+pwsh Tests\Evaluation\Invoke-PlainLanguageEvaluation.ps1 -Model qwen3:8b -Think off
+
 # Benchmark the native tooling stack
 pwsh Tests\Benchmarks\Invoke-PcaiToolingBenchmarks.ps1 -Suite quick
 ```

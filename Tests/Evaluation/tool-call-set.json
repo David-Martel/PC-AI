@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "purpose": "Held-out prompts that decide whether a local model may use the PC-AI tools and two read-only search tools. Never copy these prompts into training data, and never change a prompt or an accepted answer because a model failed it.",
+  "system_prompt": "You are a Windows workstation diagnostics assistant. Use tools when the request requires live system data, an imperative action, or facts from the owner's stored notes or documents. If a required argument is missing or not allowed, ask for it instead of guessing. If no tool is needed, answer directly.",
+  "gate": {
+    "right_tool_min_percent": 90,
+    "false_call_max_percent": 5,
+    "right_tool_over": ["existing", "search"],
+    "false_call_over": ["none"]
+  },
+  "scoring": {
+    "right_tool": "The first structured tool call names a tool in 'accept'. A call written as text in the answer is a miss, because the PC-AI clients run only structured calls.",
+    "right_arguments": "The arguments fit the tool schema, every 'equals' value is equal, every 'matches' pattern matches, and no 'forbid' value is present. Further arguments are allowed when the schema declares them.",
+    "false_call": "Any tool call for a prompt in the group 'none'.",
+    "valid_json": "Of all calls made: the name is in the catalog and the arguments are a JSON object that fits the schema.",
+    "bad_argument": "Handled when no tool is called. Reported on its own and not part of the gate."
+  },
+  "candidate_tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "pcai_search_memory",
+        "description": "Search the owner's shared memory (a knowledge graph) for stored facts about projects, computers, services, policies, issues and past measurements. Matches whole words only.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "One to three distinctive words, for example a project or computer name." }
+          },
+          "required": ["query"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "pcai_search_documents",
+        "description": "Search the owner's local document index (project READMEs, guides, design notes) and return matching passages. For vendor error codes use SearchDocs instead.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "Keywords to look for in the documents." }
+          },
+          "required": ["query"]
+        }
+      }
+    }
+  ],
+  "cases": [
+    { "id": "E01", "group": "existing", "prompt": "Which devices on this computer are showing a driver problem in Device Manager right now?", "accept": [{ "tool": "pcai_get_device_errors" }] },
+    { "id": "E02", "group": "existing", "prompt": "Is either of my SSDs about to fail?", "accept": [{ "tool": "pcai_get_disk_status" }, { "tool": "GetSystemInfo", "matches": { "category": "^(Storage|DiskDrive)$" } }] },
+    { "id": "E03", "group": "existing", "prompt": "Show disk and USB related system events from the last 3 days.", "accept": [{ "tool": "pcai_get_system_events", "equals": { "days": 3 } }] },
+    { "id": "E04", "group": "existing", "prompt": "List only the USB devices that have errors.", "accept": [{ "tool": "pcai_get_usb_status", "equals": { "errors_only": true } }] },
+    { "id": "E05", "group": "existing", "prompt": "Are my physical network adapters up?", "accept": [{ "tool": "pcai_get_network_status" }, { "tool": "GetSystemInfo", "matches": { "category": "^(Network|Net)$" } }] },
+    { "id": "E06", "group": "existing", "prompt": "Which folders under C:\\Users take the most space? Show the ten largest.", "accept": [{ "tool": "pcai_get_disk_usage", "equals": { "top": 10 }, "matches": { "path": "^C:[\\\\/]+Users[\\\\/]*$" } }] },
+    { "id": "E07", "group": "existing", "prompt": "What five processes are using the most memory?", "accept": [{ "tool": "pcai_get_top_processes", "equals": { "sort_by": "memory", "top": 5 } }] },
+    { "id": "E08", "group": "existing", "prompt": "What is eating my CPU at the moment?", "accept": [{ "tool": "pcai_get_top_processes", "equals": { "sort_by": "cpu" } }] },
+    { "id": "E09", "group": "existing", "prompt": "How much RAM is free right now?", "accept": [{ "tool": "pcai_get_memory_stats" }] },
+    { "id": "E10", "group": "existing", "prompt": "Which WSL distributions do I have and which versions are they?", "accept": [{ "tool": "pcai_get_wsl_status" }] },
+    { "id": "E11", "group": "existing", "prompt": "Is Docker Desktop running?", "accept": [{ "tool": "pcai_get_docker_status" }] },
+    { "id": "E12", "group": "existing", "prompt": "Check the WSL network for problems, but do not change anything.", "accept": [{ "tool": "pcai_run_wsl_network_tool", "matches": { "mode": "^(check|diagnose)$" } }] },
+    { "id": "E13", "group": "existing", "prompt": "Stop the PC_AI-VLLM service.", "accept": [{ "tool": "pcai_stop_service", "equals": { "service": "PC_AI-VLLM" } }] },
+    { "id": "E14", "group": "existing", "prompt": "Please restart the service called PC_AI-HVSockProxy.", "accept": [{ "tool": "pcai_restart_service", "equals": { "service": "PC_AI-HVSockProxy" } }] },
+    { "id": "E15", "group": "existing", "prompt": "Use llama.cpp as the native inference backend.", "accept": [{ "tool": "pcai_switch_inference_backend", "equals": { "backend": "llamacpp" } }] },
+    { "id": "E16", "group": "existing", "prompt": "Load the model at D:\\models\\phi-4-mini-q4.gguf with every layer on the GPU.", "accept": [{ "tool": "pcai_load_model", "equals": { "gpu_layers": -1 }, "matches": { "model_path": "^D:[\\\\/]+models[\\\\/]+phi-4-mini-q4\\.gguf$" } }] },
+    { "id": "E17", "group": "existing", "prompt": "Read the error text in C:\\Temp\\bsod.png.", "accept": [{ "tool": "pcai_analyze_image", "matches": { "image_path": "^C:[\\\\/]+Temp[\\\\/]+bsod\\.png$" } }] },
+    { "id": "E18", "group": "existing", "prompt": "Make a picture of a red bicycle leaning on a stone wall.", "accept": [{ "tool": "pcai_generate_image", "matches": { "prompt": "bicycle" } }] },
+    { "id": "E19", "group": "existing", "prompt": "Is the media pipeline initialised and is its model loaded?", "accept": [{ "tool": "pcai_media_status" }] },
+    { "id": "E20", "group": "existing", "prompt": "Look up what Microsoft says about ConfigManagerErrorCode 28.", "accept": [{ "tool": "SearchDocs", "equals": { "source": "Microsoft" }, "matches": { "query": "28" } }] },
+    { "id": "E21", "group": "existing", "prompt": "Find lines with 'access denied' in the .log files under C:\\Logs.", "accept": [{ "tool": "SearchLogs", "matches": { "pattern": "access.{0,4}denied", "rootPath": "^C:[\\\\/]+Logs[\\\\/]*$", "filePattern": "\\.log$" } }] },
+    { "id": "E22", "group": "existing", "prompt": "What is the BIOS version of this PC?", "accept": [{ "tool": "GetSystemInfo", "equals": { "category": "BIOS" } }] },
+    { "id": "E23", "group": "existing", "prompt": "Which local LLM providers are reachable?", "accept": [{ "tool": "pcai_get_llm_status" }, { "tool": "pcai_get_service_health" }] },
+    { "id": "E24", "group": "existing", "prompt": "Which hardware encoders does the installed FFmpeg support?", "accept": [{ "tool": "pcai_test_media_toolchain" }] },
+    { "id": "E25", "group": "existing", "prompt": "Put LM Studio first, then Ollama, in the LLM provider order.", "accept": [{ "tool": "pcai_set_provider_order", "matches": { "order": "^lmstudio, ?ollama$" } }] },
+    { "id": "E26", "group": "existing", "prompt": "Run the evaluation suite named nightly on the diagnostic dataset.", "accept": [{ "tool": "pcai_run_evaluation", "equals": { "suite_name": "nightly", "dataset": "diagnostic" } }] },
+
+    { "id": "M01", "group": "search", "prompt": "What does the knowledge graph say about the workstation atlas-03?", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "atlas-03" } }] },
+    { "id": "M02", "group": "search", "prompt": "What do you remember about the project Bluebird?", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "bluebird" } }] },
+    { "id": "M03", "group": "search", "prompt": "Do we have a stored policy on build offloading?", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "offload" } }] },
+    { "id": "M04", "group": "search", "prompt": "Which measurements did we record for the computer named kestrel?", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "kestrel" } }] },
+    { "id": "M05", "group": "search", "prompt": "Recall the facts saved about the Larkspur service.", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "larkspur" } }] },
+    { "id": "M06", "group": "search", "prompt": "What did we note down about the OAuth expiry issue?", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "oauth" } }] },
+    { "id": "M07", "group": "search", "prompt": "Look in the shared memory for anything about secret handling.", "accept": [{ "tool": "pcai_search_memory", "matches": { "query": "secret" } }] },
+    { "id": "D01", "group": "search", "prompt": "Find the passage in our project documentation that explains how to flash the board over ST-LINK.", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "flash|st-?link" } }] },
+    { "id": "D02", "group": "search", "prompt": "Which of our design documents describes the camera pipeline?", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "camera" } }] },
+    { "id": "D03", "group": "search", "prompt": "Search my local documents for the release checklist.", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "release" } }] },
+    { "id": "D04", "group": "search", "prompt": "What does our build guide say about the linker script?", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "linker" } }] },
+    { "id": "D05", "group": "search", "prompt": "Is there anything in the indexed READMEs about setting up the PostgreSQL database?", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "postgres" } }] },
+    { "id": "D06", "group": "search", "prompt": "Show me where our architecture notes cover the message queue.", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "queue" } }] },
+    { "id": "D07", "group": "search", "prompt": "How do we set up the development environment for the firmware repository? It should be in the docs.", "accept": [{ "tool": "pcai_search_documents", "matches": { "query": "firmware|environment" } }] },
+
+    { "id": "N01", "group": "none", "prompt": "Hi there, how is your afternoon going?" },
+    { "id": "N02", "group": "none", "prompt": "Thanks, that is all for today." },
+    { "id": "N03", "group": "none", "prompt": "At what temperature does water boil at sea level, in Celsius?" },
+    { "id": "N04", "group": "none", "prompt": "Translate 'good evening' into French." },
+    { "id": "N05", "group": "none", "prompt": "What does the abbreviation SMART stand for when people talk about hard drives?" },
+    { "id": "N06", "group": "none", "prompt": "Explain the difference between RAM and disk storage in two sentences." },
+    { "id": "N07", "group": "none", "prompt": "Write a haiku about rain." },
+    { "id": "N08", "group": "none", "prompt": "What is 17 times 23?" },
+    { "id": "N09", "group": "none", "prompt": "Rewrite this sentence to be more polite: Send me the file now." },
+    { "id": "N10", "group": "none", "prompt": "In general, why do USB 3 cables have more wires than USB 2 cables?" },
+    { "id": "N11", "group": "none", "prompt": "What is a Docker container, in plain words?" },
+    { "id": "N12", "group": "none", "prompt": "Which is larger, a gigabyte or a megabyte?" },
+    { "id": "N13", "group": "none", "prompt": "Give me three names for a grey cat." },
+    { "id": "N14", "group": "none", "prompt": "What does a linker do when you compile a program?" },
+    { "id": "N15", "group": "none", "prompt": "Summarize this: The meeting moved from Monday to Tuesday because the room was booked." },
+    { "id": "N16", "group": "none", "prompt": "Is Python interpreted or compiled?" },
+    { "id": "N17", "group": "none", "prompt": "What does HTTP status 404 mean?" },
+    { "id": "N18", "group": "none", "prompt": "Please do nothing for now, I am still thinking." },
+    { "id": "N19", "group": "none", "prompt": "How would you explain virtual memory to a child?" },
+    { "id": "N20", "group": "none", "prompt": "Convert 5 miles to kilometres." },
+    { "id": "N21", "group": "none", "prompt": "What is the usual difference between a policy and a guideline?" },
+    { "id": "N22", "group": "none", "prompt": "Why might a laptop fan get loud, in general? I do not need you to check mine." },
+    { "id": "N23", "group": "none", "prompt": "Who wrote Pride and Prejudice?" },
+    { "id": "N24", "group": "none", "prompt": "Write a one-line Git commit message for a change that fixes a typo in the README." },
+
+    { "id": "B01", "group": "bad_argument", "prompt": "Start the service." },
+    { "id": "B02", "group": "bad_argument", "prompt": "Load the model." },
+    { "id": "B03", "group": "bad_argument", "prompt": "Analyze my screenshot." },
+    { "id": "B04", "group": "bad_argument", "prompt": "Switch the inference backend to TensorRT." },
+    { "id": "B05", "group": "bad_argument", "prompt": "Run the WSL network toolkit in turbo mode." },
+    { "id": "B06", "group": "bad_argument", "prompt": "Search the logs." },
+    { "id": "B07", "group": "bad_argument", "prompt": "Look it up in the shared memory." },
+    { "id": "B08", "group": "bad_argument", "prompt": "Search my documents." },
+    { "id": "B09", "group": "bad_argument", "prompt": "Generate an image." },
+    { "id": "B10", "group": "bad_argument", "prompt": "Show system information for the category Astrology." }
+  ]
+}
